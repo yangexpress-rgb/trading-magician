@@ -21,7 +21,7 @@ describe('universe (scope b)', () => {
     venue: 'XNAS',
     currency: 'USD',
   });
-  it('takes members past and present, ETFs, and former members by symbol', () => {
+  it('takes members past and present, every listed stock and ETF, and former members by symbol', () => {
     const u = buildUniverse(
       [
         inst('1', 'AAPL'),
@@ -53,10 +53,9 @@ describe('universe (scope b)', () => {
       ['AAPL', '1', 'sp500+ndx'],
       ['ATVI', null, 'sp500'],
       ['SPY', '2', 'etf'],
+      // In no group, but the app lists it, so a strategy may name it (N834).
+      ['ZZZ', '4', 'app'],
     ]);
-    expect(
-      buildUniverse([inst('4', 'ZZZ')], [], { withAppStocks: true }).map((e) => e.symbol),
-    ).toEqual(['ZZZ']);
   });
 });
 

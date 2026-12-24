@@ -1,10 +1,8 @@
 import { loadSentimentDays, type Transaction } from '@tm/db';
 import {
-  CNN_DISPLAY_TERMS,
-  FNG_PUBLISH_AT,
-  fngBars,
+  checkPlatformIndexRequest,
   isPlatformIndex,
-  UnsupportedBarRequestError,
+  platformIndexSeries,
   type BarRequest,
   type BarSeries,
 } from '@tm/domain';
@@ -29,20 +27,7 @@ export async function platformBars(
   request: BarRequest,
   now: Date,
 ): Promise<BarSeries> {
-  if (request.interval !== '1d')
-    throw new UnsupportedBarRequestError(
-      `${request.symbol} has daily values only, not ${request.interval} bars`,
-    );
-  if (request.from > request.to)
-    throw new UnsupportedBarRequestError('The start date is after the end date');
+  checkPlatformIndexRequest(request);
   const days = await inTenant((tx) => loadSentimentDays(tx, request.from, request.to));
-  const bars = fngBars(days, request.from, request.to, now);
-  const last = days.at(-1);
-  return {
-    bars,
-    dataVersion: `cnn-${last?.date ?? 'none'}-${days.length}`,
-    warnings: [
-      `${request.symbol} is CNN's end-of-day score, known from ${FNG_PUBLISH_AT} ET on its day; values as currently published by CNN (${CNN_DISPLAY_TERMS.attribution})`,
-    ],
-  };
+  return platformIndexSeries(days, request, now);
 }

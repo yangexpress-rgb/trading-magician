@@ -5,8 +5,9 @@ import {
   ENGINE_FAILURE_TEXT,
   needsOptionsHistory,
   runWorkPackage,
+  type BacktestWorkPackage,
 } from '@tm/backtest';
-import { UnsupportedBarRequestError } from '@tm/domain';
+import { UnsupportedBarRequestError, type BarRequest } from '@tm/domain';
 import type { StudioBarStore, StudioStoreVersion } from './backtest-store';
 
 /**
@@ -71,17 +72,20 @@ export function failureMessage(error: unknown): string {
 /** Runs a package against a store, in this process. The child process calls this too. */
 export async function executeWorkPackage(
   packageText: string,
-  store: Pick<StudioBarStore, 'bars' | 'version'>,
+  store: Pick<StudioBarStore, 'bars' | 'version' | 'ensure'>,
   hooks: { onProgress: (p: StudioProgress) => void; signal?: AbortSignal },
   now: () => number = Date.now,
 ): Promise<ExecOutcome> {
   try {
     const pkg = decodeWorkPackage(packageText);
     if (needsOptionsHistory(pkg)) return { ok: false, message: OPTIONS_NOT_ON_STUDIO };
+    hooks.onProgress({ stage: 'loading', done: 0, total: 0 });
+    // N834: what the store lacks is fetched into it once, first; the run reads only the store.
+    const lacks = await store.ensure?.(barRequests(pkg));
+    if (lacks) return { ok: false, message: scrub(lacks).slice(0, 800) };
     const version = await store.version();
     if (!version)
       return { ok: false, message: 'The Mac Studio market store has no finished version yet' };
-    hooks.onProgress({ stage: 'loading', done: 0, total: 0 });
     let last = 0;
     const ran = await runWorkPackage(
       pkg,
@@ -107,9 +111,19 @@ export async function executeWorkPackage(
   }
 }
 
+/** Every bar series the run will ask its store for, as `loadData` asks for it. */
+function barRequests(pkg: BacktestWorkPackage): BarRequest[] {
+  return pkg.plans.flatMap((plan) => {
+    const instrument = pkg.instruments.get(plan.spec.instrumentId);
+    if (!instrument) return [];
+    const { symbol, assetClass } = instrument;
+    return [{ ...plan.spec, symbol, assetClass, from: plan.from, to: plan.to }];
+  });
+}
+
 /** The executor for tests and for a store already open in this process. */
 export function inProcessExecutor(
-  store: Pick<StudioBarStore, 'bars' | 'version'>,
+  store: Pick<StudioBarStore, 'bars' | 'version' | 'ensure'>,
 ): BacktestExecutor {
   return (packageText, hooks) => executeWorkPackage(packageText, store, hooks);
 }

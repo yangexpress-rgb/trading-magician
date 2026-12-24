@@ -1,8 +1,9 @@
 # Market store on the Mac Studio (N815, ADR 0223 P1)
 
 `apps/market-store` is the Studio's one local market-data store, fed only by Alpaca (the owner's
-Algo Trader Plus key, SIP feed), scope (b): every index and group member past and present plus the
-ETFs the app uses, from 2016-01-04. It holds **daily bars** (P1), and since N818 (P2) **1-minute
+Algo Trader Plus key, SIP feed), scope (b): every index and group member past and present plus
+every stock and ETF the app lists (N834), from 2016-01-04. The indices' daily histories (VIX, SPX,
+NDX, FNG) are the one thing Alpaca does not have: they are copied from Railway. It holds **daily bars** (P1), and since N818 (P2) **1-minute
 bars** from 2020-01-02, **options daily bars** from February 2024 and a mirror of **Railway's
 recorded option chains**, in the same tables' pattern (see "1-minute, options daily and the chain
 mirror (N818)" below).
@@ -25,6 +26,8 @@ the universe.
 | ----------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------ |
 | `store.bar_1d_raw`            | Daily OHLCV, VWAP and trade count exactly as Alpaca returns them with `adjustment=raw`                    | vendor prices      |
 | `store.auction_1d_raw`        | Each day's opening and closing auction prints (SIP), unadjusted; back tests open at the official auction  | vendor prices      |
+| `store.bar_1d_adj`            | Alpaca's split and split-and-dividend daily bars as served (N823); `bar_1d_adj_prior` keeps old values    | vendor prices      |
+| `store.index_history`         | Each index's whole daily history copied from Railway, a row per change (N834)                             | vendor prices      |
 | `store.corporate_action`      | Splits, stock and cash dividends, spin-offs, renames, mergers, redemptions, as served (with the raw JSON) | vendor prices      |
 | `store.vendor_listing`        | Alpaca's asset record (status, exchange, name)                                                            | vendor prices      |
 | `store.factor_set`            | One numbered factor set per instrument and change; the current one is marked                              | derived            |
@@ -51,14 +54,16 @@ Every row of every table above but `mirror_state`, `fetch_batch` and `store_vers
 source tag: `vendor`, `feed`, `fetched_at`, `batch_id`. Rows computed from vendor rows carry the vendor's tag, so the deletion
 drill removes them with the vendor's rows. Instrument and membership rows carry `tm-cloud`.
 
-**Adjusted prices are never stored.** They are computed from raw bars and the current factor set:
-a bar before an ex-date is multiplied by the product of every later event's factors (split ratio
-`old/new`; cash dividend `1 − cash / previous raw close`; spin-off `1 − ratio × child close /
-previous close`). Volume is divided by the split multiplier only. The store serves the result in
-Alpaca's own JSON shape to the app's own Alpaca history code (`createAlpacaHistory` from
+**Adjusted daily bars are Alpaca's own (N823).** Back tests read `store.bar_1d_adj`, never raw
+bars times factors. Adjusted 1-minute and 5-minute bars are computed from raw bars and the current
+factor set: a bar before an ex-date is multiplied by the product of every later event's factors
+(split ratio `old/new`; cash dividend `1 − cash / previous raw close`; spin-off `1 − ratio × child
+close / previous close`), and volume is divided by the split multiplier only. The store serves the
+result in Alpaca's own JSON shape to the app's own Alpaca history code (`createAlpacaHistory` from
 `@tm/alpaca`, opening auctions on, as back tests run it). So the bar times, the auction open and
 its adjustment, the warnings and the data version's digest come from the same code as on Railway.
-A symbol the store does not hold is refused, never answered empty.
+A symbol the store does not hold, or whose first read was cut short (it has no `store.coverage`
+row), is refused, never answered empty.
 
 **Rounding.** Alpaca's rounding of adjusted bars is not published. The store rounds adjusted
 prices to 4 decimals (half-up) and volume to whole shares by default. `compare` measures which
@@ -136,8 +141,9 @@ cd ~/tm-market-store && pnpm --filter @tm/market-store cli backfill-daily
 
 This reads the universe from the cloud (with the companion's pairing token, read only), then raw
 daily bars, auction prints and corporate actions from 2016-01-04, and computes factors and
-coverage. Scope (b) is about 2,000 requests. At the cap of 1,000 a minute that is a few minutes of
-requests; writing about 3.5 million rows takes longer. It pauses in every outlook window and
+coverage. Each instrument takes about four requests (raw, split, split and dividend, auctions), so
+the 2,220 instruments in scope on 2026-12-24 are about 9,000 requests: 9 minutes at the cap of
+1,000 a minute, longer as run. It pauses in every outlook window and
 resumes by itself. It is safe to run again: rows are only rewritten when Alpaca's numbers changed.
 `--symbols NVDA,KO --from 2024-01-02 --to 2024-12-31` limits it.
 
@@ -164,7 +170,8 @@ night a tick starts nothing. In the night it starts the store's Postgres if it i
 and when it started it, stops it again afterwards unless something else is connected (so the
 instance runs only while it is needed; one the owner started stays running). `nightly`
 runs `update` once a night from 22:00 New York, whatever the Mac's time zone, and tries at most
-three times a night. Each update syncs the universe, reads new instruments' history, re-reads the
+three times a night. Each update syncs the universe, copies the index histories (again on a later tick
+when one is behind: FRED publishes NDX near midnight; `mirror-indices` does it by hand), reads new instruments' history, re-reads the
 last week of bars (for late corrections) and the auctions, reads corporate actions from 30 days
 back to 90 days ahead, recomputes every instrument's factors (a dated re-adjustment row for each
 change) and refreshes coverage. Logs go to
@@ -313,6 +320,15 @@ tm-companion backtest-store ~/tm-market-store/apps/market-store/src/bar-store.ts
 ```
 
 (The path must be absolute; `~` is expanded by the shell.) With no store module set, or a store with no finished version, the companion claims no back test and runs wait. Whether back tests run on Railway or the Studio is the owner's choice in Settings › Local research storage.
+
+**What the store lacks is fetched before the run (N834).** The runner gives the store every series
+the run will read. For what it lacks, the store opens a version of its own (`detail.dataset` =
+`on-demand`), fetches it once within the request cap and outside the outlook windows, and the run
+then starts and reads only the store. It fetches the whole daily history of an instrument, the
+minute bars of the run's months, or the index histories; a symbol it does not know first has the
+app's list read again. It waits up to 10 minutes for an update or backfill that is writing. If
+something can't be had, the run does not start, and its message says what and why. Minute bars
+fetched for one run do not start the nightly minute update; only `backfill-minute` does.
 
 ## Looking at the companion's store (N831)
 

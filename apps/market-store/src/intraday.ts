@@ -497,8 +497,8 @@ export async function intradayThrough(sql: Sql, series: IntradaySeries): Promise
 
 /**
  * The (instrument, month) units of [from, to] not held: never asked, or asked
- * only partly while the store holds the series further. Days past the store's
- * newest day are not required (there is nothing to have yet).
+ * only partly. Days after `final` (the last day whose bars are final) are not
+ * required; without it, days past the store's newest day are not.
  */
 export async function missingIntraday(
   sql: Sql,
@@ -506,8 +506,10 @@ export async function missingIntraday(
   ids: readonly number[],
   from: string,
   to: string,
+  final?: string,
 ): Promise<{ instrumentId: number; month: string }[]> {
-  const through = await intradayThrough(sql, series);
+  if (ids.length === 0) return [];
+  const through = final ?? (await intradayThrough(sql, series));
   const end = through === null ? to : to < through ? to : through;
   if (from > end && through !== null) return [];
   const rows = await sql<{ id: string; month: string; through: string }[]>`

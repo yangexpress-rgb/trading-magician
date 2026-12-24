@@ -109,6 +109,18 @@ export class AlpacaRequestError extends Error {
   }
 }
 
+/**
+ * A stand-in for Alpaca (the Mac Studio's market store, ADR 0223) that does
+ * not hold what was asked. It is refused like any unknown symbol, but the
+ * message is the store's own: Alpaca was not asked (N834).
+ */
+export class BarsNotHeldError extends AlpacaRequestError {
+  constructor(message: string) {
+    super(404, undefined, message);
+    this.name = 'BarsNotHeldError';
+  }
+}
+
 type Query = Record<string, string | number | boolean | undefined>;
 
 export class AlpacaClient {

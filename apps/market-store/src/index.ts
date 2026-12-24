@@ -12,6 +12,7 @@ export {
   storeTransport,
 } from './read';
 export type { StoreOptionsHistory, StoreReadOptions } from './read';
+export { createIndexStoreHistory, withIndexHistory } from './index-history';
 export { aggregateBars } from './intraday';
 export type { Rounding } from './adjust';
 export { connect, currentStoreVersion, type ServerAddress, type Sql } from './db';
