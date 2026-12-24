@@ -28,6 +28,7 @@ const pos = (over: Partial<PositionDto>): PositionDto =>
     unrealized: null,
     unrealizedPct: null,
     closing: false,
+    lastClose: null,
     ...over,
   }) as PositionDto;
 

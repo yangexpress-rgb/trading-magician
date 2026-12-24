@@ -6,7 +6,13 @@ import Link from 'next/link';
 import { accountTail, accountText } from '@/components/accounts/account-label';
 import { GainMoney, GainPct } from '@/components/gain';
 import type { ListColumn } from '@/lib/list-table';
-import { describeHolding, formatPrice, PHASE_LABELS, RUNTIME_STATUS } from '@/lib/order-text';
+import {
+  closeAttemptText,
+  describeHolding,
+  formatPrice,
+  PHASE_LABELS,
+  RUNTIME_STATUS,
+} from '@/lib/order-text';
 import { SIDE_LABELS } from '@/lib/strategy-text';
 import { StrategyRef, strategyLabel } from './strategy-ref';
 import { Ticker } from '@/components/ticker/ticker';
@@ -172,14 +178,23 @@ export function positionColumns({
       id: 'actions',
       label: 'Actions',
       header: <span className="sr-only">Actions</span>,
-      cell: (p) =>
-        p.closing ? (
-          <span className="text-xs text-ink-muted">Close order working</span>
-        ) : p.runtimeStatus === 'stopped' ? (
-          <Button size="sm" variant="danger" onClick={() => onClose(p)}>
-            Close {p.symbol}
-          </Button>
-        ) : null,
+      cell: (p) => (
+        <>
+          {p.closing ? (
+            <span className="text-xs text-ink-muted">Close order working</span>
+          ) : p.runtimeStatus === 'stopped' ? (
+            <Button size="sm" variant="danger" onClick={() => onClose(p)}>
+              Close {p.symbol}
+            </Button>
+          ) : null}
+          {/* N827: the last close you asked for, with its outcome, reason and time. */}
+          {p.lastClose && (!p.closing || p.lastClose.heldForOpen) && (
+            <p className="mt-1 max-w-xs text-xs break-words text-ink-muted">
+              {closeAttemptText(p.lastClose, (iso) => when(iso))}
+            </p>
+          )}
+        </>
+      ),
     },
   ];
 }
