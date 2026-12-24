@@ -21,16 +21,20 @@ export class KeychainError extends Error {
   override name = 'KeychainError';
 }
 
-/** Runs `security` and returns stdout; tests swap it out. */
-export type SecurityRunner = (args: readonly string[]) => Promise<string>;
+/**
+ * Runs `security` and returns stdout; tests swap it out. `input` goes to its
+ * stdin (`security -i` reads commands there, so a secret never sits in argv).
+ */
+export type SecurityRunner = (args: readonly string[], input?: string) => Promise<string>;
 
-export const runSecurity: SecurityRunner = (args) =>
+export const runSecurity: SecurityRunner = (args, input) =>
   new Promise((resolve, reject) => {
-    execFile('/usr/bin/security', [...args], { timeout: 30_000 }, (error, stdout) => {
+    const child = execFile('/usr/bin/security', [...args], { timeout: 30_000 }, (error, stdout) => {
       // Never pass on stderr or the error text: keep the failure plain.
       if (error) reject(new KeychainError('not found'));
       else resolve(stdout);
     });
+    child.stdin?.end(input ?? '');
   });
 
 async function readOne(service: string, run: SecurityRunner): Promise<string> {
@@ -60,4 +64,73 @@ export async function readAlpacaKey(
   // Whatever logs this object sees no key.
   Object.defineProperty(creds, 'toJSON', { value: () => ({ keyId: 'hidden' }), enumerable: false });
   return creds;
+}
+
+/**
+ * The store's own Postgres superuser password (ADR 0223 addition A: the store
+ * runs its own instance). `init` makes it and keeps it here; every command
+ * reads it here. It is never printed, logged or written to a file (initdb
+ * gets it through a 0600 file in a 0700 temporary folder, removed at once).
+ */
+export const PG_PASSWORD_SERVICE = 'tm-market-store-postgres';
+
+function onMac(run: SecurityRunner, platform: NodeJS.Platform, what: string) {
+  if (platform !== 'darwin' && run === runSecurity) {
+    throw new KeychainError(`${what} is kept in the macOS Keychain; run this on the Mac.`);
+  }
+}
+
+export async function readStorePgPassword(
+  run: SecurityRunner = runSecurity,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string> {
+  onMac(run, platform, "The store's database password");
+  try {
+    return await readOne(PG_PASSWORD_SERVICE, run);
+  } catch {
+    throw new KeychainError(
+      `The Keychain has no item "${PG_PASSWORD_SERVICE}" (the store's database password). Run \`init\` first.`,
+    );
+  }
+}
+
+/** Whether the store's database password is in the Keychain (nothing is printed). */
+export async function hasStorePgPassword(
+  run: SecurityRunner = runSecurity,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  try {
+    await readStorePgPassword(run, platform);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stores (or replaces) the password. It goes to `security -i` on stdin, never
+ * on a command line, then is read back to make sure the Keychain holds it.
+ * Only [0-9a-f] passwords are accepted, so nothing needs quoting.
+ */
+export async function writeStorePgPassword(
+  password: string,
+  account: string,
+  run: SecurityRunner = runSecurity,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  onMac(run, platform, "The store's database password");
+  if (!/^[0-9a-f]{32,}$/.test(password)) throw new KeychainError('Not a password init makes.');
+  if (!/^[A-Za-z0-9._-]+$/.test(account)) throw new KeychainError('Unexpected account name.');
+  try {
+    await run(
+      ['-i'],
+      `add-generic-password -U -a ${account} -s ${PG_PASSWORD_SERVICE} -w ${password}\n`,
+    );
+  } catch {
+    throw new KeychainError(`The Keychain refused the item "${PG_PASSWORD_SERVICE}".`);
+  }
+  const back = await readStorePgPassword(run, platform);
+  if (back !== password) {
+    throw new KeychainError(`The Keychain item "${PG_PASSWORD_SERVICE}" did not read back.`);
+  }
 }

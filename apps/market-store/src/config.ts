@@ -9,9 +9,10 @@ import { z } from 'zod';
  * user, beside the companion's but never inside it, so the companion's
  * folder and commit are untouched. TM_MARKET_STORE_HOME overrides it (tests).
  *
- * The store's database lives in the companion's Postgres server; the
- * address and password are read from the companion's settings file each run
- * and are never printed or copied here.
+ * The store's database lives in the store's OWN Postgres instance (its own
+ * data folder, port and Keychain password: instance.ts), never in the
+ * companion's server. From the companion's settings only the cloud address
+ * and pairing token are read (the universe fetch), never copied here.
  */
 
 export function storeHome(
@@ -47,18 +48,18 @@ export function companionHome(
 export const logDir = (home: string) => join(home, 'logs');
 export const settingsPath = (home: string) => join(home, 'settings.json');
 
-/** The parts of companion.json the store reads. Other keys are ignored and never read. */
+/**
+ * The parts of companion.json the store reads: the cloud address and the
+ * pairing token, for the universe fetch. Other keys (the companion's database
+ * login among them) are dropped unread.
+ */
 const CompanionSettings = z.object({
   apiBase: z.url(),
   token: z.string().startsWith('tma_'),
-  pgPort: z.number().int().min(1024).max(65535),
-  pgPassword: z.string().min(24),
 });
 export type CompanionSettings = z.infer<typeof CompanionSettings>;
 
-/** The companion's local Postgres login (apps/companion/src/store.ts). */
-export const COMPANION_PG_USER = 'companion';
-/** The store's own database in the companion's Postgres server. */
+/** The store's database, in the store's own Postgres instance. */
 export const STORE_DB = 'market_store';
 
 export class SettingsError extends Error {
@@ -92,8 +93,14 @@ export const StoreSettings = z.object({
   requestsPerMinute: z.number().int().min(1).max(2_000).default(1_000),
   /** Requests that may go back to back before the cap paces them. */
   burst: z.number().int().min(1).max(500).default(50),
-  /** The export folder (`export`), named by the deletion drill. */
+  /** The last export folder (`export`). */
   exportDir: z.string().min(1).optional(),
+  /** Every folder ever exported to: the deletion drill lists and wipes the store's exports in each. */
+  exportDirs: z.array(z.string().min(1)).default([]),
+  /** The store's own Postgres data folder (default ~/tm-market-store-data/pg; `init --data-dir`). */
+  dataDir: z.string().min(1).optional(),
+  /** The store's own Postgres port, on 127.0.0.1 only (never the companion's 54329). */
+  port: z.number().int().min(1024).max(65535).default(54332),
   /** First day of scope (b). */
   scopeFrom: z
     .string()
@@ -127,4 +134,11 @@ export async function writeStoreSettings(home: string, settings: StoreSettings):
     mode: 0o600,
   });
   await rename(`${path}.tmp`, path);
+}
+
+/** Every export folder the store has used, the last one included, once each. */
+export function exportFolders(settings: StoreSettings): string[] {
+  return [
+    ...new Set([...settings.exportDirs, ...(settings.exportDir ? [settings.exportDir] : [])]),
+  ];
 }

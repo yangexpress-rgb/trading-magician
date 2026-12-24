@@ -16,7 +16,7 @@ import { EXPORT_PREFIX } from './drill';
  * a cloud-synced folder. Two formats:
  *
  * - `dump` (default): `pg_dump -Fc` of the store's database. Needs pg_dump 18
- *   (Homebrew `postgresql@18`); the companion's embedded Postgres has none.
+ *   (Homebrew `postgresql@18`); the embedded Postgres binaries have none.
  * - `copy`: the store's tables as gzipped COPY text with a manifest of row
  *   counts and checksums; `import-copy` restores it into a freshly migrated
  *   database. Needs nothing but this app.

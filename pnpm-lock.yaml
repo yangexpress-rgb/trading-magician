@@ -87,6 +87,9 @@ importers:
       decimal.js:
         specifier: ^10.6.0
         version: 10.6.0
+      embedded-postgres:
+        specifier: 18.6.0-beta.19
+        version: 18.6.0-beta.19
       postgres:
         specifier: ^3.4.9
         version: 3.4.9

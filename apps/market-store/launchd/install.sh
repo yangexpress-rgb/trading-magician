@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Installs the market store's nightly LaunchAgent for this macOS user (ADR 0223).
 # Run by the owner on the Mac Studio from the store's own checkout, after
-# `migrate`, the Keychain items and `check-key`:
+# `init`, `migrate`, the Keychain items and `check-key`:
 #
 #   ~/tm-market-store/apps/market-store/launchd/install.sh            (installs and loads it)
 #   ~/tm-market-store/apps/market-store/launchd/install.sh --dry-run  (prints the plist only)
 #   ~/tm-market-store/apps/market-store/launchd/install.sh --remove   (unloads and removes it)
 #
-# It touches nothing of the companion's: its own label, its own log folder.
+# It touches nothing of the companion's: its own label, its own log folder. Each tick in the
+# night starts the store's own Postgres if it is not running and stops it again afterwards
+# (when the tick started it and nobody else is connected).
 set -euo pipefail
 
 label="com.tradingmagician.market-store"

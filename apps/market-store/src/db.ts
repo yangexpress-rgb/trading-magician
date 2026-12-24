@@ -1,30 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
-import { COMPANION_PG_USER, STORE_DB, type CompanionSettings } from './config';
+import { STORE_DB } from './config';
 import { MIGRATIONS } from './migrations';
 import { must } from './util';
 
 export type Sql = postgres.Sql;
 
 /**
- * Connections to the companion's Postgres server (127.0.0.1 only). The
- * password is passed in the connection options, never in a URL that could be
- * logged, and errors are rewritten so they never carry it.
+ * Connections to the store's own Postgres instance (127.0.0.1 only; see
+ * instance.ts). The password is passed in the connection options, never in a
+ * URL that could be logged, and errors are rewritten so they never carry it.
  */
 export interface ServerAddress {
   host: string;
   port: number;
   user: string;
   password: string;
-}
-
-export function companionServer(settings: CompanionSettings): ServerAddress {
-  return {
-    host: '127.0.0.1',
-    port: settings.pgPort,
-    user: COMPANION_PG_USER,
-    password: settings.pgPassword,
-  };
 }
 
 /** A server address from a URL (tests: TEST_DATABASE_URL). */
@@ -57,62 +48,30 @@ export function assertDbName(name: string): void {
   if (!DB_NAME.test(name)) throw new Error(`Not a database name this store uses: ${name}`);
 }
 
-/** The store's own tablespace, when its files live outside the companion's data folder. */
-export const STORE_TABLESPACE = 'market_store_space';
-
-/**
- * Creates the store's database in the server if it is missing. With
- * `tablespaceDir`, the database's files go to that folder (its own
- * tablespace), so the owner can keep it out of Time Machine apart from the
- * companion's research data (ADR 0223 addition A). The folder must exist,
- * be empty and belong to the user Postgres runs as.
- */
+/** Creates the store's database in the store's own instance if it is missing. */
 export async function ensureDatabase(
   server: ServerAddress,
   database: string = STORE_DB,
-  options: {
-    maintenanceDb?: string;
-    tablespaceDir?: string;
-    /** Use the store's tablespace when the server has one (a restore beside the store). */
-    storeSpaceIfAny?: boolean;
-  } = {},
+  options: { maintenanceDb?: string } = {},
 ): Promise<boolean> {
   assertDbName(database);
   const admin = connect(server, options.maintenanceDb ?? 'postgres', 1);
   try {
     const [row] = await admin`SELECT 1 AS one FROM pg_database WHERE datname = ${database}`;
     if (row) return false;
-    let space = '';
-    if (options.tablespaceDir) {
-      if (!options.tablespaceDir.startsWith('/') || options.tablespaceDir.includes("'")) {
-        throw new Error('The tablespace folder must be an absolute path without quotes');
-      }
-      const [ts] =
-        await admin`SELECT 1 AS one FROM pg_tablespace WHERE spcname = ${STORE_TABLESPACE}`;
-      if (!ts) {
-        await admin.unsafe(
-          `CREATE TABLESPACE ${STORE_TABLESPACE} LOCATION '${options.tablespaceDir}'`,
-        );
-      }
-      space = ` TABLESPACE ${STORE_TABLESPACE}`;
-    } else if (options.storeSpaceIfAny) {
-      const [ts] =
-        await admin`SELECT 1 AS one FROM pg_tablespace WHERE spcname = ${STORE_TABLESPACE}`;
-      if (ts) space = ` TABLESPACE ${STORE_TABLESPACE}`;
-    }
-    await admin.unsafe(`CREATE DATABASE ${database}${space}`);
+    await admin.unsafe(`CREATE DATABASE ${database}`);
     return true;
   } finally {
     await admin.end();
   }
 }
 
-/** The tablespace a database lives in (pg_default for the server's own folder). */
-export async function tablespaceOf(sql: Sql, database: string): Promise<string> {
-  const [row] = await sql<{ spcname: string }[]>`
-    SELECT t.spcname FROM pg_database d JOIN pg_tablespace t ON t.oid = d.dattablespace
-    WHERE d.datname = ${database}`;
-  return row?.spcname ?? 'pg_default';
+/** Client sessions on the server other than this one (the nightly stop leaves a busy server). */
+export async function otherSessions(sql: Sql): Promise<number> {
+  const [row] = await sql<{ n: string }[]>`
+    SELECT count(*) AS n FROM pg_stat_activity
+    WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()`;
+  return Number(row?.n ?? 0);
 }
 
 /** Applies the store's migrations not yet applied. Returns their ids. */

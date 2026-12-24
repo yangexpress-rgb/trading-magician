@@ -6,7 +6,15 @@
 export { createStoreHistory, dailyBars, NotInStoreError, storeTransport } from './read';
 export type { StoreReadOptions } from './read';
 export type { Rounding } from './adjust';
-export { connect, companionServer, currentStoreVersion, type ServerAddress, type Sql } from './db';
+export { connect, currentStoreVersion, type ServerAddress, type Sql } from './db';
+export {
+  defaultDeps,
+  instanceServer,
+  resolveInstance,
+  startInstance,
+  STORE_PG_USER,
+  type Instance,
+} from './instance';
 export {
   companionHome,
   readCompanionSettings,

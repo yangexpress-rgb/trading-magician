@@ -6,10 +6,16 @@ ETFs the app uses, from 2016-01-04. This first part holds **daily bars**; 1-minu
 daily bars come later in the same tables' pattern.
 
 It is a separate Node process run from **its own checkout** (`~/tm-market-store`), beside the
-companion. The companion's code, folder and installed commit are not touched. The store keeps its
-own database, `market_store`, in the companion's Postgres server (127.0.0.1:54329). It reads the
-port and password from the companion's `companion.json` each run and never prints them. Because the
-database is separate, deleting it removes vendor data and nothing else.
+companion. The companion's code, folder, installed commit, Postgres server and data are not
+touched. The store runs **its own Postgres 18 instance**: its own data folder (default
+`~/tm-market-store-data/pg`, WAL included, kept out of Time Machine), its own port (default
+54332, on 127.0.0.1 only) and its own superuser `market_store`, whose password `init` makes and
+keeps in the macOS Keychain (`tm-market-store-postgres`) and never prints. The binaries are the
+ones the companion runs (the `embedded-postgres` package at the companion's version). Its database
+is `market_store`. Because the whole instance is the store's, deleting it (`drill --live
+--wipe-instance`) removes the vendor data, its WAL and nothing else (ADR 0223 additions A and B).
+From the companion's `companion.json` the store reads only the cloud address and pairing token, for
+the universe.
 
 ## What it keeps
 
@@ -50,8 +56,9 @@ run against the real API, exact parity with Railway's adjusted bars is **unverif
 
 ## On the Mac Studio
 
-Everything below runs in Terminal as the owner, on the Studio, with the companion running (its
-Postgres serves the store). Times are New York.
+Everything below runs in Terminal as the owner, on the Studio. The companion must be paired (the
+universe comes from the cloud with its pairing token); its Postgres is not used. Times are New
+York.
 
 ### 1. The checkout (once)
 
@@ -63,20 +70,31 @@ pnpm install --frozen-lockfile --filter "@tm/market-store..."
 ```
 
 Never put the checkout or the store's files in iCloud Drive, Dropbox, Google Drive or OneDrive;
-the store refuses those folders for its exports and its database files.
+the store refuses those folders (and Desktop and Documents) for its exports and its database
+files.
 
-### 2. The database (once)
-
-The default puts the database in the companion's Postgres folder. To keep it **out of Time
-Machine** apart from the research data (addition A), give it a folder of its own first:
+### 2. The store's own Postgres and its database (once)
 
 ```sh
-mkdir -p ~/tm-market-store-data && chmod 700 ~/tm-market-store-data
-tmutil addexclusion ~/tm-market-store-data
-cd ~/tm-market-store && pnpm --filter @tm/market-store cli migrate --tablespace-dir "$HOME/tm-market-store-data"
+cd ~/tm-market-store && pnpm --filter @tm/market-store cli init
+pnpm --filter @tm/market-store cli migrate
+pnpm --filter @tm/market-store cli status
 ```
 
-(`pnpm --filter @tm/market-store cli migrate` without the flag puts it in the companion's folder.)
+`init` creates `~/tm-market-store-data/pg` (mode 700) and runs `initdb` there with the companion's
+flags (scram-sha-256, UTF8), listening on 127.0.0.1:54332 only. It makes a random superuser
+password and stores it in the Keychain item `tm-market-store-postgres` (macOS may ask once to
+allow it); the password is never printed. It then runs `tmutil addexclusion` on the folder and
+prints what `tmutil` said (`[Excluded]` from `tmutil isexcluded`). Run again, it only re-applies
+the exclusion. `--data-dir <absolute folder>` and `--port <n>` choose others (saved in the store's
+settings); a folder in iCloud, Dropbox, Google Drive, OneDrive, Desktop or Documents, or in the
+companion's folder, is refused, and so is the companion's port 54329.
+
+`migrate` starts the instance if it is not running and creates `market_store` and its tables.
+Every command that reads or writes the store does the same and leaves the instance running;
+`pnpm --filter @tm/market-store cli stop` stops it and `start` starts it. `status` says whether it
+runs, whether Time Machine excludes it, whether the Keychain item is there, and the store version.
+The server's own log is `server.log` in the data folder.
 
 ### 3. The Alpaca key (the owner types it; Fri Dec 25, 18:00)
 
@@ -129,7 +147,10 @@ is saved in the store's log folder.
 ~/tm-market-store/apps/market-store/launchd/install.sh             # installs and loads it
 ```
 
-Label `com.tradingmagician.market-store`, normal priority. It ticks every 30 minutes. `nightly`
+Label `com.tradingmagician.market-store`, normal priority. It ticks every 30 minutes. Outside the
+night a tick starts nothing. In the night it starts the store's Postgres if it is not running,
+and when it started it, stops it again afterwards unless something else is connected (so the
+instance runs only while it is needed; one the owner started stays running). `nightly`
 runs `update` once a night from 22:00 New York, whatever the Mac's time zone, and tries at most
 three times a night. Each update syncs the universe, reads new instruments' history, re-reads the
 last week of bars (for late corrections) and the auctions, reads corporate actions from 30 days
@@ -150,17 +171,21 @@ pnpm --filter @tm/market-store cli drill
   or with `--format copy` a folder of gzipped COPY files with a manifest that needs nothing else.
   `import-copy <folder> --database <new_name>` restores it into a new database. Exports refuse
   iCloud, Dropbox, Google Drive, OneDrive, Box and the Desktop and Documents folders. The last
-  folder used is remembered as the store's export folder. Keep that folder out of Time Machine
-  too.
-- `drill` copies the store to a new database, deletes every `alpaca` row there (and every row
-  derived from them), lists what is left table by table, names the export folder and the exports
-  a real deletion would wipe (and the `compare-*` reports in the log folder, which quote a few
+  folder used is remembered as the store's export folder, and every folder ever used is listed
+  for the deletion drill. Keep those folders out of Time Machine too.
+- `drill` copies the store to a new database in the store's instance, deletes every `alpaca` row
+  there (and every row derived from them), lists what is left table by table, names each export
+  folder and the exports a real deletion would wipe (and the `compare-*` reports in the log folder, which quote a few
   vendor prices), then drops the copy. Run it while the updater is idle; the copy
   needs no other session on the store.
-- `drill --live --vendor alpaca` does it for real: it asks for the vendor's name typed back, then
-  deletes the rows from the store, the store's exports from the export folder and the
-  `compare-*` reports. This is for the
-  owner's go only (MSA §20(d): within 5 business days of termination).
+- `drill --live --vendor alpaca` does it for real: it lists the export folders and their store
+  exports, asks for the vendor's name typed back, then deletes the rows from the store, the
+  store's exports from every export folder and the `compare-*` reports.
+- `drill --live --vendor alpaca --wipe-instance` then also stops the instance and removes its
+  whole data folder (every database, the WAL in `pg_wal`, the server log), so no deleted row
+  survives in WAL; Time Machine never held it. The Keychain item is left; `init` makes a new
+  instance. These two are for the owner's go only (MSA §20(d): within 5 business days of
+  termination).
 
 ## For other Studio programs
 
@@ -168,5 +193,8 @@ pnpm --filter @tm/market-store cli drill
 `HistoricalDataProvider` with the worker's back-test provider's behaviour and no vendor behind it.
 It also exports `dailyBars(sql, symbols, from, to, adjustment, options)` and
 `currentStoreVersion(sql)` (the version and data-through date a run records beside `ran_on`).
+To connect, `resolveInstance(await readStoreSettings(storeHome()))` gives the instance,
+`startInstance(instance, defaultDeps(companionHome()))` starts it if needed and
+`instanceServer(…)` gives the address with the Keychain's password.
 `CoverageSink` (the coverage page's push) and `NonBarMirror` (the mirror of Core's non-bar inputs)
 are interfaces only; they are built by other changes.

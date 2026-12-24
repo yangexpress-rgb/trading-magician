@@ -1,6 +1,6 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { assertDbName, connect, tablespaceOf, type ServerAddress, type Sql } from './db';
+import { assertDbName, connect, type ServerAddress, type Sql } from './db';
 import { TABLE_CLASSES, TAGGED_TABLES } from './migrations';
 
 /**
@@ -11,9 +11,10 @@ import { TABLE_CLASSES, TAGGED_TABLES } from './migrations';
  *
  * By default it runs on a COPY of the store (a new database made from it as
  * a template), so the store itself is untouched; the copy is dropped after.
- * `live` deletes from the store itself and wipes the export folder's store
+ * `live` deletes from the store itself and wipes the export folders' store
  * files: only with the caller's explicit flag (the CLI also asks for the
- * vendor's name typed back).
+ * vendor's name typed back). The CLI's `--wipe-instance` then removes the
+ * store's whole Postgres instance, WAL included (instance.ts).
  */
 
 export interface DrillReport {
@@ -25,8 +26,8 @@ export interface DrillReport {
   /** Rows left per table and vendor (nothing of `vendor` should be left). */
   remaining: { table: string; vendor: string; rows: number }[];
   batchesRemoved: number;
-  exportDir: string | null;
-  exportFiles: string[];
+  /** Each export folder and the store exports in it (wiped when live). */
+  exportFolders: { dir: string; files: string[] }[];
   exportsWiped: boolean;
   /** `compare` reports in the store's log folder: they quote a few vendor prices. */
   reportFiles: string[];
@@ -79,7 +80,8 @@ export async function runDrill(
     database: string;
     vendor: string;
     live: boolean;
-    exportDir: string | null;
+    /** Every export folder the store has used (`exportFolders(settings)`). */
+    exportDirs: string[];
     /** The store's log folder, whose `compare-*` reports a live deletion also wipes. */
     logDir?: string | null;
     keepCopy?: boolean;
@@ -99,12 +101,8 @@ export async function runDrill(
     const admin = connect(server, 'postgres', 1);
     try {
       // A template copy needs no other session on the store: run the drill while the updater is
-      // idle. The copy goes in the store's own tablespace, never the companion's folder.
-      const space = await tablespaceOf(admin, input.database);
-      assertDbName(space);
-      await admin.unsafe(
-        `CREATE DATABASE ${target} TEMPLATE ${input.database} TABLESPACE ${space}`,
-      );
+      // idle. The copy lives in the store's own instance, like the store.
+      await admin.unsafe(`CREATE DATABASE ${target} TEMPLATE ${input.database}`);
     } finally {
       await admin.end();
     }
@@ -123,19 +121,24 @@ export async function runDrill(
       );
       for (const r of rows) remaining.push({ table, vendor: r.vendor, rows: Number(r.n) });
     }
-    const files = await exportFilesIn(input.exportDir);
+    const folders: DrillReport['exportFolders'] = [];
+    for (const dir of [...new Set(input.exportDirs)]) {
+      folders.push({ dir, files: await exportFilesIn(dir) });
+    }
     const reports = await exportFilesIn(input.logDir ?? null, 'compare-');
     let wiped = false;
     if (input.live && input.logDir) {
       for (const f of reports) await rm(join(input.logDir, f), { force: true });
     }
-    if (input.live && input.exportDir) {
-      for (const f of files) {
-        const path = join(input.exportDir, f);
-        const s = await stat(path);
-        await rm(path, { recursive: s.isDirectory(), force: true });
+    if (input.live) {
+      for (const { dir, files } of folders) {
+        for (const f of files) {
+          const path = join(dir, f);
+          const s = await stat(path);
+          await rm(path, { recursive: s.isDirectory(), force: true });
+        }
       }
-      wiped = true;
+      wiped = folders.length > 0;
     }
     report = {
       database: target,
@@ -150,8 +153,7 @@ export async function runDrill(
       })),
       remaining,
       batchesRemoved,
-      exportDir: input.exportDir,
-      exportFiles: files,
+      exportFolders: folders,
       exportsWiped: wiped,
       reportFiles: reports,
       copyDropped: false,

@@ -512,12 +512,15 @@ describe.skipIf(!server)('market store on Postgres', () => {
     const exportDir = await mkdtemp(join(tmpdir(), 'ms-drill-'));
     await writeFile(join(exportDir, 'market_store-20240612T030000Z.dump'), 'x');
     await writeFile(join(exportDir, 'unrelated.txt'), 'kept');
+    // A second, older export folder: the drill lists and wipes every folder the store used.
+    const olderDir = await mkdtemp(join(tmpdir(), 'ms-drill-old-'));
+    await writeFile(join(olderDir, 'market_store-20240101T030000Z.dump'), 'x');
     await sql.end();
     const copy = await runDrill(server!, {
       database: DB,
       vendor: 'alpaca',
       live: false,
-      exportDir,
+      exportDirs: [exportDir, olderDir],
       now: () => NOW,
     });
     expect(copy.live).toBe(false);
@@ -534,7 +537,10 @@ describe.skipIf(!server)('market store on Postgres', () => {
       vendorBefore: 9,
       after: 0,
     });
-    expect(copy.exportFiles).toEqual(['market_store-20240612T030000Z.dump']);
+    expect(copy.exportFolders).toEqual([
+      { dir: exportDir, files: ['market_store-20240612T030000Z.dump'] },
+      { dir: olderDir, files: ['market_store-20240101T030000Z.dump'] },
+    ]);
     expect(copy.exportsWiped).toBe(false);
     // The store itself is untouched by a drill on a copy.
     sql = connect(server!, DB);
@@ -543,10 +549,16 @@ describe.skipIf(!server)('market store on Postgres', () => {
     expect(await readdir(exportDir)).toHaveLength(2);
     await sql.end();
 
-    const live = await runDrill(server!, { database: DB, vendor: 'alpaca', live: true, exportDir });
+    const live = await runDrill(server!, {
+      database: DB,
+      vendor: 'alpaca',
+      live: true,
+      exportDirs: [exportDir, olderDir],
+    });
     expect(live.remaining.filter((r) => r.vendor === 'alpaca')).toEqual([]);
     expect(live.exportsWiped).toBe(true);
     expect(await readdir(exportDir)).toEqual(['unrelated.txt']);
+    expect(await readdir(olderDir)).toEqual([]);
     sql = connect(server!, DB);
     const [gone] = await sql<{ n: string }[]>`SELECT count(*) AS n FROM store.bar_1d_raw`;
     expect(Number(gone!.n)).toBe(0);
