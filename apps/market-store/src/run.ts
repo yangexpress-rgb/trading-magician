@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { addDays, nyClock, nyDate } from '@tm/domain';
-import type { UniverseSource } from './cloud';
-import { lastTradingDayOnOrBefore, refreshCoverage } from './coverage';
+import type { ChainMirrorSource, UniverseSource } from './cloud';
+import { lastTradingDayOnOrBefore, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
 import {
   ingestAuctions,
@@ -10,8 +10,23 @@ import {
   ingestListings,
   recomputeFactors,
 } from './ingest';
+import {
+  ingestIntraday,
+  intradayThrough,
+  MINUTE_FROM,
+  type IntradayCounts,
+  type IntradaySeries,
+} from './intraday';
+import { pullChainMirror } from './mirror';
+import {
+  discoverContracts,
+  ingestOptionBars,
+  optionThrough,
+  storeOptionUnderlyings,
+  type OptionBarSeries,
+} from './options-store';
 import { scopeInstruments, syncUniverse } from './universe';
-import type { MarketDataVendor } from './vendor';
+import type { IntradayVendor, MarketDataVendor, OptionsVendor } from './vendor';
 
 /**
  * The backfill and the nightly update (ADR 0223, P1). Both are idempotent:
@@ -37,7 +52,19 @@ export interface RunContext {
   log: (line: string) => void;
   scopeFrom: string;
   commit: string | null;
+  /** N818: the intraday and options side of the vendor (the Alpaca adapter is all three). */
+  intraday?: IntradayVendor;
+  options?: OptionsVendor;
+  /** N818: the cloud's recorded option chains (core_mirror through the companion's fetch). */
+  chains?: ChainMirrorSource | null;
+  /** First day of 1-minute bars (default 2020-01-02). */
+  minuteFrom?: string;
+  /** Units fetched side by side in the intraday and options passes (default 1). */
+  concurrency?: number;
 }
+
+/** How often the chain mirror pulls everything instead of what changed (core_mirror's advice). */
+export const CHAIN_FULL_EVERY_DAYS = 7;
 
 /** The checkout's commit, for the store version's record. */
 export function gitCommit(cwd: string): Promise<string | null> {
@@ -290,6 +317,7 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
         scopeFrom: ctx.scopeFrom,
         through: to,
       });
+      const extras = await nightlyExtras(ctx, version, { today, to });
       const detail = {
         fresh: fresh.length,
         bars,
@@ -297,6 +325,8 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
         actions: actions && { requests: actions.requests, rows: actions.actions },
         factors,
         coverage,
+        ...extras.detail,
+        ...(extras.errors.length ? { errors: extras.errors } : {}),
       };
       await closeVersion(ctx.sql, version, 'done', detail);
       ctx.log(
@@ -308,6 +338,271 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
       await closeVersion(ctx.sql, version, 'failed', {
         error: e instanceof Error ? e.message : String(e),
       }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export interface MinuteBackfillInput {
+  from?: string;
+  to?: string;
+  symbols?: string[];
+  /** Which series: 1-minute (default), Alpaca's stored 5Min bars, or both. */
+  series?: IntradaySeries[];
+}
+
+/**
+ * `backfill-minute` (N818): 1-minute bars (and, asked, Alpaca's 5Min bars) of
+ * every instrument in scope from 2020-01-02, by symbol-month, resumable: a
+ * unit already done is not asked again, so a stopped run is simply run again.
+ */
+export async function backfillMinute(ctx: RunContext, input: MinuteBackfillInput = {}) {
+  const vendor = ctx.intraday;
+  if (!vendor) throw new Error('No intraday vendor');
+  return withRunLock(ctx.sql, async () => {
+    const minuteFrom = ctx.minuteFrom ?? MINUTE_FROM;
+    const from = input.from ?? minuteFrom;
+    const to = input.to ?? lastFinalDay(ctx.now());
+    const series = input.series?.length ? input.series : (['bar_1m'] as IntradaySeries[]);
+    const version = await openVersion(
+      ctx.sql,
+      'backfill',
+      { dataset: 'intraday', series, from, to, symbols: input.symbols ?? 'scope' },
+      ctx.commit,
+    );
+    ctx.log(`Minute backfill ${series.join(', ')} ${from} to ${to}, store version ${version}.`);
+    try {
+      const instruments = await scopeInstruments(ctx.sql, input.symbols);
+      if (instruments.length === 0)
+        throw new Error('No instruments in scope: run backfill-daily first.');
+      const detail: Record<string, unknown> = {};
+      for (const s of series) {
+        detail[s] = await ingestIntraday(
+          ctx.sql,
+          vendor,
+          s,
+          instruments,
+          { from, to },
+          version,
+          { concurrency: ctx.concurrency ?? 1 },
+          ctx.log,
+        );
+        detail[`${s}_coverage`] = await refreshIntradayCoverage(ctx.sql, {
+          version,
+          vendor: vendor.vendor,
+          feed: vendor.feed,
+          series: s,
+          scopeFrom: minuteFrom,
+          through: to,
+        });
+      }
+      await closeVersion(ctx.sql, version, 'done', detail);
+      return { version, ...detail };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+export interface OptionsBackfillInput {
+  underlyings?: string[];
+  to?: string;
+  /** Leave out the session-opening 30-minute bars (the fill VWAP, N664). */
+  withoutOpening?: boolean;
+}
+
+/**
+ * `backfill-options` (N818): contracts of the seed list and the S&P 500
+ * members (expired ones too) and their daily OPRA bars and opening 30-minute
+ * bars from February 2024, by underlying and expiry month, resumable.
+ */
+export async function backfillOptions(ctx: RunContext, input: OptionsBackfillInput = {}) {
+  const vendor = ctx.options;
+  if (!vendor) throw new Error('No options vendor');
+  return withRunLock(ctx.sql, async () => {
+    const today = nyDate(ctx.now());
+    const to = input.to ?? lastFinalDay(ctx.now());
+    const underlyings = input.underlyings?.length
+      ? input.underlyings
+      : await storeOptionUnderlyings(ctx.sql);
+    const version = await openVersion(
+      ctx.sql,
+      'backfill',
+      { dataset: 'options', underlyings: underlyings.length, to },
+      ctx.commit,
+    );
+    ctx.log(
+      `Options backfill: ${underlyings.length} underlyings through ${to}, version ${version}.`,
+    );
+    try {
+      const concurrency = { concurrency: ctx.concurrency ?? 1 };
+      const contracts = await discoverContracts(
+        ctx.sql,
+        vendor,
+        underlyings,
+        { today, version },
+        concurrency,
+        ctx.log,
+      );
+      const detail: Record<string, unknown> = { contracts };
+      const series: OptionBarSeries[] = input.withoutOpening
+        ? ['option_1d']
+        : ['option_1d', 'option_open30'];
+      for (const s of series) {
+        detail[s] = await ingestOptionBars(
+          ctx.sql,
+          vendor,
+          s,
+          underlyings,
+          { to, version },
+          concurrency,
+          ctx.log,
+        );
+      }
+      await closeVersion(ctx.sql, version, 'done', detail);
+      return { version, ...detail };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+/**
+ * The nightly increments of the N818 datasets, after the daily update: a
+ * series is extended only once its backfill has started (a store that never
+ * ran backfill-minute or backfill-options is not filled at night). Held
+ * instruments and underlyings are asked again from a week before the store's
+ * newest day (late corrections); instruments new in scope get their history.
+ * Each part's failure is recorded and does not stop the others.
+ */
+async function nightlyExtras(
+  ctx: RunContext,
+  version: number,
+  input: { today: string; to: string },
+): Promise<{ detail: Record<string, unknown>; errors: string[] }> {
+  const detail: Record<string, unknown> = {};
+  const errors: string[] = [];
+  const concurrency = ctx.concurrency ?? 1;
+  const all = await scopeInstruments(ctx.sql);
+  if (ctx.intraday) {
+    for (const series of ['bar_1m', 'bar_5m'] as IntradaySeries[]) {
+      try {
+        const through = await intradayThrough(ctx.sql, series);
+        if (through === null) continue;
+        const refetchFrom = addDays(through < input.to ? through : input.to, -REFETCH_DAYS);
+        const minuteFrom = ctx.minuteFrom ?? MINUTE_FROM;
+        const counts: IntradayCounts = await ingestIntraday(
+          ctx.sql,
+          ctx.intraday,
+          series,
+          all,
+          { from: minuteFrom, to: input.to },
+          version,
+          { refetchFrom, knownOnlyRecent: true, concurrency },
+          ctx.log,
+        );
+        const coverage = await refreshIntradayCoverage(ctx.sql, {
+          version,
+          vendor: ctx.intraday.vendor,
+          feed: ctx.intraday.feed,
+          series,
+          scopeFrom: minuteFrom,
+          through: input.to,
+        });
+        detail[series] = { ...counts, coverage };
+      } catch (e) {
+        errors.push(`${series}: ${message(e)}`);
+        ctx.log(`${series} was not updated (${message(e)}).`);
+      }
+    }
+  }
+  if (ctx.options) {
+    try {
+      const listed = new Set(
+        (
+          await ctx.sql<{ underlying: string }[]>`
+            SELECT underlying FROM store.option_progress WHERE series = 'contracts'`
+        ).map((r) => r.underlying),
+      );
+      if (listed.size > 0) {
+        const underlyings = await storeOptionUnderlyings(ctx.sql);
+        const fresh = underlyings.filter((u) => !listed.has(u));
+        const known = underlyings.filter((u) => listed.has(u));
+        const opts = { concurrency };
+        const added = await discoverContracts(
+          ctx.sql,
+          ctx.options,
+          fresh,
+          { today: input.today, version },
+          opts,
+          ctx.log,
+        );
+        const listedAgain = await discoverContracts(
+          ctx.sql,
+          ctx.options,
+          known,
+          { today: input.today, version, activeOnly: true },
+          opts,
+          ctx.log,
+        );
+        const bars: Record<string, unknown> = {};
+        for (const series of ['option_1d', 'option_open30'] as OptionBarSeries[]) {
+          const through = await optionThrough(ctx.sql, series);
+          if (through === null) continue;
+          const refetchFrom = addDays(through < input.to ? through : input.to, -REFETCH_DAYS);
+          bars[series] = await ingestOptionBars(
+            ctx.sql,
+            ctx.options,
+            series,
+            underlyings,
+            { to: input.to, version, refetchFrom, knownOnlyRecent: true },
+            opts,
+            ctx.log,
+          );
+        }
+        detail.options = { added, listedAgain, ...bars };
+      }
+    } catch (e) {
+      errors.push(`options: ${message(e)}`);
+      ctx.log(`Options were not updated (${message(e)}).`);
+    }
+  }
+  if (ctx.chains) {
+    try {
+      const [state] = await ctx.sql<{ last_full_at: Date | null }[]>`
+        SELECT last_full_at FROM store.mirror_state WHERE dataset = 'option_chains'`;
+      const full =
+        !state?.last_full_at ||
+        ctx.now().getTime() - state.last_full_at.getTime() > CHAIN_FULL_EVERY_DAYS * 86_400_000;
+      detail.option_chains = await pullChainMirror(ctx.sql, ctx.chains, { version, full }, ctx.log);
+    } catch (e) {
+      errors.push(`option_chains: ${message(e)}`);
+      ctx.log(`Option chains were not mirrored (${message(e)}).`);
+    }
+  }
+  return { detail, errors };
+}
+
+/** `mirror-chains`: one pull of Railway's recorded option chains, outside the nightly run. */
+export async function mirrorChains(ctx: RunContext, input: { full?: boolean } = {}) {
+  if (!ctx.chains) throw new Error('No cloud connection for the chain mirror');
+  return withRunLock(ctx.sql, async () => {
+    const version = await openVersion(ctx.sql, 'update', { dataset: 'option_chains' }, ctx.commit);
+    try {
+      const r = await pullChainMirror(
+        ctx.sql,
+        ctx.chains as ChainMirrorSource,
+        { version, full: !!input.full },
+        ctx.log,
+      );
+      await closeVersion(ctx.sql, version, 'done', { option_chains: r });
+      return { version, ...r };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
       throw e;
     }
   });

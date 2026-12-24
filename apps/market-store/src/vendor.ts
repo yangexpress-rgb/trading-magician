@@ -75,3 +75,67 @@ export interface MarketDataVendor {
   /** One tiny request: whether this key gets consolidated (SIP) data. */
   checkFeed(): Promise<{ ok: boolean; detail: string }>;
 }
+
+/** Alpaca's bar sizes the store keeps beside daily (N818). */
+export type IntradayTimeframe = '1Min' | '5Min';
+
+/**
+ * Intraday stock bars (N818): raw, every page handed to `onPage` as it comes,
+ * so a month of 100 symbols never sits in memory at once.
+ */
+export interface IntradayVendor {
+  readonly vendor: string;
+  readonly feed: string;
+  intradayBars(
+    symbols: readonly string[],
+    timeframe: IntradayTimeframe,
+    /** RFC 3339 instants, inclusive, as Alpaca takes them. */
+    start: string,
+    end: string,
+    onPage: (bars: Map<string, VendorBar[]>) => Promise<void>,
+  ): Promise<{ requests: number }>;
+}
+
+/** One option contract as Alpaca's contracts endpoint lists it. */
+export interface VendorOptionContract {
+  symbol: string;
+  underlying: string;
+  rootSymbol: string | null;
+  expiry: string;
+  right: 'call' | 'put';
+  /** The strike as served (text). */
+  strike: string;
+  status: string | null;
+  payload: Record<string, unknown>;
+}
+
+/** An option bar as Alpaca's option bars endpoint returns it. */
+export interface VendorOptionBar {
+  t: string;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+  n?: number;
+  vw?: number;
+}
+
+/** Options history (N818): contracts (active and expired) and their OPRA bars. */
+export interface OptionsVendor {
+  readonly vendor: string;
+  /** The options feed stored on every row (`opra`). */
+  readonly optionsFeed: string;
+  optionContracts(
+    underlying: string,
+    query: { status: 'active' | 'inactive'; expirationGte: string; expirationLte: string },
+    onPage: (contracts: VendorOptionContract[]) => Promise<void>,
+  ): Promise<{ requests: number }>;
+  optionBars(
+    symbols: readonly string[],
+    timeframe: '1Day' | '30Min',
+    from: string,
+    to: string,
+    onPage: (bars: Map<string, VendorOptionBar[]>) => Promise<void>,
+  ): Promise<{ requests: number }>;
+}

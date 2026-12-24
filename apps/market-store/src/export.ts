@@ -9,6 +9,8 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
 import { assertDbName, schemaVersion, type ServerAddress, type Sql } from './db';
 import { EXPORT_PREFIX } from './drill';
+import { ensurePartitions, monthsBetween } from './intraday';
+import { PARTITIONED_TABLES } from './migrations';
 
 /**
  * The store's own export (ADR 0223 addition A): the `market_store` database
@@ -170,6 +172,16 @@ export const COPY_TABLES = [
   'store.factor',
   'store.readjustment',
   'store.coverage',
+  'store.bar_1m_raw',
+  'store.bar_5m_raw',
+  'store.intraday_day',
+  'store.intraday_progress',
+  'store.option_contract',
+  'store.option_bar_1d_raw',
+  'store.option_bar_open30_raw',
+  'store.option_progress',
+  'store.option_chain_mirror',
+  'store.mirror_state',
 ] as const;
 
 interface Manifest {
@@ -217,7 +229,8 @@ export async function exportCopy(
     for (const table of COPY_TABLES) {
       const file = `${table.replace('store.', '')}.copy.gz`;
       const counter = new Counter();
-      const readable = await tx.unsafe(`COPY ${table} TO STDOUT`).readable();
+      // A query, not the table: partitioned tables (the intraday bars) copy only this way.
+      const readable = await tx.unsafe(`COPY (SELECT * FROM ${table}) TO STDOUT`).readable();
       await pipeline(readable, counter, createGzip(), createWriteStream(join(tmp, file)));
       manifest.tables.push({
         table,
@@ -250,6 +263,10 @@ export async function importCopy(
   const [busy] = await sql<{ n: string }[]>`SELECT count(*) AS n FROM store.store_version`;
   if (Number(busy?.n ?? 0) > 0) throw new Error('The target store is not empty');
   const out: { table: string; rows: number }[] = [];
+  // The monthly partitions the export's bars may fall in (the migration makes 2020 to 2027).
+  const created = manifest.createdAt.slice(0, 10);
+  for (const table of PARTITIONED_TABLES)
+    await ensurePartitions(sql, table, monthsBetween('2020-01-01', `${created.slice(0, 7)}-28`));
   await sql.begin(async (tx) => {
     for (const t of manifest.tables) {
       const counter = new Counter();
@@ -265,6 +282,7 @@ export async function importCopy(
       ['store.store_version', 'version'],
       ['store.instrument', 'instrument_id'],
       ['store.readjustment', 'readjustment_id'],
+      ['store.option_contract', 'contract_id'],
     ] as const) {
       await tx.unsafe(
         `SELECT setval(pg_get_serial_sequence('${table}', '${col}'), coalesce((SELECT max(${col}) FROM ${table}), 0) + 1, false)`,

@@ -58,6 +58,8 @@ export const CORE_MIRROR_DATASETS = [
   'option_signals',
   'fundamentals',
   'ml_predictions',
+  // N818: Railway's recorded option chains (Research Store), which cannot be fetched again.
+  'option_chains',
 ] as const;
 export type CoreMirrorDataset = (typeof CORE_MIRROR_DATASETS)[number];
 
@@ -74,7 +76,20 @@ export const CORE_MIRROR_PAGE: Record<CoreMirrorDataset, number> = {
   option_signals: 10,
   fundamentals: 5,
   ml_predictions: 25,
+  option_chains: 50,
 };
+/**
+ * option_chains: contract rows in one page at most (a page holds whole
+ * underlying-days, so one big chain may pass it alone). About 120 bytes a row
+ * as JSON tuples: a page stays a few MB.
+ */
+export const CORE_MIRROR_CHAIN_ROWS = 20_000;
+/**
+ * option_chains changed pulls also resend every underlying-day from this many
+ * days before `updatedSince`: the app's own IV and greeks (iv_calc…) are
+ * filled into a stored day later without a new stamp.
+ */
+export const CORE_MIRROR_CHAIN_RESEND_DAYS = 10;
 /** How far nextUpdatedSince reaches back before asOf, for rows committed after a stamp was taken. */
 export const CORE_MIRROR_OVERLAP_MS = 15 * 60_000;
 
@@ -134,6 +149,71 @@ export interface MirrorFundamentalsRow {
   observations: FundamentalObservation[];
 }
 
+/**
+ * One contract of a recorded chain, as a tuple in `MIRROR_CHAIN_COLUMNS` order:
+ * numbers as decimal text, exactly as stored.
+ */
+export type MirrorChainContract = [
+  occSymbol: string | null,
+  expiry: string,
+  strike: string,
+  right: string,
+  bid: string | null,
+  ask: string | null,
+  last: string | null,
+  volume: number | null,
+  openInterest: number | null,
+  openInterestDate: string | null,
+  iv: string | null,
+  delta: string | null,
+  gamma: string | null,
+  vega: string | null,
+  theta: string | null,
+  rho: string | null,
+  theo: string | null,
+  ivCalc: string | null,
+  deltaCalc: string | null,
+  gammaCalc: string | null,
+];
+export const MIRROR_CHAIN_COLUMNS = [
+  'occSymbol',
+  'expiry',
+  'strike',
+  'right',
+  'bid',
+  'ask',
+  'last',
+  'volume',
+  'openInterest',
+  'openInterestDate',
+  'iv',
+  'delta',
+  'gamma',
+  'vega',
+  'theta',
+  'rho',
+  'theo',
+  'ivCalc',
+  'deltaCalc',
+  'gammaCalc',
+] as const;
+
+/** One underlying's recorded chain on one day (option_chain_snapshot with its contracts). */
+export interface MirrorOptionChainRow {
+  underlyingId: string;
+  /** The underlying's symbol in Core now; null if Core no longer lists it. */
+  symbol: string | null;
+  asOfDate: string;
+  /** Where Railway took the chain from (option_chain_snapshot.source and .feed). */
+  source: string;
+  feed: string;
+  underlyingClose: string | null;
+  fileTimestamp: string;
+  fetchedAt: string;
+  dataVersion: string;
+  contracts: MirrorChainContract[];
+}
+
 export interface CoreMirrorRows {
   instruments: MirrorInstrumentRow[];
   group_membership: MirrorMembershipRow[];
@@ -146,6 +226,7 @@ export interface CoreMirrorRows {
   fundamentals: MirrorFundamentalsRow[];
   /** [modelKey, instrumentId, active-run predictions as loadMlPredictions gives them] */
   ml_predictions: [string, string, MlPrediction[]][];
+  option_chains: MirrorOptionChainRow[];
 }
 
 export interface CoreMirrorMeta {
@@ -248,6 +329,7 @@ const eventReads = (ids: readonly string[], metric: string) =>
 async function readPage(
   tx: Transaction,
   request: CoreMirrorRequest,
+  research: ResearchReader,
 ): Promise<
   Omit<CoreMirrorAnswer, 'format' | 'updatedSince' | 'asOf' | 'nextUpdatedSince' | 'digest'>
 > {
@@ -454,6 +536,36 @@ async function readPage(
         })),
       };
     }
+    case 'option_chains': {
+      let after: { day: string; id: string } | undefined;
+      if (cursor !== undefined) {
+        const [day, id, extra] = cursor.split('|');
+        if (!day || !dayRe.test(day) || !id || !uuidRe.test(id) || extra !== undefined)
+          throw new MirrorRequestRefused('The cursor does not fit this dataset');
+        after = { day, id };
+      }
+      const page = await research((r) => readChainPage(r, after, since, limit));
+      const ids = [...new Set(page.rows.map((x) => x.underlyingId))];
+      const symbols = ids.length
+        ? new Map(
+            (
+              await tx.execute<{ id: string; symbol: string }>(sql`
+                select id::text as id, symbol from instrument
+                where id in (${sql.join(
+                  ids.map((id) => sql`${id}::uuid`),
+                  sql`, `,
+                )})`)
+            ).map((x) => [x.id, x.symbol]),
+          )
+        : new Map<string, string>();
+      return {
+        dataset,
+        mode,
+        next: page.next,
+        count: page.rows.length,
+        rows: page.rows.map((x) => ({ ...x, symbol: symbols.get(x.underlyingId) ?? null })),
+      };
+    }
     case 'ml_predictions': {
       // Pages walk the models in key order and, within one, its instruments in id order.
       let modelKey: string | undefined;
@@ -511,13 +623,154 @@ async function readPage(
   }
 }
 
+/** Runs a read on the Research Store (its own read-only snapshot) or in Core's transaction. */
+type ResearchReader = <T>(fn: (tx: Transaction) => Promise<T>) => Promise<T>;
+
+/**
+ * One page of recorded chains (N818): whole underlying-days in (date,
+ * underlying) order, up to CORE_MIRROR_PAGE.option_chains of them and
+ * CORE_MIRROR_CHAIN_ROWS contract rows (at least one day a page). A changed
+ * pull lists the days fetched since `since`, and every day from
+ * CORE_MIRROR_CHAIN_RESEND_DAYS before it (later IV fills carry no stamp).
+ */
+async function readChainPage(
+  tx: Transaction,
+  after: { day: string; id: string } | undefined,
+  since: string | undefined,
+  limit: number,
+): Promise<{ rows: Omit<MirrorOptionChainRow, 'symbol'>[]; next: string | null }> {
+  const where = sql.join(
+    [
+      after
+        ? sql`(s.as_of_date, s.underlying_id) > (${after.day}::date, ${after.id}::uuid)`
+        : undefined,
+      since
+        ? sql`(s.fetched_at > ${since}::timestamptz
+               or s.as_of_date >= (${since}::timestamptz)::date - ${CORE_MIRROR_CHAIN_RESEND_DAYS}::int)`
+        : undefined,
+    ].filter((x): x is SQL => x !== undefined),
+    sql` and `,
+  );
+  const keys = await tx.execute<{ day: string; id: string; n: number }>(sql`
+    select s.as_of_date::text as day, s.underlying_id::text as id, count(*)::int as n
+      from option_chain_snapshot s
+      ${after || since ? sql`where ${where}` : sql``}
+     group by s.as_of_date, s.underlying_id
+     order by s.as_of_date, s.underlying_id
+     limit ${limit + 1}`);
+  const chosen: { day: string; id: string }[] = [];
+  let rows = 0;
+  for (const k of keys.slice(0, limit)) {
+    if (chosen.length > 0 && rows + k.n > CORE_MIRROR_CHAIN_ROWS) break;
+    chosen.push(k);
+    rows += k.n;
+  }
+  const more = keys.length > chosen.length;
+  const last = chosen.at(-1);
+  if (!chosen.length) return { rows: [], next: null };
+  const data = await tx.execute<{
+    underlying_id: string;
+    as_of_date: string;
+    source: string;
+    feed: string;
+    underlying_close: string | null;
+    file_timestamp: string;
+    fetched_at: string;
+    data_version: string;
+    occ_symbol: string | null;
+    expiry: string;
+    strike: string;
+    right: string;
+    bid: string | null;
+    ask: string | null;
+    last: string | null;
+    volume: number | null;
+    open_interest: number | null;
+    open_interest_date: string | null;
+    iv: string | null;
+    delta: string | null;
+    gamma: string | null;
+    vega: string | null;
+    theta: string | null;
+    rho: string | null;
+    theo: string | null;
+    iv_calc: string | null;
+    delta_calc: string | null;
+    gamma_calc: string | null;
+  }>(sql`
+    select s.underlying_id::text as underlying_id, s.as_of_date::text as as_of_date, s.source, s.feed,
+      s.underlying_close::text as underlying_close,
+      to_char(s.file_timestamp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as file_timestamp,
+      to_char(s.fetched_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as fetched_at,
+      s.data_version, c.occ_symbol, c.expiry::text as expiry, c.strike::text as strike,
+      c.right::text as right, s.bid::text as bid, s.ask::text as ask, s.last::text as last,
+      s.volume, s.open_interest, s.open_interest_date::text as open_interest_date,
+      s.iv::text as iv, s.delta::text as delta, s.gamma::text as gamma, s.vega::text as vega,
+      s.theta::text as theta, s.rho::text as rho, s.theo::text as theo,
+      s.iv_calc::text as iv_calc, s.delta_calc::text as delta_calc, s.gamma_calc::text as gamma_calc
+    from option_chain_snapshot s join option_contract c on c.id = s.contract_id
+    where (s.as_of_date, s.underlying_id) in (${sql.join(
+      chosen.map((k) => sql`(${k.day}::date, ${k.id}::uuid)`),
+      sql`, `,
+    )})
+    order by s.as_of_date, s.underlying_id, c.expiry, c.strike, c.right`);
+  const out = new Map<string, Omit<MirrorOptionChainRow, 'symbol'>>();
+  for (const d of data) {
+    const key = `${d.as_of_date}|${d.underlying_id}`;
+    let day = out.get(key);
+    if (!day) {
+      day = {
+        underlyingId: d.underlying_id,
+        asOfDate: d.as_of_date,
+        source: d.source,
+        feed: d.feed,
+        underlyingClose: d.underlying_close,
+        fileTimestamp: d.file_timestamp,
+        fetchedAt: d.fetched_at,
+        dataVersion: d.data_version,
+        contracts: [],
+      };
+      out.set(key, day);
+    }
+    day.contracts.push([
+      d.occ_symbol,
+      d.expiry,
+      d.strike,
+      d.right,
+      d.bid,
+      d.ask,
+      d.last,
+      d.volume,
+      d.open_interest,
+      d.open_interest_date,
+      d.iv,
+      d.delta,
+      d.gamma,
+      d.vega,
+      d.theta,
+      d.rho,
+      d.theo,
+      d.iv_calc,
+      d.delta_calc,
+      d.gamma_calc,
+    ]);
+  }
+  return {
+    rows: chosen.map((k) => out.get(`${k.day}|${k.id}`)).filter((x) => x !== undefined),
+    next: more && last ? `${last.day}|${last.id}` : null,
+  };
+}
+
 /**
  * One page of a mirrored dataset, read as Railway's back tests read it (N816).
  * Read with the worker's login (fundamentals are granted to it alone).
+ * `research`: the Research Store, where the recorded option chains live (ADR
+ * 0115); without it they are read from Core (a Core that still holds them).
  */
 export async function readCoreMirrorPage(
   db: Database,
   request: CoreMirrorRequest,
+  options: { research?: Database | undefined } = {},
 ): Promise<CoreMirrorAnswer> {
   const parsed = CoreMirrorRequest.parse(request);
   return db.transaction(
@@ -526,7 +779,14 @@ export async function readCoreMirrorPage(
         sql`select (extract(epoch from now()) * 1000)::float8 as ms`,
       );
       const asOfMs = Math.floor(Number(clock?.ms ?? Date.now()));
-      const page = await readPage(tx, parsed);
+      const research: ResearchReader = options.research
+        ? (fn) =>
+            (options.research as Database).transaction(fn, {
+              isolationLevel: 'repeatable read',
+              accessMode: 'read only',
+            })
+        : (fn) => fn(tx);
+      const page = await readPage(tx, parsed, research);
       return {
         ...page,
         format: CORE_MIRROR_FORMAT,

@@ -150,3 +150,67 @@ export async function coverageSummary(sql: Sql, now = new Date()): Promise<Cover
     checkedAt: now.toISOString(),
   };
 }
+
+/**
+ * Coverage of an intraday series (N818) per instrument in scope, from the
+ * per-day ledger (`store.intraday_day`), never the billion-row bar tables:
+ * days with bars, the trading days missing between the first and the last,
+ * and misses (no intraday bars at all since `scopeFrom`).
+ */
+export async function refreshIntradayCoverage(
+  sql: Sql,
+  input: {
+    version: number;
+    vendor: string;
+    feed: string;
+    series: 'bar_1m' | 'bar_5m';
+    scopeFrom: string;
+    through: string;
+  },
+): Promise<{ instruments: number; misses: number; withGaps: number }> {
+  const batch = await openBatch(sql, {
+    version: input.version,
+    vendor: input.vendor,
+    feed: input.feed,
+    endpoint: `derive:coverage:${input.series}`,
+    request: { scopeFrom: input.scopeFrom, through: input.through },
+  });
+  // Only instruments whose series was asked for at all; a series never backfilled has no rows.
+  const instruments = await sql<{ id: string; symbol: string }[]>`
+    SELECT i.instrument_id AS id, i.symbol FROM store.instrument i
+     WHERE i.in_scope AND EXISTS (SELECT 1 FROM store.intraday_progress p
+                                  WHERE p.series = ${input.series} AND p.instrument_id = i.instrument_id)
+     ORDER BY i.instrument_id`;
+  let misses = 0;
+  let withGaps = 0;
+  for (const i of instruments) {
+    const days = (
+      await sql<{ day: string; rows: number }[]>`
+        SELECT day::text AS day, rows FROM store.intraday_day
+         WHERE series = ${input.series} AND instrument_id = ${i.id} ORDER BY day`
+    ).map((r) => r.day);
+    const c = coverageOf(days, { from: input.scopeFrom, to: input.through });
+    const [sum] = await sql<{ n: string | null }[]>`
+      SELECT sum(rows) AS n FROM store.intraday_day
+       WHERE series = ${input.series} AND instrument_id = ${i.id}
+         AND day BETWEEN ${input.scopeFrom} AND ${input.through}`;
+    if (c.missReason) misses += 1;
+    if (c.gaps.length) withGaps += 1;
+    await sql`
+      INSERT INTO store.coverage
+        (instrument_id, series, symbol, wanted_from, wanted_to, first_day, last_day, rows, expected,
+         gaps, miss_reason, store_version, vendor, feed, fetched_at, batch_id)
+      VALUES (${i.id}, ${input.series}, ${i.symbol}, ${input.scopeFrom}, ${input.through},
+              ${c.firstDay}, ${c.lastDay}, ${Number(sum?.n ?? 0)}, ${c.expected},
+              ${sql.json(c.gaps as never)}, ${c.missReason}, ${input.version}, ${batch.vendor},
+              ${batch.feed}, ${batch.fetchedAt}, ${batch.batchId})
+      ON CONFLICT (instrument_id, series) DO UPDATE SET
+        symbol = excluded.symbol, wanted_from = excluded.wanted_from, wanted_to = excluded.wanted_to,
+        first_day = excluded.first_day, last_day = excluded.last_day, rows = excluded.rows,
+        expected = excluded.expected, gaps = excluded.gaps, miss_reason = excluded.miss_reason,
+        store_version = excluded.store_version, checked_at = now(), fetched_at = excluded.fetched_at,
+        batch_id = excluded.batch_id, vendor = excluded.vendor, feed = excluded.feed`;
+  }
+  await closeBatch(sql, batch, { status: 'done', requests: 0, rows: instruments.length });
+  return { instruments: instruments.length, misses, withGaps };
+}
