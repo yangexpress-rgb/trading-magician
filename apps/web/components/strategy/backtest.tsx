@@ -73,6 +73,7 @@ import {
   metricTiles,
   orderedWarnings,
   PER_TRADE_LABELS,
+  ranOnText,
   RUN_STATUS,
   thin,
   withOutcome,
@@ -1005,6 +1006,12 @@ export function BacktestResults({
         {run.provenance && (
           <p className="text-xs text-ink-muted" data-testid="bt-provenance">
             Data: {run.provenance.label}
+          </p>
+        )}
+        {/* N812: which runner ran it and the code commit it ran, kept after it finishes. */}
+        {run.status !== 'queued' && (
+          <p className="text-xs text-ink-muted" data-testid="bt-ran-on">
+            {ranOnText(run)}
           </p>
         )}
         {run.result?.dataQuality && (

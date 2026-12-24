@@ -1414,6 +1414,13 @@ export const backtestRuns = pgTable(
      * done out of the total (`BacktestProgress`). Null until a worker reports.
      */
     progress: jsonb('progress'),
+    /**
+     * N812: which runner ran the run (its RUNNER_NAME, such as "Railway staging worker") and
+     * the code commit it ran, written at each claim and kept after the run finishes (unlike
+     * leaseOwner). Null for runs from before N812, and for a queued run.
+     */
+    ranOn: text('ran_on'),
+    ranCommit: text('ran_commit'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdBy: uuid('created_by').notNull(),
@@ -1438,6 +1445,8 @@ export const backtestRuns = pgTable(
       sql`(${t.status} in ('completed', 'failed', 'canceled')) = (${t.finishedAt} is not null)`,
     ),
     check('backtest_run_error_length', sql`char_length(${t.error}) <= 500`),
+    check('backtest_run_ran_on_length', sql`char_length(${t.ranOn}) <= 100`),
+    check('backtest_run_ran_commit_length', sql`char_length(${t.ranCommit}) <= 64`),
   ],
 );
 

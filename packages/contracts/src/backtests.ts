@@ -80,6 +80,9 @@ export interface BacktestRunSummaryDto {
     total: number;
     at: string;
   } | null;
+  /** N812: the runner that ran it (such as "Mac Studio") and its code commit; null if not recorded. */
+  ranOn: string | null;
+  ranCommit: string | null;
   /** N785: a failed run's cause (stopped responding, data or engine) and whether it was retried. */
   failure: RunFailure | null;
   /** N788: where the run's data came from: vendor, feed, adjustment and dates, as one label. */

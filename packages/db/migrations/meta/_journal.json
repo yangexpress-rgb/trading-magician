@@ -1352,6 +1352,13 @@
       "when": 1798062986061,
       "tag": "0193_outlook_preclose_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 193,
+      "version": "7",
+      "when": 1798087902991,
+      "tag": "0194_backtest_ran_on",
+      "breakpoints": true
     }
   ]
 }

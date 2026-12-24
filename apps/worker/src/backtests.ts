@@ -24,6 +24,8 @@ import {
 import {
   claimBacktestRun,
   instrumentRefs,
+  recordRunner,
+  type BacktestRunner,
   completeRun,
   failRun,
   finishCanceled,
@@ -123,6 +125,11 @@ export interface BacktestWorkerOptions {
   databaseUrl?: string;
   /** N774: the heartbeat's timings (tests shorten them). */
   heartbeat?: Partial<{ everyMs: number; leaseSeconds: number; stallMs: number }>;
+  /**
+   * N812: this runner's name and code commit, recorded on each run it claims and kept after
+   * the run finishes. Without it the run's "ran on" stays empty.
+   */
+  runner?: BacktestRunner;
 }
 
 export type ProcessOutcome = 'idle' | 'lost' | BacktestRunStatus;
@@ -206,7 +213,14 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
   const { runId, userId } = claim;
   const inTenant = <T>(fn: Parameters<typeof withTenant<T>>[2]) => withTenant(db, { userId }, fn);
   const started = Date.now();
-  logger.info({ runId }, 'back test claimed');
+  logger.info({ runId, ranOn: options.runner?.name }, 'back test claimed');
+  // N812: name the runner and its commit on the run at each claim; a retry elsewhere overwrites.
+  if (options.runner) {
+    const runner = options.runner;
+    await inTenant((tx) => recordRunner(tx, runId, workerId, runner)).catch((error: unknown) =>
+      logger.warn({ runId, err: error }, 'back test runner not recorded'),
+    );
+  }
   const heartbeat = startHeartbeat({
     databaseUrl: options.databaseUrl ?? '',
     runId,

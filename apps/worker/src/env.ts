@@ -80,6 +80,14 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
       SENTRY_ENVIRONMENT: z.string().max(40).optional(),
       RAILWAY_ENVIRONMENT_NAME: z.string().max(40).optional(),
       RAILWAY_GIT_COMMIT_SHA: z.string().max(64).optional(),
+      /**
+       * N812: this worker's name on every back test it runs ("ran on"), such as "Railway
+       * staging worker". Set it explicitly; without it the worker names itself from Railway's
+       * service and environment, or "Unnamed worker", and logs a warning. Never the hostname:
+       * in Docker that is a container id, and on Railway it changes with each deploy.
+       */
+      RUNNER_NAME: blankAsUnset(z.string().trim().min(1).max(100).optional()),
+      RAILWAY_SERVICE_NAME: z.string().max(100).optional(),
       /** How often the worker marks itself alive for the system health check. */
       HEARTBEAT_MS: z.coerce.number().int().min(1000).max(60_000).default(30_000),
       /** Tests only: plans' prices are the billing stand-in's made-up ones (ADR 0023). */

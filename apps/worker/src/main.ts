@@ -126,6 +126,7 @@ import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/l
 import { startLabHostWatchLoop, type LabHostWatchLoop } from './lab-host-watch';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
+import { backtestRunner } from './runner-name';
 
 const env = loadWorkerEnv();
 const reporter = createErrorReporter({
@@ -286,8 +287,17 @@ if (databaseUrl) {
     },
     'back-test slots',
   );
+  // N812: the name and commit each back test records as "ran on".
+  const runner = backtestRunner(env);
+  if (runner.named) logger.info({ ranOn: runner.name, commit: runner.commit }, 'back-test runner');
+  else
+    logger.warn(
+      { ranOn: runner.name, commit: runner.commit },
+      'RUNNER_NAME is not set: back tests record a fallback name',
+    );
   loop = startBacktestLoops({
     slots: slots.slots,
+    runner: { name: runner.name, commit: runner.commit },
     // N774: each run's heartbeat thread opens its own connection with this address.
     databaseUrl,
     optionsHistory: () => optionsHistory,

@@ -42,6 +42,8 @@ function run(
     dataVersionCount: 0,
     queuePosition: null,
     progress: null,
+    ranOn: null,
+    ranCommit: null,
     failure: null,
     provenance: {
       key: 'alpaca-sip',
