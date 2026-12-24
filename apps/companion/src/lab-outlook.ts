@@ -241,21 +241,6 @@ const nyClock = new Intl.DateTimeFormat('en-GB', {
 });
 
 /**
- * Where a pre-open run's pre-market summaries end, New York time: 09:05 for a
- * run on time; a late run uses the 5-minute bars finished by its own start,
- * never past the 09:30 open (owner, 2026-12-18).
- */
-export function premarketCutoff(day: string, now: Date): string {
-  const open = regularSession(day)?.open;
-  if (!open) return PREMARKET_CUTOFF;
-  const minutesBeforeOpen = Math.ceil((Date.parse(open) - now.getTime()) / 300_000) * 5;
-  // On time (09:10 to 09:15) the cut is the usual 09:05, as on every day of the history.
-  if (minutesBeforeOpen >= 20) return PREMARKET_CUTOFF;
-  const at = 9 * 60 + 30 - Math.max(0, minutesBeforeOpen);
-  return `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`;
-}
-
-/**
  * When a snapshot is due: 21:30 New York, twelve hours after the prior session's open (half
  * days too; owner, 2026-12-18), or 09:10, twenty minutes before the session's open, or ten
  * minutes before the prior session's close (15:50, 12:50 on a half day; reading 62).
@@ -291,8 +276,8 @@ export function runTiming(kind: OutlookSnapshot, session: OutlookSession, now: D
     due,
     lateMinutes: Math.max(0, Math.round((now.getTime() - dueAt) / 60_000)),
     afterOpen: open ? now.getTime() >= Date.parse(open) : false,
-    // Pre-open only: where the pre-market summaries it read end.
-    ...(kind === 'preopen' ? { premarketCutoff: premarketCutoff(session.day, now) } : {}),
+    // Pre-open only: where the pre-market summaries it read end, however late it ran (reading 63).
+    ...(kind === 'preopen' ? { premarketCutoff: PREMARKET_CUTOFF } : {}),
   };
 }
 
@@ -557,15 +542,13 @@ export function outlookPrepare(
     }
     await attempt(`reading ${session.day}'s pre-market bars`, async () => {
       for (const statement of LAB_PREMARKET_SCHEMA) await sql.unsafe(statement);
-      const cutoff = kind === 'preopen' ? premarketCutoff(session.day, now) : PREMARKET_CUTOFF;
       const r = await fetchPremarketDay(
         sql,
         (request) => cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request),
         session.day,
-        cutoff,
       );
       log?.(
-        `index outlook: ${session.day}: ${r.withBars}/${r.members} members traded before ${cutoff}`,
+        `index outlook: ${session.day}: ${r.withBars}/${r.members} members traded before ${PREMARKET_CUTOFF}`,
       );
     });
     if (kind === 'preopen' && sec) {
@@ -593,7 +576,7 @@ export interface DryRunReport {
   /** Due time + preparation + stage: when the live run would have frozen the snapshot. */
   wouldFreezeAt: string;
   wouldFreezeAtNewYork: string;
-  /** Pre-open only: the pre-market cut the run reads (set at its start, as on a live run). */
+  /** Pre-open only: the pre-market cut the run reads. */
   premarketCutoff?: string;
 }
 
@@ -641,7 +624,7 @@ export async function outlookDryRun(
       second: '2-digit',
       hour12: false,
     }).format(frozen),
-    ...(kind === 'preopen' ? { premarketCutoff: premarketCutoff(session.day, due) } : {}),
+    ...(kind === 'preopen' ? { premarketCutoff: PREMARKET_CUTOFF } : {}),
   };
 }
 
@@ -683,8 +666,9 @@ const snapshotKey = (day: string, kind: OutlookSnapshot) => `outlook:${day}:${ki
  * Freezes one snapshot: computes it, writes it to the record, then sends it.
  * A session's snapshot is frozen once; a second run sends the stored one again
  * (the same push, by its key) and changes nothing. A run at or after the
- * session's open is too late and is noted as missed; the pre-close one must
- * also be done before the prior session's close, when its period starts.
+ * session's open is too late and is noted as missed, and so is one that is only
+ * done by then (reading 63); for the pre-close one the prior session's close
+ * counts, when its period starts.
  */
 export async function freezeSnapshot(
   deps: OutlookDeps,
@@ -719,10 +703,9 @@ export async function freezeSnapshot(
     await noteMissed(sql, day, kind, reason);
     return { status: 'late', day, reason };
   };
+  const periodStart = `at or after ${kind === 'preclose' ? `the close of ${session.prior}` : "the session's open"}`;
   if (now.getTime() >= deadline)
-    return missed(
-      `The run started at ${timing.ranAtNewYork} New York time, at or after ${kind === 'preclose' ? `the close of ${session.prior}` : "the session's open"}`,
-    );
+    return missed(`The run started at ${timing.ranAtNewYork} New York time, ${periodStart}`);
   await deps.prepare?.(kind, session, now);
   if (options.waitForCloses !== undefined) {
     // The clock's runs: known before the stage starts. The VIX has no stand-in; with
@@ -743,13 +726,9 @@ export async function freezeSnapshot(
   }
   const result = await deps.stage('snapshot', { ...session, snapshot: kind });
   if (!result.ready) return { status: 'not_ready', day, reason: result.reason };
-  if (kind === 'preclose') {
-    const done = (deps.now ?? (() => new Date()))();
-    if (done.getTime() >= deadline)
-      return missed(
-        `The run finished at ${nyClock.format(done)} New York time, at or after the close of ${session.prior}`,
-      );
-  }
+  const done = (deps.now ?? (() => new Date()))();
+  if (done.getTime() >= deadline)
+    return missed(`The run finished at ${nyClock.format(done)} New York time, ${periodStart}`);
   const push = OutlookSnapshotPush.parse(result.push);
   const version = result.version as {
     version: string;
