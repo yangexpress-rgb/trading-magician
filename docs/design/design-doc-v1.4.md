@@ -1220,6 +1220,12 @@ Pattern Lab (Yong's requirements v0.1, 2026-12-17) is discovery learning: the en
 - **Naming paired computers (N809).** Settings › Local research storage shows a name for each paired computer, which its owner sets, and marks the ML host. Patterns › Discovery › Advanced shows the same name.
 - **Silent-host alert (N810, ADR 0221).** On trading days, from 30 minutes before each scheduled index-outlook run to 20 minutes after it, the worker checks every minute when the ML host last contacted the app. After more than 15 minutes of silence the admin gets one notification, and one more when the host is back. It is a system rule: the admin can change the minutes or turn it off. In the app only.
 
+### 16.10 Local market-data store on the Mac Studio (N813, ADR 0223)
+
+- **Decided by the owner, 2026-12-24.** The Mac Studio holds one market-data store, fed only by Alpaca under the owner's Algo Trader Plus subscription, scope (b): every index and group member past and present plus ETFs, from 2016, daily and 1-minute bars and options daily bars. All back tests and machine learning read it, with no vendor call at run time. ML is included; the owner was shown Alpaca's MSA §9(i) (no AI training or evaluation without permission) and §20(d) (stored copies deleted within 5 business days of termination) and decided to proceed.
+- **Store rules.** Raw OHLCV plus a full-precision factor table; a source tag on every row and a tested deletion drill that also covers backups and derived tables; the vendor store in its own schema with its own export, outside the general Time Machine set; back-test trades hold fill prices from vendor bars, and whether those are Market Data under §20(d) is not settled; the updater at night, capped at about 10% of the shared budget, off the outlook windows; Railway keeps recording what cannot be fetched again; 2025 seals in the ML and research readers; no silent fallback; a parity gate before any switch.
+- **Phases.** P1 store and daily updater, P3a daily back tests from the store, P2 1-minute and options daily, P3b 5-minute and options back tests, P4 ML; a stop for the owner and the reviewer after each.
+
 ---
 
 ## 17. Architecture
@@ -1718,6 +1724,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N795                                               | Index outlook: the 16:30 snapshot reads closes from the app's index quotes                                                  | §16.9               |
 | N811                                               | Index outlook: each row released once, before its period; the overnight number from a run before the close                  | §16.9               |
 | N812                                               | Each back test records the runner that ran it and the code commit (ran on)                                                  | §11.3               |
+| N813                                               | Local market-data store on the Mac Studio, fed by Alpaca, for all back tests and ML                                         | §16.10              |
 | N770                                               | Delisted former index members registered for back tests                                                                     | §16.9               |
 | N771                                               | Start: a reason with each acknowledged warning, kept in run history                                                         | §11.4               |
 | N772                                               | Runs that stop themselves: run-until date, stop after first cycle, Test badge                                               | §11.4               |
