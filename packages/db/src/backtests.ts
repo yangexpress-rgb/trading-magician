@@ -133,6 +133,11 @@ export interface BacktestRunSummary {
   ranOn: string | null;
   ranCommit: string | null;
   /**
+   * N820: a Studio run's companion commit, when the companion that claimed and ran it is not
+   * the engine's checkout; ranCommit stays the engine's (parity compares it). Null on Railway.
+   */
+  runnerCommit: string | null;
+  /**
    * N817: the "Back tests run on" setting the run was claimed under; null while queued and for
    * runs from before N817.
    */
@@ -229,6 +234,7 @@ const summaryColumns = {
   progress: backtestRuns.progress,
   ranOn: backtestRuns.ranOn,
   ranCommit: backtestRuns.ranCommit,
+  runnerCommit: backtestRuns.runnerCommit,
   claimedUnder: backtestRuns.claimedUnder,
   storeVersion: backtestRuns.storeVersion,
   dataThrough: backtestRuns.dataThrough,
@@ -836,6 +842,12 @@ export interface BacktestRunner {
   name: string;
   /** The git commit the runner's code was built from; null when it isn't known. */
   commit: string | null;
+  /**
+   * N820: the commit of the companion that claimed and ran it, when that is not the engine's
+   * (`commit`); only the Mac Studio sends it. Absent, null or the same as `commit`: recorded as
+   * null, so runner_commit is set only when the two differ.
+   */
+  runnerCommit?: string | null;
 }
 
 /**
@@ -851,7 +863,14 @@ export async function recordRunner(
 ): Promise<boolean> {
   const rows = await tx
     .update(backtestRuns)
-    .set({ ranOn: runner.name.slice(0, 100), ranCommit: runner.commit?.slice(0, 64) ?? null })
+    .set({
+      ranOn: runner.name.slice(0, 100),
+      ranCommit: runner.commit?.slice(0, 64) ?? null,
+      runnerCommit:
+        runner.runnerCommit && runner.runnerCommit !== runner.commit
+          ? runner.runnerCommit.slice(0, 64)
+          : null,
+    })
     .where(ownedBy(runId, worker))
     .returning({ id: backtestRuns.id });
   return rows.length > 0;

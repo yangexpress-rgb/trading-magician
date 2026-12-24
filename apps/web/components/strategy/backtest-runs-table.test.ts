@@ -44,6 +44,7 @@ function run(
     progress: null,
     ranOn: null,
     ranCommit: null,
+    runnerCommit: null,
     claimedUnder: null,
     storeVersion: null,
     dataThrough: null,
