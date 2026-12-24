@@ -38,6 +38,9 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion ml-backup [<folder>|off|now]            (ML feature store: the folder its Parquet files are copied
  *                                                         to after each build, one previous copy kept; restart
  *                                                         `run` to apply; with no argument, shows the setting)
+ *   tm-companion backtest-store [<module>|off]           (N817: the market store module the Mac Studio's back tests
+ *                                                         read bars from, an absolute path to a module exporting
+ *                                                         openBarStore; restart `run` to apply; no argument shows it)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -1507,6 +1510,53 @@ async function mlBackup(home: string, args: string[]): Promise<number> {
   return 0;
 }
 
+/** N817: sets, clears or shows the market store module back tests read bars from. */
+async function backtestStore(home: string, args: string[]): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet: run `tm-companion pair` first.');
+    return 1;
+  }
+  const [arg] = args;
+  const { BAR_STORE_ENV, barStoreModule, loadBarStore } = await import('./backtest-store');
+  if (!arg) {
+    const path = barStoreModule(config.barStoreModule);
+    out(
+      path
+        ? `Back tests read bars from: ${path}${process.env[BAR_STORE_ENV] ? ` (from ${BAR_STORE_ENV})` : ''}`
+        : 'Back tests: off on this computer (no market store module set)',
+    );
+    return 0;
+  }
+  if (arg === 'off') {
+    const rest = { ...config };
+    delete rest.barStoreModule;
+    await writeConfig(home, rest);
+    out('Back tests: off on this computer (restart `tm-companion run` to apply)');
+    return 0;
+  }
+  try {
+    const open = await loadBarStore(arg);
+    const store = await open();
+    try {
+      const v = await store.version();
+      out(
+        v
+          ? `Market store version ${v.version}, data through ${v.dataThrough ?? 'not known'}`
+          : 'The market store has no finished version yet',
+      );
+    } finally {
+      await store.close();
+    }
+  } catch (error) {
+    err(`Not set: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  await writeConfig(home, { ...config, barStoreModule: arg });
+  out(`Back tests read bars from: ${arg} (restart \`tm-companion run\` to apply)`);
+  return 0;
+}
+
 /** Starting the companion at login on a Mac (login-start.ts). */
 async function agent(args: string[], home: string): Promise<number> {
   const { agentState, installAgent, removeAgent } = await import('./login-start');
@@ -1649,9 +1699,11 @@ async function main(argv: string[]): Promise<number> {
       return mlMeta(args, home);
     case 'ml-backup':
       return mlBackup(home, args);
+    case 'backtest-store':
+      return backtestStore(home, args);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store>',
       );
       return 2;
   }

@@ -18,6 +18,7 @@ import {
   type FetchAnswers,
   type FetchRequest,
   type AlpacaProbeAnswer,
+  type BacktestClaimAnswer,
   type IndexQuotesAnswer,
   type LabSymbolBarsAnswer,
   type TrackbSipAnswer,
@@ -61,6 +62,16 @@ export interface CompanionFetchDeps {
   alpacaProbe?: ((check?: 'first' | 'second') => Promise<AlpacaProbeAnswer>) | undefined;
   /** Whether the person may use the admin's key: a platform admin. */
   isAdmin?: ((userId: string) => Promise<boolean>) | undefined;
+  /**
+   * N817: hands the Mac Studio its next back test with the run's work package
+   * (studio-backtests.ts). Absent: the request is refused.
+   */
+  studioBacktests?:
+    | ((
+        connectionId: string,
+        request: FetchRequest<'backtest_claim'>,
+      ) => Promise<BacktestClaimAnswer>)
+    | undefined;
 }
 
 export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer {
@@ -173,6 +184,16 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         if (!(await deps.isAdmin?.(userId)))
           throw new Error('Only a platform admin may mirror Core’s data');
         return readCoreMirrorPage(deps.db, request as FetchRequest<'core_mirror'>);
+      case 'backtest_claim':
+        if (!context) throw new Error('The asking computer is unknown');
+        if (!deps.studioBacktests)
+          throw new Error('This server does not hand back tests to the Mac Studio');
+        // The claim itself answers only the ML host's pairing, and only while back tests run
+        // on the Studio (claim_studio_backtest_run).
+        return deps.studioBacktests(
+          context.connectionId,
+          request as FetchRequest<'backtest_claim'>,
+        );
       default:
         throw new Error(`Unknown request kind ${kind}`);
     }

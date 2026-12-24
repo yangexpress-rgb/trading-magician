@@ -8,6 +8,7 @@ export {
   type OperatorAuditInput,
 } from './audit';
 export * from './backtests';
+export * from './backtest-studio';
 export { createDb, type Database, type DbHandle, type Transaction } from './client';
 export {
   DEMO_ACCOUNT_CAPABILITIES,

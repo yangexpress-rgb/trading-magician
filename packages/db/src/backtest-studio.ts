@@ -1,0 +1,255 @@
+import { LAB_HOST_OFFLINE_AFTER_MS } from '@tm/domain';
+import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { recordAudit } from './audit';
+import type { Database, Transaction } from './client';
+import { backtestRuns } from './schema';
+
+/**
+ * Back tests on the Mac Studio (N817, ADR 0223 decisions 5 and 9). One owner's setting says
+ * where back tests run: on Railway's worker (the default) or on the Mac Studio, the ML host,
+ * through its companion. Nothing switches it by itself, and nothing falls back: while it is
+ * the Studio, Railway's worker claims none (`claim_backtest_run`) and runs wait in the queue
+ * until the Studio claims them (`claim_studio_backtest_run`), saying why they wait. The
+ * companion never accepts connections: it claims, renews, finishes and hands back runs with
+ * outbound calls under its pairing token, holding each lease as `studio:<connection id>`.
+ */
+
+export const BACKTEST_RUNS_ON = ['railway', 'studio'] as const;
+export type BacktestRunsOn = (typeof BACKTEST_RUNS_ON)[number];
+
+/** The name a Studio run records as "Ran on" (N812). */
+export const STUDIO_RUNNER_NAME = 'Mac Studio';
+/** The Studio's lease (seconds): its companion renews it every minute while the run works. */
+export const STUDIO_LEASE_SECONDS = 300;
+/** Attempts per run, as on Railway's worker (N774). */
+export const STUDIO_MAX_ATTEMPTS = 2;
+/**
+ * The Studio counts as offline after this long without contacting the app: the ML host's rule
+ * (it checks in every 15 minutes; 35 minutes without one reads offline).
+ */
+export const STUDIO_OFFLINE_AFTER_MS = LAB_HOST_OFFLINE_AFTER_MS;
+
+/** Why a queued run waits, when the setting is the Studio (null: it waits for Railway's worker). */
+export type BacktestWaitingFor = 'studio' | 'studio_offline' | 'studio_options';
+
+export interface BacktestRunnerStatus {
+  runsOn: BacktestRunsOn;
+  /** When the owner last changed the setting; null when it was never changed. */
+  changedAt: string | null;
+  /** The ML host's pairing, which is the Studio; null when no host is chosen. */
+  studio: {
+    name: string;
+    /** Its last call or hello. */
+    contactAt: string | null;
+    version: string | null;
+    commit: string | null;
+    online: boolean;
+  } | null;
+}
+
+/** The lease owner a Studio pairing holds runs under. */
+export const studioWorkerId = (connectionId: string) => `studio:${connectionId}`;
+
+/** The setting and the Studio's last contact. Any member may ask (a SECURITY DEFINER read). */
+export async function backtestRunnerStatus(
+  db: Database | Transaction,
+  now: Date = new Date(),
+): Promise<BacktestRunnerStatus> {
+  const [row] = await db.execute<{
+    runs_on: string;
+    changed_at: Date | string | null;
+    studio_name: string | null;
+    studio_contact_at: Date | string | null;
+    studio_version: string | null;
+    studio_commit: string | null;
+  }>(sql`select * from backtest_runner_status()`);
+  const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
+  const contactAt = iso(row?.studio_contact_at);
+  return {
+    runsOn: row?.runs_on === 'studio' ? 'studio' : 'railway',
+    changedAt: iso(row?.changed_at),
+    studio: row?.studio_name
+      ? {
+          name: row.studio_name,
+          contactAt,
+          version: row.studio_version,
+          commit: row.studio_commit,
+          online:
+            contactAt !== null && now.getTime() - Date.parse(contactAt) < STUDIO_OFFLINE_AFTER_MS,
+        }
+      : null,
+  };
+}
+
+/** Why a queued run waits under this status; null when Railway's worker will take it. */
+export function backtestWaitingFor(
+  run: { status: string; optionsLegs: boolean },
+  status: BacktestRunnerStatus,
+): BacktestWaitingFor | null {
+  if (run.status !== 'queued' || status.runsOn !== 'studio') return null;
+  if (run.optionsLegs) return 'studio_options';
+  return status.studio?.online ? 'studio' : 'studio_offline';
+}
+
+/** The words for each wait, the same on the page, in the list and for an agent. */
+export const BACKTEST_WAITING_TEXT: Record<BacktestWaitingFor, string> = {
+  studio: 'Waiting for the Mac Studio',
+  studio_offline: 'The Mac Studio is offline; this run waits until it is back',
+  studio_options: 'Options back tests are not yet supported on the Mac Studio',
+};
+
+/**
+ * The owner's click (a platform admin): where back tests run from now on. Runs already
+ * running finish where they are; waiting runs go to whichever runner the setting names.
+ */
+export async function setBacktestRunsOn(
+  tx: Transaction,
+  userId: string,
+  runsOn: BacktestRunsOn,
+): Promise<void> {
+  const [before] = await tx.execute<{ runs_on: string }>(
+    sql`select runs_on from backtest_runner_status()`,
+  );
+  await tx.execute(sql`select set_backtest_runs_on(${runsOn})`);
+  await recordAudit(tx, {
+    userId,
+    actorType: 'user',
+    action: 'backtest.runs_on_changed',
+    resourceType: 'backtest_runner_setting',
+    context: { from: before?.runs_on ?? 'railway', to: runsOn },
+  });
+}
+
+/** The ML host's claim (N817): a run and its tenant, or null when none is for the Studio. */
+export async function claimStudioBacktestRun(
+  db: Database,
+  connectionId: string,
+  options: { leaseSeconds: number; maxAttempts: number } = {
+    leaseSeconds: STUDIO_LEASE_SECONDS,
+    maxAttempts: STUDIO_MAX_ATTEMPTS,
+  },
+): Promise<{ runId: string; userId: string } | null> {
+  const rows = await db.execute<{ claimed_id: string; claimed_user: string }>(
+    sql`select * from claim_studio_backtest_run(${connectionId}::uuid, ${options.leaseSeconds}, ${options.maxAttempts})`,
+  );
+  const row = rows[0];
+  return row ? { runId: row.claimed_id, userId: row.claimed_user } : null;
+}
+
+/** The tenant of a run this pairing holds; null when it holds no lease on it. */
+export async function studioRunOwner(
+  db: Database | Transaction,
+  runId: string,
+  connectionId: string,
+): Promise<string | null> {
+  const [row] = await db.execute<{ owner: string | null }>(
+    sql`select studio_backtest_owner(${runId}::uuid, ${connectionId}::uuid) as owner`,
+  );
+  return row?.owner ?? null;
+}
+
+const held = (runId: string, worker: string) =>
+  and(
+    eq(backtestRuns.id, runId),
+    eq(backtestRuns.leaseOwner, worker),
+    eq(backtestRuns.status, 'running'),
+  );
+
+/** The Studio's market-store version and data-through day, beside ran_on (ADR 0223, 5). */
+export interface StudioStore {
+  version: string;
+  /** YYYY-MM-DD; null when the store does not say. */
+  dataThrough: string | null;
+}
+
+/** Records the store the Studio reads this run's bars from. False if the lease is gone. */
+export async function recordStudioStore(
+  tx: Transaction,
+  runId: string,
+  worker: string,
+  store: StudioStore,
+): Promise<boolean> {
+  const rows = await tx
+    .update(backtestRuns)
+    .set({ storeVersion: store.version.slice(0, 64), dataThrough: store.dataThrough })
+    .where(held(runId, worker))
+    .returning({ id: backtestRuns.id });
+  return rows.length > 0;
+}
+
+/**
+ * Hands a run back to the queue untouched (N817): the Studio stops it before an index-outlook
+ * window, or finds it trades options. The attempt is not counted, and what the claim wrote
+ * is cleared. With `optionsLegs` the run is marked so the Studio does not take it again.
+ */
+export async function releaseRun(
+  tx: Transaction,
+  runId: string,
+  worker: string,
+  options: { optionsLegs?: boolean } = {},
+): Promise<boolean> {
+  const rows = await tx
+    .update(backtestRuns)
+    .set({
+      status: 'queued',
+      leaseOwner: null,
+      leaseExpiresAt: null,
+      attempts: sql`greatest(${backtestRuns.attempts} - 1, 0)`,
+      startedAt: sql`case when ${backtestRuns.attempts} <= 1 then null else ${backtestRuns.startedAt} end`,
+      progress: null,
+      ranOn: null,
+      ranCommit: null,
+      claimedUnder: null,
+      storeVersion: null,
+      dataThrough: null,
+      ...(options.optionsLegs ? { optionsLegs: true } : {}),
+    })
+    .where(held(runId, worker))
+    .returning({ id: backtestRuns.id });
+  return rows.length > 0;
+}
+
+/** Largest result the Studio may send (its JSON): a big group run's trades and timeline. */
+export const STUDIO_RESULT_MAX_BYTES = 64 * 1024 * 1024;
+
+const shortText = z.string().max(64);
+
+/**
+ * The shape a Studio result must have before `completeRun` stores it (N817): what the run
+ * record, its trades and its timeline pages read. The rest of the result is kept as sent.
+ */
+export const StudioBacktestResult = z.looseObject({
+  engineVersion: z.string().min(1).max(100),
+  dataVersions: z.array(z.string().max(2_000)).max(200_000),
+  assumptions: z.array(z.string().max(2_000)).max(1_000),
+  sharpeMethod: z.string().max(400),
+  metrics: z.record(z.string(), z.unknown()),
+  equity: z.array(z.unknown()),
+  trades: z.array(
+    z.looseObject({
+      cycle: z.number().int().min(0),
+      status: z.enum(['closed', 'open', 'aborted']),
+      entryTime: z.string().max(40).nullable(),
+      exitTime: z.string().max(40).nullable(),
+      legs: z.array(z.unknown()),
+      grossPnl: shortText,
+      costs: shortText,
+      netPnl: shortText,
+      returnPct: shortText.nullable(),
+    }),
+  ),
+  fills: z.array(z.unknown()),
+  contributions: z.array(z.unknown()),
+  warnings: z.array(
+    z.looseObject({ code: z.string().max(100), message: z.string().max(2_000), count: z.number() }),
+  ),
+  timeline: z.array(z.unknown()).optional(),
+});
+
+/** The progress a Studio heartbeat reports (N775's shape). */
+export const StudioBacktestProgress = z.object({
+  stage: z.enum(['loading', 'simulating', 'saving']),
+  done: z.number().int().min(0),
+  total: z.number().int().min(0),
+});

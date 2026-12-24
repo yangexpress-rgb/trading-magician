@@ -127,6 +127,7 @@ import { startLabHostWatchLoop, type LabHostWatchLoop } from './lab-host-watch';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
 import { backtestRunner } from './runner-name';
+import { claimForStudio } from './studio-backtests';
 
 const env = loadWorkerEnv();
 const reporter = createErrorReporter({
@@ -800,6 +801,27 @@ if (databaseUrl) {
         )(sipClient)
       : undefined,
     isAdmin: (userId) => isOptionsKeyAdmin(db, userId),
+    // N817: the Mac Studio's back tests, packaged from Core as the back-test loop does.
+    studioBacktests: (connectionId, request) =>
+      claimForStudio(
+        {
+          db,
+          logger,
+          resolveUniverse: (userId, group, range) =>
+            resolveBuiltinUniverse({
+              db,
+              userId,
+              group,
+              ...(range ? { range } : {}),
+              providers,
+              privateKey: credentialKey,
+              now: () => new Date(),
+            }),
+          fundamentals: companyFilings,
+        },
+        connectionId,
+        request,
+      ),
     // The ML host's after-close read of the strip's quotes (N795); INDEX_QUOTES=off refuses it.
     indexQuotes: indexQuotesReader({
       quotes: env.INDEX_QUOTES === 'on',

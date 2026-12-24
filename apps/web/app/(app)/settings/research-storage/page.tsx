@@ -1,4 +1,11 @@
-import { labHostCandidates, listCompanions, sharedFeedOwner, withTenant } from '@tm/db';
+import {
+  backtestRunnerStatus,
+  isPlatformAdmin,
+  labHostCandidates,
+  listCompanions,
+  sharedFeedOwner,
+  withTenant,
+} from '@tm/db';
 import { Card } from '@tm/ui';
 import type { Metadata } from 'next';
 import { CompanionPaused, researchStorage } from '@/components/research/companion-status';
@@ -6,6 +13,7 @@ import { appDb } from '@/lib/server/db';
 import { serverEnv } from '@/lib/server/env';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
+import { BacktestRunnerPanel } from './backtest-runner-panel';
 import { CompanionPanel } from './companion-panel';
 
 export const metadata: Metadata = { title: 'Local research storage' };
@@ -20,12 +28,15 @@ export default async function ResearchStoragePage() {
   const tenant = await requireTenant();
   const profile = await getProfile(tenant);
   const env = serverEnv();
-  const [{ companions, hostId }, storage] = await Promise.all([
+  const [{ companions, hostId, runner, admin }, storage] = await Promise.all([
     withTenant(appDb(), tenant, async (tx) => {
       const hosts = await labHostCandidates(tx, await sharedFeedOwner(tx));
       return {
         companions: await listCompanions(tx),
         hostId: hosts.find((h) => h.chosen)?.connectionId ?? null,
+        // N817: where back tests run, and the Mac Studio's last contact.
+        runner: await backtestRunnerStatus(tx),
+        admin: await isPlatformAdmin(tx),
       };
     }),
     researchStorage(tenant),
@@ -44,6 +55,11 @@ export default async function ResearchStoragePage() {
         companions={companions}
         hostId={hostId}
         apiBase={`${new URL(env.APP_URL).origin}/api/companion/v1`}
+        prefs={{ timeZone: profile.timezone, locale: profile.locale }}
+      />
+      <BacktestRunnerPanel
+        status={runner}
+        canChange={admin}
         prefs={{ timeZone: profile.timezone, locale: profile.locale }}
       />
     </Card>

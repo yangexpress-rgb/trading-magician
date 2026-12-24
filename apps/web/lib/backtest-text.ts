@@ -233,10 +233,28 @@ export function failureText(f: RunFailure): string {
  * N812: which runner ran a back test and the code commit it ran, in one line. Runs from before
  * N812 (or a claimed run not yet named) say so rather than guess.
  */
-export function ranOnText(run: Pick<BacktestRunSummaryDto, 'ranOn' | 'ranCommit'>): string {
+export function ranOnText(
+  run: Pick<BacktestRunSummaryDto, 'ranOn' | 'ranCommit'> &
+    Partial<Pick<BacktestRunSummaryDto, 'storeVersion' | 'dataThrough'>>,
+): string {
   if (!run.ranOn) return 'Ran on: not recorded';
-  return `Ran on: ${run.ranOn}, commit ${run.ranCommit ? run.ranCommit.slice(0, 8) : 'not known'}`;
+  const line = `Ran on: ${run.ranOn}, commit ${run.ranCommit ? run.ranCommit.slice(0, 8) : 'not known'}`;
+  // N817 (ADR 0223, decision 5): a Studio run names the market store it read.
+  if (!run.storeVersion) return line;
+  return `${line} · market store version ${run.storeVersion}, data through ${
+    run.dataThrough ? formatDay(run.dataThrough) : 'not known'
+  }`;
 }
+
+/**
+ * N817: why a queued run waits while back tests run on the Mac Studio. The same words as
+ * BACKTEST_WAITING_TEXT in @tm/db, which agents read.
+ */
+export const WAITING_TEXT: Record<NonNullable<BacktestRunSummaryDto['waitingFor']>, string> = {
+  studio: 'Waiting for the Mac Studio',
+  studio_offline: 'The Mac Studio is offline; this run waits until it is back',
+  studio_options: 'Options back tests are not yet supported on the Mac Studio',
+};
 
 /** N783: where a run's capital came from, in words. */
 export const CAPITAL_SOURCE_WORDS: Record<NonNullable<BacktestInputs['capitalSource']>, string> = {
@@ -277,9 +295,12 @@ export interface ChartGeometry {
  * the queue, or its stage and how many bars it has simulated.
  */
 export function activeRunText(
-  run: Pick<BacktestRunSummaryDto, 'status' | 'queuePosition' | 'progress'>,
+  run: Pick<BacktestRunSummaryDto, 'status' | 'queuePosition' | 'progress'> &
+    Partial<Pick<BacktestRunSummaryDto, 'waitingFor'>>,
 ): string {
   if (run.status === 'queued') {
+    // N817: while back tests run on the Mac Studio, the run waits for it, and says so.
+    if (run.waitingFor) return WAITING_TEXT[run.waitingFor];
     const n = run.queuePosition;
     if (n === null || n === undefined) return 'Waiting for a worker…';
     return n <= 1
