@@ -1,0 +1,36 @@
+{
+ "dataVersions": [
+  "demo-history@1+adjusted-2026-10-02"
+ ],
+ "engineVersion": "machine@1",
+ "error": null,
+ "metrics": {
+  "averageExposurePct": "91.78",
+  "borrow": "0",
+  "closedCycles": 0,
+  "commission": "0",
+  "cycles": 0,
+  "fills": 58,
+  "finalEquity": "11607.95",
+  "grossReturnPct": "18.5",
+  "initialCapital": "10000",
+  "maxDrawdownPct": "16.85",
+  "netReturnPct": "16.08",
+  "orders": 58,
+  "perTrade": {
+   "averageReturnPct": null,
+   "expectancy": null,
+   "expectancyPct": null,
+   "medianHoldDays": null,
+   "trades": 0
+  },
+  "profitFactor": null,
+  "sharpe": "0.51",
+  "slippage": "242.15",
+  "winRatePct": null
+ },
+ "status": "completed",
+ "trades": [],
+ "resultSha256": "d3ece65a83a7e86c76ae82b2195993239a2d10bd002fd9cfb8bdb7a51f36e552",
+ "resultHead": "{\"assumptions\":[\"Daily bars from 2025-01-02 to 2026-09-30, starting with 10000\",\"Conditions are checked when each bar closes, using only bars that have closed\",\"Orders decided while the market is closed wait for the next regular session\",\"Market orders fill at the next bar's open with 5 bps of slippage; stops fill at the stop or a worse open, with the same slippage\",\"Limit orders fill at the limit, or at a better open, once a later bar trades through it\",\"Bars do not show whether the high or the low came first, so a bar that reaches both a stop and a limit is resolved by these rules\",\"Each fill takes at most 10.00% of a bar's volume; the rest stays working\",\"No commission\",\"Short positions pay 1.00% a year in borrow cost; borrow is always available\",\"No leverage: an opening order is rejected when what is held, plus opening orders decided but not yet filled, plus this order would exceed the strategy equity; at the fill it is cut to the equity left after what is held\",\"Fills and valuation use split- and dividend-adjusted prices\",\"An Entry condition that is already true when the test starts must turn false before it can fire\",\"Results are estimates, not guarantees\",\"State machine: each daily close decides the state; a switch rebalances at the next open, sells first, then buys from the cash they leave\",\"Legs under 0.5% of equity are not traded; a switch whose every leg is under 5% of equity changes state without orders\",\"A rebalance that does not finish is completed on the next closes for up to 5 trading days, then left as it is\",\"The state path is replayed over every loaded bar before the first day, with no orders, and the run starts holding that state\"],\"contributions\":[{\"costs\":\"163.35\",\"fills\":30,\"grossPnl\":\"1171.53\",\"instrumentId\":\"<DEMO-A>\",\"legs\":[\"Rebalance DEMO-A\"],\"netPnl\":\"1008.18\",\"symbol\":\"DEMO-A\"},{\"costs\":\"78.81\",\"fills\":28,\"grossPnl\":\"678.57\",\"instrumentId\":\"<DEMO-B>\",\"legs\":[\"Rebalance DEMO-B\"],\"netPnl\":\"599.77\",\"symbol\":\"DEMO-B\"}],\"dataQuality\":{\"dropp"
+}

@@ -1,0 +1,36 @@
+{
+ "dataVersions": [
+  "test-history@1"
+ ],
+ "engineVersion": "process@1",
+ "error": null,
+ "metrics": {
+  "averageExposurePct": "0.84",
+  "borrow": "0",
+  "closedCycles": 0,
+  "commission": "0",
+  "cycles": 0,
+  "fills": 8,
+  "finalEquity": "10332.5",
+  "grossReturnPct": "3.5",
+  "initialCapital": "10000",
+  "maxDrawdownPct": "0.62",
+  "netReturnPct": "3.33",
+  "orders": 5,
+  "perTrade": {
+   "averageReturnPct": null,
+   "expectancy": null,
+   "expectancyPct": null,
+   "medianHoldDays": null,
+   "trades": 0
+  },
+  "profitFactor": null,
+  "sharpe": "2.05",
+  "slippage": "17.5",
+  "winRatePct": null
+ },
+ "status": "completed",
+ "trades": [],
+ "resultSha256": "1829862fa8b8b322c12ea7d3bd91b6d5631ac111184078f2d41404b40d1d1b70",
+ "resultHead": "{\"assumptions\":[\"Daily bars from 2024-03-01 to 2024-06-28, starting with 10000\",\"Orders decided while the market is closed wait for the next regular session\",\"Market orders fill at the next bar's open with 5 bps of slippage; stops fill at the stop or a worse open, with the same slippage\",\"No commission\",\"No leverage: an opening order is rejected when what is held, plus opening orders decided but not yet filled, plus this order would exceed the strategy equity; at the fill it is cut to the equity left after what is held\",\"Results are estimates, not guarantees\",\"Options process: each scheduled day is decided after its close, on that day’s closes and contract list, and its orders fill at the next open, a day later than a paper run’s Entry check time\",\"Options fill at the contract’s daily open plus or minus the options slippage, and are valued at their daily close (trade prices, not quotes)\",\"An order whose contract did not trade waits for its next bar, up to 5 trading days, then lapses; nothing new is decided while an order waits\",\"Profit targets and closes before expiry are checked on each day’s close and filled at the next open\",\"On expiry day a sold contract in the money by any amount is assigned; one out of the money expires worthless; a bought one is closed at that day’s close, or settled at its value when it did not trade\",\"Early assignment is not simulated, so a sold contract is assigned only at expiry\",\"The underlying is priced split-adjusted only, as strikes are\"],\"contributions\":[],\"dataQuality\":{\"dropped\":[],\"gaps\":[],\"seriesChecked\":1,\"staleDays\":[]},\"dataVersions\":[\"test-history@1\"],\"engineVersion\":\"process@1\",\"equity\":[{\"cash\":\"10000\",\"equity\":\"10000\",\"grossExposure\":\"0\",\"netExposure\":\"0\",\"time\":\"2024-03-01T21:00:00.000Z\"},{\"cash\":\"10104.5\",\"equity\":\"9984.5\",\"grossExposure\":\"120\",\"netExposure\":\"-120\",\"time\":\"2024-03-04T21:00:00.000Z\"},{\"cash\":\"10104.5\",\"equity\":\"10044.5\",\"grossExposure\":\"60\",\"netExposure\":\"-60\",\"time\":\"2024-03-05T21:00:00.000Z\"},{\"cash\":\""
+}
