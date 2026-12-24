@@ -1118,6 +1118,11 @@ export interface PositionRow {
   unrealizedPct: string | null;
   /** A manual close order for it is still working. */
   closing: boolean;
+  /**
+   * N827: the latest close you asked for on this position (from Stop or
+   * Close), with how it ended, why and when; null if none was asked for.
+   */
+  lastClose: CloseAttempt | null;
 }
 
 interface Holding {
@@ -1195,6 +1200,65 @@ export async function accountPositions(
   for (const h of held)
     out.set(h.instrumentId, (out.get(h.instrumentId) ?? new Decimal(0)).plus(h.qty));
   for (const [id, q] of out) if (q.isZero()) out.delete(id);
+  return out;
+}
+
+/**
+ * N827: how a close you asked for went: the order's state, its stored reason
+ * (the broker's or the app's words) and the time of its outcome (or of the
+ * request while it is still waiting).
+ */
+export interface CloseAttempt {
+  intentId: string;
+  state: OrderState;
+  reason: string | null;
+  requestedAt: string;
+  /** When it ended (failed, rejected, canceled, expired, filled); null while still working. */
+  endedAt: string | null;
+  /** Waiting, unsent, for the market to open (options close outside market hours). */
+  heldForOpen: boolean;
+}
+
+/** N827: the latest close you asked for per `runtimeId:instrumentId`, with its outcome. */
+export async function lastCloseAttempts(
+  tx: Transaction,
+  runtimeIds: readonly string[],
+): Promise<Map<string, CloseAttempt>> {
+  const out = new Map<string, CloseAttempt>();
+  if (runtimeIds.length === 0) return out;
+  const rows = await tx
+    .select({
+      intentId: orderIntents.id,
+      runtimeId: orderIntents.runtimeId,
+      instrumentId: orderIntents.instrumentId,
+      state: brokerOrders.state,
+      reason: brokerOrders.reason,
+      createdAt: orderIntents.createdAt,
+      terminalAt: brokerOrders.terminalAt,
+      filledAt: brokerOrders.filledAt,
+      heldForOpen: sql<boolean>`exists (select 1 from ${orderEvents} e where e.intent_id = ${orderIntents.id} and e.payload ->> 'kind' = 'held_for_open')`,
+    })
+    .from(orderIntents)
+    .innerJoin(brokerOrders, eq(brokerOrders.intentId, orderIntents.id))
+    .where(
+      and(
+        inArray(orderIntents.runtimeId, [...runtimeIds]),
+        eq(orderIntents.phase, 'flatten'),
+        eq(orderIntents.source, 'user'),
+      ),
+    )
+    .orderBy(asc(orderIntents.createdAt));
+  for (const r of rows) {
+    const ended = r.terminalAt ?? r.filledAt;
+    out.set(`${r.runtimeId}:${r.instrumentId}`, {
+      intentId: r.intentId,
+      state: r.state,
+      reason: r.reason,
+      requestedAt: r.createdAt.toISOString(),
+      endedAt: ended ? ended.toISOString() : null,
+      heldForOpen: !!r.heldForOpen && r.state === 'ready',
+    });
+  }
   return out;
 }
 
@@ -1282,6 +1346,7 @@ export async function listPositions(
     ).map((a) => [a.id, a]),
   );
   const closing = await workingCloses(tx, runtimeIds);
+  const closes = await lastCloseAttempts(tx, runtimeIds);
   return positions
     .map((p) => {
       const runtime = byRuntime.get(p.runtimeId);
@@ -1316,6 +1381,7 @@ export async function listPositions(
           p.cost.times(multiplier).times(p.qty.isNegative() ? -1 : 1),
         ),
         closing: closing.has(`${p.runtimeId}:${p.instrumentId}`),
+        lastClose: closes.get(`${p.runtimeId}:${p.instrumentId}`) ?? null,
       };
     })
     .sort(

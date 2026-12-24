@@ -537,6 +537,8 @@ export function brokerOrderWords(d: {
     return "None: netted in the account's open batch";
   if (d.timeline.some((e) => e.kind === 'open_batch_held'))
     return "Not sent yet: held for the account's open batch at 9:27 AM ET";
+  if (d.state === 'ready' && d.timeline.some((e) => e.kind === 'held_for_open'))
+    return 'Not sent yet: held for the next open (options close only in market hours)';
   const failed = d.timeline.find((e) => e.kind === 'submit_failed');
   if (failed?.detail.by === 'broker') return 'None: the broker refused it when it was sent';
   if (failed?.detail.by === 'app') return 'None: the app refused it before sending';
