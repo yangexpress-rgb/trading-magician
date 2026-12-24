@@ -347,6 +347,18 @@ const optionsVendor: OptionsVendor = {
   },
 };
 
+/** A stock bar with its keys in the order Alpaca's bars endpoint writes them (alphabetical). */
+const alpacaKeys = (b: VendorBar): VendorBar => ({
+  c: b.c,
+  h: b.h,
+  l: b.l,
+  n: b.n,
+  o: b.o,
+  t: b.t,
+  v: b.v,
+  vw: b.vw,
+});
+
 /** The stand-in as Railway's AlpacaClient sees it: stock bars, auctions, option data. */
 const railwayAlpaca = {
   async data(path: string, q: Record<string, string | number | undefined>) {
@@ -374,7 +386,8 @@ const railwayAlpaca = {
           s,
           barsOf(s, tf)
             .filter((b) => Date.parse(b.t) >= start && Date.parse(b.t) <= end)
-            .map((b) => (q.adjustment === 'split' ? adjusted(s, b) : b)),
+            .map((b) => (q.adjustment === 'split' ? adjusted(s, b) : b))
+            .map(alpacaKeys),
         ]),
       Number(q.limit ?? 1000),
       q.page_token === undefined ? undefined : String(q.page_token),
