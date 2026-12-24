@@ -276,11 +276,24 @@ export async function ingestListings(
   );
 }
 
+/**
+ * N822: a symbol-history row (aliased `h`, its instrument `i`) that belongs to the instrument's
+ * own lineage. A ticker the instrument was renamed TO while the instrument keeps its old ticker
+ * (open-ended, not the instrument's symbol) is a successor: its corporate actions are another
+ * series' and its rows are ignored. Rows a version-2 backfill wrote that way stay in the table
+ * (nothing is deleted) and are skipped wherever actions are asked for, mapped or applied.
+ */
+export function lineageRow(sql: Sql) {
+  return sql`NOT (h.valid_to IS NULL AND h.symbol <> i.symbol)`;
+}
+
 /** Which instrument a symbol named on a date: its symbol history, else the current symbol. */
 async function symbolMap(sql: Sql): Promise<(symbol: string, day: string | null) => number | null> {
   const rows = await sql<
     { instrument_id: string; symbol: string; valid_from: string; valid_to: string | null }[]
-  >`SELECT instrument_id, symbol, valid_from::text, valid_to::text FROM store.symbol_history`;
+  >`SELECT h.instrument_id, h.symbol, h.valid_from::text, h.valid_to::text
+      FROM store.symbol_history h JOIN store.instrument i ON i.instrument_id = h.instrument_id
+     WHERE ${lineageRow(sql)}`;
   const current = await sql<{ instrument_id: string; symbol: string }[]>`
     SELECT instrument_id, symbol FROM store.instrument ORDER BY app_instrument_id NULLS LAST`;
   const now = new Map<string, number>();
@@ -365,9 +378,17 @@ export async function ingestCorporateActions(
   return { ...result, touched };
 }
 
-/** A vendor rename: the old symbol until the day before, the new one from its date. */
+/**
+ * A vendor rename: the old symbol until the day before, the new one from its date. Recorded
+ * only for the instrument that now trades under the new symbol (its history came along under
+ * the old one). An instrument still known by the old symbol keeps it alone (N822): the
+ * successor ticker's later actions are not its own series'.
+ */
 async function recordRename(sql: Sql, batch: Batch, instrumentId: number, a: VendorAction) {
   const day = a.exDate as string;
+  const [own] = await sql<{ symbol: string }[]>`
+    SELECT symbol FROM store.instrument WHERE instrument_id = ${instrumentId}`;
+  if (!own || own.symbol !== a.otherSymbol) return;
   await sql`
     INSERT INTO store.symbol_history
       (instrument_id, symbol, valid_from, valid_to, vendor, feed, fetched_at, batch_id)
@@ -430,7 +451,11 @@ export async function recomputeFactors(
                 JOIN store.bar_1d_raw b ON b.instrument_id = ci.instrument_id AND b.day = a.ex_date
                WHERE a.kind = 'spin_off' AND ci.symbol = a.other_symbol LIMIT 1) AS child_close
       FROM store.corporate_action a
-      WHERE a.instrument_id = ${id} AND a.vendor = ${input.vendor}`;
+      WHERE a.instrument_id = ${id} AND a.vendor = ${input.vendor}
+        AND (a.symbol = (SELECT symbol FROM store.instrument WHERE instrument_id = ${id})
+          OR a.symbol IN (SELECT h.symbol FROM store.symbol_history h
+                            JOIN store.instrument i ON i.instrument_id = h.instrument_id
+                           WHERE h.instrument_id = ${id} AND ${lineageRow(sql)}))`;
     const rows = computeFactors(
       closes,
       actions.map((a) => ({

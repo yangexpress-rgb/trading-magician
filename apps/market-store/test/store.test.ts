@@ -18,6 +18,7 @@ import {
 import { runDrill } from '../src/drill';
 import { exportCopy, exportDump, ExportRefused, importCopy } from '../src/export';
 import { TAGGED_TABLES } from '../src/migrations';
+import { recomputeFactors } from '../src/ingest';
 import { createStoreHistory, dailyBars } from '../src/read';
 import { backfillDaily, updateNightly, type RunContext } from '../src/run';
 import type { AuctionDay, MarketDataVendor, VendorAction } from '../src/vendor';
@@ -472,6 +473,89 @@ describe.skipIf(!server)('market store on Postgres', () => {
       { kind: 'backfill', status: 'done' },
       { kind: 'update', status: 'done' },
     ]);
+  });
+
+  it('keeps a ticker renamed away to its own series: no successor actions (N822)', async () => {
+    // KO is renamed to KOX on 2024-06-14 in Alpaca's actions, and KOX pays a large dividend that
+    // day. The store's KO keeps reading KO's own series, so KOX's action is not KO's.
+    actions = [
+      ...actions,
+      {
+        vendorActionId: 'ko-rename',
+        kind: 'name_change',
+        symbol: 'KO',
+        otherSymbol: 'KOX',
+        exDate: '2024-06-14',
+        recordDate: null,
+        payableDate: null,
+        processDate: '2024-06-14',
+        oldRate: null,
+        newRate: null,
+        cashRate: null,
+        payload: { id: 'ko-rename', old_symbol: 'KO', new_symbol: 'KOX' },
+      },
+      {
+        vendorActionId: 'kox-div',
+        kind: 'cash_dividend',
+        symbol: 'KOX',
+        otherSymbol: null,
+        exDate: '2024-06-14',
+        recordDate: null,
+        payableDate: null,
+        processDate: null,
+        oldRate: null,
+        newRate: null,
+        cashRate: '5',
+        payload: { id: 'kox-div', rate: 5 },
+      },
+    ];
+    // A successor row as the first live backfill wrote it, before this fix: ignored, not deleted.
+    const [batch] = await sql<{ batch_id: string }[]>`
+      SELECT batch_id FROM store.fetch_batch ORDER BY batch_id LIMIT 1`;
+    await sql`
+      INSERT INTO store.symbol_history
+        (instrument_id, symbol, valid_from, valid_to, vendor, feed, fetched_at, batch_id)
+      SELECT instrument_id, 'KOX', '2024-06-14', NULL, 'alpaca', 'sip', now(), ${batch!.batch_id}
+        FROM store.instrument WHERE symbol = 'KO'`;
+    // And a successor's dividend the first backfill attached to KO: never applied.
+    await sql`
+      INSERT INTO store.corporate_action
+        (vendor_action_id, kind, instrument_id, symbol, ex_date, cash_rate, payload,
+         vendor, feed, fetched_at, batch_id)
+      SELECT 'kox-div-old', 'cash_dividend', instrument_id, 'KOX', '2024-06-13', 3, '{}'::jsonb,
+             'alpaca', 'sip', now(), ${batch!.batch_id}
+        FROM store.instrument WHERE symbol = 'KO'`;
+    const before = await dailyBars(sql, ['KO'], '2024-06-12', '2024-06-14', 'split_and_dividend', {
+      rounding,
+      now: () => NOW,
+    });
+    const r = await updateNightly(ctx());
+    expect(r.factors.readjusted).toBe(0);
+    const [last] = await sql<{ v: number }[]>`SELECT max(version) AS v FROM store.store_version`;
+    const all = await recomputeFactors(sql, {
+      version: last!.v,
+      vendor: 'alpaca',
+      feed: 'sip',
+      asOf: '2024-06-14',
+    });
+    expect(all.readjusted).toBe(0);
+    const after = await dailyBars(sql, ['KO'], '2024-06-12', '2024-06-14', 'split_and_dividend', {
+      rounding,
+      now: () => NOW,
+    });
+    const closes = (m: typeof before) => {
+      const s = m.get('KO');
+      if (!s || s instanceof Error) throw s ?? new Error('no KO');
+      return s.bars.map((b) => b.close.toNumber());
+    };
+    expect(closes(after)).toEqual(closes(before));
+    // No rename recorded for KO, and KOX was never asked for.
+    const history = await sql<{ symbol: string }[]>`
+      SELECT h.symbol FROM store.symbol_history h JOIN store.instrument i USING (instrument_id)
+       WHERE i.symbol = 'KO' ORDER BY h.symbol`;
+    expect(history.map((h) => h.symbol)).toEqual(['KO', 'KOX']);
+    const kox = await sql`SELECT 1 FROM store.corporate_action WHERE vendor_action_id = 'kox-div'`;
+    expect(kox).toHaveLength(0);
   });
 
   it('exports to COPY files and restores them exactly', async () => {

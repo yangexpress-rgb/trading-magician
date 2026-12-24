@@ -9,6 +9,7 @@ import {
   ingestDailyBars,
   ingestListings,
   recomputeFactors,
+  lineageRow,
 } from './ingest';
 import {
   ingestIntraday,
@@ -203,11 +204,19 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
   });
 }
 
+/**
+ * The tickers whose corporate actions belong to these instruments: the current one and the
+ * earlier ones its history came from. A later ticker the old one was renamed to (N822) is left
+ * out: the instrument's bars are read under its own ticker, whose Alpaca series ends at the
+ * rename and is not adjusted for what the successor does afterwards.
+ */
 async function symbolsWithHistory(sql: Sql, ids: readonly number[]): Promise<string[]> {
   if (ids.length === 0) return [];
   const rows = await sql<{ symbol: string }[]>`
     SELECT symbol FROM store.instrument WHERE instrument_id IN ${sql(ids as number[])}
-    UNION SELECT symbol FROM store.symbol_history WHERE instrument_id IN ${sql(ids as number[])}
+    UNION SELECT h.symbol FROM store.symbol_history h
+      JOIN store.instrument i ON i.instrument_id = h.instrument_id
+     WHERE h.instrument_id IN ${sql(ids as number[])} AND ${lineageRow(sql)}
     ORDER BY symbol`;
   return rows.map((r) => r.symbol);
 }
