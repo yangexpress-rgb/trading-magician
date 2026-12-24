@@ -1,0 +1,130 @@
+import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
+
+/**
+ * Where the market store keeps its own files (ADR 0223): its settings (no
+ * secrets), its logs and the LaunchAgent's output. One folder per computer
+ * user, beside the companion's but never inside it, so the companion's
+ * folder and commit are untouched. TM_MARKET_STORE_HOME overrides it (tests).
+ *
+ * The store's database lives in the companion's Postgres server; the
+ * address and password are read from the companion's settings file each run
+ * and are never printed or copied here.
+ */
+
+export function storeHome(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  const override = env.TM_MARKET_STORE_HOME?.trim();
+  if (override) return override;
+  if (platform === 'darwin') {
+    return join(home, 'Library', 'Application Support', 'Trading Magician Market Store');
+  }
+  return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'trading-magician-market-store');
+}
+
+/** The companion's folder (apps/companion/src/paths.ts), read only. */
+export function companionHome(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  const override = env.TM_COMPANION_HOME?.trim();
+  if (override) return override;
+  if (platform === 'darwin') {
+    return join(home, 'Library', 'Application Support', 'Trading Magician Companion');
+  }
+  if (platform === 'win32') {
+    return join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'Trading Magician Companion');
+  }
+  return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'trading-magician-companion');
+}
+
+export const logDir = (home: string) => join(home, 'logs');
+export const settingsPath = (home: string) => join(home, 'settings.json');
+
+/** The parts of companion.json the store reads. Other keys are ignored and never read. */
+const CompanionSettings = z.object({
+  apiBase: z.url(),
+  token: z.string().startsWith('tma_'),
+  pgPort: z.number().int().min(1024).max(65535),
+  pgPassword: z.string().min(24),
+});
+export type CompanionSettings = z.infer<typeof CompanionSettings>;
+
+/** The companion's local Postgres login (apps/companion/src/store.ts). */
+export const COMPANION_PG_USER = 'companion';
+/** The store's own database in the companion's Postgres server. */
+export const STORE_DB = 'market_store';
+
+export class SettingsError extends Error {
+  override name = 'SettingsError';
+}
+
+export async function readCompanionSettings(companionDir: string): Promise<CompanionSettings> {
+  let raw: string;
+  try {
+    raw = await readFile(join(companionDir, 'companion.json'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new SettingsError(
+        `The companion's settings were not found in ${companionDir}. Pair the companion first.`,
+      );
+    }
+    throw error;
+  }
+  const parsed = CompanionSettings.safeParse(JSON.parse(raw));
+  // Never echo the file: it holds the pairing token and the database password.
+  if (!parsed.success) throw new SettingsError("The companion's settings file is not readable.");
+  return parsed.data;
+}
+
+/** The store's own settings (no secrets). Every field has a default. */
+export const StoreSettings = z.object({
+  /**
+   * The store's hard cap on Alpaca requests a minute: about 10% of the plan's
+   * 10,000 (ADR 0223, decision 6), because Railway's worker shares the key.
+   */
+  requestsPerMinute: z.number().int().min(1).max(2_000).default(1_000),
+  /** Requests that may go back to back before the cap paces them. */
+  burst: z.number().int().min(1).max(500).default(50),
+  /** The export folder (`export`), named by the deletion drill. */
+  exportDir: z.string().min(1).optional(),
+  /** First day of scope (b). */
+  scopeFrom: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .default('2016-01-04'),
+  /**
+   * How adjusted prices are rounded, to match Alpaca's own adjusted bars
+   * (`compare` measures it once the key is in). null keeps full precision.
+   */
+  priceDecimals: z.number().int().min(0).max(10).nullable().default(4),
+  /** Whether split-adjusted volume is rounded to whole shares. */
+  roundVolume: z.boolean().default(true),
+});
+export type StoreSettings = z.infer<typeof StoreSettings>;
+
+export async function readStoreSettings(home: string): Promise<StoreSettings> {
+  let raw = '{}';
+  try {
+    raw = await readFile(settingsPath(home), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  return StoreSettings.parse(JSON.parse(raw));
+}
+
+export async function writeStoreSettings(home: string, settings: StoreSettings): Promise<void> {
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  await chmod(home, 0o700);
+  const path = settingsPath(home);
+  await writeFile(`${path}.tmp`, `${JSON.stringify(StoreSettings.parse(settings), null, 2)}\n`, {
+    mode: 0o600,
+  });
+  await rename(`${path}.tmp`, path);
+}

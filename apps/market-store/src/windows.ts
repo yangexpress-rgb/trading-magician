@@ -1,0 +1,92 @@
+import { addDays, isEarlyClose, NYSE_ZONE, nyDate, zonedWallTimeToIso } from '@tm/domain';
+import type { Clock } from './rate-limit';
+
+/**
+ * The outlook run windows (New York) in which the store sends no vendor
+ * request (owner's checks, 2026-12-24): 08:40–09:30, 15:20–16:51 (12:20–13:51
+ * on NYSE half days) and 21:00–21:50. The updater and the backfill pause at
+ * the start of a window and resume at its end.
+ *
+ * The windows are kept on every calendar day, trading day or not: a pause
+ * on a weekend costs a few minutes of backfill, and the outlook's own clock
+ * is never second-guessed here. Half days come from the app's NYSE calendar.
+ */
+
+export interface Window {
+  name: 'pre-open' | 'pre-close' | 'evening';
+  /** UTC epoch ms, inclusive. */
+  start: number;
+  /** UTC epoch ms, exclusive. */
+  end: number;
+}
+
+const at = (date: string, hhmm: string): number => {
+  const iso = zonedWallTimeToIso(`${date}T${hhmm}`, NYSE_ZONE);
+  if (!iso) throw new Error(`No New York time for ${date} ${hhmm}`);
+  return Date.parse(iso);
+};
+
+/** The windows of one New York calendar date. */
+export function windowsOn(date: string): Window[] {
+  const half = isEarlyClose(date);
+  return [
+    { name: 'pre-open', start: at(date, '08:40'), end: at(date, '09:30') },
+    half
+      ? { name: 'pre-close', start: at(date, '12:20'), end: at(date, '13:51') }
+      : { name: 'pre-close', start: at(date, '15:20'), end: at(date, '16:51') },
+    { name: 'evening', start: at(date, '21:00'), end: at(date, '21:50') },
+  ];
+}
+
+/** The window `t` falls in, if any. */
+export function windowAt(t: number): Window | undefined {
+  const date = nyDate(new Date(t));
+  return windowsOn(date).find((w) => t >= w.start && t < w.end);
+}
+
+/** The next window starting after `t` (today's or tomorrow's). */
+export function nextWindow(t: number): Window {
+  const date = nyDate(new Date(t));
+  for (const d of [date, addDays(date, 1), addDays(date, 2)]) {
+    const w = windowsOn(d).find((x) => x.start > t);
+    if (w) return w;
+  }
+  throw new Error('No outlook window in the next two days');
+}
+
+export class WindowGuard {
+  /** Windows waited out, for the run log. */
+  pauses = 0;
+
+  constructor(
+    private readonly clock: Clock,
+    private readonly log: (line: string) => void = () => {},
+    /** Tests and `check-key` turn it off; the updater and backfill never do. */
+    readonly enabled = true,
+  ) {}
+
+  /** Returns at once outside a window; inside one, waits until it ends. */
+  async clear(): Promise<void> {
+    if (!this.enabled) return;
+    for (;;) {
+      const now = this.clock.now();
+      const w = windowAt(now);
+      if (!w) return;
+      this.pauses += 1;
+      this.log(
+        `Paused for the ${w.name} outlook window until ${new Date(w.end).toISOString()} (no vendor requests).`,
+      );
+      await this.clock.sleep(w.end - now + 1_000);
+    }
+  }
+}
+
+/**
+ * The next nightly run: 22:00 New York, after the evening window. Used by the
+ * LaunchAgent's calendar and by `update --wait`.
+ */
+export function nextNightly(t: number): number {
+  const date = nyDate(new Date(t));
+  const today = at(date, '22:00');
+  return today > t ? today : at(addDays(date, 1), '22:00');
+}

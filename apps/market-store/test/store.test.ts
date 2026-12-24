@@ -1,0 +1,557 @@
+import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createAlpacaHistory, type AlpacaClient } from '@tm/alpaca';
+import type { BarRequest } from '@tm/domain';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { VendorBar } from '../src/adjust';
+import type { Instrument, MembershipPeriod, UniverseSource } from '../src/cloud';
+import { coverageSummary } from '../src/coverage';
+import {
+  connect,
+  currentStoreVersion,
+  ensureDatabase,
+  migrate,
+  serverFromUrl,
+  type Sql,
+} from '../src/db';
+import { runDrill } from '../src/drill';
+import { exportCopy, exportDump, ExportRefused, importCopy } from '../src/export';
+import { TAGGED_TABLES } from '../src/migrations';
+import { createStoreHistory, dailyBars } from '../src/read';
+import { backfillDaily, updateNightly, type RunContext } from '../src/run';
+import type { AuctionDay, MarketDataVendor, VendorAction } from '../src/vendor';
+
+/**
+ * The store end to end on a real Postgres 18 (TEST_DATABASE_URL), in databases of its own
+ * (`tm_market_store_test_*`), against a stand-in for Alpaca and for the cloud.
+ */
+
+const url = process.env.TEST_DATABASE_URL;
+const server = url ? serverFromUrl(url) : null;
+const DB = `tm_market_store_test_${process.pid}`;
+const RESTORED = `tm_market_store_restore_${process.pid}`;
+
+// --- The stand-in for Alpaca: NVDA (10:1 on 2024-06-10), KO (a dividend), SPY. -------------
+
+const t = (day: string) => `${day}T04:00:00Z`;
+const rawBars: Record<string, VendorBar[]> = {
+  NVDA: [
+    {
+      t: t('2024-06-06'),
+      o: 1240.48,
+      h: 1255.87,
+      l: 1183.2,
+      c: 1209.98,
+      v: 64910400,
+      n: 1_200_000,
+      vw: 1219.3,
+    },
+    {
+      t: t('2024-06-07'),
+      o: 1197.7,
+      h: 1216.92,
+      l: 1180.22,
+      c: 1208.88,
+      v: 41238580,
+      n: 900_000,
+      vw: 1201.01,
+    },
+    {
+      t: t('2024-06-10'),
+      o: 120.37,
+      h: 123.1,
+      l: 117.01,
+      c: 121.79,
+      v: 314162700,
+      n: 2_000_000,
+      vw: 120.5,
+    },
+    {
+      t: t('2024-06-11'),
+      o: 121.77,
+      h: 122.87,
+      l: 118.74,
+      c: 120.91,
+      v: 222551200,
+      n: 1_800_000,
+      vw: 120.6,
+    },
+  ],
+  KO: [
+    { t: t('2024-06-12'), o: 62.9, h: 63.3, l: 62.7, c: 63.01, v: 12_000_000, n: 90_000, vw: 63.0 },
+    { t: t('2024-06-13'), o: 63.0, h: 63.1, l: 62.6, c: 62.83, v: 11_000_000, n: 80_000, vw: 62.9 },
+    { t: t('2024-06-14'), o: 62.5, h: 62.6, l: 62.1, c: 62.4, v: 13_000_000, n: 85_000, vw: 62.3 },
+  ],
+  SPY: [
+    {
+      t: t('2024-06-10'),
+      o: 533.18,
+      h: 535.99,
+      l: 532.57,
+      c: 535.66,
+      v: 35686100,
+      n: 400_000,
+      vw: 534.5,
+    },
+    {
+      t: t('2024-06-11'),
+      o: 534.07,
+      h: 537.01,
+      l: 532.05,
+      c: 536.95,
+      v: 36383400,
+      n: 410_000,
+      vw: 535.1,
+    },
+  ],
+};
+const auctionDays: Record<string, AuctionDay[]> = {
+  NVDA: [
+    {
+      d: '2024-06-07',
+      o: [
+        { c: 'O', p: 1197.7, s: 2_000_000, x: 'Q' },
+        { c: 'O', p: 1199, s: 5, x: 'P' },
+      ],
+      c: null,
+    },
+    { d: '2024-06-10', o: [{ c: 'Q', p: 120.4, s: 3_000_000, x: 'Q' }], c: null },
+  ],
+};
+let actions: VendorAction[] = [
+  {
+    vendorActionId: 'nvda-split',
+    kind: 'forward_split',
+    symbol: 'NVDA',
+    otherSymbol: null,
+    exDate: '2024-06-10',
+    recordDate: '2024-06-07',
+    payableDate: '2024-06-07',
+    processDate: '2024-06-10',
+    oldRate: '1',
+    newRate: '10',
+    cashRate: null,
+    payload: { id: 'nvda-split', symbol: 'NVDA', old_rate: 1, new_rate: 10, ex_date: '2024-06-10' },
+  },
+  {
+    vendorActionId: 'ko-div',
+    kind: 'cash_dividend',
+    symbol: 'KO',
+    otherSymbol: null,
+    exDate: '2024-06-14',
+    recordDate: '2024-06-14',
+    payableDate: '2024-07-01',
+    processDate: '2024-07-01',
+    oldRate: null,
+    newRate: null,
+    cashRate: '0.485',
+    payload: { id: 'ko-div', symbol: 'KO', rate: 0.485, ex_date: '2024-06-14' },
+  },
+];
+let vendorRequests = 0;
+const fakeVendor: MarketDataVendor = {
+  vendor: 'alpaca',
+  feed: 'sip',
+  async dailyBars(symbols, from, to) {
+    vendorRequests += 1;
+    const out = new Map<string, VendorBar[]>();
+    for (const s of symbols) {
+      const list = (rawBars[s] ?? []).filter(
+        (b) => b.t.slice(0, 10) >= from && b.t.slice(0, 10) <= to,
+      );
+      if (list.length) out.set(s, list);
+    }
+    return { data: out, requests: 1 };
+  },
+  async auctions(symbols) {
+    vendorRequests += 1;
+    return {
+      data: new Map(symbols.filter((s) => auctionDays[s]).map((s) => [s, auctionDays[s]!])),
+      requests: 1,
+    };
+  },
+  async corporateActions(symbols) {
+    vendorRequests += 1;
+    return { data: actions.filter((a) => symbols.includes(a.symbol)), requests: 1 };
+  },
+  async listings(symbols) {
+    return {
+      data: symbols.includes('NVDA')
+        ? [
+            {
+              symbol: 'NVDA',
+              status: 'active',
+              exchange: 'NASDAQ',
+              name: 'NVIDIA Corporation',
+              payload: { symbol: 'NVDA' },
+            },
+          ]
+        : [],
+      requests: 2,
+    };
+  },
+  async checkFeed() {
+    return { ok: true, detail: 'fake' };
+  },
+};
+
+const instruments: Instrument[] = [
+  {
+    id: '00000000-0000-4000-8000-000000000001',
+    symbol: 'NVDA',
+    assetClass: 'stock',
+    kind: 'tradable',
+    displayName: 'NVIDIA',
+    venue: 'XNAS',
+    currency: 'USD',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000002',
+    symbol: 'KO',
+    assetClass: 'stock',
+    kind: 'tradable',
+    displayName: 'Coca-Cola',
+    venue: 'XNYS',
+    currency: 'USD',
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000003',
+    symbol: 'SPY',
+    assetClass: 'etf',
+    kind: 'tradable',
+    displayName: 'SPDR S&P 500',
+    venue: 'ARCX',
+    currency: 'USD',
+  },
+];
+const periods: MembershipPeriod[] = [
+  {
+    groupId: 'sp500',
+    symbol: 'NVDA',
+    instrumentId: instruments[0]!.id,
+    fromDate: '2016-01-04',
+    toDate: null,
+  },
+  {
+    groupId: 'sp500',
+    symbol: 'KO',
+    instrumentId: instruments[1]!.id,
+    fromDate: '2016-01-04',
+    toDate: null,
+  },
+  {
+    groupId: 'sp500',
+    symbol: 'GONE',
+    instrumentId: null,
+    fromDate: '2016-01-04',
+    toDate: '2019-01-01',
+  },
+];
+const universe: UniverseSource = {
+  allInstruments: async () => instruments,
+  membership: async () => periods,
+};
+
+const NOW = new Date('2024-06-15T03:00:00Z'); // 23:00 New York, 2024-06-14
+const rounding = { priceDecimals: 4, roundVolume: true };
+
+let sql: Sql;
+const ctx = (): RunContext => ({
+  sql,
+  vendor: fakeVendor,
+  universe,
+  now: () => NOW,
+  log: () => {},
+  scopeFrom: '2024-06-03',
+  commit: 'test',
+});
+
+async function dropDb(name: string) {
+  const admin = connect(server!, 'postgres', 1);
+  try {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
+}
+
+describe.skipIf(!server)('market store on Postgres', () => {
+  beforeAll(async () => {
+    await dropDb(DB);
+    await dropDb(RESTORED);
+    expect(await ensureDatabase(server!, DB)).toBe(true);
+    expect(await ensureDatabase(server!, DB)).toBe(false);
+    sql = connect(server!, DB);
+    expect(await migrate(sql)).toEqual([1]);
+    expect(await migrate(sql)).toEqual([]);
+  });
+  afterAll(async () => {
+    await sql?.end();
+    if (server) {
+      await dropDb(DB);
+      await dropDb(RESTORED);
+    }
+  });
+
+  it('backfills raw bars, auctions and actions, each row tagged with its batch', async () => {
+    const r = await backfillDaily(ctx());
+    expect(r.bars.inserted).toBe(9);
+    expect(r.auctions.inserted).toBe(2);
+    expect(r.coverage).toMatchObject({ instruments: 4, misses: 1 });
+    for (const table of TAGGED_TABLES) {
+      const [bad] = await sql.unsafe<{ n: string }[]>(
+        `SELECT count(*) AS n FROM ${table} x LEFT JOIN store.fetch_batch b ON b.batch_id = x.batch_id
+          WHERE b.batch_id IS NULL OR b.vendor <> x.vendor OR b.feed <> x.feed
+             OR x.vendor IS NULL OR x.fetched_at IS NULL`,
+      );
+      expect(Number(bad!.n), table).toBe(0);
+    }
+    const tags = await sql<{ vendor: string; n: string }[]>`
+      SELECT vendor, count(*) AS n FROM store.bar_1d_raw GROUP BY vendor`;
+    expect(tags.map((x) => [x.vendor, Number(x.n)])).toEqual([['alpaca', 9]]);
+    const listing = await sql<
+      { status: string; vendor: string }[]
+    >`SELECT status, vendor FROM store.vendor_listing`;
+    expect(listing).toEqual([{ status: 'active', vendor: 'alpaca' }]);
+    const [inst] = await sql<{ vendor: string }[]>`SELECT DISTINCT vendor FROM store.instrument`;
+    expect(inst!.vendor).toBe('tm-cloud');
+    // Raw numbers are kept as the vendor sent them.
+    const [nv] = await sql<{ c: string; t: string }[]>`
+      SELECT c::text AS c, t FROM store.bar_1d_raw WHERE symbol = 'NVDA' AND day = '2024-06-07'`;
+    expect(nv).toEqual({ c: '1208.88', t: '2024-06-07T04:00:00Z' });
+    // The newest day at least half the trading instruments hold (KO alone has 2024-06-14).
+    expect(await currentStoreVersion(sql)).toMatchObject({ dataThrough: '2024-06-11' });
+    const summary = await coverageSummary(sql, NOW);
+    expect(summary.misses).toEqual([
+      { symbol: 'GONE', reason: 'no bars from the vendor for this symbol in scope' },
+    ]);
+  });
+
+  it('serves bars exactly as the app’s Alpaca history code would from Alpaca', async () => {
+    // A stand-in for Alpaca answering raw and split-adjusted bars, the latter rounded to 4
+    // decimals, and the auctions, as the real API would.
+    const adjusted = (b: VendorBar): VendorBar =>
+      b.t < t('2024-06-10')
+        ? {
+            t: b.t,
+            o: Number((b.o / 10).toFixed(4)),
+            h: Number((b.h / 10).toFixed(4)),
+            l: Number((b.l / 10).toFixed(4)),
+            c: Number((b.c / 10).toFixed(4)),
+            v: b.v * 10,
+            n: b.n,
+            vw: Number((b.vw! / 10).toFixed(4)),
+          }
+        : b;
+    const alpaca = {
+      async data(path: string, q: Record<string, string>) {
+        const symbols = q.symbols!.split(',');
+        if (path === '/v2/stocks/auctions')
+          return {
+            auctions: Object.fromEntries(
+              symbols.filter((s) => auctionDays[s]).map((s) => [s, auctionDays[s]]),
+            ),
+            next_page_token: null,
+          };
+        return {
+          bars: Object.fromEntries(
+            symbols.map((s) => [
+              s,
+              (rawBars[s] ?? []).map((b) =>
+                q.adjustment === 'split' && s === 'NVDA' ? adjusted(b) : b,
+              ),
+            ]),
+          ),
+          next_page_token: null,
+        };
+      },
+    } as unknown as AlpacaClient;
+    const railway = createAlpacaHistory(alpaca, { now: () => NOW, openingAuctions: true });
+    const studio = createStoreHistory(sql, { rounding, now: () => NOW, openingAuctions: true });
+    for (const adjustment of ['none', 'split_only'] as const) {
+      const req: BarRequest = {
+        instrumentId: 'x',
+        symbol: 'NVDA',
+        assetClass: 'stock',
+        interval: '1d',
+        from: '2024-06-06',
+        to: '2024-06-11',
+        adjustment,
+        session: 'regular',
+      };
+      const a = await railway.getBars(req);
+      const b = await studio.getBars(req);
+      expect(b.bars.length).toBe(4);
+      expect(b.dataVersion).toBe(a.dataVersion);
+      expect(b.warnings).toEqual(a.warnings);
+      expect(JSON.stringify(b.bars)).toBe(JSON.stringify(a.bars));
+    }
+    const split = await dailyBars(sql, ['NVDA', 'SPY'], '2024-06-06', '2024-06-11', 'split_only', {
+      rounding,
+      now: () => NOW,
+    });
+    const nv = split.get('NVDA');
+    if (!nv || nv instanceof Error) throw nv ?? new Error('no NVDA');
+    expect(nv.bars.map((x) => x.close.toString())).toEqual([
+      '120.998',
+      '120.888',
+      '121.79',
+      '120.91',
+    ]);
+    expect(nv.bars[1]!.volume.toString()).toBe('412385800');
+    // The official open replaces the first trade (N663), adjusted like the bar.
+    expect(nv.bars[1]!.open.toString()).toBe('119.77');
+    expect(nv.bars[2]!.open.toString()).toBe('120.4');
+  });
+
+  it('refuses a symbol it does not hold instead of answering empty', async () => {
+    const r = await dailyBars(sql, ['NVDA', 'NOPE'], '2024-06-06', '2024-06-11', 'none', {
+      rounding,
+      now: () => NOW,
+    });
+    expect(r.get('NVDA')).not.toBeInstanceOf(Error);
+    expect(r.get('NOPE')).toBeInstanceOf(Error);
+  });
+
+  it('applies dividends on split_and_dividend', async () => {
+    const r = await dailyBars(sql, ['KO'], '2024-06-12', '2024-06-14', 'split_and_dividend', {
+      rounding,
+      now: () => new Date('2024-06-15T03:00:00Z'),
+    });
+    const ko = r.get('KO');
+    if (!ko || ko instanceof Error) throw ko ?? new Error('no KO');
+    const f = 1 - 0.485 / 62.83;
+    expect(ko.bars.map((b) => b.close.toNumber())).toEqual([
+      Number((63.01 * f).toFixed(4)),
+      Number((62.83 * f).toFixed(4)),
+      62.4,
+    ]);
+  });
+
+  it('records a dated re-adjustment when a factor set changes', async () => {
+    actions = [
+      ...actions,
+      {
+        vendorActionId: 'ko-div-2',
+        kind: 'cash_dividend',
+        symbol: 'KO',
+        otherSymbol: null,
+        exDate: '2024-06-13',
+        recordDate: null,
+        payableDate: null,
+        processDate: null,
+        oldRate: null,
+        newRate: null,
+        cashRate: '0.1',
+        payload: { id: 'ko-div-2', rate: 0.1 },
+      },
+    ];
+    const before = vendorRequests;
+    const r = await updateNightly(ctx());
+    expect(vendorRequests).toBeGreaterThan(before);
+    expect(r.factors.readjusted).toBe(1);
+    const rows = await sql<
+      { from_set: number; to_set: number; affects_before: string; reason: string }[]
+    >`
+      SELECT r.from_set, r.to_set, r.affects_before::text AS affects_before, r.reason
+        FROM store.readjustment r JOIN store.instrument i USING (instrument_id)
+       WHERE i.symbol = 'KO' ORDER BY r.readjustment_id`;
+    expect(rows.map((x) => [x.from_set, x.to_set])).toEqual([
+      [null, 1],
+      [1, 2],
+    ]);
+    expect(rows[1]!.affects_before).toBe('2024-06-13');
+    // The old set is kept.
+    const [sets] = await sql<{ n: string }[]>`
+      SELECT count(*) AS n FROM store.factor_set s JOIN store.instrument i USING (instrument_id) WHERE i.symbol = 'KO'`;
+    expect(Number(sets!.n)).toBe(2);
+    const versions = await sql<{ kind: string; status: string }[]>`
+      SELECT kind, status FROM store.store_version ORDER BY version`;
+    expect(versions).toEqual([
+      { kind: 'backfill', status: 'done' },
+      { kind: 'update', status: 'done' },
+    ]);
+  });
+
+  it('exports to COPY files and restores them exactly', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ms-export-'));
+    const r = await exportCopy(sql, dir, { now: NOW });
+    expect(r.path).toContain('market_store-');
+    await ensureDatabase(server!, RESTORED);
+    const restored = connect(server!, RESTORED);
+    try {
+      await migrate(restored);
+      const loaded = await importCopy(restored, r.path);
+      for (const { table, rows } of loaded) {
+        const [a] = await sql.unsafe<{ n: string }[]>(`SELECT count(*) AS n FROM ${table}`);
+        expect(rows, table).toBe(Number(a!.n));
+      }
+      const read = await dailyBars(restored, ['NVDA'], '2024-06-06', '2024-06-11', 'split_only', {
+        rounding,
+        now: () => NOW,
+      });
+      const orig = await dailyBars(sql, ['NVDA'], '2024-06-06', '2024-06-11', 'split_only', {
+        rounding,
+        now: () => NOW,
+      });
+      expect(JSON.stringify(read.get('NVDA'))).toBe(JSON.stringify(orig.get('NVDA')));
+    } finally {
+      await restored.end();
+    }
+    await expect(exportCopy(sql, join('/Users/x/Dropbox', 'y'))).rejects.toBeInstanceOf(
+      ExportRefused,
+    );
+    // pg_dump older than the server's 18 is refused (CI has 16 on the runner).
+    await expect(
+      exportDump(server!, DB, dir, { pgDump: '/nonexistent/pg_dump' }),
+    ).rejects.toBeInstanceOf(ExportRefused);
+  });
+
+  it('runs the deletion drill on a copy, then for real', async () => {
+    const exportDir = await mkdtemp(join(tmpdir(), 'ms-drill-'));
+    await writeFile(join(exportDir, 'market_store-20240612T030000Z.dump'), 'x');
+    await writeFile(join(exportDir, 'unrelated.txt'), 'kept');
+    await sql.end();
+    const copy = await runDrill(server!, {
+      database: DB,
+      vendor: 'alpaca',
+      live: false,
+      exportDir,
+      now: () => NOW,
+    });
+    expect(copy.live).toBe(false);
+    expect(copy.copyDropped).toBe(true);
+    expect(copy.remaining.filter((r) => r.vendor === 'alpaca')).toEqual([]);
+    expect(copy.remaining.map((r) => `${r.table}/${r.vendor}`).sort()).toEqual([
+      'store.fetch_batch/tm-cloud',
+      'store.instrument/tm-cloud',
+      'store.membership_period/tm-cloud',
+      'store.symbol_history/tm-cloud',
+    ]);
+    expect(copy.tables.find((x) => x.table === 'store.bar_1d_raw')).toMatchObject({
+      before: 9,
+      vendorBefore: 9,
+      after: 0,
+    });
+    expect(copy.exportFiles).toEqual(['market_store-20240612T030000Z.dump']);
+    expect(copy.exportsWiped).toBe(false);
+    // The store itself is untouched by a drill on a copy.
+    sql = connect(server!, DB);
+    const [held] = await sql<{ n: string }[]>`SELECT count(*) AS n FROM store.bar_1d_raw`;
+    expect(Number(held!.n)).toBe(9);
+    expect(await readdir(exportDir)).toHaveLength(2);
+    await sql.end();
+
+    const live = await runDrill(server!, { database: DB, vendor: 'alpaca', live: true, exportDir });
+    expect(live.remaining.filter((r) => r.vendor === 'alpaca')).toEqual([]);
+    expect(live.exportsWiped).toBe(true);
+    expect(await readdir(exportDir)).toEqual(['unrelated.txt']);
+    sql = connect(server!, DB);
+    const [gone] = await sql<{ n: string }[]>`SELECT count(*) AS n FROM store.bar_1d_raw`;
+    expect(Number(gone!.n)).toBe(0);
+    // Instruments and membership (the app's, not the vendor's) stay.
+    const [kept] = await sql<{ n: string }[]>`SELECT count(*) AS n FROM store.instrument`;
+    expect(Number(kept!.n)).toBe(4);
+  });
+});

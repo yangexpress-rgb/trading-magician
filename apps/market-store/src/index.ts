@@ -1,0 +1,19 @@
+/**
+ * The market store's public face for other Studio programs (the Studio
+ * back-test runner, the ML readers): read bars as the app reads Alpaca, and
+ * the store version to record beside `ran_on` (ADR 0223, decision 5).
+ */
+export { createStoreHistory, dailyBars, NotInStoreError, storeTransport } from './read';
+export type { StoreReadOptions } from './read';
+export type { Rounding } from './adjust';
+export { connect, companionServer, currentStoreVersion, type ServerAddress, type Sql } from './db';
+export {
+  companionHome,
+  readCompanionSettings,
+  readStoreSettings,
+  storeHome,
+  STORE_DB,
+} from './config';
+export { coverageSummary } from './coverage';
+export type { CoverageSink, CoverageSummary, NonBarMirror } from './cloud';
+export type { MarketDataVendor } from './vendor';
