@@ -1,4 +1,4 @@
--- An account that is turned off is not valued any more (N827). Its earlier rows stay as they are.
+-- An account that is turned off is not valued any more (N829). Its earlier rows stay as they are.
 -- Without this, an inactive account kept being read through its platform's key, which can belong
 -- to another account, and collected that account's figures under its own name.
 CREATE OR REPLACE FUNCTION claim_valuations(p_lease_seconds integer, p_every_seconds integer, p_limit integer)

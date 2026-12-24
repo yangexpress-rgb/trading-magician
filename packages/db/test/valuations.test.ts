@@ -121,7 +121,7 @@ describe('valuation queue', () => {
     ).toEqual([]);
   });
 
-  it('does not claim an account that is turned off (N827)', async () => {
+  it('does not claim an account that is turned off (N829)', async () => {
     const reset = { valuationLeaseExpiresAt: null, valuedAt: null };
     await t.owner.db
       .update(tradingAccounts)
