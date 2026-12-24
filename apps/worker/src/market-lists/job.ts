@@ -2,7 +2,7 @@ import {
   AlpacaClient,
   fetchMostActives,
   fetchMovers,
-  type AlpacaCredentials,
+  type AlpacaClientOptions,
   type Fetch,
   type MarketList,
 } from '@tm/alpaca';
@@ -19,7 +19,8 @@ import { regularSession, nyDate } from '@tm/domain';
 
 export interface MarketListJobOptions {
   db: Database;
-  credentials: AlpacaCredentials;
+  /** The app key, or a function giving the current one (N826). */
+  credentials: AlpacaClientOptions['credentials'];
   fetch?: Fetch | undefined;
   /** Tests and E2E only: a local fake in place of Alpaca's hosts. */
   fake?: { tradingUrl: string; dataUrl: string } | undefined;

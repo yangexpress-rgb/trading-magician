@@ -82,7 +82,9 @@ test('settings sections, profile formats and notification preferences', async ({
   await expect(page.getByLabel('A strategy is paused for safety (always shown)')).toBeDisabled();
   await expect(page.getByLabel('A strategy is paused for safety (always shown)')).toBeChecked();
   await expect(
-    page.getByLabel('A data feed or trading platform stops responding (always shown)'),
+    page.getByLabel(
+      'A data feed or trading platform stops responding, or Alpaca refuses a key (always shown)',
+    ),
   ).toBeDisabled();
   await page.getByLabel('A strategy starts').uncheck();
   await page.getByRole('button', { name: 'Save notification preferences' }).click();

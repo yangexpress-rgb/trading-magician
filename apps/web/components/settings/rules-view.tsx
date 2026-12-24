@@ -74,6 +74,8 @@ const WHEN_TEXT: Record<ReadingSource, string> = {
     'Judged when the ML host reports a feature-store build, after the close each trading day.',
   lab_host:
     'Judged every minute on trading days, from 30 minutes before each scheduled index-outlook run (9:10 AM, 10 minutes before the close, 31 minutes after it, and 9:30 PM) to 20 minutes after it, and until the host is back once it was reported silent.',
+  alpaca_traffic:
+    'Judged every minute from the worker’s count of each Alpaca key’s requests, and once more the minute after a refused key is no longer used.',
   run_options: 'Judged on each options decision day of the run.',
   run_machine: 'Judged each time a state-machine move finishes, gets stuck or is superseded.',
   run_broker:

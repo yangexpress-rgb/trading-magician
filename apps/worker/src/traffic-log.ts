@@ -1,4 +1,4 @@
-import { sharedAlpacaBudget, type AlpacaRequestBudget } from '@tm/alpaca';
+import { sharedAlpacaBudget, type AlpacaRequestBudget, type KeyTraffic } from '@tm/alpaca';
 import type { Logger } from 'pino';
 import { drainBatchFailures, drainQuoteTrail } from './routed-quotes';
 
@@ -21,10 +21,14 @@ export function startTrafficLog(options: {
   budget?: AlpacaRequestBudget;
   /** N660: each live stream's trades and quotes, symbols, state and reconnects. */
   streams?: { drain(): object[] } | undefined;
+  /** N826: each minute's per-key counts, for the refused-key alert. */
+  onKeys?: ((keys: KeyTraffic[]) => void) | undefined;
 }): TrafficLog {
   const budget = options.budget ?? sharedAlpacaBudget;
   const flush = () => {
-    for (const key of budget.drainTraffic()) {
+    const keys = budget.drainTraffic();
+    options.onKeys?.(keys);
+    for (const key of keys) {
       const log = key.throttled > 0 || key.timeouts > 0 ? options.logger.warn : options.logger.info;
       log.call(options.logger, { event: 'alpaca.traffic', ...key }, 'alpaca requests last minute');
     }

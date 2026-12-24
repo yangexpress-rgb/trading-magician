@@ -58,7 +58,7 @@ import { fakeCboeOptionsFetch } from './options/cboe-options-fake';
 import { alpacaChainSource } from './options/alpaca-chain';
 import { alpacaUnderlyingSpot } from './options/underlying-spot';
 import { optionsFeedProvider } from './options/feed';
-import { resolveOptionsAlpacaKey } from './options/app-key';
+import { resolveOptionsAlpacaKey, startAppKeyReload, type AppKeyHolder } from './options/app-key';
 import { startLiveChainLoop, type LiveChainLoop } from './options/live-chain';
 import { startOptionsLoop, type OptionsLoop } from './options/loop';
 import { marketInputs } from './options/market-inputs';
@@ -124,6 +124,7 @@ import { startCompanionFetchLoop, type CompanionFetchLoop } from './companion-fe
 import { fetchLabSymbolBars, fetchSipPage } from './trackb-sip';
 import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/loop';
 import { startLabHostWatchLoop, type LabHostWatchLoop } from './lab-host-watch';
+import { startAlpacaKeyWatch } from './alpaca-key-watch';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
 import { backtestRunner } from './runner-name';
@@ -157,6 +158,7 @@ let screens: StockScreenLoop | undefined;
 let watchQuotes: WatchQuoteLoop | undefined;
 let trafficLog: TrafficLog | undefined;
 let alpacaStreams: AlpacaStreams | undefined;
+let appKeyReload: AppKeyHolder | undefined;
 let marketLists: MarketListLoop | undefined;
 let corporateActionsLoop: CorporateActionLoop | undefined;
 let companies: CompanyReportLoop | undefined;
@@ -456,7 +458,19 @@ if (databaseUrl) {
   });
   // Watch list prices (N292, ADR 0101), only while someone has their list open.
   // What the worker asks Alpaca for, once a minute.
-  trafficLog = startTrafficLog({ logger, streams: alpacaStreams });
+  // N826: a key Alpaca refuses is told to the admin in the app, not only logged.
+  const keyWatch = databaseUrl
+    ? startAlpacaKeyWatch({
+        core: db,
+        logger,
+        appKey: () => appKeyReload?.current().keyId.slice(-4),
+      })
+    : undefined;
+  trafficLog = startTrafficLog({
+    logger,
+    streams: alpacaStreams,
+    onKeys: keyWatch ? (keys) => keyWatch.minute(keys) : undefined,
+  });
   watchQuotes = startWatchQuoteLoop({
     db,
     providers,
@@ -485,10 +499,25 @@ if (databaseUrl) {
           privateKey: credentialKey,
           logger,
         });
+    // N826: the stored key is looked up again every minute, so a key replaced in the app is
+    // used from the next request on, without a restart.
+    if (resolved)
+      appKeyReload = startAppKeyReload({
+        initial: resolved,
+        resolve: () =>
+          resolveOptionsAlpacaKey({
+            db,
+            env: { keyId: env.OPTIONS_ALPACA_KEY_ID, secretKey: env.OPTIONS_ALPACA_SECRET_KEY },
+            privateKey: credentialKey,
+            logger,
+          }),
+        logger,
+      });
+    const reload = appKeyReload;
     const appKey = env.ALPACA_FAKE
       ? new FakeAlpaca({ now: () => new Date() }).credentials
-      : resolved
-        ? { keyId: resolved.keyId, secretKey: resolved.secretKey }
+      : reload
+        ? () => reload.current()
         : undefined;
     if (resolved?.source === 'admin_feed')
       logger.info("options data uses the platform admin's Alpaca paper feed key");
@@ -1041,6 +1070,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     trafficLog?.flush();
     trafficLog?.stop();
     alpacaStreams?.stop();
+    appKeyReload?.stop();
     // Finish the current run (or give up its lease to lapse), then exit.
     void (async () => {
       await Promise.all([
