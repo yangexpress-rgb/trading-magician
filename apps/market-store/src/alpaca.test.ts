@@ -36,36 +36,42 @@ function vendor(
 }
 
 describe('Alpaca adapter', () => {
-  it('asks for raw SIP daily bars by the hundred and follows pages', async () => {
-    const symbols = Array.from({ length: 150 }, (_, i) => `S${i}`);
+  it('asks for raw SIP daily bars one symbol a request, as back tests do, and follows pages', async () => {
+    const symbols = ['DD', 'DOW', 'KO'];
     const { v, calls } = vendor((url) => {
       const u = new URL(url);
-      const first = u.searchParams.get('symbols')!.split(',')[0]!;
+      const asked = u.searchParams.get('symbols')!;
       if (!u.searchParams.get('page_token'))
         return json({
           bars: {
-            [first]: [{ t: '2024-06-07T04:00:00Z', o: 1, h: 1, l: 1, c: 1, v: 1, n: 1, vw: 1 }],
+            [asked]: [{ t: '2024-06-07T04:00:00Z', o: 1, h: 1, l: 1, c: 1, v: 1, n: 1, vw: 1 }],
           },
           next_page_token: 'p2',
         });
       return json({
         bars: {
-          [first]: [{ t: '2024-06-10T04:00:00Z', o: 2, h: 2, l: 2, c: 2, v: 2, n: 2, vw: 2 }],
+          [asked]: [{ t: '2024-06-10T04:00:00Z', o: 2, h: 2, l: 2, c: 2, v: 2, n: 2, vw: 2 }],
         },
         next_page_token: null,
       });
     });
     const r = await v.dailyBars(symbols, '2024-06-07', '2024-06-10', 'raw');
-    expect(r.requests).toBe(4);
-    expect(calls).toHaveLength(4);
+    expect(r.requests).toBe(6);
+    expect(calls).toHaveLength(6);
+    expect(calls.map((c) => c.url.searchParams.get('symbols'))).toEqual([
+      'DD',
+      'DD',
+      'DOW',
+      'DOW',
+      'KO',
+      'KO',
+    ]);
     const q = calls[0]!.url.searchParams;
-    expect(q.get('symbols')!.split(',')).toHaveLength(100);
     expect(q.get('adjustment')).toBe('raw');
     expect(q.get('feed')).toBe('sip');
     expect(q.get('timeframe')).toBe('1Day');
     expect(q.get('end')).toBe('2024-06-12T00:00:00.000Z');
-    expect(r.data.get('S0')!.map((b) => b.c)).toEqual([1, 2]);
-    expect(r.data.get('S100')!.map((b) => b.c)).toEqual([1, 2]);
+    for (const s of symbols) expect(r.data.get(s)!.map((b) => b.c)).toEqual([1, 2]);
     // The key goes in headers only, never the URL.
     expect(calls.every((c) => !c.url.toString().includes('secret'))).toBe(true);
     expect(calls[0]!.headers.get('APCA-API-SECRET-KEY')).toBe('secret-never-printed');

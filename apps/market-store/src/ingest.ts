@@ -65,7 +65,7 @@ async function tagged<T>(
   }
 }
 
-/** Raw daily bars for these instruments over [from, to], in vendor batches of 100 symbols. */
+/** Raw daily bars for these instruments over [from, to], 100 instruments per store batch, one symbol per vendor request (N821). */
 export async function ingestDailyBars(
   sql: Sql,
   vendor: MarketDataVendor,
