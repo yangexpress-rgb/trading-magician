@@ -37,7 +37,9 @@ may be kept.
    that removes one vendor's rows and reports what is left, so §20(d) can be met within 5 business
    days.
 5. **No vendor call at run time.** Back tests and ML read only the store; each run records store
-   version and data-through date beside `ran_on` and `ran_commit`.
+   version and data-through date beside `ran_on` and `ran_commit`. (N820: `ran_commit` names the
+   engine that ran the simulation, which parity compares; when the Studio's companion runs from
+   another checkout than the engine, its own commit is kept beside it as `runner_commit`.)
 6. **Updater limits.** At night, capped at about 10% of the shared Alpaca request budget, off the
    outlook windows (09:05–09:20, 15:50 or 12:50 on half days, 16:25–16:50, 21:25–21:50 New York).
 7. **Railway keeps recording** what cannot be fetched again (the evening option chains, CBOE

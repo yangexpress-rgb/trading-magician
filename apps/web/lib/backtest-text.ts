@@ -231,14 +231,20 @@ export function failureText(f: RunFailure): string {
 
 /**
  * N812: which runner ran a back test and the code commit it ran, in one line. Runs from before
- * N812 (or a claimed run not yet named) say so rather than guess.
+ * N812 (or a claimed run not yet named) say so rather than guess. N820: when the Studio's
+ * companion is not the engine's checkout, both commits: the engine's first (what parity
+ * compares), then the runner's.
  */
 export function ranOnText(
   run: Pick<BacktestRunSummaryDto, 'ranOn' | 'ranCommit'> &
-    Partial<Pick<BacktestRunSummaryDto, 'storeVersion' | 'dataThrough'>>,
+    Partial<Pick<BacktestRunSummaryDto, 'runnerCommit' | 'storeVersion' | 'dataThrough'>>,
 ): string {
   if (!run.ranOn) return 'Ran on: not recorded';
-  const line = `Ran on: ${run.ranOn}, commit ${run.ranCommit ? run.ranCommit.slice(0, 8) : 'not known'}`;
+  const short = (c: string | null | undefined) => (c ? c.slice(0, 8) : 'not known');
+  const twoCommits = !!run.runnerCommit && run.runnerCommit !== run.ranCommit;
+  const line = twoCommits
+    ? `Ran on: ${run.ranOn}, engine ${short(run.ranCommit)} · runner ${short(run.runnerCommit)}`
+    : `Ran on: ${run.ranOn}, commit ${short(run.ranCommit)}`;
   // N817 (ADR 0223, decision 5): a Studio run names the market store it read.
   if (!run.storeVersion) return line;
   return `${line} · market store version ${run.storeVersion}, data through ${

@@ -75,7 +75,11 @@ export async function claimForStudio(
         continue;
       }
       await inTenant(async (tx) => {
-        await recordRunner(tx, runId, worker, { name: STUDIO_RUNNER_NAME, commit: request.commit });
+        await recordRunner(tx, runId, worker, {
+          name: STUDIO_RUNNER_NAME,
+          commit: request.commit,
+          runnerCommit: request.runnerCommit ?? null,
+        });
         await recordStudioStore(tx, runId, worker, request.store);
       });
       let renewed = Date.now();
