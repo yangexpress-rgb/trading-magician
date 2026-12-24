@@ -204,11 +204,19 @@ export async function startLocalStore(options: LocalStoreOptions): Promise<Local
 
 /**
  * Connects to a local store that a running companion already started, or
- * returns null. `status` uses this so it can run beside `run`.
+ * returns null. `status` uses this so it can run beside `run`. With `readOnly`,
+ * the database refuses every write on this connection.
  */
-export async function connectRunningStore(options: LocalStoreOptions): Promise<LocalStore | null> {
+export async function connectRunningStore(
+  options: LocalStoreOptions & { readOnly?: boolean },
+): Promise<LocalStore | null> {
   const url = `postgres://${PG_USER}:${encodeURIComponent(options.password)}@127.0.0.1:${options.port}/${RESEARCH_DB}`;
-  const sql = postgres(url, { max: 1, connect_timeout: 2, onnotice: () => undefined });
+  const sql = postgres(url, {
+    max: 1,
+    connect_timeout: 2,
+    onnotice: () => undefined,
+    ...(options.readOnly ? { connection: { default_transaction_read_only: true } } : {}),
+  });
   try {
     await sql`select 1`;
     return { sql, url, stop: () => sql.end({ timeout: 5 }) };
