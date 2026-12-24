@@ -52,6 +52,9 @@ import { makeLog } from './log';
 import { TokenBucket, realClock } from './rate-limit';
 import {
   backfillDaily,
+  backfillMinute,
+  backfillOptions,
+  mirrorChains,
   gitCommit,
   lastFinalDay,
   nightlyDue,
@@ -61,6 +64,10 @@ import {
 } from './run';
 import { WindowGuard } from './windows';
 import { must } from './util';
+import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
+import type { IntradaySeries } from './intraday';
+import { planText, storePlan } from './plan';
+import { scopeInstruments } from './universe';
 
 /**
  * The market store's command line (ADR 0223, P1). Run from the store's own
@@ -75,7 +82,17 @@ import { must } from './util';
  *   migrate                        creates the market_store database and its tables
  *   check-key                      one tiny Alpaca request: does SIP data come back?
  *   backfill-daily [--from D] [--to D] [--symbols A,B] [--with-app-stocks]
- *   update [--with-app-stocks]     the nightly incremental (bars, auctions, actions, factors)
+ *   backfill-minute [--from D] [--to D] [--symbols A,B] [--series 1m|5m|both] [--concurrency n]
+ *                                  1-minute bars from 2020-01-02 (N818), resumable by symbol-month;
+ *                                  --series 5m also stores Alpaca's own 5Min bars
+ *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
+ *                                  option contracts (expired too) and daily OPRA bars from Feb 2024
+ *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
+ *   plan [--to D]                  request counts, run times and sizes of every backfill (no request)
+ *   compare-5m [--symbols A,B] [--from D] [--to D] [--apply]
+ *                                  Alpaca's 5Min bars against those built from 1-minute bars
+ *   update [--with-app-stocks]     the nightly incremental (daily bars, auctions, actions, factors,
+ *                                  and once their backfills ran: 1-minute, options, chain mirror)
  *   nightly                        the LaunchAgent's tick: runs `update` once a night from 22:00 New York
  *   coverage [--json]              coverage summary (and misses)
  *   compare [--symbols A,B] [--from D] [--to D] [--apply]
@@ -173,17 +190,38 @@ async function vendorFor(e: Env, guarded: boolean) {
 }
 
 async function runContext(e: Env, sql: Sql, withUniverse: boolean): Promise<RunContext> {
-  // The companion's settings give the cloud address and pairing token (the universe) only.
+  // The companion's settings give the cloud address and pairing token (the universe and the
+  // core_mirror fetches) only.
   const companion = withUniverse ? await readCompanionSettings(companionHome()) : null;
+  const vendor = await vendorFor(e, true);
+  const cloud = companion ? new CloudClient(companion.apiBase, companion.token) : null;
   return {
     sql,
-    vendor: await vendorFor(e, true),
-    universe: companion ? new CloudClient(companion.apiBase, companion.token) : null,
+    vendor,
+    intraday: vendor,
+    options: vendor,
+    universe: cloud,
+    chains: cloud,
     now: () => new Date(),
     log: e.log,
     scopeFrom: e.settings.scopeFrom,
+    minuteFrom: e.settings.minuteFrom,
+    concurrency: e.settings.backfillConcurrency,
     commit: await gitCommit(APP_DIR),
   };
+}
+
+const list = (v: string | undefined) =>
+  v
+    ?.split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+
+function concurrencyFlag(v: string | undefined, fallback: number): number {
+  if (v === undefined) return fallback;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 16) throw new Error('--concurrency is 1 to 16');
+  return n;
 }
 
 async function ask(question: string): Promise<string> {
@@ -284,6 +322,108 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       });
     }
+    case 'backfill-minute': {
+      const e = await env();
+      const symbols = list(f.str('symbols'));
+      const seriesFlag = f.str('series') ?? '1m';
+      const series: IntradaySeries[] =
+        seriesFlag === '1m'
+          ? ['bar_1m']
+          : seriesFlag === '5m'
+            ? ['bar_5m']
+            : seriesFlag === 'both'
+              ? ['bar_1m', 'bar_5m']
+              : (() => {
+                  throw new Error('--series is 1m, 5m or both');
+                })();
+      return withStore(e, async (sql) => {
+        const ctx = await runContext(e, sql, false);
+        ctx.concurrency = concurrencyFlag(f.str('concurrency'), e.settings.backfillConcurrency);
+        const from = date(f.str('from'), 'from');
+        const to = date(f.str('to'), 'to');
+        const r = await backfillMinute(ctx, {
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
+          ...(symbols?.length ? { symbols } : {}),
+          series,
+        });
+        out(`Store version ${r.version} done.`);
+        return 0;
+      });
+    }
+    case 'backfill-options': {
+      const e = await env();
+      const underlyings = list(f.str('underlyings'));
+      return withStore(e, async (sql) => {
+        const ctx = await runContext(e, sql, false);
+        ctx.concurrency = concurrencyFlag(f.str('concurrency'), e.settings.backfillConcurrency);
+        const to = date(f.str('to'), 'to');
+        const r = await backfillOptions(ctx, {
+          ...(underlyings?.length ? { underlyings } : {}),
+          ...(to ? { to } : {}),
+          withoutOpening: f.has('without-opening'),
+        });
+        out(`Store version ${r.version} done.`);
+        return 0;
+      });
+    }
+    case 'mirror-chains': {
+      const e = await env();
+      return withStore(e, async (sql) => {
+        const ctx = await runContext(e, sql, true);
+        const r = await mirrorChains(ctx, { full: f.has('full') });
+        out(
+          `Store version ${r.version}: ${r.days} underlying-days of recorded chains (${r.mode}), ${r.rows} contracts.`,
+        );
+        return 0;
+      });
+    }
+    case 'plan': {
+      const e = await env();
+      return withStore(e, async (sql) => {
+        const to = date(f.str('to'), 'to') ?? lastFinalDay(new Date());
+        const concurrency = e.settings.backfillConcurrency;
+        const lines = await storePlan(sql, {
+          to,
+          minuteFrom: e.settings.minuteFrom,
+          cap: e.settings.requestsPerMinute,
+          concurrency,
+        });
+        for (const l of planText(lines, e.settings.requestsPerMinute, concurrency)) out(l);
+        return 0;
+      });
+    }
+    case 'compare-5m': {
+      const e = await env();
+      const symbols = list(f.str('symbols')) ?? FIVE_MIN_SAMPLE;
+      return withStore(e, async (sql) => {
+        const vendor = await vendorFor(e, true);
+        const to = date(f.str('to'), 'to') ?? lastFinalDay(new Date());
+        const from = date(f.str('from'), 'from') ?? to;
+        const r = await runCompareFive(sql, vendor, await scopeInstruments(sql, symbols), {
+          from,
+          to,
+        });
+        const file = join(
+          logDir(e.home),
+          `compare-5m-${new Date().toISOString().replace(/[:.]/g, '')}.json`,
+        );
+        await writeFile(file, `${JSON.stringify(r, null, 2)}\n`, { mode: 0o600 });
+        out(
+          `5-minute bars: ${r.identical}/${r.compared} identical to Alpaca's (${r.onlyAlpaca} only at Alpaca, ${r.onlyStore} only built); fields differing: ${JSON.stringify(r.differing)}.`,
+        );
+        out(`5-minute source that matches Alpaca: ${r.recommended}. Report: ${file}`);
+        if (f.has('apply')) {
+          await writeStoreSettings(e.home, { ...e.settings, fiveMinuteSource: r.recommended });
+          out(
+            r.recommended === 'stored'
+              ? "Settings now read 5-minute bars from Alpaca's stored 5Min bars: run backfill-minute --series 5m."
+              : 'Settings now build 5-minute bars from the 1-minute bars.',
+          );
+        }
+        return r.recommended === 'aggregate' ? 0 : 2;
+      });
+    }
     case 'update': {
       const e = await env();
       return withStore(e, async (sql) => {
@@ -367,6 +507,24 @@ async function main(argv: string[]): Promise<number> {
           const v = await currentStoreVersion(sql);
           out(
             `Schema ${await schemaVersion(sql)}; store version ${v?.version ?? 'none'}, data through ${v?.dataThrough ?? 'n/a'}.`,
+          );
+          const [x] = await sql<
+            {
+              m1: string | null;
+              m5: string | null;
+              o1: string | null;
+              o30: string | null;
+              ch: Date | null;
+            }[]
+          >`SELECT (SELECT max(through)::text FROM store.intraday_progress WHERE series = 'bar_1m') AS m1,
+                   (SELECT max(through)::text FROM store.intraday_progress WHERE series = 'bar_5m') AS m5,
+                   (SELECT max(through)::text FROM store.option_progress WHERE series = 'option_1d') AS o1,
+                   (SELECT max(through)::text FROM store.option_progress WHERE series = 'option_open30') AS o30,
+                   (SELECT last_pull_at FROM store.mirror_state WHERE dataset = 'option_chains') AS ch`;
+          out(
+            `1-minute through ${x?.m1 ?? 'not backfilled'}; Alpaca 5Min through ${x?.m5 ?? 'not stored'} ` +
+              `(5-minute bars read from: ${e.settings.fiveMinuteSource}); option bars through ${x?.o1 ?? 'not backfilled'} ` +
+              `(opening 30-minute: ${x?.o30 ?? 'none'}); chain mirror last pulled ${x?.ch?.toISOString() ?? 'never'}.`,
           );
         } catch {
           out(`Database ${STORE_DB}: not migrated yet (run migrate).`);
@@ -484,14 +642,14 @@ async function main(argv: string[]): Promise<number> {
         out(
           `  ${t.table} [${t.class}]: ${t.before} rows, ${t.vendorBefore} ${vendor} → ${t.after} left`,
         );
-      const left = r.remaining.filter((x) => x.vendor === vendor);
+      const left = r.remaining.filter((x) => x.vendor === vendor || x.origin === vendor);
       out(
         left.length
           ? `STILL HELD from ${vendor}: ${JSON.stringify(left)}`
           : `Nothing from ${vendor} is left.`,
       );
       out(
-        `What remains: ${r.remaining.map((x) => `${x.table}/${x.vendor}=${x.rows}`).join(', ') || 'nothing'}.`,
+        `What remains: ${r.remaining.map((x) => `${x.table}/${x.vendor}${x.origin ? ` (origin ${x.origin})` : ''}=${x.rows}`).join(', ') || 'nothing'}.`,
       );
       if (!r.exportFolders.length) out('No export folder is set (export <folder> sets it).');
       for (const x of r.exportFolders)
@@ -564,7 +722,7 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       out(
-        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, update, nightly, coverage, compare, drill, export, import-copy',
+        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, mirror-chains, plan, update, nightly, coverage, compare, compare-5m, drill, export, import-copy',
       );
       return command ? 1 : 0;
   }

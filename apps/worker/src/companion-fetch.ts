@@ -183,7 +183,10 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         // The admin's mirror of Core's inputs for the Studio's store (ADR 0223, N816).
         if (!(await deps.isAdmin?.(userId)))
           throw new Error('Only a platform admin may mirror Core’s data');
-        return readCoreMirrorPage(deps.db, request as FetchRequest<'core_mirror'>);
+        // Recorded option chains (N818) live in the Research Store.
+        return readCoreMirrorPage(deps.db, request as FetchRequest<'core_mirror'>, {
+          research: deps.research,
+        });
       case 'backtest_claim':
         if (!context) throw new Error('The asking computer is unknown');
         if (!deps.studioBacktests)

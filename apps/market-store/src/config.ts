@@ -113,6 +113,19 @@ export const StoreSettings = z.object({
   priceDecimals: z.number().int().min(0).max(10).nullable().default(4),
   /** Whether split-adjusted volume is rounded to whole shares. */
   roundVolume: z.boolean().default(true),
+  /**
+   * Where 5-minute bars are read from (N818): built from the stored 1-minute
+   * bars, or Alpaca's own 5Min bars stored beside them (`backfill-minute
+   * --series 5m`). `compare-5m --apply` sets it from what matches Alpaca.
+   */
+  fiveMinuteSource: z.enum(['aggregate', 'stored']).default('aggregate'),
+  /** First day of 1-minute bars (scope (b), N818). */
+  minuteFrom: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .default('2020-01-02'),
+  /** Units of the intraday and options backfills fetched side by side (all under the cap). */
+  backfillConcurrency: z.number().int().min(1).max(16).default(4),
 });
 export type StoreSettings = z.infer<typeof StoreSettings>;
 

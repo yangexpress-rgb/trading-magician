@@ -218,7 +218,193 @@ export const MIGRATIONS: readonly Migration[] = [
        )`,
     ],
   },
+  {
+    id: 2,
+    name: 'intraday, options daily and the chain mirror (N818)',
+    statements: [
+      // Raw 1-minute and 5-minute bars exactly as Alpaca returns them (adjustment=raw, SIP),
+      // partitioned by month of the bar's start (UTC). `ts` is the bar's start; Alpaca's own
+      // text for it is kept in `t_text` only when it is not the canonical second-precision form,
+      // so a row is small (about 1.1 billion 1-minute rows for scope (b) from 2020).
+      ...(['bar_1m_raw', 'bar_5m_raw'] as const).flatMap((table) => [
+        `CREATE TABLE store.${table} (
+           instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
+           ts timestamptz NOT NULL,
+           t_text text,
+           o numeric NOT NULL,
+           h numeric NOT NULL,
+           l numeric NOT NULL,
+           c numeric NOT NULL,
+           v numeric NOT NULL,
+           n bigint,
+           vw numeric,
+           ${SOURCE},
+           PRIMARY KEY (instrument_id, ts)
+         ) PARTITION BY RANGE (ts)`,
+        ...monthPartitions(table, '2020-01', '2027-12'),
+      ]),
+      // Per instrument and New York day: the intraday bars held (coverage reads this, not the
+      // billion-row tables). Derived from the raw rows, so tagged and deleted with them.
+      `CREATE TABLE store.intraday_day (
+         series text NOT NULL CHECK (series IN ('bar_1m', 'bar_5m')),
+         instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
+         day date NOT NULL,
+         rows integer NOT NULL,
+         first_ts timestamptz NOT NULL,
+         last_ts timestamptz NOT NULL,
+         ${SOURCE},
+         PRIMARY KEY (series, instrument_id, day)
+       )`,
+      // The resumable backfill's ledger: one row per series, instrument and month, with the last
+      // New York day asked for. A unit is done once asked through its end (rows may be 0).
+      `CREATE TABLE store.intraday_progress (
+         series text NOT NULL CHECK (series IN ('bar_1m', 'bar_5m')),
+         instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
+         month date NOT NULL,
+         through date NOT NULL,
+         rows integer NOT NULL,
+         store_version bigint REFERENCES store.store_version (version),
+         ${SOURCE},
+         PRIMARY KEY (series, instrument_id, month)
+       )`,
+      // Alpaca's option contracts (active and expired) as served, one row per OCC symbol.
+      `CREATE TABLE store.option_contract (
+         contract_id bigserial PRIMARY KEY,
+         symbol text NOT NULL,
+         underlying_symbol text NOT NULL,
+         root_symbol text,
+         expiry date NOT NULL,
+         option_right text NOT NULL CHECK (option_right IN ('call', 'put')),
+         strike numeric NOT NULL,
+         status text,
+         payload jsonb NOT NULL,
+         first_seen_at timestamptz NOT NULL DEFAULT now(),
+         ${SOURCE},
+         UNIQUE (vendor, symbol)
+       )`,
+      `CREATE INDEX option_contract_underlying_idx ON store.option_contract (underlying_symbol, expiry)`,
+      // Daily OPRA bars of each contract, raw as served.
+      `CREATE TABLE store.option_bar_1d_raw (
+         contract_id bigint NOT NULL REFERENCES store.option_contract (contract_id),
+         day date NOT NULL,
+         t text NOT NULL,
+         o numeric NOT NULL,
+         h numeric NOT NULL,
+         l numeric NOT NULL,
+         c numeric NOT NULL,
+         v numeric NOT NULL,
+         n bigint,
+         vw numeric,
+         ${SOURCE},
+         PRIMARY KEY (contract_id, day)
+       )`,
+      // Each session's first 30-minute OPRA bar (the one starting at the open): its VWAP is the
+      // options fill price on Railway (N664, ADR 0183). Other 30-minute bars are not kept.
+      `CREATE TABLE store.option_bar_open30_raw (
+         contract_id bigint NOT NULL REFERENCES store.option_contract (contract_id),
+         day date NOT NULL,
+         t text NOT NULL,
+         o numeric NOT NULL,
+         h numeric NOT NULL,
+         l numeric NOT NULL,
+         c numeric NOT NULL,
+         v numeric NOT NULL,
+         n bigint,
+         vw numeric,
+         ${SOURCE},
+         PRIMARY KEY (contract_id, day)
+       )`,
+      // The options backfill's ledger: contracts per underlying (unit 'all'), and bars per
+      // underlying and expiry month (unit 'YYYY-MM'), each with the last day asked for.
+      `CREATE TABLE store.option_progress (
+         series text NOT NULL CHECK (series IN ('contracts', 'option_1d', 'option_open30')),
+         underlying text NOT NULL,
+         unit text NOT NULL,
+         through date NOT NULL,
+         rows integer NOT NULL,
+         store_version bigint REFERENCES store.store_version (version),
+         ${SOURCE},
+         PRIMARY KEY (series, underlying, unit)
+       )`,
+      // Railway's recorded option chains (CBOE or Alpaca snapshots it took because they cannot be
+      // fetched again), mirrored nightly through core_mirror `option_chains`. The tag is the
+      // cloud's (tm-cloud); the chain's own source is kept, and origin_vendor names the market-data
+      // vendor behind it, so the deletion drill removes Alpaca-sourced chains with Alpaca.
+      `CREATE TABLE store.option_chain_mirror (
+         underlying_app_id uuid NOT NULL,
+         symbol text,
+         as_of_date date NOT NULL,
+         occ_symbol text,
+         expiry date NOT NULL,
+         strike numeric NOT NULL,
+         option_right text NOT NULL,
+         bid numeric,
+         ask numeric,
+         last numeric,
+         volume integer,
+         open_interest integer,
+         open_interest_date date,
+         iv numeric,
+         delta numeric,
+         gamma numeric,
+         vega numeric,
+         theta numeric,
+         rho numeric,
+         theo numeric,
+         iv_calc numeric,
+         delta_calc numeric,
+         gamma_calc numeric,
+         underlying_close numeric,
+         origin_source text NOT NULL,
+         origin_feed text NOT NULL,
+         origin_vendor text NOT NULL,
+         origin_file_timestamp timestamptz NOT NULL,
+         origin_fetched_at timestamptz NOT NULL,
+         origin_data_version text NOT NULL,
+         ${SOURCE},
+         PRIMARY KEY (underlying_app_id, as_of_date, expiry, strike, option_right)
+       )`,
+      `CREATE INDEX option_chain_mirror_symbol_idx ON store.option_chain_mirror (symbol, as_of_date)`,
+      `CREATE INDEX option_chain_mirror_batch_idx ON store.option_chain_mirror (batch_id)`,
+      // Where each mirrored dataset's nightly pull resumes (the cloud's nextUpdatedSince).
+      `CREATE TABLE store.mirror_state (
+         dataset text PRIMARY KEY,
+         next_updated_since timestamptz,
+         last_full_at timestamptz,
+         last_pull_at timestamptz,
+         last_batch uuid,
+         pages integer NOT NULL DEFAULT 0,
+         entities integer NOT NULL DEFAULT 0
+       )`,
+    ],
+  },
 ];
+
+/** `YYYY-MM` plus one month. */
+export function nextMonth(month: string): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+/** The partition of `table` holding bars that start in `month` (UTC). */
+export function partitionName(table: string, month: string): string {
+  return `${table}_p${month.replace('-', '')}`;
+}
+
+/** CREATE statements for the monthly partitions of a partitioned bar table, inclusive. */
+export function monthPartitions(table: string, from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let m = from; m <= to; m = nextMonth(m)) {
+    out.push(
+      `CREATE TABLE IF NOT EXISTS store.${partitionName(table, m)} PARTITION OF store.${table}
+         FOR VALUES FROM ('${m}-01 00:00:00+00') TO ('${nextMonth(m)}-01 00:00:00+00')`,
+    );
+  }
+  return out;
+}
+
+/** The partitioned (by month) tables. */
+export const PARTITIONED_TABLES = ['store.bar_1m_raw', 'store.bar_5m_raw'] as const;
 
 /**
  * Each table's class for ADR 0223 addition B: vendor prices, derived from
@@ -233,6 +419,17 @@ export const TABLE_CLASSES: Readonly<Record<string, 'vendor' | 'derived' | 'neit
   'store.factor': 'derived',
   'store.readjustment': 'derived',
   'store.coverage': 'derived',
+  'store.bar_1m_raw': 'vendor',
+  'store.bar_5m_raw': 'vendor',
+  'store.option_contract': 'vendor',
+  'store.option_bar_1d_raw': 'vendor',
+  'store.option_bar_open30_raw': 'vendor',
+  // Railway's recorded chains: vendor prices (CBOE's or Alpaca's), mirrored from the cloud.
+  'store.option_chain_mirror': 'vendor',
+  'store.intraday_day': 'derived',
+  'store.intraday_progress': 'derived',
+  'store.option_progress': 'derived',
+  'store.mirror_state': 'neither',
   'store.symbol_history': 'neither',
   'store.instrument': 'neither',
   'store.membership_period': 'neither',
@@ -242,6 +439,15 @@ export const TABLE_CLASSES: Readonly<Record<string, 'vendor' | 'derived' | 'neit
 
 /** Tables with the source tag, children first (the order a vendor's rows are deleted in). */
 export const TAGGED_TABLES = [
+  'store.intraday_day',
+  'store.intraday_progress',
+  'store.bar_1m_raw',
+  'store.bar_5m_raw',
+  'store.option_progress',
+  'store.option_bar_1d_raw',
+  'store.option_bar_open30_raw',
+  'store.option_contract',
+  'store.option_chain_mirror',
   'store.factor',
   'store.readjustment',
   'store.coverage',
@@ -254,3 +460,10 @@ export const TAGGED_TABLES = [
   'store.membership_period',
   'store.instrument',
 ] as const;
+
+/**
+ * Tables whose rows came through the cloud but hold another vendor's prices: the drill
+ * deletes a vendor's rows there by `origin_vendor` too (an Alpaca-sourced chain goes with
+ * Alpaca even though the cloud delivered it).
+ */
+export const ORIGIN_TABLES: ReadonlySet<string> = new Set(['store.option_chain_mirror']);
