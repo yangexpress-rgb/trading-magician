@@ -16,6 +16,7 @@ import {
   batchResendFacts,
   intentIdByKey,
   recordOrderNote,
+  hasOrderNote,
   heldForBatch,
   holdForOpenBatch,
   unbookedBatchMembers,
@@ -1327,6 +1328,14 @@ async function submitReady(
     // while the call is held, by any path. A close the person asked for after
     // Stop waits here until the call's buy-back has filled, then goes.
     if (i.direction === 'sell' && earmarked(ctx.work, i.instrumentId, i.quantity)) continue;
+    // N827: Alpaca refuses option market orders outside market hours, so a
+    // close you ask for then (at Stop or with Close) waits for the next open,
+    // with one line on its record saying so.
+    if (!open && holdsCloseForOpen(i, ctx.work.instruments.get(i.instrumentId))) {
+      if (!(await hasOrderNote(tx, i.id, HELD_FOR_OPEN_KIND)))
+        await recordOrderNote(tx, i.id, { kind: HELD_FOR_OPEN_KIND, reason: HELD_FOR_OPEN_TEXT });
+      continue;
+    }
     if (i.source === 'strategy' && risk.priceCollarPct && holdsForOpenCollar(i, risk)) {
       // Held for the open (see placeLeg); released only within the collar.
       if (!open) continue;
@@ -1364,6 +1373,22 @@ async function submitReady(
     if (atOpen) await recordOrderNote(tx, i.id, { kind: AT_OPEN_KIND, session: hold.session });
     await submit(tx, ctx, i.id, { ...requestFor(o), ...(atOpen ? { atOpen } : {}) });
   }
+}
+
+/** N827: the order-record note for a close held until the market opens. */
+export const HELD_FOR_OPEN_KIND = 'held_for_open';
+export const HELD_FOR_OPEN_TEXT =
+  'Market closed: options can only be closed in market hours, so this close waits and is sent at the next open';
+
+/**
+ * N827: a close you asked for (source user, phase flatten) on an option is
+ * held while the market is shut; Alpaca refuses option market orders then.
+ */
+export function holdsCloseForOpen(
+  i: { source: string; phase: string },
+  instrument: { option?: unknown } | undefined,
+): boolean {
+  return i.source === 'user' && i.phase === 'flatten' && !!instrument?.option;
 }
 
 /**

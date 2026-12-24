@@ -6,6 +6,7 @@ import { AccountLabel } from '@/components/accounts/account-label';
 import { Signed } from '@/components/signed';
 import { formatMoney, formatPct, formatSignedMoney } from '@/lib/backtest-text';
 import { executionPath } from '@/lib/execution-tabs';
+import { closeAttemptText } from '@/lib/order-text';
 
 /**
  * N725 (stopped-run holdings defect note v0.1, Dec 14 2026): a stopped run that
@@ -43,9 +44,11 @@ export function RetainedPositions({
               )}
             </p>
             <p className="text-content">
-              This run was stopped without closing its positions, so they are still open at the
-              broker. No exit, roll, expiry or assignment handling will run for them. Close them
-              yourself from{' '}
+              {Object.keys(r.closes).length > 0
+                ? 'A close was asked for, but these positions are still open at the broker (see each line for how the close went).'
+                : 'This run was stopped without closing its positions, so they are still open at the broker.'}{' '}
+              No exit, roll, expiry or assignment handling will run for them. Close them yourself
+              from{' '}
               <Link
                 href={executionPath('positions', `?strategy=${strategyId}`)}
                 className="underline"
@@ -76,6 +79,15 @@ export function RetainedPositions({
                       <Td>
                         <span className="font-medium">{l.words}</span>
                         <div className="text-xs text-ink-muted">{l.symbol}</div>
+                        {/* N827: the last close asked for on it, with outcome, reason and time. */}
+                        {(() => {
+                          const close = r.closes[l.instrumentId];
+                          return close ? (
+                            <div className="mt-1 max-w-xs text-xs break-words text-warn">
+                              {closeAttemptText(close, (iso) => formatDateTime(iso, prefs))}
+                            </div>
+                          ) : null;
+                        })()}
                       </Td>
                       <Td numeric>
                         {short ? 'Short' : 'Long'}{' '}

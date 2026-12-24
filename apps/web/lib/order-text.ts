@@ -1,5 +1,6 @@
 import { shownPct } from '@tm/domain';
 import type {
+  CloseAttemptDto,
   IncidentKindDto,
   NotificationKindDto,
   OrderDetailDto,
@@ -25,6 +26,50 @@ export const ORDER_STATE: Record<OrderState, { label: string; tone: Tone }> = {
   expired: { label: 'Expired', tone: 'neutral' },
   failed: { label: 'Failed', tone: 'danger' },
 };
+
+/** States in which an order has ended without filling: each shows why and when (N827). */
+export const ENDED_UNFILLED: readonly OrderState[] = ['failed', 'rejected', 'canceled', 'expired'];
+
+/** Placeholder for an ended order with no stored reason: never a bare status (N827). */
+export const NO_REASON = 'no reason was recorded';
+
+/**
+ * N827: an ended order's outcome line, "<time>: <reason>", for the Orders row
+ * and card. Null while the order is still working or after it filled.
+ */
+export function orderOutcomeText(
+  o: Pick<OrderRowDto, 'state' | 'reason' | 'terminalAt' | 'createdAt'>,
+  when: (iso: string) => string,
+): string | null {
+  if (!ENDED_UNFILLED.includes(o.state)) return null;
+  return `${when(o.terminalAt ?? o.createdAt)}: ${o.reason?.trim() || NO_REASON}`;
+}
+
+/**
+ * N827: how the latest close you asked for went, in one sentence with its
+ * time and reason, for Positions and the Retained after Stop card.
+ */
+export function closeAttemptText(a: CloseAttemptDto, when: (iso: string) => string): string {
+  const why = a.reason?.trim() || NO_REASON;
+  const ended = when(a.endedAt ?? a.requestedAt);
+  switch (a.state) {
+    case 'filled':
+      return `Closed: your close order filled ${ended}.`;
+    case 'failed':
+    case 'rejected':
+      return `Your close failed ${ended}: ${why}. It is still open.`;
+    case 'canceled':
+      return `Your close was canceled ${ended}: ${why}. It is still open.`;
+    case 'expired':
+      return `Your close expired unfilled ${ended}: ${why}. It is still open.`;
+    case 'partially_filled':
+      return `Your close is partly filled (asked ${when(a.requestedAt)}).`;
+    default:
+      return a.heldForOpen
+        ? `Your close (asked ${when(a.requestedAt)}) waits for the market to open: options can only be closed in market hours.`
+        : `Your close is working (asked ${when(a.requestedAt)}).`;
+  }
+}
 
 export const VIEW_LABELS: Record<OrderViewDto, string> = {
   all: 'All',
@@ -116,6 +161,9 @@ export function describeEvent(e: TimelineItem): string {
       const until = typeof d.until === 'string' ? d.until : undefined;
       return `Refused by the broker as a potential wash trade while an opposite order in this symbol was working on the account; sending again${until ? ' each pass for up to 15 minutes' : ''}`;
     }
+    case 'held_for_open':
+      // N827: an options close you asked for while the market was shut.
+      return 'Held for the next open: options can only be closed in market hours, so it is sent then';
     case 'open_batch_held':
       // N686 (ADR 0189): decided while the market was closed, on an Alpaca paper account.
       return d.joined

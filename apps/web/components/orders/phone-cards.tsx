@@ -12,9 +12,11 @@ import { Badge, Button, cx } from '@tm/ui';
 import Link from 'next/link';
 import { AccountLabel, accountText } from '@/components/accounts/account-label';
 import {
+  closeAttemptText,
   describeHolding,
   formatPrice,
   ORDER_STATE,
+  orderOutcomeText,
   PHASE_LABELS,
   RUNTIME_STATUS,
   runtimeShownStatus,
@@ -87,7 +89,13 @@ export function OrderCards({
             {!filled && o.submittedAt && (
               <p className="text-ink-muted">Submitted {when(o.submittedAt)}</p>
             )}
-            {o.reason && <p className="mt-1 break-words text-ink-muted">{o.reason}</p>}
+            {orderOutcomeText(o, (iso) => when(iso)) !== null ? (
+              <p className="mt-1 break-words text-ink-muted">
+                {ORDER_STATE[o.state].label} {orderOutcomeText(o, (iso) => when(iso))}
+              </p>
+            ) : (
+              o.reason && <p className="mt-1 break-words text-ink-muted">{o.reason}</p>
+            )}
             {o.cancelRequested && o.state !== 'canceled' && (
               <p className="text-xs text-ink-muted">Cancel requested</p>
             )}
@@ -213,6 +221,12 @@ export function PositionCards({
                 </Button>
               ) : null}
             </div>
+          )}
+          {/* N827: the last close you asked for, with its outcome, reason and time. */}
+          {p.lastClose && (!p.closing || p.lastClose.heldForOpen) && (
+            <p className="mt-1 text-xs break-words text-ink-muted">
+              {closeAttemptText(p.lastClose, (iso) => when(iso))}
+            </p>
           )}
         </li>
       ))}
