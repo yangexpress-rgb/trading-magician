@@ -397,12 +397,26 @@ export function handleStudioBacktest(
       return refuse(404, 'not_found', 'No such back-test action');
     const act = action as StudioBacktestAction;
     const max = act === 'complete' ? STUDIO_RESULT_MAX_BYTES : STUDIO_ACTION_MAX_BYTES;
-    if (Number(request.headers.get('content-length') ?? '0') > max)
+    // The same run would give the same result, so a refused result ends the run, saying why,
+    // instead of its lease lapsing and the Studio running it again (N830).
+    const endRefused = async (why: string) => {
+      const owner = await studioRunOwner(deps.db, runId, cred.connectionId);
+      if (!owner) return;
+      const message = `${ENGINE_FAILURE_TEXT} The app refused the Mac Studio's result (${why})`;
+      await withTenant(deps.db, { userId: owner }, (tx) =>
+        failRun(tx, runId, studioWorkerId(cred.connectionId), message),
+      );
+    };
+    const tooLarge = async () => {
+      if (act === 'complete')
+        await endRefused(`it is larger than ${Math.round(max / 1024 / 1024)} MB`);
       return refuse(413, 'too_large', 'The body is too large');
+    };
+    if (Number(request.headers.get('content-length') ?? '0') > max) return tooLarge();
     let body: unknown;
     try {
       const text = await request.text();
-      if (Buffer.byteLength(text) > max) return refuse(413, 'too_large', 'The body is too large');
+      if (Buffer.byteLength(text) > max) return tooLarge();
       body = text ? JSON.parse(text) : {};
     } catch {
       return refuse(400, 'bad_request', 'The body must be JSON');
@@ -436,18 +450,9 @@ export function handleStudioBacktest(
         // Checked for shape only; the result is stored exactly as decoded.
         const shape = StudioBacktestResult.safeParse(result);
         if (!shape.success) {
-          // The same run would give the same result, so it ends here, saying which part was
-          // refused, instead of its lease lapsing and the Studio running it again (N830).
           const issue = shape.error.issues[0];
           const why = `${issue?.path.join('.') || 'result'}: ${issue?.message ?? 'malformed'}`;
-          await asOwner((tx) =>
-            failRun(
-              tx,
-              runId,
-              worker,
-              `${ENGINE_FAILURE_TEXT} The app refused the Mac Studio's result (${why})`,
-            ),
-          );
+          await endRefused(why);
           return refuse(400, 'bad_payload', `The result is malformed (${why})`);
         }
         const status = await asOwner(async (tx) => {

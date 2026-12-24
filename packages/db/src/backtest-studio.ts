@@ -216,42 +216,37 @@ export async function releaseRun(
 /** Largest result the Studio may send (its JSON): a big group run's trades and timeline. */
 export const STUDIO_RESULT_MAX_BYTES = 64 * 1024 * 1024;
 
-const shortText = z.string().max(64);
-
 /**
  * The shape a Studio result must have before `completeRun` stores it (N817): what the run
  * record, its trades and its timeline pages read. The rest of the result is kept as sent.
+ *
+ * Kinds only, no lengths (N830): the engine writes these texts and Railway stores the same ones
+ * unchecked. Some grow with the run (a data note is its own warning code, and one warning names
+ * every stock whose bars stop), and STUDIO_RESULT_MAX_BYTES bounds the whole.
  */
 export const StudioBacktestResult = z.looseObject({
-  engineVersion: z.string().min(1).max(100),
-  dataVersions: z.array(z.string().max(2_000)).max(200_000),
-  assumptions: z.array(z.string().max(2_000)).max(1_000),
-  sharpeMethod: z.string().max(400),
+  engineVersion: z.string().min(1),
+  dataVersions: z.array(z.string()),
+  assumptions: z.array(z.string()),
+  sharpeMethod: z.string(),
   metrics: z.record(z.string(), z.unknown()),
   equity: z.array(z.unknown()),
   trades: z.array(
     z.looseObject({
       cycle: z.number().int().min(0),
       status: z.enum(['closed', 'open', 'aborted']),
-      entryTime: z.string().max(40).nullable(),
-      exitTime: z.string().max(40).nullable(),
+      entryTime: z.string().nullable(),
+      exitTime: z.string().nullable(),
       legs: z.array(z.unknown()),
-      grossPnl: shortText,
-      costs: shortText,
-      netPnl: shortText,
-      returnPct: shortText.nullable(),
+      grossPnl: z.string(),
+      costs: z.string(),
+      netPnl: z.string(),
+      returnPct: z.string().nullable(),
     }),
   ),
   fills: z.array(z.unknown()),
   contributions: z.array(z.unknown()),
-  // A note about the data is its own code, `data:<the whole note>`, so a code is as long as a message.
-  warnings: z.array(
-    z.looseObject({
-      code: z.string().max(2_100),
-      message: z.string().max(2_000),
-      count: z.number(),
-    }),
-  ),
+  warnings: z.array(z.looseObject({ code: z.string(), message: z.string(), count: z.number() })),
   timeline: z.array(z.unknown()).optional(),
 });
 

@@ -220,9 +220,9 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     const ended = await as(member, (tx) => getBacktest(tx, refused));
     expect(ended).toMatchObject({ status: 'failed', failure: { cause: 'engine' } });
     expect(ended.error).toContain("refused the Mac Studio's result (trades.0.cycle:");
-    const runId = await held();
+    const tooBig = await held();
     const huge = handleStudioBacktest(
-      new Request(`${APP_URL}/api/companion/v1/backtests/${runId}/complete`, {
+      new Request(`${APP_URL}/api/companion/v1/backtests/${tooBig}/complete`, {
         method: 'POST',
         headers: {
           authorization: `Bearer ${studioToken}`,
@@ -232,10 +232,14 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
         body: '{}',
       }),
       { db: t.app.db },
-      runId,
+      tooBig,
       'complete',
     );
     expect((await huge).status).toBe(413);
+    const over = await as(member, (tx) => getBacktest(tx, tooBig));
+    expect(over).toMatchObject({ status: 'failed' });
+    expect(over.error).toContain('it is larger than 64 MB');
+    const runId = await held();
     const trade = {
       cycle: 1,
       status: 'closed',
@@ -268,14 +272,19 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     ).toBe(409);
   });
 
-  it('stores a result whose warnings carry whole data notes as their codes (N830)', async () => {
+  it('stores a result whose warnings are as long as the run makes them (N830)', async () => {
     const runId = await held();
     // The note every stock back test on SIP bars carries.
     const note =
       "Each day's open is the official opening auction price (SIP auctions), so at-the-open orders fill there; a day without an auction print keeps the first trade";
     const warnings = [
       { code: `data:${note}`, message: note, count: 1 },
-      { code: `data:${'x'.repeat(2_000)}`, message: 'x'.repeat(2_000), count: 1 },
+      // One warning names every stock whose bars stop, so it grows with the group.
+      {
+        code: 'bars_stopped',
+        message: Array.from({ length: 300 }, (_, i) => `SYM${i} (2024-03-05)`).join(', '),
+        count: 300,
+      },
     ];
     const ok = await act(runId, 'complete', studioToken, {
       result: encodeValue({ ...result(), warnings }),
