@@ -139,8 +139,12 @@ const intents = (strategyId: string) =>
       .from(schema.orderIntents)
       .innerJoin(schema.brokerOrders, eq(schema.brokerOrders.intentId, schema.orderIntents.id))
       .where(eq(schema.orderIntents.strategyId, strategyId))
-      // A decision and its sit-out are written in one transaction, so at the same time: in sale order.
-      .orderBy(schema.orderIntents.createdAt, schema.orderIntents.attempt),
+      // Rows of one pass share a time: a decision comes before its sit-out, a set's call before its put.
+      .orderBy(
+        schema.orderIntents.createdAt,
+        schema.orderIntents.attempt,
+        schema.orderIntents.legLabel,
+      ),
   );
 
 /** Strikes around the money on one expiry, each quoted 0.10 wide around `value(strike)`. */
