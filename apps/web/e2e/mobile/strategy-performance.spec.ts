@@ -55,7 +55,10 @@ test('the strategy page leads with its run, and Stop fits a phone', async ({ pag
     const fits = await dialog.evaluate((d) => d.scrollHeight <= d.clientHeight);
     expect(fits, `Stop fits at ${size.width} × ${size.height}`).toBe(true);
     await expect(dialog.getByLabel("Cancel this strategy's working orders")).toBeInViewport();
-    await expect(dialog.getByRole('button', { name: 'Stop execution' })).toBeInViewport();
+    // N828: the run's holding and the close choice beside it, in view without scrolling.
+    await expect(dialog.getByTestId('stop-positions')).toContainText('Long 20 × DEMO-A');
+    await expect(dialog.getByLabel('Sell to close now (market order)')).toBeInViewport();
+    await expect(dialog.getByRole('button', { name: 'Stop, leave it open' })).toBeInViewport();
     await fullSize(page, dialog, `Stop at ${size.width}`);
     // A sheet along the bottom edge, full width.
     const box = (await dialog.boundingBox())!;
