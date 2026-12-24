@@ -102,9 +102,20 @@ describe('back tests on the Mac Studio (N817)', () => {
     expect(await h.runner.pass()).toEqual({ claimed: 'run-1' });
   });
 
+  it('sends the engine commit as commit and its own as runnerCommit (N820)', async () => {
+    const h = harness({ commit: '9d62b6e42f7f', runnerCommit: '2a827e73b477' });
+    expect(await h.runner.pass()).toEqual({ claimed: 'run-1' });
+    expect(h.cloud.ask).toHaveBeenCalledWith('backtest_claim', {
+      commit: '9d62b6e42f7f',
+      runnerCommit: '2a827e73b477',
+      store: { version: '12', dataThrough: '2026-12-21' },
+    });
+  });
+
   it('asks with its commit and store version, and runs one back test at a time', async () => {
     const h = harness();
     expect(await h.runner.pass()).toEqual({ claimed: 'run-1' });
+    // No runner commit known: the claim is as main's companion sends it.
     expect(h.cloud.ask).toHaveBeenCalledWith('backtest_claim', {
       commit: '41fcca70deadbeef',
       store: { version: '12', dataThrough: '2026-12-21' },

@@ -46,8 +46,16 @@ export interface StudioBacktestsOptions {
   /** The market store; absent when none is set up on this computer, and nothing is claimed. */
   openStore?: OpenBarStore | undefined;
   execute: BacktestExecutor;
-  /** The code commit the companion runs (recorded as ran_commit). */
+  /**
+   * The commit of the engine that runs the package (recorded as ran_commit, which parity
+   * compares): on this build, main's checkout that holds the child script.
+   */
   commit: string | null;
+  /**
+   * N820: this companion's own commit, the runner that claims and runs it (recorded as
+   * runner_commit). Sent only when known; a worker from before N820 drops it.
+   */
+  runnerCommit?: string | null;
   now?: () => Date;
   log?: (line: string) => void;
   /** Starts the heartbeat timer; tests drive `tick` themselves. */
@@ -109,6 +117,7 @@ export class StudioBacktests {
     try {
       answer = await this.options.cloud.ask<BacktestClaimAnswer>('backtest_claim', {
         commit: this.options.commit,
+        ...(this.options.runnerCommit ? { runnerCommit: this.options.runnerCommit } : {}),
         store: version,
       });
     } catch (error) {

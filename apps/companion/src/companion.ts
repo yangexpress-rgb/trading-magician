@@ -26,7 +26,7 @@ import { backupOutlookRecord } from './outlook-backup';
 import { BACKTEST_JOB, BACKTESTS_EVERY_MS, StudioBacktests } from './backtest-runner';
 import { backtestChildScript, forkExecutor, resolveChildScript } from './backtest-child';
 import { barStoreModule, loadBarStore, type OpenBarStore } from './backtest-store';
-import { companionCommit } from './commit';
+import { companionCommit, runnerCommit } from './commit';
 import { dirname } from 'node:path';
 
 /** The companion's version, sent with each hello. */
@@ -508,13 +508,21 @@ async function studioBacktests(
     await resolveChildScript(script);
     return open();
   };
+  // ran_commit: the checkout whose engine runs the package (main's), not this companion's.
+  // runner_commit (N820): this companion's own checkout. commit.ts says which variable names
+  // which; the log line lets an install check both.
+  const engine = companionCommit(process.env, undefined, dirname(script));
+  const runner = runnerCommit();
+  options.log(
+    `back tests: engine commit ${engine ?? 'not known'}, runner commit ${runner ?? 'not known'}`,
+  );
   return new StudioBacktests({
     client,
     cloud,
     openStore,
     execute: forkExecutor({ storeModule, script }),
-    // ran_commit: the checkout whose engine runs the package (main's), not this companion's.
-    commit: companionCommit(process.env, undefined, dirname(script)),
+    commit: engine,
+    runnerCommit: runner,
     log: options.log,
   });
 }
