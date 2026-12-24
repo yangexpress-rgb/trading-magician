@@ -1,0 +1,10 @@
+{
+ "dataVersions": [],
+ "engineVersion": null,
+ "error": "No price data covers Aug 11, 2025 to Oct 17, 2025: the data feed returned no bars for these dates.",
+ "metrics": null,
+ "status": "failed",
+ "trades": [],
+ "resultSha256": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+ "resultHead": "null"
+}

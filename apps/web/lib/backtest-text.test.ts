@@ -1,6 +1,10 @@
 import { runFailure, type BacktestMetrics } from '@tm/backtest';
 import { describe, expect, it } from 'vitest';
+import { BACKTEST_WAITING_TEXT } from '@tm/db';
+import { studioContactText } from '@/app/(app)/settings/research-storage/backtest-runner-text';
 import {
+  WAITING_TEXT,
+  ranOnText,
   barsFromStrategy,
   atOnceText,
   describeRun,
@@ -441,5 +445,75 @@ describe('data quality and the one-click rerun (N788)', () => {
     expect(
       rerunInputs({ ...base, initialCapital: '25000', capitalSource: 'override' }),
     ).toMatchObject({ from: '2025-01-02', to: '2025-06-30', initialCapital: '25000' });
+  });
+});
+
+describe('ranOnText (N812)', () => {
+  it('names the runner and the short commit', () => {
+    expect(ranOnText({ ranOn: 'Mac Studio', ranCommit: '41fcca70abcdef12' })).toBe(
+      'Ran on: Mac Studio, commit 41fcca70',
+    );
+  });
+  it('says when the commit is not known', () => {
+    expect(ranOnText({ ranOn: 'Railway staging worker', ranCommit: null })).toBe(
+      'Ran on: Railway staging worker, commit not known',
+    );
+  });
+  it('says not recorded for runs from before N812', () => {
+    expect(ranOnText({ ranOn: null, ranCommit: null })).toBe('Ran on: not recorded');
+  });
+});
+
+describe('back tests on the Mac Studio (N817)', () => {
+  it('a queued run says it waits for the Mac Studio, or that it is offline', () => {
+    const queued = { status: 'queued' as const, queuePosition: 1, progress: null };
+    expect(activeRunText({ ...queued, waitingFor: 'studio' })).toBe('Waiting for the Mac Studio');
+    expect(activeRunText({ ...queued, waitingFor: 'studio_offline' })).toBe(
+      'The Mac Studio is offline; this run waits until it is back',
+    );
+    expect(activeRunText({ ...queued, waitingFor: 'studio_options' })).toBe(
+      'Options back tests are not yet supported on the Mac Studio',
+    );
+    // On Railway the queue words are unchanged.
+    expect(activeRunText({ ...queued, waitingFor: null })).toBe(
+      'Waiting for a worker — next in line',
+    );
+  });
+  it('uses the same words agents read', () => {
+    expect(WAITING_TEXT).toEqual(BACKTEST_WAITING_TEXT);
+  });
+  it('names the market store a Studio run read', () => {
+    expect(
+      ranOnText({
+        ranOn: 'Mac Studio',
+        ranCommit: '41fcca70abcdef12',
+        storeVersion: '12',
+        dataThrough: '2026-12-23',
+      }),
+    ).toBe(
+      'Ran on: Mac Studio, commit 41fcca70 · market store version 12, data through Dec 23, 2026',
+    );
+  });
+  it("shows the Studio's last contact and commit in Settings", () => {
+    const when = (iso: string) => iso.slice(0, 16);
+    expect(
+      studioContactText(
+        {
+          runsOn: 'studio',
+          changedAt: null,
+          studio: {
+            name: 'Mac Studio',
+            contactAt: '2026-12-24T14:05:00.000Z',
+            version: '0.4.0',
+            commit: '41fcca70deadbeef',
+            online: false,
+          },
+        },
+        when,
+      ),
+    ).toBe('Mac Studio: offline, last contact 2026-12-24T14:05, commit 41fcca70.');
+    expect(studioContactText({ runsOn: 'railway', changedAt: null, studio: null }, when)).toBe(
+      'Mac Studio: no computer is the ML host yet.',
+    );
   });
 });

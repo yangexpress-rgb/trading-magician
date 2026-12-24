@@ -1,0 +1,249 @@
+import { z } from 'zod';
+
+/**
+ * A read-only slice of the companion's cloud client (copied from
+ * apps/companion/src/api.ts, which this app does not import so the
+ * companion's code stays untouched): the instruments and the point-in-time
+ * group membership, with the companion's pairing token. The store never says
+ * hello as the companion and pushes nothing yet; `CoverageSink` is where a
+ * coverage push will go once the cloud accepts one.
+ */
+
+export const Instrument = z.object({
+  id: z.string(),
+  symbol: z.string(),
+  assetClass: z.string(),
+  kind: z.string(),
+  displayName: z.string(),
+  venue: z.string(),
+  currency: z.string(),
+});
+export type Instrument = z.infer<typeof Instrument>;
+
+export const MembershipPeriod = z.object({
+  groupId: z.string(),
+  symbol: z.string(),
+  instrumentId: z.string().nullable(),
+  fromDate: z.string(),
+  toDate: z.string().nullable(),
+});
+export type MembershipPeriod = z.infer<typeof MembershipPeriod>;
+
+const InstrumentsReply = z.object({
+  instruments: z.array(Instrument),
+  next: z.string().nullable(),
+});
+const MembershipReply = z.object({ periods: z.array(MembershipPeriod) });
+
+export class CloudError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'CloudError';
+  }
+}
+
+export interface UniverseSource {
+  allInstruments(): Promise<Instrument[]>;
+  membership(): Promise<MembershipPeriod[]>;
+}
+
+// --- Core mirror pages through the companion's fetch queue (N816, N818) -----------------
+
+const num = z.string().nullable();
+/** One recorded chain contract: MIRROR_CHAIN_COLUMNS of packages/db core-mirror.ts. */
+const ChainContract = z.tuple([
+  z.string().nullable(),
+  z.string(),
+  z.string(),
+  z.string(),
+  num,
+  num,
+  num,
+  z.number().nullable(),
+  z.number().nullable(),
+  z.string().nullable(),
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+]);
+export const MirrorChainDay = z.object({
+  underlyingId: z.string(),
+  symbol: z.string().nullable(),
+  asOfDate: z.string(),
+  source: z.string(),
+  feed: z.string(),
+  underlyingClose: z.string().nullable(),
+  fileTimestamp: z.string(),
+  fetchedAt: z.string(),
+  dataVersion: z.string(),
+  contracts: z.array(ChainContract),
+});
+export type MirrorChainDay = z.infer<typeof MirrorChainDay>;
+
+export const ChainMirrorPage = z.object({
+  dataset: z.literal('option_chains'),
+  format: z.number(),
+  mode: z.enum(['full', 'changed']),
+  updatedSince: z.string().nullable(),
+  asOf: z.string(),
+  nextUpdatedSince: z.string(),
+  next: z.string().nullable(),
+  count: z.number(),
+  digest: z.string(),
+  rows: z.array(MirrorChainDay),
+});
+export type ChainMirrorPage = z.infer<typeof ChainMirrorPage>;
+
+export interface ChainMirrorRequest {
+  dataset: 'option_chains';
+  cursor?: string;
+  updatedSince?: string;
+  limit?: number;
+}
+
+/** One page of the cloud's recorded option chains. */
+export interface ChainMirrorSource {
+  chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage>;
+}
+
+const FetchReply = z.object({ fetchId: z.string() });
+const FetchState = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('pending') }),
+  z.object({ status: z.literal('done'), answer: z.unknown() }),
+  z.object({ status: z.literal('failed'), error: z.string() }),
+]);
+
+export class CloudClient implements UniverseSource, ChainMirrorSource {
+  private readonly base: string;
+
+  constructor(
+    apiBase: string,
+    private readonly token: string,
+    private readonly fetcher: typeof fetch = fetch,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) =>
+      new Promise((r) => setTimeout(r, ms)),
+  ) {
+    this.base = `${apiBase.replace(/\/+$/, '')}/api/companion/v1`;
+  }
+
+  toJSON() {
+    return { base: this.base };
+  }
+
+  /**
+   * A core_mirror page through the companion's outbound fetch (the queue the
+   * companion's own requests use, with its pairing token; ADR 0118): asks,
+   * then polls until the worker has answered. Read only; nothing is pushed.
+   */
+  async chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage> {
+    const { fetchId } = await this.send(
+      'POST',
+      '/fetches',
+      FetchReply,
+      JSON.stringify({ kind: 'core_mirror', request }),
+    );
+    const deadline = Date.now() + 15 * 60_000;
+    for (let wait = 1_000; ; wait = Math.min(wait * 2, 10_000)) {
+      const state = await this.get(`/fetches/${encodeURIComponent(fetchId)}`, FetchState);
+      if (state.status === 'done') {
+        const ok = ChainMirrorPage.safeParse(state.answer);
+        if (!ok.success) throw new CloudError(200, 'Unexpected core_mirror answer');
+        return ok.data;
+      }
+      if (state.status === 'failed') throw new CloudError(200, `core_mirror: ${state.error}`);
+      if (Date.now() > deadline) throw new CloudError(0, 'core_mirror was not answered in time');
+      await this.sleep(wait);
+    }
+  }
+
+  async allInstruments(): Promise<Instrument[]> {
+    const out: Instrument[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 1_000; page++) {
+      const q = after ? `?after=${encodeURIComponent(after)}` : '';
+      const r = await this.get(`/instruments${q}`, InstrumentsReply);
+      out.push(...r.instruments);
+      if (!r.next) break;
+      after = r.next;
+    }
+    return out;
+  }
+
+  async membership(): Promise<MembershipPeriod[]> {
+    return (await this.get('/membership', MembershipReply)).periods;
+  }
+
+  private get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+    return this.send('GET', path, schema);
+  }
+
+  private async send<T>(
+    method: 'GET' | 'POST',
+    path: string,
+    schema: z.ZodType<T>,
+    body?: string,
+  ): Promise<T> {
+    let response: Response;
+    try {
+      response = await this.fetcher(`${this.base}${path}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          accept: 'application/json',
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(body !== undefined ? { body } : {}),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch {
+      throw new CloudError(0, 'Could not reach Trading Magician');
+    }
+    if (!response.ok) {
+      throw new CloudError(response.status, `Trading Magician answered ${response.status}`);
+    }
+    const ok = schema.safeParse(await response.json().catch(() => null));
+    if (!ok.success) throw new CloudError(response.status, `Unexpected reply from ${path}`);
+    return ok.data;
+  }
+}
+
+/** The coverage summary the app's coverage page will show (pushed by a later change). */
+export interface CoverageSummary {
+  storeVersion: number | null;
+  dataThrough: string | null;
+  schemaVersion: number;
+  instruments: number;
+  withBars: number;
+  misses: { symbol: string; reason: string }[];
+  withGaps: number;
+  rows: number;
+  firstDay: string | null;
+  lastDay: string | null;
+  readjustmentsLast7Days: number;
+  checkedAt: string;
+}
+
+/** Where a coverage summary goes. The cloud end does not exist yet. */
+export interface CoverageSink {
+  publish(summary: CoverageSummary): Promise<void>;
+}
+
+/**
+ * The mirror of Core's non-bar inputs (earnings, filings, option signals,
+ * rates, short interest, group membership) through the companion's outbound
+ * fetch is built by another change; it plugs in here.
+ */
+export interface NonBarMirror {
+  readonly kinds: readonly string[];
+  syncNightly(storeVersion: number): Promise<{ kind: string; rows: number }[]>;
+}

@@ -1,0 +1,155 @@
+{
+ "dataVersions": [
+  "test-history@1"
+ ],
+ "engineVersion": "engine@1",
+ "error": null,
+ "metrics": {
+  "averageExposurePct": "2.88",
+  "borrow": "0",
+  "closedCycles": 3,
+  "commission": "0",
+  "cycles": 4,
+  "fills": 7,
+  "finalEquity": "10000.94",
+  "grossReturnPct": "0.03",
+  "initialCapital": "10000",
+  "maxDrawdownPct": "0",
+  "netReturnPct": "0.01",
+  "orders": 7,
+  "perTrade": {
+   "averageReturnPct": "0",
+   "expectancy": "0",
+   "expectancyPct": "0",
+   "medianHoldDays": "7",
+   "trades": 3
+  },
+  "profitFactor": null,
+  "sharpe": "2.86",
+  "slippage": "1.76",
+  "winRatePct": "0"
+ },
+ "status": "completed",
+ "trades": [
+  {
+   "costs": "0.5",
+   "cycle": 1,
+   "entryTime": "2026-08-18T13:30:00.000Z",
+   "exitTime": "2026-08-25T13:30:00.000Z",
+   "grossPnl": "0.5",
+   "legs": [
+    {
+     "averagePrice": "501.4506",
+     "instrumentId": "<SPY>",
+     "legId": "buy",
+     "legLabel": "Buy SPY",
+     "phase": "entry",
+     "quantity": "1",
+     "side": "buy",
+     "symbol": "SPY"
+    },
+    {
+     "averagePrice": "501.4492",
+     "instrumentId": "<SPY>",
+     "legId": "sell",
+     "legLabel": "Sell SPY",
+     "phase": "exit",
+     "quantity": "1",
+     "side": "close",
+     "symbol": "SPY"
+    }
+   ],
+   "netPnl": "0",
+   "returnPct": "0",
+   "status": "closed"
+  },
+  {
+   "costs": "0.5",
+   "cycle": 2,
+   "entryTime": "2026-09-01T13:30:00.000Z",
+   "exitTime": "2026-09-09T13:30:00.000Z",
+   "grossPnl": "0.5",
+   "legs": [
+    {
+     "averagePrice": "502.4511",
+     "instrumentId": "<SPY>",
+     "legId": "buy",
+     "legLabel": "Buy SPY",
+     "phase": "entry",
+     "quantity": "1",
+     "side": "buy",
+     "symbol": "SPY"
+    },
+    {
+     "averagePrice": "502.4487",
+     "instrumentId": "<SPY>",
+     "legId": "sell",
+     "legLabel": "Sell SPY",
+     "phase": "exit",
+     "quantity": "1",
+     "side": "close",
+     "symbol": "SPY"
+    }
+   ],
+   "netPnl": "0",
+   "returnPct": "0",
+   "status": "closed"
+  },
+  {
+   "costs": "0.5",
+   "cycle": 3,
+   "entryTime": "2026-09-16T13:30:00.000Z",
+   "exitTime": "2026-09-23T13:30:00.000Z",
+   "grossPnl": "0.5",
+   "legs": [
+    {
+     "averagePrice": "503.4516",
+     "instrumentId": "<SPY>",
+     "legId": "buy",
+     "legLabel": "Buy SPY",
+     "phase": "entry",
+     "quantity": "1",
+     "side": "buy",
+     "symbol": "SPY"
+    },
+    {
+     "averagePrice": "503.4482",
+     "instrumentId": "<SPY>",
+     "legId": "sell",
+     "legLabel": "Sell SPY",
+     "phase": "exit",
+     "quantity": "1",
+     "side": "close",
+     "symbol": "SPY"
+    }
+   ],
+   "netPnl": "0",
+   "returnPct": "0",
+   "status": "closed"
+  },
+  {
+   "costs": "0.25",
+   "cycle": 4,
+   "entryTime": "2026-09-30T13:30:00.000Z",
+   "exitTime": null,
+   "grossPnl": "1.2",
+   "legs": [
+    {
+     "averagePrice": "504.4521",
+     "instrumentId": "<SPY>",
+     "legId": "buy",
+     "legLabel": "Buy SPY",
+     "phase": "entry",
+     "quantity": "1",
+     "side": "buy",
+     "symbol": "SPY"
+    }
+   ],
+   "netPnl": "0.95",
+   "returnPct": "0.19",
+   "status": "open"
+  }
+ ],
+ "resultSha256": "cd544f7e277e38bc495a8d6443b11ec20c697c0c05140f4134a2828cf6e7a546",
+ "resultHead": "{\"assumptions\":[\"Daily bars from 2026-08-10 to 2026-10-16, starting with 10000\",\"Conditions are checked when each bar closes, using only bars that have closed\",\"Orders decided while the market is closed wait for the next regular session\",\"Market orders fill at the next bar's open with 5 bps of slippage; stops fill at the stop or a worse open, with the same slippage\",\"Limit orders fill at the limit, or at a better open, once a later bar trades through it\",\"Bars do not show whether the high or the low came first, so a bar that reaches both a stop and a limit is resolved by these rules\",\"Each fill takes at most 10.00% of a bar's volume; the rest stays working\",\"No commission\",\"Short positions pay 1.00% a year in borrow cost; borrow is always available\",\"No leverage: an opening order is rejected when what is held, plus opening orders decided but not yet filled, plus this order would exceed the strategy equity; at the fill it is cut to the equity left after what is held\",\"Fills and valuation use split- and dividend-adjusted prices\",\"An Entry condition that is already true when the test starts must turn false before it can fire\",\"Results are estimates, not guarantees\"],\"conditions\":{\"entry\":{\"bars\":[{\"checks\":[{\"id\":\"wide\",\"left\":\"0.015\",\"optionsAsOf\":[\"2026-08-10 (rebuilt)\"],\"right\":\"0.02\",\"truth\":false},{\"id\":\"<id2>\",\"truth\":false}],\"time\":\"2026-08-10T20:00:00.000Z\",\"truth\":false},{\"checks\":[{\"id\":\"wide\",\"left\":\"0.015\",\"optionsAsOf\":[\"2026-08-11 (rebuilt)\"],\"right\":\"0.02\",\"truth\":false},{\"id\":\"<id2>\",\"truth\":false}],\"time\":\"2026-08-11T20:00:00.000Z\",\"truth\":false},{\"checks\":[{\"id\":\"wide\",\"left\":\"0.015\",\"optionsAsOf\":[\"2026-08-12 (rebuilt)\"],\"right\":\"0.02\",\"truth\":false},{\"id\":\"<id2>\",\"truth\":false}],\"time\":\"2026-08-12T20:00:00.000Z\",\"truth\":false},{\"checks\":[{\"id\":\"wide\",\"left\":\"0.015\",\"optionsAsOf\":[\"2026-08-13 (rebuilt)\"],\"right\":\"0.02\",\"truth\":false},{\"id\":\"<id2>\",\"truth\":false}],\"time\":\"2026-08-13T20:00:00.000Z\",\"truth\":false},{\"checks\":[{\"id\":\"wide\",\"left\":\"0.015\","
+}

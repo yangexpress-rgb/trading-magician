@@ -138,6 +138,14 @@ connectors (`/.well-known/oauth-*`, `/oauth/authorize`, `/api/oauth/*`). Unset, 
 answer that agent connections are off. `APP_URL` must be the public origin: it is the OAuth
 issuer and the endpoint URL agents are given.
 
+### Back test runner name (N812)
+
+Set `RUNNER_NAME` on each worker that runs back tests, for example `Railway staging worker` on
+staging's worker. Every back test records it as "Ran on", with the commit Railway built
+(`RAILWAY_GIT_COMMIT_SHA`), and keeps both after the run ends. Unset, the worker names itself
+`Railway <service> (<environment>)` and logs `RUNNER_NAME is not set`. The local install sets
+`Local install worker` (override with `TM_RUNNER_NAME`).
+
 ### Live trading (off)
 
 Live trading stays off unless `LIVE_TRADING_ENABLED=true` is set on **both** web and worker

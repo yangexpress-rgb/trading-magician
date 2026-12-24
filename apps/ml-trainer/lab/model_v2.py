@@ -79,20 +79,44 @@ def make_bars(calendar: np.ndarray, series: dict[str, list[tuple[str, float, flo
     return Bars(calendar=calendar, index={iid: i for i, iid in enumerate(ids)}, open=O, close=C, last_close=L)
 
 
-def load_bars(store_url: str | None, data: m.Data) -> Bars:
-    """The lab store's daily bars (lab.bar, 1d, adjusted) for the series' instruments."""
+def load_bars(store_url: str | None, data: m.Data, grant: Any = None) -> Bars:
+    """The lab store's daily bars (lab.bar, 1d, adjusted) for the series' instruments.
+
+    ``grant`` (a ``lab.bars.HoldoutGrant``) lets a series whose holdout was opened read it when the
+    bars come from the market store; without it the store's bars end on 2024-12-31 (N819)."""
     cal = data.calendar if data.calendar is not None else data.days
-    return load_bars_for(store_url, sorted({str(x) for x in data.instrument}), cal)
+    return load_bars_for(store_url, sorted({str(x) for x in data.instrument}), cal, grant=grant)
 
 
-def load_bars_for(store_url: str | None, ids: list[str], cal: np.ndarray, until: str | None = None) -> Bars:
-    """Daily adjusted bars (lab.bar, 1d) for these instruments on the calendar, none after ``until``."""
+def load_bars_for(store_url: str | None, ids: list[str], cal: np.ndarray, until: str | None = None, grant: Any = None) -> Bars:
+    """Daily adjusted bars (lab.bar, 1d) for these instruments on the calendar, none after ``until``.
+
+    With ``bar_source: market_store`` (lab.bars.settings, default lab) the same bars come from the
+    market store through the sealed reader: a period ending by 2024-12-31 is read as ``validate``;
+    a longer calendar is cut at the seal unless ``grant`` opens the holdout (``evaluate``)."""
     if not store_url:
         raise SystemExit("The simulators read daily bars from the lab store: pass --store-url (the companion does)")
     import psycopg  # noqa: PLC0415
 
+    from lab import bars as lb  # noqa: PLC0415
+
     last = min(str(cal[-1]), until) if until else str(cal[-1])
     out: dict[str, list[tuple[str, float, float]]] = {i: [] for i in ids}
+    settings = lb.load_settings()
+    if settings.source_for("research") == "market_store":
+        with psycopg.connect(store_url) as conn:
+            source, store_conn = lb.open_source("research", conn, settings)
+            try:
+                read = lb.read_daily(source, "evaluate" if grant is not None else "validate", lb.lab_refs(conn, ids),
+                                     str(cal[0]), last, grant=grant, truncate=grant is None)
+            finally:
+                if store_conn is not None:
+                    store_conn.close()
+        for r in read.rows:
+            out[r.instrument_id].append((r.day, r.open, r.close))
+        m.emit(stage="bars", bars=len(read.rows), instruments=len(ids), until=read.window.end, source="market_store",
+               store_version=read.meta.get("store_version"), data_through=read.meta.get("data_through"))
+        return make_bars(cal, out)
     with psycopg.connect(store_url) as conn:
         rows = conn.execute(
             "select instrument_id::text, to_char(day, 'YYYY-MM-DD'), open, close from lab.bar "
@@ -551,7 +575,13 @@ def stage_report_v2(home: Path, series: m.Series, store_url: str | None = None) 
     score = m.stored_scores(home, series, data)
     sets = m.periods(data, holdout_done)
     sims = sim_periods(data, holdout_done)
-    bars = load_bars(store_url, data)
+    # The opened holdout is read only by a series whose holdout was scored (N819 seals).
+    grant = None
+    if holdout_done:
+        from lab.bars import HoldoutGrant  # noqa: PLC0415
+
+        grant = HoldoutGrant.from_marker(series.key, holdout)
+    bars = load_bars(store_url, data, grant)
     report: dict[str, Any] = {
         "series": series.key,
         "spec": "v2",

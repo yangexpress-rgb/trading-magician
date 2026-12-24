@@ -126,6 +126,8 @@ import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/l
 import { startLabHostWatchLoop, type LabHostWatchLoop } from './lab-host-watch';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
+import { backtestRunner } from './runner-name';
+import { claimForStudio } from './studio-backtests';
 
 const env = loadWorkerEnv();
 const reporter = createErrorReporter({
@@ -286,8 +288,17 @@ if (databaseUrl) {
     },
     'back-test slots',
   );
+  // N812: the name and commit each back test records as "ran on".
+  const runner = backtestRunner(env);
+  if (runner.named) logger.info({ ranOn: runner.name, commit: runner.commit }, 'back-test runner');
+  else
+    logger.warn(
+      { ranOn: runner.name, commit: runner.commit },
+      'RUNNER_NAME is not set: back tests record a fallback name',
+    );
   loop = startBacktestLoops({
     slots: slots.slots,
+    runner: { name: runner.name, commit: runner.commit },
     // N774: each run's heartbeat thread opens its own connection with this address.
     databaseUrl,
     optionsHistory: () => optionsHistory,
@@ -790,6 +801,27 @@ if (databaseUrl) {
         )(sipClient)
       : undefined,
     isAdmin: (userId) => isOptionsKeyAdmin(db, userId),
+    // N817: the Mac Studio's back tests, packaged from Core as the back-test loop does.
+    studioBacktests: (connectionId, request) =>
+      claimForStudio(
+        {
+          db,
+          logger,
+          resolveUniverse: (userId, group, range) =>
+            resolveBuiltinUniverse({
+              db,
+              userId,
+              group,
+              ...(range ? { range } : {}),
+              providers,
+              privateKey: credentialKey,
+              now: () => new Date(),
+            }),
+          fundamentals: companyFilings,
+        },
+        connectionId,
+        request,
+      ),
     // The ML host's after-close read of the strip's quotes (N795); INDEX_QUOTES=off refuses it.
     indexQuotes: indexQuotesReader({
       quotes: env.INDEX_QUOTES === 'on',

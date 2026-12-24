@@ -1414,6 +1414,29 @@ export const backtestRuns = pgTable(
      * done out of the total (`BacktestProgress`). Null until a worker reports.
      */
     progress: jsonb('progress'),
+    /**
+     * N812: which runner ran the run (its RUNNER_NAME, such as "Railway staging worker") and
+     * the code commit it ran, written at each claim and kept after the run finishes (unlike
+     * leaseOwner). Null for runs from before N812, and for a queued run.
+     */
+    ranOn: text('ran_on'),
+    ranCommit: text('ran_commit'),
+    /**
+     * N817: where the "Back tests run on" setting sent the run when it was claimed
+     * (`railway` or `studio`); null while queued and for runs from before N817.
+     */
+    claimedUnder: text('claimed_under'),
+    /**
+     * N817: whether the run's legs trade options (ADR 0123), set when it is queued. The Mac
+     * Studio does not claim such runs yet: it has no options history.
+     */
+    optionsLegs: boolean('options_legs').notNull().default(false),
+    /**
+     * N817 (ADR 0223, decision 5): the Studio's market-store version and its data-through
+     * day, recorded beside ran_on; null for runs on Railway.
+     */
+    storeVersion: text('store_version'),
+    dataThrough: date('data_through'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdBy: uuid('created_by').notNull(),
@@ -1438,6 +1461,13 @@ export const backtestRuns = pgTable(
       sql`(${t.status} in ('completed', 'failed', 'canceled')) = (${t.finishedAt} is not null)`,
     ),
     check('backtest_run_error_length', sql`char_length(${t.error}) <= 500`),
+    check('backtest_run_ran_on_length', sql`char_length(${t.ranOn}) <= 100`),
+    check('backtest_run_ran_commit_length', sql`char_length(${t.ranCommit}) <= 64`),
+    check(
+      'backtest_run_claimed_under',
+      sql`${t.claimedUnder} is null or ${t.claimedUnder} in ('railway', 'studio')`,
+    ),
+    check('backtest_run_store_version_length', sql`char_length(${t.storeVersion}) <= 64`),
   ],
 );
 
@@ -4466,10 +4496,13 @@ export const researchCompanions = pgTable(
     seenAt: timestamp('seen_at', { withTimezone: true }).notNull(),
     lastPushAt: timestamp('last_push_at', { withTimezone: true }),
     lastPushKind: text('last_push_kind'),
+    /** N817: the code commit the companion runs, from its hello; null when it isn't known. */
+    commit: text('commit'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index('research_companion_user_idx').on(t.userId, t.seenAt),
+    check('research_companion_commit', sql`char_length(${t.commit}) <= 64`),
     check('research_companion_version', sql`char_length(${t.version}) BETWEEN 1 AND 40`),
     check('research_companion_platform', sql`char_length(${t.platform}) BETWEEN 1 AND 40`),
   ],
@@ -4512,7 +4545,7 @@ export const companionPushes = pgTable(
     index('companion_push_user_idx').on(t.userId, t.receivedAt),
     check(
       'companion_push_kind',
-      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state', 'lab_run_result', 'lab_lockbox_result', 'index_outlook_snapshot', 'index_outlook_outcome')`,
+      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state', 'lab_run_result', 'lab_lockbox_result', 'index_outlook_snapshot', 'index_outlook_outcome', 'market_store_coverage')`,
     ),
     check('companion_push_key', sql`char_length(${t.clientKey}) BETWEEN 1 AND 120`),
   ],
@@ -4551,8 +4584,39 @@ export const companionFetches = pgTable(
     index('companion_fetch_connection_idx').on(t.connectionId, t.requestedAt),
     check(
       'companion_fetch_kind',
-      sql`${t.kind} in ('members', 'bars', 'filings', 'events', 'pattern_members', 'option_signals', 'pattern_scan', 'pattern_decay_due', 'research_export', 'trackb_sip', 'lab_runs', 'lab_symbol_bars', 'index_outlook_calls', 'index_quotes', 'alpaca_probe')`,
+      sql`${t.kind} in ('members', 'bars', 'filings', 'events', 'pattern_members', 'option_signals', 'pattern_scan', 'pattern_decay_due', 'research_export', 'trackb_sip', 'lab_runs', 'lab_symbol_bars', 'index_outlook_calls', 'index_quotes', 'alpaca_probe', 'core_mirror', 'backtest_claim')`,
     ),
+  ],
+);
+
+/**
+ * The Mac Studio market-data store's coverage summaries (ADR 0223, spec rule
+ * L4, N816), as the store pushed them through its companion pairing: the
+ * latest per pairing and a short history (MARKET_STORE_COVERAGE_KEEP), shown
+ * read-only on Admin › Market data store. Figures only, never prices.
+ */
+export const marketStoreCoverage = pgTable(
+  'market_store_coverage',
+  {
+    id: id(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => agentConnections.id, { onDelete: 'cascade' }),
+    /** The companion as it named itself, e.g. "Local companion 0.9.0 (darwin-arm64)". */
+    source: text('source').notNull(),
+    /** The store's clock when it made the summary. */
+    madeAt: timestamp('made_at', { withTimezone: true }).notNull(),
+    /** The server's clock when the push arrived. */
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+    storeVersion: text('store_version').notNull(),
+    dataThrough: date('data_through', { mode: 'string' }),
+    /** MarketStoreCoveragePush in @tm/domain. */
+    payload: jsonb('payload').notNull(),
+    appliedAt: timestamp('applied_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('market_store_coverage_latest_idx').on(t.connectionId, t.receivedAt),
+    check('market_store_coverage_version', sql`char_length(${t.storeVersion}) BETWEEN 1 AND 80`),
   ],
 );
 
@@ -4574,6 +4638,26 @@ export const labHost = pgTable(
     chosenBy: uuid('chosen_by').references(() => users.id, { onDelete: 'set null' }),
   },
   (t) => [check('lab_host_one', sql`${t.id} = 1`)],
+);
+
+/**
+ * N817 (ADR 0223, decision 9): where back tests run, the owner's one setting: `railway` (the
+ * worker, the default) or `studio` (the Mac Studio, the ML host, through its companion). One
+ * row; no row reads as `railway`. Changed only by a platform admin through
+ * `set_backtest_runs_on`; nothing switches it by itself.
+ */
+export const backtestRunnerSetting = pgTable(
+  'backtest_runner_setting',
+  {
+    id: smallint('id').primaryKey().default(1),
+    runsOn: text('runs_on').notNull().default('railway'),
+    changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+    changedBy: uuid('changed_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    check('backtest_runner_setting_one', sql`${t.id} = 1`),
+    check('backtest_runner_setting_runs_on', sql`${t.runsOn} in ('railway', 'studio')`),
+  ],
 );
 
 /**

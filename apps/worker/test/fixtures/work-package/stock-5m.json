@@ -1,0 +1,2757 @@
+{
+ "dataVersions": [
+  "demo-history@1+adjusted-2026-10-02"
+ ],
+ "engineVersion": "engine@1",
+ "error": null,
+ "metrics": {
+  "averageExposurePct": "17",
+  "borrow": "0",
+  "closedCycles": 85,
+  "commission": "0",
+  "cycles": 85,
+  "fills": 170,
+  "finalEquity": "9986.47",
+  "grossReturnPct": "2.61",
+  "initialCapital": "10000",
+  "maxDrawdownPct": "2.32",
+  "netReturnPct": "-0.14",
+  "orders": 170,
+  "perTrade": {
+   "averageReturnPct": "0",
+   "expectancy": "-0.16",
+   "expectancyPct": "0",
+   "medianHoldDays": "0.02",
+   "trades": 85
+  },
+  "profitFactor": "0.97",
+  "sharpe": "-0.27",
+  "slippage": "274.93",
+  "winRatePct": "28.24"
+ },
+ "status": "completed",
+ "trades": [
+  {
+   "costs": "3.2",
+   "cycle": 1,
+   "entryTime": "2023-03-01T16:00:00.000Z",
+   "exitTime": "2023-03-01T17:00:00.000Z",
+   "grossPnl": "-1",
+   "legs": [
+    {
+     "averagePrice": "160.2501",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.0399",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-4.2",
+   "returnPct": "-0.13",
+   "status": "closed"
+  },
+  {
+   "costs": "3.19",
+   "cycle": 2,
+   "entryTime": "2023-03-01T18:25:00.000Z",
+   "exitTime": "2023-03-01T20:10:00.000Z",
+   "grossPnl": "12.6",
+   "legs": [
+    {
+     "averagePrice": "159.3496",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.8201",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "9.41",
+   "returnPct": "0.3",
+   "status": "closed"
+  },
+  {
+   "costs": "3.2",
+   "cycle": 3,
+   "entryTime": "2023-03-01T20:15:00.000Z",
+   "exitTime": "2023-03-01T20:25:00.000Z",
+   "grossPnl": "0",
+   "legs": [
+    {
+     "averagePrice": "160.06",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.9",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-3.2",
+   "returnPct": "-0.1",
+   "status": "closed"
+  },
+  {
+   "costs": "3.15",
+   "cycle": 4,
+   "entryTime": "2023-03-02T15:50:00.000Z",
+   "exitTime": "2023-03-02T16:15:00.000Z",
+   "grossPnl": "-8.6",
+   "legs": [
+    {
+     "averagePrice": "158.009",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "157.4213",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-11.75",
+   "returnPct": "-0.37",
+   "status": "closed"
+  },
+  {
+   "costs": "3.15",
+   "cycle": 5,
+   "entryTime": "2023-03-02T16:20:00.000Z",
+   "exitTime": "2023-03-02T16:25:00.000Z",
+   "grossPnl": "-3.4",
+   "legs": [
+    {
+     "averagePrice": "157.8289",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "157.5012",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.55",
+   "returnPct": "-0.21",
+   "status": "closed"
+  },
+  {
+   "costs": "3.2",
+   "cycle": 6,
+   "entryTime": "2023-03-02T17:45:00.000Z",
+   "exitTime": "2023-03-03T17:00:00.000Z",
+   "grossPnl": "92.8",
+   "legs": [
+    {
+     "averagePrice": "157.6588",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "162.1389",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "89.6",
+   "returnPct": "2.84",
+   "status": "closed"
+  },
+  {
+   "costs": "3.24",
+   "cycle": 7,
+   "entryTime": "2023-03-03T19:00:00.000Z",
+   "exitTime": "2023-03-06T14:35:00.000Z",
+   "grossPnl": "10",
+   "legs": [
+    {
+     "averagePrice": "161.6308",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "161.969",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "6.76",
+   "returnPct": "0.21",
+   "status": "closed"
+  },
+  {
+   "costs": "3.22",
+   "cycle": 8,
+   "entryTime": "2023-03-06T16:50:00.000Z",
+   "exitTime": "2023-03-06T17:05:00.000Z",
+   "grossPnl": "-7.4",
+   "legs": [
+    {
+     "averagePrice": "161.1305",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.5997",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-10.62",
+   "returnPct": "-0.33",
+   "status": "closed"
+  },
+  {
+   "costs": "3.22",
+   "cycle": 9,
+   "entryTime": "2023-03-06T17:20:00.000Z",
+   "exitTime": "2023-03-06T18:00:00.000Z",
+   "grossPnl": "-2.2",
+   "legs": [
+    {
+     "averagePrice": "160.8904",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.6197",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-5.42",
+   "returnPct": "-0.17",
+   "status": "closed"
+  },
+  {
+   "costs": "3.18",
+   "cycle": 10,
+   "entryTime": "2023-03-06T20:35:00.000Z",
+   "exitTime": "2023-03-07T14:35:00.000Z",
+   "grossPnl": "-3.8",
+   "legs": [
+    {
+     "averagePrice": "158.9795",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "158.6306",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.98",
+   "returnPct": "-0.22",
+   "status": "closed"
+  },
+  {
+   "costs": "3.15",
+   "cycle": 11,
+   "entryTime": "2023-03-07T17:40:00.000Z",
+   "exitTime": "2023-03-07T20:30:00.000Z",
+   "grossPnl": "23.8",
+   "legs": [
+    {
+     "averagePrice": "157.1786",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "158.2109",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "20.65",
+   "returnPct": "0.66",
+   "status": "closed"
+  },
+  {
+   "costs": "3.16",
+   "cycle": 12,
+   "entryTime": "2023-03-07T20:45:00.000Z",
+   "exitTime": "2023-03-08T14:35:00.000Z",
+   "grossPnl": "-11.2",
+   "legs": [
+    {
+     "averagePrice": "158.5192",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "157.8011",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-14.36",
+   "returnPct": "-0.45",
+   "status": "closed"
+  },
+  {
+   "costs": "3.16",
+   "cycle": 13,
+   "entryTime": "2023-03-08T16:10:00.000Z",
+   "exitTime": "2023-03-08T17:00:00.000Z",
+   "grossPnl": "-3",
+   "legs": [
+    {
+     "averagePrice": "158.019",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "157.7111",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.16",
+   "returnPct": "-0.19",
+   "status": "closed"
+  },
+  {
+   "costs": "3.15",
+   "cycle": 14,
+   "entryTime": "2023-03-08T18:30:00.000Z",
+   "exitTime": "2023-03-08T19:25:00.000Z",
+   "grossPnl": "-4.6",
+   "legs": [
+    {
+     "averagePrice": "157.9189",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "157.5312",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-7.75",
+   "returnPct": "-0.25",
+   "status": "closed"
+  },
+  {
+   "costs": "3.15",
+   "cycle": 15,
+   "entryTime": "2023-03-08T19:30:00.000Z",
+   "exitTime": "2023-03-08T19:35:00.000Z",
+   "grossPnl": "-2.2",
+   "legs": [
+    {
+     "averagePrice": "157.7188",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "157.4512",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-5.35",
+   "returnPct": "-0.17",
+   "status": "closed"
+  },
+  {
+   "costs": "3.17",
+   "cycle": 16,
+   "entryTime": "2023-03-08T19:55:00.000Z",
+   "exitTime": "2023-03-09T16:25:00.000Z",
+   "grossPnl": "18.4",
+   "legs": [
+    {
+     "averagePrice": "157.8889",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "158.6506",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "15.23",
+   "returnPct": "0.48",
+   "status": "closed"
+  },
+  {
+   "costs": "3.17",
+   "cycle": 17,
+   "entryTime": "2023-03-09T17:35:00.000Z",
+   "exitTime": "2023-03-09T17:50:00.000Z",
+   "grossPnl": "-4.4",
+   "legs": [
+    {
+     "averagePrice": "158.7293",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "158.3508",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-7.57",
+   "returnPct": "-0.24",
+   "status": "closed"
+  },
+  {
+   "costs": "3.17",
+   "cycle": 18,
+   "entryTime": "2023-03-09T17:55:00.000Z",
+   "exitTime": "2023-03-09T18:35:00.000Z",
+   "grossPnl": "-5.6",
+   "legs": [
+    {
+     "averagePrice": "158.5993",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "158.1609",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-8.77",
+   "returnPct": "-0.28",
+   "status": "closed"
+  },
+  {
+   "costs": "3.17",
+   "cycle": 19,
+   "entryTime": "2023-03-09T19:05:00.000Z",
+   "exitTime": "2023-03-09T19:25:00.000Z",
+   "grossPnl": "-3.2",
+   "legs": [
+    {
+     "averagePrice": "158.6493",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "158.3308",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.37",
+   "returnPct": "-0.2",
+   "status": "closed"
+  },
+  {
+   "costs": "3.18",
+   "cycle": 20,
+   "entryTime": "2023-03-09T19:35:00.000Z",
+   "exitTime": "2023-03-10T16:40:00.000Z",
+   "grossPnl": "26.2",
+   "legs": [
+    {
+     "averagePrice": "158.6693",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.8201",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "23.02",
+   "returnPct": "0.73",
+   "status": "closed"
+  },
+  {
+   "costs": "3.2",
+   "cycle": 21,
+   "entryTime": "2023-03-10T17:55:00.000Z",
+   "exitTime": "2023-03-10T18:05:00.000Z",
+   "grossPnl": "-5.8",
+   "legs": [
+    {
+     "averagePrice": "160.05",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.6002",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-9",
+   "returnPct": "-0.28",
+   "status": "closed"
+  },
+  {
+   "costs": "3.19",
+   "cycle": 22,
+   "entryTime": "2023-03-10T18:15:00.000Z",
+   "exitTime": "2023-03-10T18:20:00.000Z",
+   "grossPnl": "-6.8",
+   "legs": [
+    {
+     "averagePrice": "159.8599",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.3603",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-9.99",
+   "returnPct": "-0.31",
+   "status": "closed"
+  },
+  {
+   "costs": "3.2",
+   "cycle": 23,
+   "entryTime": "2023-03-10T18:30:00.000Z",
+   "exitTime": "2023-03-10T20:10:00.000Z",
+   "grossPnl": "16.4",
+   "legs": [
+    {
+     "averagePrice": "159.6198",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.2798",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "13.2",
+   "returnPct": "0.41",
+   "status": "closed"
+  },
+  {
+   "costs": "3.2",
+   "cycle": 24,
+   "entryTime": "2023-03-13T14:45:00.000Z",
+   "exitTime": "2023-03-13T16:50:00.000Z",
+   "grossPnl": "16.6",
+   "legs": [
+    {
+     "averagePrice": "159.4997",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.1699",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "13.4",
+   "returnPct": "0.42",
+   "status": "closed"
+  },
+  {
+   "costs": "3.21",
+   "cycle": 25,
+   "entryTime": "2023-03-13T17:25:00.000Z",
+   "exitTime": "2023-03-13T17:35:00.000Z",
+   "grossPnl": "-3.6",
+   "legs": [
+    {
+     "averagePrice": "160.4802",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.1399",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.81",
+   "returnPct": "-0.21",
+   "status": "closed"
+  },
+  {
+   "costs": "3.22",
+   "cycle": 26,
+   "entryTime": "2023-03-13T17:55:00.000Z",
+   "exitTime": "2023-03-13T19:35:00.000Z",
+   "grossPnl": "20.2",
+   "legs": [
+    {
+     "averagePrice": "160.5002",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "161.3493",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "16.98",
+   "returnPct": "0.53",
+   "status": "closed"
+  },
+  {
+   "costs": "3.23",
+   "cycle": 27,
+   "entryTime": "2023-03-13T19:40:00.000Z",
+   "exitTime": "2023-03-13T19:45:00.000Z",
+   "grossPnl": "-2.4",
+   "legs": [
+    {
+     "averagePrice": "161.6608",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "161.3793",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-5.63",
+   "returnPct": "-0.17",
+   "status": "closed"
+  },
+  {
+   "costs": "3.26",
+   "cycle": 28,
+   "entryTime": "2023-03-14T13:35:00.000Z",
+   "exitTime": "2023-03-14T15:15:00.000Z",
+   "grossPnl": "13.8",
+   "legs": [
+    {
+     "averagePrice": "162.7113",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.2383",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "10.54",
+   "returnPct": "0.32",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 29,
+   "entryTime": "2023-03-14T16:50:00.000Z",
+   "exitTime": "2023-03-14T19:35:00.000Z",
+   "grossPnl": "36.4",
+   "legs": [
+    {
+     "averagePrice": "163.1415",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.7976",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "33.12",
+   "returnPct": "1.02",
+   "status": "closed"
+  },
+  {
+   "costs": "3.26",
+   "cycle": 30,
+   "entryTime": "2023-03-15T15:50:00.000Z",
+   "exitTime": "2023-03-15T15:55:00.000Z",
+   "grossPnl": "-2.4",
+   "legs": [
+    {
+     "averagePrice": "163.0915",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "162.8086",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-5.66",
+   "returnPct": "-0.17",
+   "status": "closed"
+  },
+  {
+   "costs": "3.26",
+   "cycle": 31,
+   "entryTime": "2023-03-15T16:00:00.000Z",
+   "exitTime": "2023-03-15T16:05:00.000Z",
+   "grossPnl": "-2",
+   "legs": [
+    {
+     "averagePrice": "163.0715",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "162.8086",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-5.26",
+   "returnPct": "-0.16",
+   "status": "closed"
+  },
+  {
+   "costs": "3.25",
+   "cycle": 32,
+   "entryTime": "2023-03-15T17:25:00.000Z",
+   "exitTime": "2023-03-15T17:30:00.000Z",
+   "grossPnl": "-0.8",
+   "legs": [
+    {
+     "averagePrice": "162.8414",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "162.6386",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-4.05",
+   "returnPct": "-0.12",
+   "status": "closed"
+  },
+  {
+   "costs": "3.25",
+   "cycle": 33,
+   "entryTime": "2023-03-15T17:50:00.000Z",
+   "exitTime": "2023-03-15T18:00:00.000Z",
+   "grossPnl": "-5.8",
+   "legs": [
+    {
+     "averagePrice": "162.9314",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "162.4787",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-9.05",
+   "returnPct": "-0.28",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 34,
+   "entryTime": "2023-03-15T18:05:00.000Z",
+   "exitTime": "2023-03-16T13:35:00.000Z",
+   "grossPnl": "27.4",
+   "legs": [
+    {
+     "averagePrice": "162.8314",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.0379",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "24.13",
+   "returnPct": "0.74",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 35,
+   "entryTime": "2023-03-16T15:50:00.000Z",
+   "exitTime": "2023-03-16T16:40:00.000Z",
+   "grossPnl": "-3.2",
+   "legs": [
+    {
+     "averagePrice": "163.9519",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.6281",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.48",
+   "returnPct": "-0.2",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 36,
+   "entryTime": "2023-03-16T16:50:00.000Z",
+   "exitTime": "2023-03-16T17:00:00.000Z",
+   "grossPnl": "-2.8",
+   "legs": [
+    {
+     "averagePrice": "163.8819",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.5782",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.07",
+   "returnPct": "-0.19",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 37,
+   "entryTime": "2023-03-16T19:55:00.000Z",
+   "exitTime": "2023-03-17T16:45:00.000Z",
+   "grossPnl": "51.4",
+   "legs": [
+    {
+     "averagePrice": "162.3211",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.7276",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "48.13",
+   "returnPct": "1.48",
+   "status": "closed"
+  },
+  {
+   "costs": "3.3",
+   "cycle": 38,
+   "entryTime": "2023-03-17T18:00:00.000Z",
+   "exitTime": "2023-03-17T18:05:00.000Z",
+   "grossPnl": "-2.4",
+   "legs": [
+    {
+     "averagePrice": "164.8924",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.6077",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-5.7",
+   "returnPct": "-0.17",
+   "status": "closed"
+  },
+  {
+   "costs": "3.3",
+   "cycle": 39,
+   "entryTime": "2023-03-17T18:10:00.000Z",
+   "exitTime": "2023-03-17T18:45:00.000Z",
+   "grossPnl": "-6",
+   "legs": [
+    {
+     "averagePrice": "164.9825",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.5177",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-9.3",
+   "returnPct": "-0.28",
+   "status": "closed"
+  },
+  {
+   "costs": "3.29",
+   "cycle": 40,
+   "entryTime": "2023-03-17T18:55:00.000Z",
+   "exitTime": "2023-03-17T19:20:00.000Z",
+   "grossPnl": "-3.2",
+   "legs": [
+    {
+     "averagePrice": "164.8424",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.5177",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.49",
+   "returnPct": "-0.2",
+   "status": "closed"
+  },
+  {
+   "costs": "3.29",
+   "cycle": 41,
+   "entryTime": "2023-03-17T19:25:00.000Z",
+   "exitTime": "2023-03-17T19:30:00.000Z",
+   "grossPnl": "-0.2",
+   "legs": [
+    {
+     "averagePrice": "164.8324",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.6576",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-3.49",
+   "returnPct": "-0.11",
+   "status": "closed"
+  },
+  {
+   "costs": "3.3",
+   "cycle": 42,
+   "entryTime": "2023-03-17T19:45:00.000Z",
+   "exitTime": "2023-03-17T19:50:00.000Z",
+   "grossPnl": "-5.8",
+   "legs": [
+    {
+     "averagePrice": "165.0525",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.5977",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-9.1",
+   "returnPct": "-0.28",
+   "status": "closed"
+  },
+  {
+   "costs": "3.29",
+   "cycle": 43,
+   "entryTime": "2023-03-17T19:55:00.000Z",
+   "exitTime": "2023-03-20T13:35:00.000Z",
+   "grossPnl": "-16.6",
+   "legs": [
+    {
+     "averagePrice": "164.8624",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.868",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-19.89",
+   "returnPct": "-0.6",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 44,
+   "entryTime": "2023-03-20T15:35:00.000Z",
+   "exitTime": "2023-03-20T15:40:00.000Z",
+   "grossPnl": "-1.6",
+   "legs": [
+    {
+     "averagePrice": "163.6718",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.4282",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-4.87",
+   "returnPct": "-0.15",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 45,
+   "entryTime": "2023-03-20T15:45:00.000Z",
+   "exitTime": "2023-03-20T16:20:00.000Z",
+   "grossPnl": "-2",
+   "legs": [
+    {
+     "averagePrice": "163.6718",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.4083",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-5.27",
+   "returnPct": "-0.16",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 46,
+   "entryTime": "2023-03-20T16:50:00.000Z",
+   "exitTime": "2023-03-20T18:10:00.000Z",
+   "grossPnl": "7.2",
+   "legs": [
+    {
+     "averagePrice": "163.8419",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.0379",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "3.92",
+   "returnPct": "0.12",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 47,
+   "entryTime": "2023-03-20T18:15:00.000Z",
+   "exitTime": "2023-03-20T18:20:00.000Z",
+   "grossPnl": "-3.4",
+   "legs": [
+    {
+     "averagePrice": "164.3421",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.008",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.68",
+   "returnPct": "-0.2",
+   "status": "closed"
+  },
+  {
+   "costs": "3.29",
+   "cycle": 48,
+   "entryTime": "2023-03-20T19:05:00.000Z",
+   "exitTime": "2023-03-21T14:15:00.000Z",
+   "grossPnl": "12.4",
+   "legs": [
+    {
+     "averagePrice": "164.2221",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.6776",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "9.11",
+   "returnPct": "0.28",
+   "status": "closed"
+  },
+  {
+   "costs": "3.3",
+   "cycle": 49,
+   "entryTime": "2023-03-21T14:20:00.000Z",
+   "exitTime": "2023-03-21T14:25:00.000Z",
+   "grossPnl": "-1",
+   "legs": [
+    {
+     "averagePrice": "164.9524",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.7376",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-4.3",
+   "returnPct": "-0.13",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 50,
+   "entryTime": "2023-03-21T16:35:00.000Z",
+   "exitTime": "2023-03-21T16:40:00.000Z",
+   "grossPnl": "-5",
+   "legs": [
+    {
+     "averagePrice": "164.2021",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.7881",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-8.28",
+   "returnPct": "-0.25",
+   "status": "closed"
+  },
+  {
+   "costs": "3.26",
+   "cycle": 51,
+   "entryTime": "2023-03-21T18:40:00.000Z",
+   "exitTime": "2023-03-21T19:25:00.000Z",
+   "grossPnl": "-8.8",
+   "legs": [
+    {
+     "averagePrice": "163.4417",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "162.8385",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-12.06",
+   "returnPct": "-0.37",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 52,
+   "entryTime": "2023-03-21T19:30:00.000Z",
+   "exitTime": "2023-03-22T14:30:00.000Z",
+   "grossPnl": "9",
+   "legs": [
+    {
+     "averagePrice": "163.2816",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.5682",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "5.73",
+   "returnPct": "0.18",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 53,
+   "entryTime": "2023-03-22T14:35:00.000Z",
+   "exitTime": "2023-03-22T15:30:00.000Z",
+   "grossPnl": "-1",
+   "legs": [
+    {
+     "averagePrice": "163.9519",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.7381",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-4.28",
+   "returnPct": "-0.13",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 54,
+   "entryTime": "2023-03-22T15:50:00.000Z",
+   "exitTime": "2023-03-22T16:10:00.000Z",
+   "grossPnl": "-6.6",
+   "legs": [
+    {
+     "averagePrice": "164.2021",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.7081",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-9.88",
+   "returnPct": "-0.3",
+   "status": "closed"
+  },
+  {
+   "costs": "3.29",
+   "cycle": 55,
+   "entryTime": "2023-03-22T16:15:00.000Z",
+   "exitTime": "2023-03-22T17:45:00.000Z",
+   "grossPnl": "4.8",
+   "legs": [
+    {
+     "averagePrice": "164.2221",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.2978",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "1.51",
+   "returnPct": "0.05",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 56,
+   "entryTime": "2023-03-22T19:00:00.000Z",
+   "exitTime": "2023-03-22T19:05:00.000Z",
+   "grossPnl": "-6.4",
+   "legs": [
+    {
+     "averagePrice": "164.2121",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.7281",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-9.68",
+   "returnPct": "-0.29",
+   "status": "closed"
+  },
+  {
+   "costs": "3.29",
+   "cycle": 57,
+   "entryTime": "2023-03-23T13:35:00.000Z",
+   "exitTime": "2023-03-23T15:10:00.000Z",
+   "grossPnl": "-12.4",
+   "legs": [
+    {
+     "averagePrice": "164.8624",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.0779",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-15.69",
+   "returnPct": "-0.48",
+   "status": "closed"
+  },
+  {
+   "costs": "3.29",
+   "cycle": 58,
+   "entryTime": "2023-03-23T15:15:00.000Z",
+   "exitTime": "2023-03-23T17:00:00.000Z",
+   "grossPnl": "3.6",
+   "legs": [
+    {
+     "averagePrice": "164.4622",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.4777",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "0.31",
+   "returnPct": "0.01",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 59,
+   "entryTime": "2023-03-23T18:25:00.000Z",
+   "exitTime": "2023-03-23T18:40:00.000Z",
+   "grossPnl": "-4.8",
+   "legs": [
+    {
+     "averagePrice": "164.3822",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.978",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-8.08",
+   "returnPct": "-0.25",
+   "status": "closed"
+  },
+  {
+   "costs": "3.26",
+   "cycle": 60,
+   "entryTime": "2023-03-24T13:35:00.000Z",
+   "exitTime": "2023-03-24T14:35:00.000Z",
+   "grossPnl": "-7",
+   "legs": [
+    {
+     "averagePrice": "163.3216",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "162.8086",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-10.26",
+   "returnPct": "-0.31",
+   "status": "closed"
+  },
+  {
+   "costs": "3.26",
+   "cycle": 61,
+   "entryTime": "2023-03-24T16:15:00.000Z",
+   "exitTime": "2023-03-24T18:35:00.000Z",
+   "grossPnl": "15.6",
+   "legs": [
+    {
+     "averagePrice": "162.8514",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.4682",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "12.34",
+   "returnPct": "0.38",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 62,
+   "entryTime": "2023-03-24T18:40:00.000Z",
+   "exitTime": "2023-03-24T18:45:00.000Z",
+   "grossPnl": "-1.6",
+   "legs": [
+    {
+     "averagePrice": "163.9119",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.6681",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-4.88",
+   "returnPct": "-0.15",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 63,
+   "entryTime": "2023-03-24T18:55:00.000Z",
+   "exitTime": "2023-03-24T19:05:00.000Z",
+   "grossPnl": "-5",
+   "legs": [
+    {
+     "averagePrice": "164.122",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.7081",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-8.28",
+   "returnPct": "-0.25",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 64,
+   "entryTime": "2023-03-24T19:20:00.000Z",
+   "exitTime": "2023-03-24T19:25:00.000Z",
+   "grossPnl": "-10.2",
+   "legs": [
+    {
+     "averagePrice": "164.022",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.3483",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-13.47",
+   "returnPct": "-0.41",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 65,
+   "entryTime": "2023-03-27T13:40:00.000Z",
+   "exitTime": "2023-03-27T15:00:00.000Z",
+   "grossPnl": "1.8",
+   "legs": [
+    {
+     "averagePrice": "163.5017",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.4282",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-1.47",
+   "returnPct": "-0.04",
+   "status": "closed"
+  },
+  {
+   "costs": "3.27",
+   "cycle": 66,
+   "entryTime": "2023-03-27T15:05:00.000Z",
+   "exitTime": "2023-03-27T15:15:00.000Z",
+   "grossPnl": "-1.2",
+   "legs": [
+    {
+     "averagePrice": "163.7218",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "163.4982",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-4.47",
+   "returnPct": "-0.14",
+   "status": "closed"
+  },
+  {
+   "costs": "3.28",
+   "cycle": 67,
+   "entryTime": "2023-03-27T15:40:00.000Z",
+   "exitTime": "2023-03-27T16:45:00.000Z",
+   "grossPnl": "3.4",
+   "legs": [
+    {
+     "averagePrice": "164.082",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.0879",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "0.12",
+   "returnPct": "0",
+   "status": "closed"
+  },
+  {
+   "costs": "3.18",
+   "cycle": 68,
+   "entryTime": "2023-03-28T17:15:00.000Z",
+   "exitTime": "2023-03-28T18:30:00.000Z",
+   "grossPnl": "2.4",
+   "legs": [
+    {
+     "averagePrice": "158.8394",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "158.8006",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-0.78",
+   "returnPct": "-0.02",
+   "status": "closed"
+  },
+  {
+   "costs": "3.18",
+   "cycle": 69,
+   "entryTime": "2023-03-28T18:35:00.000Z",
+   "exitTime": "2023-03-28T19:05:00.000Z",
+   "grossPnl": "2.6",
+   "legs": [
+    {
+     "averagePrice": "159.0595",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.0304",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-0.58",
+   "returnPct": "-0.02",
+   "status": "closed"
+  },
+  {
+   "costs": "3.18",
+   "cycle": 70,
+   "entryTime": "2023-03-28T19:10:00.000Z",
+   "exitTime": "2023-03-29T14:05:00.000Z",
+   "grossPnl": "2.4",
+   "legs": [
+    {
+     "averagePrice": "159.2596",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.2204",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-0.78",
+   "returnPct": "-0.02",
+   "status": "closed"
+  },
+  {
+   "costs": "3.19",
+   "cycle": 71,
+   "entryTime": "2023-03-29T14:10:00.000Z",
+   "exitTime": "2023-03-29T15:15:00.000Z",
+   "grossPnl": "1.2",
+   "legs": [
+    {
+     "averagePrice": "159.5397",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.4402",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-1.99",
+   "returnPct": "-0.06",
+   "status": "closed"
+  },
+  {
+   "costs": "3.19",
+   "cycle": 72,
+   "entryTime": "2023-03-29T16:00:00.000Z",
+   "exitTime": "2023-03-29T16:10:00.000Z",
+   "grossPnl": "-5.4",
+   "legs": [
+    {
+     "averagePrice": "159.7398",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "159.3103",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-8.59",
+   "returnPct": "-0.27",
+   "status": "closed"
+  },
+  {
+   "costs": "3.2",
+   "cycle": 73,
+   "entryTime": "2023-03-29T16:30:00.000Z",
+   "exitTime": "2023-03-29T18:20:00.000Z",
+   "grossPnl": "17",
+   "legs": [
+    {
+     "averagePrice": "159.7398",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.4297",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "13.8",
+   "returnPct": "0.43",
+   "status": "closed"
+  },
+  {
+   "costs": "3.21",
+   "cycle": 74,
+   "entryTime": "2023-03-29T18:40:00.000Z",
+   "exitTime": "2023-03-29T18:45:00.000Z",
+   "grossPnl": "-5.2",
+   "legs": [
+    {
+     "averagePrice": "160.7103",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.2898",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-8.41",
+   "returnPct": "-0.26",
+   "status": "closed"
+  },
+  {
+   "costs": "3.21",
+   "cycle": 75,
+   "entryTime": "2023-03-29T19:15:00.000Z",
+   "exitTime": "2023-03-29T19:25:00.000Z",
+   "grossPnl": "-1.6",
+   "legs": [
+    {
+     "averagePrice": "160.5702",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.3298",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-4.81",
+   "returnPct": "-0.15",
+   "status": "closed"
+  },
+  {
+   "costs": "3.21",
+   "cycle": 76,
+   "entryTime": "2023-03-29T19:30:00.000Z",
+   "exitTime": "2023-03-29T19:50:00.000Z",
+   "grossPnl": "-7.4",
+   "legs": [
+    {
+     "averagePrice": "160.8004",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.2698",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-10.61",
+   "returnPct": "-0.33",
+   "status": "closed"
+  },
+  {
+   "costs": "3.22",
+   "cycle": 77,
+   "entryTime": "2023-03-30T13:35:00.000Z",
+   "exitTime": "2023-03-30T14:05:00.000Z",
+   "grossPnl": "-10.4",
+   "legs": [
+    {
+     "averagePrice": "161.1405",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.4597",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-13.62",
+   "returnPct": "-0.42",
+   "status": "closed"
+  },
+  {
+   "costs": "3.21",
+   "cycle": 78,
+   "entryTime": "2023-03-30T14:10:00.000Z",
+   "exitTime": "2023-03-30T14:15:00.000Z",
+   "grossPnl": "-6.8",
+   "legs": [
+    {
+     "averagePrice": "160.8004",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.2998",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-10.01",
+   "returnPct": "-0.31",
+   "status": "closed"
+  },
+  {
+   "costs": "3.21",
+   "cycle": 79,
+   "entryTime": "2023-03-30T14:55:00.000Z",
+   "exitTime": "2023-03-30T16:05:00.000Z",
+   "grossPnl": "3.4",
+   "legs": [
+    {
+     "averagePrice": "160.5903",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.5997",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "0.19",
+   "returnPct": "0.01",
+   "status": "closed"
+  },
+  {
+   "costs": "3.22",
+   "cycle": 80,
+   "entryTime": "2023-03-30T16:15:00.000Z",
+   "exitTime": "2023-03-30T16:30:00.000Z",
+   "grossPnl": "-3",
+   "legs": [
+    {
+     "averagePrice": "160.9504",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.6396",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.22",
+   "returnPct": "-0.19",
+   "status": "closed"
+  },
+  {
+   "costs": "3.22",
+   "cycle": 81,
+   "entryTime": "2023-03-30T16:50:00.000Z",
+   "exitTime": "2023-03-30T17:40:00.000Z",
+   "grossPnl": "1.4",
+   "legs": [
+    {
+     "averagePrice": "160.9905",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.8995",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-1.82",
+   "returnPct": "-0.06",
+   "status": "closed"
+  },
+  {
+   "costs": "3.22",
+   "cycle": 82,
+   "entryTime": "2023-03-30T18:20:00.000Z",
+   "exitTime": "2023-03-30T18:25:00.000Z",
+   "grossPnl": "-13.4",
+   "legs": [
+    {
+     "averagePrice": "161.2506",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "160.4198",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-16.62",
+   "returnPct": "-0.52",
+   "status": "closed"
+  },
+  {
+   "costs": "3.22",
+   "cycle": 83,
+   "entryTime": "2023-03-30T19:00:00.000Z",
+   "exitTime": "2023-03-31T14:20:00.000Z",
+   "grossPnl": "13.6",
+   "legs": [
+    {
+     "averagePrice": "160.8204",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "161.3393",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "10.38",
+   "returnPct": "0.32",
+   "status": "closed"
+  },
+  {
+   "costs": "3.26",
+   "cycle": 84,
+   "entryTime": "2023-03-31T15:10:00.000Z",
+   "exitTime": "2023-03-31T19:35:00.000Z",
+   "grossPnl": "58",
+   "legs": [
+    {
+     "averagePrice": "161.8309",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.5677",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "54.74",
+   "returnPct": "1.69",
+   "status": "closed"
+  },
+  {
+   "costs": "3.3",
+   "cycle": 85,
+   "entryTime": "2023-03-31T19:45:00.000Z",
+   "exitTime": "2023-03-31T19:50:00.000Z",
+   "grossPnl": "-2.8",
+   "legs": [
+    {
+     "averagePrice": "165.1125",
+     "instrumentId": "<DEMO-A>",
+     "legId": "buy",
+     "legLabel": "Buy A",
+     "phase": "entry",
+     "quantity": "20",
+     "side": "buy",
+     "symbol": "DEMO-A"
+    },
+    {
+     "averagePrice": "164.8076",
+     "instrumentId": "<DEMO-A>",
+     "legId": "sell",
+     "legLabel": "Sell A",
+     "phase": "exit",
+     "quantity": "20",
+     "side": "close",
+     "symbol": "DEMO-A"
+    }
+   ],
+   "netPnl": "-6.1",
+   "returnPct": "-0.18",
+   "status": "closed"
+  }
+ ],
+ "resultSha256": "32ae8138092a6cc043a09b7cac03b54914b036d8cd419e2113ac23c7b256347d",
+ "resultHead": "{\"assumptions\":[\"5-minute bars from 2023-03-01 to 2023-03-31, starting with 10000\",\"Conditions are checked when each bar closes, using only bars that have closed\",\"Orders decided while the market is closed wait for the next regular session\",\"Market orders fill at the next bar's open with 5 bps of slippage; stops fill at the stop or a worse open, with the same slippage\",\"Limit orders fill at the limit, or at a better open, once a later bar trades through it\",\"Bars do not show whether the high or the low came first, so a bar that reaches both a stop and a limit is resolved by these rules\",\"Each fill takes at most 10.00% of a bar's volume; the rest stays working\",\"No commission\",\"Short positions pay 1.00% a year in borrow cost; borrow is always available\",\"No leverage: an opening order is rejected when what is held, plus opening orders decided but not yet filled, plus this order would exceed the strategy equity; at the fill it is cut to the equity left after what is held\",\"Fills and valuation use split- and dividend-adjusted prices\",\"An Entry condition that is already true when the test starts must turn false before it can fire\",\"Results are estimates, not guarantees\"],\"conditions\":{\"entry\":{\"bars\":[{\"checks\":[{\"id\":\"in\",\"left\":\"159.66\",\"prevLeft\":\"161.61\",\"prevRight\":\"161.102\",\"right\":\"161.007\",\"truth\":false},{\"id\":\"<id2>\",\"truth\":false}],\"time\":\"2023-03-01T14:35:00.000Z\",\"truth\":false},{\"checks\":[{\"id\":\"in\",\"left\":\"159.58\",\"prevLeft\":\"159.66\",\"prevRight\":\"161.007\",\"right\":\"160.912\",\"truth\":false},{\"id\":\"<id2>\",\"truth\":false}],\"time\":\"2023-03-01T14:40:00.000Z\",\"truth\":false},{\"checks\":[{\"id\":\"in\",\"left\":\"159.64\",\"prevLeft\":\"159.58\",\"prevRight\":\"160.912\",\"right\":\"160.8125\",\"truth\":false},{\"id\":\"<id2>\",\"truth\":false}],\"time\":\"2023-03-01T14:45:00.000Z\",\"truth\":false},{\"checks\":[{\"id\":\"in\",\"left\":\"159.72\",\"prevLeft\":\"159.64\",\"prevRight\":\"160.8125\",\"right\":\"160.7325\",\"truth\":false},{\"id\":\"<id2>\",\"truth\":false}],\"time\":\"2023-03-01T14:50:00.000Z\",\"truth\":false},{\"checks\":[{\""
+}

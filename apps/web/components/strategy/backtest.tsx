@@ -73,6 +73,8 @@ import {
   metricTiles,
   orderedWarnings,
   PER_TRADE_LABELS,
+  ranOnText,
+  WAITING_TEXT,
   RUN_STATUS,
   thin,
   withOutcome,
@@ -757,7 +759,17 @@ export function RunHistory({ state }: { state: BacktestsState }) {
           value: (r) => r.status,
           label: (v) => RUN_STATUS[v as HistoryRun['status']]?.label ?? v,
         },
-        cell: (r) => <RunStatusBadge status={r.status} />,
+        cell: (r) => (
+          <>
+            <RunStatusBadge status={r.status} />
+            {/* N817: while back tests run on the Mac Studio, a queued run says why it waits. */}
+            {r.status === 'queued' && r.waitingFor && (
+              <div className="mt-1 text-xs text-ink-muted" data-testid="bt-waiting">
+                {WAITING_TEXT[r.waitingFor]}
+              </div>
+            )}
+          </>
+        ),
       },
       {
         id: 'netReturn',
@@ -1005,6 +1017,12 @@ export function BacktestResults({
         {run.provenance && (
           <p className="text-xs text-ink-muted" data-testid="bt-provenance">
             Data: {run.provenance.label}
+          </p>
+        )}
+        {/* N812: which runner ran it and the code commit it ran, kept after it finishes. */}
+        {run.status !== 'queued' && (
+          <p className="text-xs text-ink-muted" data-testid="bt-ran-on">
+            {ranOnText(run)}
           </p>
         )}
         {run.result?.dataQuality && (

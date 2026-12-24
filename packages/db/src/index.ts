@@ -8,6 +8,7 @@ export {
   type OperatorAuditInput,
 } from './audit';
 export * from './backtests';
+export * from './backtest-studio';
 export { createDb, type Database, type DbHandle, type Transaction } from './client';
 export {
   DEMO_ACCOUNT_CAPABILITIES,
@@ -159,6 +160,8 @@ export * from './agents';
 export * from './companion';
 export * from './companion-push';
 export * from './companion-fetch';
+export * from './core-mirror';
+export * from './market-store';
 export * from './screen-snapshots';
 export * from './ai-assistant';
 export * from './list-layouts';

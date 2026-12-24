@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The market store's nightly updater (ADR 0223). install.sh fills in the
+  @@…@@ fields. It ticks every 30 minutes; `nightly` runs the update once a
+  night from 22:00 New York (whatever the Mac's own time zone) and does nothing
+  otherwise. In the night a tick starts the store's own Postgres if it is not
+  running (never the companion's) and stops it again when it started it and
+  no one else is connected; outside the night it starts nothing. Normal
+  priority, as the companion runs (N807). Logs go to the store's own folder,
+  never the companion's.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.tradingmagician.market-store</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@@NODE@@</string>
+    <string>@@CHECKOUT@@/apps/market-store/node_modules/tsx/dist/cli.mjs</string>
+    <string>@@CHECKOUT@@/apps/market-store/src/cli.ts</string>
+    <string>nightly</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@@CHECKOUT@@/apps/market-store</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@@NODE_DIR@@:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>1800</integer>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Standard</string>
+  <key>LowPriorityIO</key>
+  <false/>
+  <key>StandardOutPath</key>
+  <string>@@LOG_DIR@@/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>@@LOG_DIR@@/launchd.err.log</string>
+</dict>
+</plist>
