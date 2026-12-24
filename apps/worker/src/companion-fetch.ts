@@ -12,6 +12,7 @@ import {
   outlookCallsSince,
   loadEventData,
   loadOptionSignals,
+  readCoreMirrorPage,
   type Database,
   type FetchAnswerer,
   type FetchAnswers,
@@ -167,6 +168,11 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         if (!(await deps.isAdmin?.(userId)))
           throw new Error('Only a platform admin may run the Alpaca check');
         return deps.alpacaProbe((request as FetchRequest<'alpaca_probe'>).check);
+      case 'core_mirror':
+        // The admin's mirror of Core's inputs for the Studio's store (ADR 0223, N816).
+        if (!(await deps.isAdmin?.(userId)))
+          throw new Error('Only a platform admin may mirror Core’s data');
+        return readCoreMirrorPage(deps.db, request as FetchRequest<'core_mirror'>);
       default:
         throw new Error(`Unknown request kind ${kind}`);
     }
