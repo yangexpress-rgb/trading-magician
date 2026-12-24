@@ -24,14 +24,23 @@ export async function openBarStore() {
   const server = await instanceServer(inst, deps);
   await startInstance(inst, deps);
   const sql = connect(server, STORE_DB);
+  // N825: the runner asks for the version just before the bars and records it with the run;
+  // the bars are then read as they stood in that version, so the run can be read again later
+  // even after Alpaca re-adjusts a series, and a nightly update writing meanwhile is not seen.
+  let pinned: number | null = null;
   return {
     bars: createStoreHistory(sql, {
       rounding: { priceDecimals: settings.priceDecimals, roundVolume: settings.roundVolume },
       fiveMinute: settings.fiveMinuteSource,
       openingAuctions: true,
+      asOfVersion: () => pinned,
     }),
     optionsHistory: () => createStoreOptionsHistory(sql),
-    version: () => currentStoreVersion(sql),
+    version: async () => {
+      const v = await currentStoreVersion(sql);
+      pinned = v?.version ?? null;
+      return v;
+    },
     close: async () => {
       await sql.end();
     },

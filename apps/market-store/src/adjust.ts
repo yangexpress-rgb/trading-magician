@@ -4,7 +4,7 @@ import { must } from './util';
 
 /**
  * Adjusted daily bars computed from raw bars and factors, in the vendor's own
- * JSON shape (`t, o, h, l, c, v, n, vw`, Alpaca's key order), so the app's
+ * JSON shape (`c, h, l, n, o, t, v, vw`, Alpaca's key order), so the app's
  * Alpaca code path turns them into the app's bars exactly as it does Alpaca's
  * answer (`read.ts`).
  */
@@ -47,15 +47,20 @@ export interface Rounding {
 
 const num = (s: string) => Number(s);
 
+/**
+ * A stored bar in Alpaca's JSON: keys in the order Alpaca's bars endpoint writes them
+ * (alphabetical: c, h, l, n, o, t, v, vw), because the app's data version digests each bar's
+ * JSON text (N823).
+ */
 export function rawToVendor(b: StoredBar): VendorBar {
   return {
-    t: b.t,
-    o: num(b.o),
+    c: num(b.c),
     h: num(b.h),
     l: num(b.l),
-    c: num(b.c),
-    v: num(b.v),
     n: b.n === null ? undefined : num(b.n),
+    o: num(b.o),
+    t: b.t,
+    v: num(b.v),
     vw: b.vw === null ? undefined : num(b.vw),
   };
 }
@@ -90,13 +95,13 @@ export function adjustBars(
     // Volume follows share counts: splits only, whatever the price adjustment.
     const vol = new FactorDecimal(b.v).div(split);
     return {
-      t: b.t,
-      o: price(b.o, m),
+      c: price(b.c, m),
       h: price(b.h, m),
       l: price(b.l, m),
-      c: price(b.c, m),
-      v: rounding.roundVolume ? vol.toDecimalPlaces(0, mode).toNumber() : vol.toNumber(),
       n: b.n === null ? undefined : num(b.n),
+      o: price(b.o, m),
+      t: b.t,
+      v: rounding.roundVolume ? vol.toDecimalPlaces(0, mode).toNumber() : vol.toNumber(),
       vw: b.vw === null ? undefined : price(b.vw, m),
     };
   });

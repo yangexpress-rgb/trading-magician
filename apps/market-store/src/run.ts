@@ -9,6 +9,7 @@ import {
   ingestDailyBars,
   ingestListings,
   recomputeFactors,
+  lineageRow,
 } from './ingest';
 import {
   ingestIntraday,
@@ -25,7 +26,7 @@ import {
   storeOptionUnderlyings,
   type OptionBarSeries,
 } from './options-store';
-import { scopeInstruments, syncUniverse } from './universe';
+import { scopeInstruments, syncUniverse, type ScopeInstrument } from './universe';
 import type { IntradayVendor, MarketDataVendor, OptionsVendor } from './vendor';
 
 /**
@@ -150,6 +151,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
         version,
         ctx.log,
       );
+      const adjusted = await ingestAdjusted(ctx, instruments, { from, to }, version);
       const auctions = await ingestAuctions(
         ctx.sql,
         ctx.vendor,
@@ -183,6 +185,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
       });
       const detail = {
         bars,
+        adjusted,
         auctions,
         actions: { requests: actions.requests, rows: actions.actions },
         factors,
@@ -203,11 +206,69 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
   });
 }
 
+/**
+ * Alpaca's split-adjusted and split-and-dividend daily bars as served (N823), over `range`.
+ * With `wholeFrom`, an instrument with a held day answered differently has been re-adjusted
+ * by Alpaca since it was read: its whole adjusted history, from `wholeFrom`, is read again so
+ * no day keeps an older adjustment.
+ */
+async function ingestAdjusted(
+  ctx: RunContext,
+  instruments: readonly ScopeInstrument[],
+  range: { from: string; to: string },
+  version: number,
+  wholeFrom?: string,
+) {
+  const out = { requests: 0, inserted: 0, changed: 0, readjusted: 0 };
+  for (const adjustment of ['split', 'all'] as const) {
+    const r = await ingestDailyBars(
+      ctx.sql,
+      ctx.vendor,
+      instruments,
+      range,
+      version,
+      ctx.log,
+      adjustment,
+    );
+    out.requests += r.requests;
+    out.inserted += r.inserted;
+    out.changed += r.changed;
+    const moved = instruments.filter((i) => r.changedIds?.has(i.instrumentId));
+    if (wholeFrom && moved.length) {
+      ctx.log(
+        `${moved.length} instruments re-adjusted by Alpaca (${adjustment}): ` +
+          `${moved.map((i) => i.symbol).join(', ')}; reading their whole history again.`,
+      );
+      const again = await ingestDailyBars(
+        ctx.sql,
+        ctx.vendor,
+        moved,
+        { from: wholeFrom, to: range.to },
+        version,
+        ctx.log,
+        adjustment,
+      );
+      out.requests += again.requests;
+      out.changed += again.changed;
+      out.readjusted += moved.length;
+    }
+  }
+  return out;
+}
+
+/**
+ * The tickers whose corporate actions belong to these instruments: the current one and the
+ * earlier ones its history came from. A later ticker the old one was renamed to (N822) is left
+ * out: the instrument's bars are read under its own ticker, whose Alpaca series ends at the
+ * rename and is not adjusted for what the successor does afterwards.
+ */
 async function symbolsWithHistory(sql: Sql, ids: readonly number[]): Promise<string[]> {
   if (ids.length === 0) return [];
   const rows = await sql<{ symbol: string }[]>`
     SELECT symbol FROM store.instrument WHERE instrument_id IN ${sql(ids as number[])}
-    UNION SELECT symbol FROM store.symbol_history WHERE instrument_id IN ${sql(ids as number[])}
+    UNION SELECT h.symbol FROM store.symbol_history h
+      JOIN store.instrument i ON i.instrument_id = h.instrument_id
+     WHERE h.instrument_id IN ${sql(ids as number[])} AND ${lineageRow(sql)}
     ORDER BY symbol`;
   return rows.map((r) => r.symbol);
 }
@@ -260,6 +321,7 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
           version,
           ctx.log,
         );
+        await ingestAdjusted(ctx, fresh, { from: ctx.scopeFrom, to }, version);
         await ingestAuctions(
           ctx.sql,
           ctx.vendor,
@@ -287,6 +349,12 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
       const from = addDays(recent[0] && recent[0] < to ? recent[0] : to, -REFETCH_DAYS);
       const bars = known.length
         ? await ingestDailyBars(ctx.sql, ctx.vendor, known, { from, to }, version, ctx.log)
+        : null;
+      // Adjusted bars over the same days; an instrument whose held adjusted days came back
+      // different was re-adjusted by Alpaca (a new split or dividend): its whole adjusted history
+      // is read again.
+      const adjusted = known.length
+        ? await ingestAdjusted(ctx, known, { from, to }, version, ctx.scopeFrom)
         : null;
       const auctions = known.length
         ? await ingestAuctions(ctx.sql, ctx.vendor, known, { from, to }, version, ctx.log)
@@ -321,6 +389,7 @@ export async function updateNightly(ctx: RunContext, input: { withAppStocks?: bo
       const detail = {
         fresh: fresh.length,
         bars,
+        adjusted,
         auctions,
         actions: actions && { requests: actions.requests, rows: actions.actions },
         factors,

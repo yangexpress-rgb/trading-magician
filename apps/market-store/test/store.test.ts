@@ -18,6 +18,7 @@ import {
 import { runDrill } from '../src/drill';
 import { exportCopy, exportDump, ExportRefused, importCopy } from '../src/export';
 import { TAGGED_TABLES } from '../src/migrations';
+import { recomputeFactors } from '../src/ingest';
 import { createStoreHistory, dailyBars } from '../src/read';
 import { backfillDaily, updateNightly, type RunContext } from '../src/run';
 import type { AuctionDay, MarketDataVendor, VendorAction } from '../src/vendor';
@@ -149,17 +150,53 @@ let actions: VendorAction[] = [
     payload: { id: 'ko-div', symbol: 'KO', rate: 0.485, ex_date: '2024-06-14' },
   },
 ];
+/**
+ * Alpaca's adjusted bars as the stand-in serves them: NVDA's 10:1 split on split and all, and
+ * on all every cash dividend in `actions` under the bar's own symbol, at the close before its
+ * ex-date; 4 decimals; keys in Alpaca's order (alphabetical).
+ */
+function alpacaBar(symbol: string, b: VendorBar, adjustment: string): VendorBar {
+  const day = b.t.slice(0, 10);
+  let m = 1;
+  let vm = 1;
+  if (adjustment === 'split' || adjustment === 'all') {
+    if (symbol === 'NVDA' && day < '2024-06-10') {
+      m /= 10;
+      vm *= 10;
+    }
+  }
+  if (adjustment === 'all') {
+    for (const a of actions) {
+      if (a.kind !== 'cash_dividend' || a.symbol !== symbol || !a.exDate || day >= a.exDate)
+        continue;
+      const prev = (rawBars[symbol] ?? []).filter((x) => x.t.slice(0, 10) < a.exDate!).at(-1);
+      if (prev) m *= 1 - Number(a.cashRate) / prev.c;
+    }
+  }
+  const p = (x: number) => (m === 1 ? x : Number((x * m).toFixed(4)));
+  return {
+    c: p(b.c),
+    h: p(b.h),
+    l: p(b.l),
+    n: b.n,
+    o: p(b.o),
+    t: b.t,
+    v: b.v * vm,
+    vw: b.vw === undefined ? undefined : p(b.vw),
+  };
+}
+
 let vendorRequests = 0;
 const fakeVendor: MarketDataVendor = {
   vendor: 'alpaca',
   feed: 'sip',
-  async dailyBars(symbols, from, to) {
+  async dailyBars(symbols, from, to, adjustment) {
     vendorRequests += 1;
     const out = new Map<string, VendorBar[]>();
     for (const s of symbols) {
-      const list = (rawBars[s] ?? []).filter(
-        (b) => b.t.slice(0, 10) >= from && b.t.slice(0, 10) <= to,
-      );
+      const list = (rawBars[s] ?? [])
+        .filter((b) => b.t.slice(0, 10) >= from && b.t.slice(0, 10) <= to)
+        .map((b) => alpacaBar(s, b, adjustment));
       if (list.length) out.set(s, list);
     }
     return { data: out, requests: 1 };
@@ -283,7 +320,7 @@ describe.skipIf(!server)('market store on Postgres', () => {
     expect(await ensureDatabase(server!, DB)).toBe(true);
     expect(await ensureDatabase(server!, DB)).toBe(false);
     sql = connect(server!, DB);
-    expect(await migrate(sql)).toEqual([1, 2]);
+    expect(await migrate(sql)).toEqual([1, 2, 3, 4]);
     expect(await migrate(sql)).toEqual([]);
   });
   afterAll(async () => {
@@ -331,19 +368,6 @@ describe.skipIf(!server)('market store on Postgres', () => {
   it('serves bars exactly as the app’s Alpaca history code would from Alpaca', async () => {
     // A stand-in for Alpaca answering raw and split-adjusted bars, the latter rounded to 4
     // decimals, and the auctions, as the real API would.
-    const adjusted = (b: VendorBar): VendorBar =>
-      b.t < t('2024-06-10')
-        ? {
-            t: b.t,
-            o: Number((b.o / 10).toFixed(4)),
-            h: Number((b.h / 10).toFixed(4)),
-            l: Number((b.l / 10).toFixed(4)),
-            c: Number((b.c / 10).toFixed(4)),
-            v: b.v * 10,
-            n: b.n,
-            vw: Number((b.vw! / 10).toFixed(4)),
-          }
-        : b;
     const alpaca = {
       async data(path: string, q: Record<string, string>) {
         const symbols = q.symbols!.split(',');
@@ -358,9 +382,7 @@ describe.skipIf(!server)('market store on Postgres', () => {
           bars: Object.fromEntries(
             symbols.map((s) => [
               s,
-              (rawBars[s] ?? []).map((b) =>
-                q.adjustment === 'split' && s === 'NVDA' ? adjusted(b) : b,
-              ),
+              (rawBars[s] ?? []).map((b) => alpacaBar(s, b, q.adjustment ?? 'raw')),
             ]),
           ),
           next_page_token: null,
@@ -403,6 +425,26 @@ describe.skipIf(!server)('market store on Postgres', () => {
     // The official open replaces the first trade (N663), adjusted like the bar.
     expect(nv.bars[1]!.open.toString()).toBe('119.77');
     expect(nv.bars[2]!.open.toString()).toBe('120.4');
+  });
+
+  it('refuses adjusted bars it holds only raw, never computing them (N823)', async () => {
+    const [nv] = await sql<{ id: string }[]>`
+      SELECT instrument_id AS id FROM store.instrument WHERE symbol = 'NVDA'`;
+    const kept = await sql`
+      DELETE FROM store.bar_1d_adj WHERE instrument_id = ${nv!.id} AND adjustment = 'split'
+      RETURNING *`;
+    try {
+      const r = await dailyBars(sql, ['NVDA'], '2024-06-06', '2024-06-11', 'split_only', {
+        rounding,
+        now: () => NOW,
+      });
+      const got = r.get('NVDA');
+      expect(got).toBeInstanceOf(Error);
+      // Refused (404, as for intraday bars not held), so the run fails instead of reading prices.
+      expect(String(got)).toMatch(/NVDA/);
+    } finally {
+      await sql`INSERT INTO store.bar_1d_adj ${sql(kept as unknown as Record<string, unknown>[])}`;
+    }
   });
 
   it('refuses a symbol it does not hold instead of answering empty', async () => {
@@ -451,6 +493,17 @@ describe.skipIf(!server)('market store on Postgres', () => {
     const r = await updateNightly(ctx());
     expect(vendorRequests).toBeGreaterThan(before);
     expect(r.factors.readjusted).toBe(1);
+    // Alpaca re-adjusted KO's split-and-dividend series: the store read its whole history again.
+    expect(r.adjusted?.readjusted).toBe(1);
+    const ko = await dailyBars(sql, ['KO'], '2024-06-12', '2024-06-14', 'split_and_dividend', {
+      rounding,
+      now: () => NOW,
+    });
+    const series = ko.get('KO');
+    if (!series || series instanceof Error) throw series ?? new Error('no KO');
+    expect(series.bars.map((b) => b.close.toNumber())).toEqual(
+      rawBars.KO!.map((b) => alpacaBar('KO', b, 'all').c),
+    );
     const rows = await sql<
       { from_set: number; to_set: number; affects_before: string; reason: string }[]
     >`
@@ -472,6 +525,89 @@ describe.skipIf(!server)('market store on Postgres', () => {
       { kind: 'backfill', status: 'done' },
       { kind: 'update', status: 'done' },
     ]);
+  });
+
+  it('keeps a ticker renamed away to its own series: no successor actions (N822)', async () => {
+    // KO is renamed to KOX on 2024-06-14 in Alpaca's actions, and KOX pays a large dividend that
+    // day. The store's KO keeps reading KO's own series, so KOX's action is not KO's.
+    actions = [
+      ...actions,
+      {
+        vendorActionId: 'ko-rename',
+        kind: 'name_change',
+        symbol: 'KO',
+        otherSymbol: 'KOX',
+        exDate: '2024-06-14',
+        recordDate: null,
+        payableDate: null,
+        processDate: '2024-06-14',
+        oldRate: null,
+        newRate: null,
+        cashRate: null,
+        payload: { id: 'ko-rename', old_symbol: 'KO', new_symbol: 'KOX' },
+      },
+      {
+        vendorActionId: 'kox-div',
+        kind: 'cash_dividend',
+        symbol: 'KOX',
+        otherSymbol: null,
+        exDate: '2024-06-14',
+        recordDate: null,
+        payableDate: null,
+        processDate: null,
+        oldRate: null,
+        newRate: null,
+        cashRate: '5',
+        payload: { id: 'kox-div', rate: 5 },
+      },
+    ];
+    // A successor row as the first live backfill wrote it, before this fix: ignored, not deleted.
+    const [batch] = await sql<{ batch_id: string }[]>`
+      SELECT batch_id FROM store.fetch_batch ORDER BY batch_id LIMIT 1`;
+    await sql`
+      INSERT INTO store.symbol_history
+        (instrument_id, symbol, valid_from, valid_to, vendor, feed, fetched_at, batch_id)
+      SELECT instrument_id, 'KOX', '2024-06-14', NULL, 'alpaca', 'sip', now(), ${batch!.batch_id}
+        FROM store.instrument WHERE symbol = 'KO'`;
+    // And a successor's dividend the first backfill attached to KO: never applied.
+    await sql`
+      INSERT INTO store.corporate_action
+        (vendor_action_id, kind, instrument_id, symbol, ex_date, cash_rate, payload,
+         vendor, feed, fetched_at, batch_id)
+      SELECT 'kox-div-old', 'cash_dividend', instrument_id, 'KOX', '2024-06-13', 3, '{}'::jsonb,
+             'alpaca', 'sip', now(), ${batch!.batch_id}
+        FROM store.instrument WHERE symbol = 'KO'`;
+    const before = await dailyBars(sql, ['KO'], '2024-06-12', '2024-06-14', 'split_and_dividend', {
+      rounding,
+      now: () => NOW,
+    });
+    const r = await updateNightly(ctx());
+    expect(r.factors.readjusted).toBe(0);
+    const [last] = await sql<{ v: number }[]>`SELECT max(version) AS v FROM store.store_version`;
+    const all = await recomputeFactors(sql, {
+      version: last!.v,
+      vendor: 'alpaca',
+      feed: 'sip',
+      asOf: '2024-06-14',
+    });
+    expect(all.readjusted).toBe(0);
+    const after = await dailyBars(sql, ['KO'], '2024-06-12', '2024-06-14', 'split_and_dividend', {
+      rounding,
+      now: () => NOW,
+    });
+    const closes = (m: typeof before) => {
+      const s = m.get('KO');
+      if (!s || s instanceof Error) throw s ?? new Error('no KO');
+      return s.bars.map((b) => b.close.toNumber());
+    };
+    expect(closes(after)).toEqual(closes(before));
+    // No rename recorded for KO, and KOX was never asked for.
+    const history = await sql<{ symbol: string }[]>`
+      SELECT h.symbol FROM store.symbol_history h JOIN store.instrument i USING (instrument_id)
+       WHERE i.symbol = 'KO' ORDER BY h.symbol`;
+    expect(history.map((h) => h.symbol)).toEqual(['KO', 'KOX']);
+    const kox = await sql`SELECT 1 FROM store.corporate_action WHERE vendor_action_id = 'kox-div'`;
+    expect(kox).toHaveLength(0);
   });
 
   it('exports to COPY files and restores them exactly', async () => {
@@ -565,5 +701,171 @@ describe.skipIf(!server)('market store on Postgres', () => {
     // Instruments and membership (the app's, not the vendor's) stay.
     const [kept] = await sql<{ n: string }[]>`SELECT count(*) AS n FROM store.instrument`;
     expect(Number(kept!.n)).toBe(4);
+  });
+});
+
+/**
+ * N825 (ADR 0223 decision 3, the reviewer's conditions on N823): a dividend whose ex-date falls
+ * between two fetches. The nightly update must leave the adjusted series exactly as a fresh full
+ * fetch would, never one new bar appended to a series adjusted on the older basis; and the
+ * values it replaces stay readable as of the store version a back test recorded.
+ */
+describe.skipIf(!server)('adjusted series across an ex-date between fetches (N825)', () => {
+  const NIGHTLY = `tm_market_store_n825_${process.pid}`;
+  const FRESH = `tm_market_store_n825f_${process.pid}`;
+  const pep: Instrument = {
+    id: '00000000-0000-4000-8000-000000000009',
+    symbol: 'PEP',
+    assetClass: 'stock',
+    kind: 'tradable',
+    displayName: 'PepsiCo',
+    venue: 'XNAS',
+    currency: 'USD',
+  };
+  const pepUniverse: UniverseSource = {
+    allInstruments: async () => [pep],
+    membership: async () => [
+      {
+        groupId: 'sp500',
+        symbol: 'PEP',
+        instrumentId: pep.id,
+        fromDate: '2016-01-04',
+        toDate: null,
+      },
+    ],
+  };
+  const bar = (day: string, c: number): VendorBar => ({
+    t: t(day),
+    o: c - 0.5,
+    h: c + 1,
+    l: c - 1,
+    c,
+    v: 5_000_000,
+    n: 40_000,
+    vw: c - 0.1,
+  });
+  let now = new Date('2024-06-15T03:00:00Z'); // after the close of Friday 2024-06-14
+  let nightly: Sql;
+  let fresh: Sql;
+  const pepCtx = (db: Sql): RunContext => ({
+    sql: db,
+    vendor: fakeVendor,
+    universe: pepUniverse,
+    now: () => now,
+    log: () => {},
+    scopeFrom: '2024-06-03',
+    commit: 'test',
+  });
+  type Row = {
+    adjustment: string;
+    day: string;
+    o: string;
+    h: string;
+    l: string;
+    c: string;
+    v: string;
+    n: string;
+    vw: string;
+  };
+  const stored = (db: Sql) =>
+    db<Row[]>`
+      SELECT a.adjustment, a.day::text AS day, a.o::text AS o, a.h::text AS h, a.l::text AS l,
+             a.c::text AS c, a.v::text AS v, a.n::text AS n, a.vw::text AS vw
+        FROM store.bar_1d_adj a JOIN store.instrument i USING (instrument_id)
+       WHERE i.symbol = 'PEP' ORDER BY a.adjustment, a.day`;
+  const closes = async (asOfVersion?: number) => {
+    const got = await dailyBars(
+      nightly,
+      ['PEP'],
+      '2024-06-10',
+      '2024-06-17',
+      'split_and_dividend',
+      {
+        rounding,
+        now: () => now,
+        ...(asOfVersion === undefined ? {} : { asOfVersion: () => asOfVersion }),
+      },
+    );
+    const s = got.get('PEP');
+    if (!s || s instanceof Error) throw s ?? new Error('no PEP');
+    return s.bars.map((b) => b.close.toNumber());
+  };
+
+  beforeAll(async () => {
+    rawBars.PEP = ['2024-06-10', '2024-06-11', '2024-06-12', '2024-06-13', '2024-06-14'].map(
+      (d, i) => bar(d, 170 + i),
+    );
+    for (const name of [NIGHTLY, FRESH]) {
+      await dropDb(name);
+      await ensureDatabase(server!, name);
+    }
+    nightly = connect(server!, NIGHTLY);
+    fresh = connect(server!, FRESH);
+    await migrate(nightly);
+    await migrate(fresh);
+  });
+  afterAll(async () => {
+    delete rawBars.PEP;
+    actions = actions.filter((a) => a.symbol !== 'PEP');
+    await nightly?.end();
+    await fresh?.end();
+    if (server) for (const name of [NIGHTLY, FRESH]) await dropDb(name);
+  });
+
+  it('comes out of the nightly update the same as a fresh full fetch', async () => {
+    // Fetch 1: Friday's close, no dividend yet.
+    await backfillDaily(pepCtx(nightly));
+    const v1 = (await currentStoreVersion(nightly))!.version;
+    const before = await closes();
+    expect(before).toEqual([170, 171, 172, 173, 174]);
+
+    // Monday 2024-06-17 is the ex-date of a $2 dividend: Alpaca re-adjusts every earlier bar.
+    rawBars.PEP!.push(bar('2024-06-17', 173));
+    actions = [
+      ...actions,
+      {
+        vendorActionId: 'pep-div',
+        kind: 'cash_dividend',
+        symbol: 'PEP',
+        otherSymbol: null,
+        exDate: '2024-06-17',
+        recordDate: '2024-06-17',
+        payableDate: '2024-06-28',
+        processDate: '2024-06-28',
+        oldRate: null,
+        newRate: null,
+        cashRate: '2',
+        payload: { id: 'pep-div', rate: 2 },
+      },
+    ];
+    now = new Date('2024-06-18T03:00:00Z');
+    const r = await updateNightly(pepCtx(nightly));
+    expect(r.adjusted?.readjusted).toBe(1);
+    const v2 = (await currentStoreVersion(nightly))!.version;
+    expect(v2).toBeGreaterThan(v1);
+
+    // A fresh store fetching everything once, after the dividend.
+    await backfillDaily(pepCtx(fresh));
+    const afterNightly = await stored(nightly);
+    expect(afterNightly).toEqual(await stored(fresh));
+    expect(afterNightly).toHaveLength(12);
+    // ... and both are Alpaca's own adjusted series, with no jump at the ex-date.
+    const m = 1 - 2 / 174;
+    expect(await closes()).toEqual([
+      ...[170, 171, 172, 173, 174].map((c) => Number((c * m).toFixed(4))),
+      173,
+    ]);
+
+    // Condition 3: the replaced values stay readable as of the version that read them.
+    expect(await closes(v1)).toEqual(before);
+    expect(await closes(v2)).toEqual(await closes());
+    const prior = await nightly<{ n: string; version: string; replaced_in: string }[]>`
+      SELECT count(*) AS n, min(version)::text AS version, min(replaced_in)::text AS replaced_in
+        FROM store.bar_1d_adj_prior WHERE adjustment = 'all'`;
+    expect(prior[0]).toEqual({ n: '5', version: String(v1), replaced_in: String(v2) });
+    // The split-adjusted series did not change, so nothing of it was kept twice.
+    const [split] = await nightly<{ n: string }[]>`
+      SELECT count(*) AS n FROM store.bar_1d_adj_prior WHERE adjustment = 'split'`;
+    expect(split!.n).toBe('0');
   });
 });

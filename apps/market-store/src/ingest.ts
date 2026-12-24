@@ -1,5 +1,5 @@
 import { addDays, nyDate } from '@tm/domain';
-import type { VendorBar } from './adjust';
+import type { Adjustment, VendorBar } from './adjust';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import {
   computeFactors,
@@ -36,6 +36,8 @@ export interface IngestCounts {
   inserted: number;
   changed: number;
   symbolsWithData: number;
+  /** Instruments with a changed row (a held day answered differently). */
+  changedIds?: Set<number>;
 }
 
 async function tagged<T>(
@@ -65,7 +67,11 @@ async function tagged<T>(
   }
 }
 
-/** Raw daily bars for these instruments over [from, to], in vendor batches of 100 symbols. */
+/**
+ * Daily bars for these instruments over [from, to], 100 instruments per store batch, one symbol
+ * per vendor request (N821). Raw bars go to bar_1d_raw; split-adjusted and split-and-dividend
+ * bars as Alpaca serves them go to bar_1d_adj (N823).
+ */
 export async function ingestDailyBars(
   sql: Sql,
   vendor: MarketDataVendor,
@@ -73,8 +79,16 @@ export async function ingestDailyBars(
   range: { from: string; to: string },
   version: number,
   log: (line: string) => void = () => {},
+  adjustment: Adjustment = 'raw',
 ): Promise<IngestCounts> {
-  const total: IngestCounts = { requests: 0, inserted: 0, changed: 0, symbolsWithData: 0 };
+  const total: IngestCounts = {
+    requests: 0,
+    inserted: 0,
+    changed: 0,
+    symbolsWithData: 0,
+    changedIds: new Set(),
+  };
+  const adjusted = adjustment !== 'raw';
   const groups = chunks(instruments, 100);
   for (const [gi, group] of groups.entries()) {
     const ids = new Map(group.map((i) => [i.symbol, i.instrumentId]));
@@ -84,11 +98,12 @@ export async function ingestDailyBars(
       {
         version,
         vendor,
-        endpoint: '/v2/stocks/bars?timeframe=1Day&adjustment=raw',
+        endpoint: `/v2/stocks/bars?timeframe=1Day&adjustment=${adjustment}`,
         request: { symbols, from: range.from, to: range.to },
       },
       async (batch) => {
-        const got = await vendor.dailyBars(symbols, range.from, range.to, 'raw');
+        const got = await vendor.dailyBars(symbols, range.from, range.to, adjustment);
+        const changedIds = new Set<number>();
         let inserted = 0;
         let changed = 0;
         let withData = 0;
@@ -103,6 +118,7 @@ export async function ingestDailyBars(
             any = true;
             rows.push({
               instrument_id: id,
+              ...(adjusted ? { adjustment, version } : {}),
               day,
               symbol,
               t: b.t,
@@ -122,7 +138,20 @@ export async function ingestDailyBars(
           if (any) withData += 1;
         }
         for (const part of chunks(rows, INSERT_ROWS)) {
-          const r = await sql<{ inserted: boolean }[]>`
+          const r = adjusted
+            ? await sql<{ inserted: boolean; instrument_id: string }[]>`
+            INSERT INTO store.bar_1d_adj ${sql(part)}
+            ON CONFLICT (instrument_id, adjustment, day) DO UPDATE SET
+              symbol = excluded.symbol, t = excluded.t, o = excluded.o, h = excluded.h,
+              l = excluded.l, c = excluded.c, v = excluded.v, n = excluded.n, vw = excluded.vw,
+              vendor = excluded.vendor, feed = excluded.feed, fetched_at = excluded.fetched_at,
+              batch_id = excluded.batch_id, version = excluded.version
+            WHERE (bar_1d_adj.t, bar_1d_adj.o, bar_1d_adj.h, bar_1d_adj.l, bar_1d_adj.c,
+                   bar_1d_adj.v, bar_1d_adj.n, bar_1d_adj.vw)
+              IS DISTINCT FROM (excluded.t, excluded.o, excluded.h, excluded.l, excluded.c,
+                   excluded.v, excluded.n, excluded.vw)
+            RETURNING (xmax = 0) AS inserted, instrument_id`
+            : await sql<{ inserted: boolean; instrument_id: string }[]>`
             INSERT INTO store.bar_1d_raw ${sql(part)}
             ON CONFLICT (instrument_id, day) DO UPDATE SET
               symbol = excluded.symbol, t = excluded.t, o = excluded.o, h = excluded.h,
@@ -133,16 +162,25 @@ export async function ingestDailyBars(
                    bar_1d_raw.v, bar_1d_raw.n, bar_1d_raw.vw)
               IS DISTINCT FROM (excluded.t, excluded.o, excluded.h, excluded.l, excluded.c,
                    excluded.v, excluded.n, excluded.vw)
-            RETURNING (xmax = 0) AS inserted`;
+            RETURNING (xmax = 0) AS inserted, instrument_id`;
           for (const x of r) {
             if (x.inserted) inserted += 1;
-            else changed += 1;
+            else {
+              changed += 1;
+              changedIds.add(Number(x.instrument_id));
+            }
           }
         }
         return {
           requests: got.requests,
           rows: inserted + changed,
-          result: { requests: got.requests, inserted, changed, symbolsWithData: withData },
+          result: {
+            requests: got.requests,
+            inserted,
+            changed,
+            symbolsWithData: withData,
+            changedIds,
+          },
         };
       },
     );
@@ -150,8 +188,10 @@ export async function ingestDailyBars(
     total.inserted += counts.inserted;
     total.changed += counts.changed;
     total.symbolsWithData += counts.symbolsWithData;
+    for (const id of counts.changedIds ?? []) total.changedIds?.add(id);
     log(
-      `Daily bars ${gi + 1}/${groups.length}: ${counts.symbolsWithData}/${group.length} symbols, ` +
+      `Daily bars${adjusted ? ` (${adjustment})` : ''} ${gi + 1}/${groups.length}: ` +
+        `${counts.symbolsWithData}/${group.length} symbols, ` +
         `${counts.inserted} new rows, ${counts.changed} changed, ${counts.requests} requests.`,
     );
   }
@@ -276,11 +316,24 @@ export async function ingestListings(
   );
 }
 
+/**
+ * N822: a symbol-history row (aliased `h`, its instrument `i`) that belongs to the instrument's
+ * own lineage. A ticker the instrument was renamed TO while the instrument keeps its old ticker
+ * (open-ended, not the instrument's symbol) is a successor: its corporate actions are another
+ * series' and its rows are ignored. Rows a version-2 backfill wrote that way stay in the table
+ * (nothing is deleted) and are skipped wherever actions are asked for, mapped or applied.
+ */
+export function lineageRow(sql: Sql) {
+  return sql`NOT (h.valid_to IS NULL AND h.symbol <> i.symbol)`;
+}
+
 /** Which instrument a symbol named on a date: its symbol history, else the current symbol. */
 async function symbolMap(sql: Sql): Promise<(symbol: string, day: string | null) => number | null> {
   const rows = await sql<
     { instrument_id: string; symbol: string; valid_from: string; valid_to: string | null }[]
-  >`SELECT instrument_id, symbol, valid_from::text, valid_to::text FROM store.symbol_history`;
+  >`SELECT h.instrument_id, h.symbol, h.valid_from::text, h.valid_to::text
+      FROM store.symbol_history h JOIN store.instrument i ON i.instrument_id = h.instrument_id
+     WHERE ${lineageRow(sql)}`;
   const current = await sql<{ instrument_id: string; symbol: string }[]>`
     SELECT instrument_id, symbol FROM store.instrument ORDER BY app_instrument_id NULLS LAST`;
   const now = new Map<string, number>();
@@ -365,9 +418,17 @@ export async function ingestCorporateActions(
   return { ...result, touched };
 }
 
-/** A vendor rename: the old symbol until the day before, the new one from its date. */
+/**
+ * A vendor rename: the old symbol until the day before, the new one from its date. Recorded
+ * only for the instrument that now trades under the new symbol (its history came along under
+ * the old one). An instrument still known by the old symbol keeps it alone (N822): the
+ * successor ticker's later actions are not its own series'.
+ */
 async function recordRename(sql: Sql, batch: Batch, instrumentId: number, a: VendorAction) {
   const day = a.exDate as string;
+  const [own] = await sql<{ symbol: string }[]>`
+    SELECT symbol FROM store.instrument WHERE instrument_id = ${instrumentId}`;
+  if (!own || own.symbol !== a.otherSymbol) return;
   await sql`
     INSERT INTO store.symbol_history
       (instrument_id, symbol, valid_from, valid_to, vendor, feed, fetched_at, batch_id)
@@ -430,7 +491,11 @@ export async function recomputeFactors(
                 JOIN store.bar_1d_raw b ON b.instrument_id = ci.instrument_id AND b.day = a.ex_date
                WHERE a.kind = 'spin_off' AND ci.symbol = a.other_symbol LIMIT 1) AS child_close
       FROM store.corporate_action a
-      WHERE a.instrument_id = ${id} AND a.vendor = ${input.vendor}`;
+      WHERE a.instrument_id = ${id} AND a.vendor = ${input.vendor}
+        AND (a.symbol = (SELECT symbol FROM store.instrument WHERE instrument_id = ${id})
+          OR a.symbol IN (SELECT h.symbol FROM store.symbol_history h
+                            JOIN store.instrument i ON i.instrument_id = h.instrument_id
+                           WHERE h.instrument_id = ${id} AND ${lineageRow(sql)}))`;
     const rows = computeFactors(
       closes,
       actions.map((a) => ({
