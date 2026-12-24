@@ -43,8 +43,14 @@ export const BAR_PAGE = 10_000;
 /** Option symbols per option bars request (as the app's fetchOptionBars asks). */
 export const OPTION_BAR_BATCH = 100;
 
-/** Symbols per multi-symbol bars or auctions request. */
-export const BAR_BATCH = 100;
+/**
+ * Symbols per stock bars or auctions request: one (N821). The app's back tests ask Alpaca
+ * for one symbol at a time (getBars), and a multi-symbol request can answer differently:
+ * when two symbols in it share history in Alpaca's symbol mapping (DOW with DD, CCE with
+ * CCEP), Alpaca returns that history under one of them and the other comes back empty.
+ * One symbol a request gives each symbol exactly the answer a back test gets.
+ */
+export const BAR_BATCH = 1;
 /** Symbols per corporate-actions request, and the widest date range per request. */
 export const ACTION_BATCH = 50;
 export const ACTION_RANGE_DAYS = 90;
