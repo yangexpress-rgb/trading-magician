@@ -102,7 +102,9 @@ export type PushKind =
   | 'lab_run_result'
   | 'lab_lockbox_result'
   | 'index_outlook_snapshot'
-  | 'index_outlook_outcome';
+  | 'index_outlook_outcome'
+  /** The Studio market-data store's coverage summary (N816). */
+  | 'market_store_coverage';
 
 export type FetchKind =
   | 'members'
@@ -119,7 +121,9 @@ export type FetchKind =
   | 'lab_symbol_bars'
   | 'index_outlook_calls'
   | 'index_quotes'
-  | 'alpaca_probe';
+  | 'alpaca_probe'
+  /** One page of Core's non-bar inputs for the Studio market-data store (N816). */
+  | 'core_mirror';
 const FetchReply = z.object({ fetchId: z.string() });
 export const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),

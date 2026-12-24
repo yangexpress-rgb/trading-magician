@@ -1,0 +1,580 @@
+#!/usr/bin/env -S npx tsx
+import { writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
+import { nyDate } from '@tm/domain';
+import { createAlpacaVendor } from './alpaca';
+import { CloudClient } from './cloud';
+import { COMPARE_SAMPLE, ROUNDING_CANDIDATES, runCompare } from './compare';
+import {
+  companionHome,
+  exportFolders,
+  logDir,
+  readCompanionSettings,
+  readStoreSettings,
+  STORE_DB,
+  storeHome,
+  writeStoreSettings,
+  type StoreSettings,
+} from './config';
+import { coverageSummary } from './coverage';
+import {
+  assertDbName,
+  connect,
+  currentStoreVersion,
+  ensureDatabase,
+  migrate,
+  otherSessions,
+  schemaVersion,
+  type ServerAddress,
+  type Sql,
+} from './db';
+import { exportFilesIn, runDrill } from './drill';
+import { exportCopy, exportDump, importCopy } from './export';
+import {
+  checkInstance,
+  defaultDeps,
+  destroyInstance,
+  exclusionState,
+  initInstance,
+  instanceServer,
+  instanceState,
+  resolveInstance,
+  SERVER_LOG,
+  startInstance,
+  stopInstance,
+  type Instance,
+  type InstanceDeps,
+} from './instance';
+import { hasStorePgPassword, PG_PASSWORD_SERVICE, readAlpacaKey } from './keychain';
+import { makeLog } from './log';
+import { TokenBucket, realClock } from './rate-limit';
+import {
+  backfillDaily,
+  gitCommit,
+  lastFinalDay,
+  nightlyDue,
+  nightOf,
+  updateNightly,
+  type RunContext,
+} from './run';
+import { WindowGuard } from './windows';
+import { must } from './util';
+
+/**
+ * The market store's command line (ADR 0223, P1). Run from the store's own
+ * checkout: `pnpm --filter @tm/market-store cli <command>`.
+ *
+ *   init [--data-dir <folder>] [--port <n>]
+ *                                  creates the store's own Postgres instance (initdb; default
+ *                                  ~/tm-market-store-data/pg, 127.0.0.1:54332), its password in
+ *                                  the Keychain, and excludes the folder from Time Machine
+ *   start | stop                   starts or stops the store's own Postgres
+ *   status                         the instance, store version, data-through date, schema
+ *   migrate                        creates the market_store database and its tables
+ *   check-key                      one tiny Alpaca request: does SIP data come back?
+ *   backfill-daily [--from D] [--to D] [--symbols A,B] [--with-app-stocks]
+ *   update [--with-app-stocks]     the nightly incremental (bars, auctions, actions, factors)
+ *   nightly                        the LaunchAgent's tick: runs `update` once a night from 22:00 New York
+ *   coverage [--json]              coverage summary (and misses)
+ *   compare [--symbols A,B] [--from D] [--to D] [--apply]
+ *                                  Alpaca's adjusted bars against the store's computed ones
+ *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
+ *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
+ *                                                  --wipe-instance also removes the whole instance
+ *   export <folder> [--format dump|copy] [--pg-dump <path>]
+ *   import-copy <folder> --database <new_db>       restore a copy export into a new database
+ *
+ * Commands that read or write the store start its Postgres when it is not
+ * running and leave it running (`stop` ends it); `nightly` stops it again
+ * when it started it and nobody else is connected. The companion's Postgres
+ * is never used. Nothing it prints holds the key, the pairing token or the
+ * database password.
+ */
+
+const out = (line: string) => process.stdout.write(`${line}\n`);
+const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
+
+function flags(argv: string[]) {
+  const named = new Map<string, string | true>();
+  const positional: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = must(argv[i]);
+    if (a.startsWith('--')) {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        named.set(a.slice(2), next);
+        i += 1;
+      } else named.set(a.slice(2), true);
+    } else positional.push(a);
+  }
+  const str = (k: string) => {
+    const v = named.get(k);
+    return typeof v === 'string' ? v : undefined;
+  };
+  return { named, positional, str, has: (k: string) => named.has(k) };
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+function date(v: string | undefined, name: string): string | undefined {
+  if (v === undefined) return undefined;
+  if (!DATE.test(v)) throw new Error(`--${name} must be YYYY-MM-DD`);
+  return v;
+}
+
+interface Env {
+  home: string;
+  settings: StoreSettings;
+  inst: Instance;
+  deps: InstanceDeps;
+  log: (line: string) => void;
+}
+
+async function env(): Promise<Env> {
+  const home = storeHome();
+  const settings = await readStoreSettings(home);
+  const log = makeLog(home);
+  return {
+    home,
+    settings,
+    inst: resolveInstance(settings),
+    deps: defaultDeps(companionHome(), log),
+    log,
+  };
+}
+
+/** The store's instance, started if it is not running. */
+async function serverFor(
+  e: Env,
+  leaveRunning = true,
+): Promise<{ server: ServerAddress; started: boolean }> {
+  const server = await instanceServer(e.inst, e.deps);
+  const started = (await startInstance(e.inst, e.deps)) === 'started';
+  if (started && leaveRunning) out("The store's Postgres keeps running; `stop` stops it.");
+  return { server, started };
+}
+
+async function withStore<T>(e: Env, fn: (sql: Sql) => Promise<T>): Promise<T> {
+  const { server } = await serverFor(e);
+  const sql = connect(server, STORE_DB);
+  try {
+    return await fn(sql);
+  } finally {
+    await sql.end();
+  }
+}
+
+async function vendorFor(e: Env, guarded: boolean) {
+  const credentials = await readAlpacaKey();
+  const bucket = new TokenBucket(e.settings.requestsPerMinute, e.settings.burst);
+  const guard = new WindowGuard(realClock, e.log, guarded);
+  return createAlpacaVendor({ credentials, bucket, guard, clock: realClock, log: e.log });
+}
+
+async function runContext(e: Env, sql: Sql, withUniverse: boolean): Promise<RunContext> {
+  // The companion's settings give the cloud address and pairing token (the universe) only.
+  const companion = withUniverse ? await readCompanionSettings(companionHome()) : null;
+  return {
+    sql,
+    vendor: await vendorFor(e, true),
+    universe: companion ? new CloudClient(companion.apiBase, companion.token) : null,
+    now: () => new Date(),
+    log: e.log,
+    scopeFrom: e.settings.scopeFrom,
+    commit: await gitCommit(APP_DIR),
+  };
+}
+
+async function ask(question: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return (await rl.question(question)).trim();
+  } finally {
+    rl.close();
+  }
+}
+
+async function main(argv: string[]): Promise<number> {
+  const [command, ...rest] = argv;
+  const f = flags(rest);
+  switch (command) {
+    case 'init': {
+      const e = await env();
+      const dataDirFlag = f.str('data-dir');
+      const portFlag = f.str('port');
+      if (dataDirFlag !== undefined && !isAbsolute(dataDirFlag)) {
+        throw new Error('--data-dir must be an absolute path');
+      }
+      const port = portFlag === undefined ? e.settings.port : Number(portFlag);
+      if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+        throw new Error('--port must be a whole number from 1024 to 65535');
+      }
+      const settings: StoreSettings = {
+        ...e.settings,
+        ...(dataDirFlag ? { dataDir: resolve(dataDirFlag) } : {}),
+        port,
+      };
+      const inst = resolveInstance(settings);
+      checkInstance(inst, e.deps);
+      const r = await initInstance(inst, e.deps);
+      await writeStoreSettings(e.home, settings);
+      out(
+        `${r.created ? 'Created' : 'Found'} the store's own Postgres instance in ${r.dataDir} (port ${r.port}, 127.0.0.1 only).`,
+      );
+      out(`Its password is in the Keychain item "${PG_PASSWORD_SERVICE}" (never printed).`);
+      for (const line of r.exclusion) out(line);
+      out(`Settings: ${join(e.home, 'settings.json')}. Next: migrate.`);
+      return 0;
+    }
+    case 'start': {
+      const e = await env();
+      const r = await startInstance(e.inst, e.deps);
+      out(
+        r === 'started'
+          ? `Started on 127.0.0.1:${e.inst.port}.`
+          : `Already running (${e.inst.dataDir}).`,
+      );
+      return 0;
+    }
+    case 'stop': {
+      const e = await env();
+      const r = await stopInstance(e.inst, e.deps);
+      out(r === 'stopped' ? 'Stopped.' : 'Not running.');
+      return 0;
+    }
+    case 'migrate': {
+      const e = await env();
+      const { server } = await serverFor(e);
+      const created = await ensureDatabase(server, STORE_DB);
+      const applied = await withStore(e, migrate);
+      out(
+        `${created ? 'Created' : 'Found'} database ${STORE_DB} in the store's own instance (${e.inst.dataDir}); migrations applied: ${applied.join(', ') || 'none (up to date)'}.`,
+      );
+      await writeStoreSettings(e.home, e.settings);
+      out(`Settings: ${join(e.home, 'settings.json')}; logs: ${logDir(e.home)}.`);
+      return 0;
+    }
+    case 'check-key': {
+      const e = await env();
+      // One request, by the owner's hand: the window guard does not hold it.
+      const vendor = await vendorFor(e, false);
+      const r = await vendor.checkFeed();
+      out(r.ok ? `SIP data: yes. ${r.detail}` : `SIP data: no. ${r.detail}`);
+      return r.ok ? 0 : 1;
+    }
+    case 'backfill-daily': {
+      const e = await env();
+      const symbols = f
+        .str('symbols')
+        ?.split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+      return withStore(e, async (sql) => {
+        const ctx = await runContext(e, sql, !symbols?.length);
+        const from = date(f.str('from'), 'from');
+        const to = date(f.str('to'), 'to');
+        const r = await backfillDaily(ctx, {
+          ...(from ? { from } : {}),
+          ...(to ? { to } : {}),
+          ...(symbols?.length ? { symbols } : {}),
+          withAppStocks: f.has('with-app-stocks'),
+        });
+        out(`Store version ${r.version} done.`);
+        return 0;
+      });
+    }
+    case 'update': {
+      const e = await env();
+      return withStore(e, async (sql) => {
+        const ctx = await runContext(e, sql, true);
+        const r = await updateNightly(ctx, { withAppStocks: f.has('with-app-stocks') });
+        out(`Store version ${r.version} done.`);
+        return 0;
+      });
+    }
+    case 'nightly': {
+      // The LaunchAgent's tick (every 30 minutes): runs the update once a night. It starts the
+      // store's Postgres when needed and stops it again afterwards if it started it and no one
+      // else is connected; outside the night it starts nothing.
+      const e = await env();
+      if (!nightOf(new Date())) {
+        e.log('Nightly tick: nothing to do (outside the night (22:00 to 08:00 New York)).');
+        return 0;
+      }
+      const { server, started } = await serverFor(e, false);
+      const sql = connect(server, STORE_DB);
+      try {
+        const due = await nightlyDue(sql, new Date());
+        if (!due.due) {
+          e.log(`Nightly tick: nothing to do (${due.why}).`);
+          return 0;
+        }
+        e.log(`Nightly tick: running the update (${due.why}).`);
+        const ctx = await runContext(e, sql, true);
+        const r = await updateNightly(ctx);
+        out(`Store version ${r.version} done.`);
+        return 0;
+      } finally {
+        const busy = started ? await otherSessions(sql).catch(() => 1) : 0;
+        await sql.end();
+        if (started && busy === 0) await stopInstance(e.inst, e.deps);
+        else if (started) e.log(`Left the store's Postgres running (${busy} other sessions).`);
+      }
+    }
+    case 'coverage': {
+      const e = await env();
+      return withStore(e, async (sql) => {
+        const s = await coverageSummary(sql);
+        if (f.has('json')) {
+          out(JSON.stringify(s, null, 2));
+          return 0;
+        }
+        out(
+          `Store version ${s.storeVersion ?? 'none'}, data through ${s.dataThrough ?? 'n/a'}, schema ${s.schemaVersion}.`,
+        );
+        out(
+          `${s.withBars}/${s.instruments} instruments have daily bars (${s.rows} rows, ${s.firstDay ?? '-'} to ${s.lastDay ?? '-'}).`,
+        );
+        out(
+          `${s.withGaps} have gaps; ${s.readjustmentsLast7Days} re-adjustments in the last 7 days.`,
+        );
+        if (s.misses.length) {
+          out(`Misses (${s.misses.length}):`);
+          for (const m of s.misses) out(`  ${m.symbol}: ${m.reason}`);
+        }
+        return 0;
+      });
+    }
+    case 'status': {
+      // Reports; starts nothing.
+      const e = await env();
+      const st = await instanceState(e.inst, e.deps);
+      out(
+        `Instance: ${e.inst.dataDir} (${st.initialised ? (st.ours ? 'created' : "NOT the store's") : 'not created: run init'}), 127.0.0.1:${e.inst.port}, ${st.running ? 'running' : 'stopped'}.`,
+      );
+      if (st.initialised) {
+        out(
+          `Time Machine: ${await exclusionState(e.inst, e.deps)}. Server log: ${join(e.inst.dataDir, SERVER_LOG)}.`,
+        );
+      }
+      out(
+        `Keychain item "${PG_PASSWORD_SERVICE}": ${(await hasStorePgPassword(e.deps.security, e.deps.platform)) ? 'present' : 'missing'}.`,
+      );
+      if (st.running) {
+        const sql = connect(await instanceServer(e.inst, e.deps), STORE_DB);
+        try {
+          const v = await currentStoreVersion(sql);
+          out(
+            `Schema ${await schemaVersion(sql)}; store version ${v?.version ?? 'none'}, data through ${v?.dataThrough ?? 'n/a'}.`,
+          );
+        } catch {
+          out(`Database ${STORE_DB}: not migrated yet (run migrate).`);
+        } finally {
+          await sql.end();
+        }
+      }
+      out(
+        `Cap ${e.settings.requestsPerMinute} requests a minute; prices rounded to ${e.settings.priceDecimals ?? 'full precision'}.`,
+      );
+      const folders = exportFolders(e.settings);
+      out(`Export folders: ${folders.join(', ') || 'none yet'}.`);
+      return 0;
+    }
+    case 'compare': {
+      const e = await env();
+      const symbols =
+        f
+          .str('symbols')
+          ?.split(',')
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean) ?? COMPARE_SAMPLE;
+      return withStore(e, async (sql) => {
+        const vendor = await vendorFor(e, true);
+        const now = new Date();
+        const report = await runCompare(
+          sql,
+          vendor,
+          vendor.appClient,
+          {
+            symbols,
+            from: date(f.str('from'), 'from') ?? '2019-01-02',
+            to: date(f.str('to'), 'to') ?? lastFinalDay(now),
+            asOf: nyDate(now),
+            rounding: {
+              priceDecimals: e.settings.priceDecimals,
+              roundVolume: e.settings.roundVolume,
+            },
+            now: () => now,
+          },
+          e.log,
+        );
+        const file = join(logDir(e.home), `compare-${now.toISOString().replace(/[:.]/g, '')}.json`);
+        await writeFile(file, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
+        const identical = report.series.filter((s) => s.differing === 0 && s.sameVersion).length;
+        out(`Rounding that matches Alpaca best: ${report.recommended ?? 'none'}.`);
+        out(
+          `End to end: ${identical}/${report.series.length} series identical (bars and data version).`,
+        );
+        out(`Report: ${file}`);
+        if (f.has('apply') && report.recommended) {
+          const c = ROUNDING_CANDIDATES.find((x) => x.label === report.recommended);
+          if (c) {
+            await writeStoreSettings(e.home, {
+              ...e.settings,
+              priceDecimals: c.rounding.priceDecimals,
+              roundVolume: c.rounding.roundVolume,
+            });
+            out(`Settings now round prices to ${c.rounding.priceDecimals ?? 'full precision'}.`);
+          }
+        }
+        return identical === report.series.length ? 0 : 2;
+      });
+    }
+    case 'drill': {
+      const e = await env();
+      const vendor = f.str('vendor') ?? 'alpaca';
+      const live = f.has('live');
+      const wipeInstance = f.has('wipe-instance');
+      if (wipeInstance && !live) throw new Error('--wipe-instance goes with --live only.');
+      const folders = exportFolders(e.settings);
+      if (live) {
+        out(
+          `LIVE deletion: every ${vendor} row in ${STORE_DB}, and the compare reports in ${logDir(e.home)}.`,
+        );
+        out(
+          folders.length
+            ? 'Store exports wiped in these export folders:'
+            : 'No export folder is set (no store exports to wipe).',
+        );
+        for (const dir of folders) {
+          const files = await exportFilesIn(dir);
+          out(
+            `  ${dir} (${files.length} store exports${files.length ? `: ${files.join(', ')}` : ''})`,
+          );
+        }
+        if (wipeInstance) {
+          out(
+            `Then the WHOLE store instance: ${e.inst.dataDir} (every database, its WAL in pg_wal, the server log). Only init makes it again.`,
+          );
+        }
+        const typed = await ask(`Type the vendor's name (${vendor}) to delete for real: `);
+        if (typed !== vendor) {
+          out('Not deleted.');
+          return 1;
+        }
+      }
+      const { server } = await serverFor(e);
+      const r = await runDrill(
+        server,
+        {
+          database: STORE_DB,
+          vendor,
+          live,
+          exportDirs: folders,
+          logDir: logDir(e.home),
+          keepCopy: f.has('keep-copy'),
+        },
+        e.log,
+      );
+      out(
+        `${r.live ? 'Deleted' : 'Drill on copy'} ${r.database}: ${vendor} rows removed (${r.batchesRemoved} batches).`,
+      );
+      for (const t of r.tables)
+        out(
+          `  ${t.table} [${t.class}]: ${t.before} rows, ${t.vendorBefore} ${vendor} → ${t.after} left`,
+        );
+      const left = r.remaining.filter((x) => x.vendor === vendor);
+      out(
+        left.length
+          ? `STILL HELD from ${vendor}: ${JSON.stringify(left)}`
+          : `Nothing from ${vendor} is left.`,
+      );
+      out(
+        `What remains: ${r.remaining.map((x) => `${x.table}/${x.vendor}=${x.rows}`).join(', ') || 'nothing'}.`,
+      );
+      if (!r.exportFolders.length) out('No export folder is set (export <folder> sets it).');
+      for (const x of r.exportFolders)
+        out(
+          `Export folder ${r.live ? 'wiped' : 'a live deletion wipes'}: ${x.dir} (${x.files.length} store exports${x.files.length ? `: ${x.files.join(', ')}` : ''}).`,
+        );
+      if (r.reportFiles.length)
+        out(
+          `compare reports (they quote vendor prices) ${r.live ? 'wiped' : 'a live deletion wipes'}: ${r.reportFiles.join(', ')}`,
+        );
+      if (!r.live) {
+        out(r.copyDropped ? 'The copy was dropped.' : `The copy ${r.database} was kept.`);
+        out(
+          `drill --live --wipe-instance would also remove the whole instance: ${e.inst.dataDir} (WAL included).`,
+        );
+      }
+      if (wipeInstance) {
+        const w = await destroyInstance(e.inst, e.deps);
+        out(
+          `Wiped the store's instance: ${w.dataDir} (${(w.bytes / 1e6).toFixed(1)} MB, WAL included). The Keychain item ${PG_PASSWORD_SERVICE} is left; init makes a new instance.`,
+        );
+      }
+      return left.length ? 2 : 0;
+    }
+    case 'export': {
+      const e = await env();
+      const folder = f.positional[0] ?? e.settings.exportDir;
+      if (!folder) throw new Error('Name the export folder: export <folder>');
+      const format = f.str('format') ?? 'dump';
+      const pgDump = f.str('pg-dump');
+      if (format !== 'copy' && format !== 'dump') throw new Error('--format is dump or copy');
+      const r =
+        format === 'copy'
+          ? await withStore(e, (sql) => exportCopy(sql, folder))
+          : await exportDump(
+              (await serverFor(e)).server,
+              STORE_DB,
+              folder,
+              pgDump ? { pgDump } : {},
+            );
+      const dir = resolve(folder);
+      await writeStoreSettings(e.home, {
+        ...e.settings,
+        exportDir: dir,
+        exportDirs: [...new Set([...e.settings.exportDirs, dir])],
+      });
+      out(
+        `Exported ${STORE_DB} (${r.format}, ${(r.bytes / 1e6).toFixed(1)} MB) to ${r.path}. The drill names this folder.`,
+      );
+      return 0;
+    }
+    case 'import-copy': {
+      const e = await env();
+      const folder = f.positional[0];
+      const database = f.str('database');
+      if (!folder || !database) throw new Error('import-copy <folder> --database <new_db>');
+      assertDbName(database);
+      if (database === STORE_DB) throw new Error(`Restore into a new database, not ${STORE_DB}.`);
+      const { server } = await serverFor(e);
+      await ensureDatabase(server, database);
+      const sql = connect(server, database);
+      try {
+        await migrate(sql);
+        const r = await importCopy(sql, folder);
+        out(`Restored ${r.reduce((a, t) => a + t.rows, 0)} rows into ${database}.`);
+      } finally {
+        await sql.end();
+      }
+      return 0;
+    }
+    default:
+      out(
+        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, update, nightly, coverage, compare, drill, export, import-copy',
+      );
+      return command ? 1 : 0;
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (error: unknown) => {
+    // Messages are written for people and never hold a secret.
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  },
+);

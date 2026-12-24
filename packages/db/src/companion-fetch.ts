@@ -20,6 +20,7 @@ import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { COMPANION_OFFLINE_AFTER_MS } from './companion';
+import { CoreMirrorRequest, type CoreMirrorAnswer } from './core-mirror';
 import type { OutlookCallsAnswer } from './index-outlook';
 import type { LabRunsAnswer } from './lab';
 import { RESEARCH_TABLES, STUDY_TABLES, type ResearchTable } from './research';
@@ -71,6 +72,12 @@ export const COMPANION_FETCH_KINDS = [
    * SPX option snapshots. Fixed GET requests only; nothing is subscribed or signed.
    */
   'alpaca_probe',
+  /**
+   * One page of Core's non-bar inputs (earnings, deals, rates, short interest, option
+   * signals, filings, ML predictions, membership, instruments) for the Mac Studio's
+   * market-data store, read as Railway's back tests read them (ADR 0223, N816). Admins only.
+   */
+  'core_mirror',
 ] as const;
 export type CompanionFetchKind = (typeof COMPANION_FETCH_KINDS)[number];
 
@@ -249,6 +256,8 @@ export const FETCH_REQUESTS = {
   /** The fixed Alpaca coverage check: no parameters, so it can ask for nothing else. */
   /** `second`: the owner's second, options-only check (2026-12-19); fixed requests either way. */
   alpaca_probe: z.object({ check: z.enum(['first', 'second']).optional() }),
+  /** One page of a mirrored Core dataset (N816): dataset, cursor, updatedSince, limit. */
+  core_mirror: CoreMirrorRequest,
 } as const;
 
 export type FetchRequest<K extends CompanionFetchKind> = z.infer<(typeof FETCH_REQUESTS)[K]>;
@@ -363,6 +372,7 @@ export interface FetchAnswers {
   index_outlook_calls: OutlookCallsAnswer;
   index_quotes: IndexQuotesAnswer;
   alpaca_probe: AlpacaProbeAnswer;
+  core_mirror: CoreMirrorAnswer;
 }
 
 /**

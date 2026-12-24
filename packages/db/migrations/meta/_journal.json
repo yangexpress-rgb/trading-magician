@@ -1359,6 +1359,13 @@
       "when": 1798087902991,
       "tag": "0194_backtest_ran_on",
       "breakpoints": true
+    },
+    {
+      "idx": 194,
+      "version": "7",
+      "when": 1798091163087,
+      "tag": "0195_market_store_coverage",
+      "breakpoints": true
     }
   ]
 }

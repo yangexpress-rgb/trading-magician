@@ -43,3 +43,4 @@ export * from './ml';
 export * from './patterns';
 export * from './studies';
 export * from './lab';
+export * from './market-store';

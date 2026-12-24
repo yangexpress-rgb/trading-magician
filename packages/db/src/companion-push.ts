@@ -4,6 +4,7 @@ import {
   LabRunResultPush,
   LabRunStatePush,
   LabStatusPush,
+  MarketStoreCoveragePush,
   OutlookOutcomePush,
   OutlookSnapshotPush,
   StudyRegisterUpload,
@@ -12,6 +13,7 @@ import {
 import { z } from 'zod';
 import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
+import { applyMarketStoreCoverage } from './market-store';
 import { saveFactorCoverageReport, type FactorCoverageReport } from './patterns';
 import { applyStudyRegister, applyStudyResults, StudyRefused } from './studies';
 import { OutlookRefused, storeOutlookOutcome, storeOutlookSnapshot } from './index-outlook';
@@ -64,6 +66,8 @@ export const COMPANION_PUSH_KINDS = [
   /** Daily index outlook: a frozen snapshot, and what the session did (N794, ADR 0215). */
   'index_outlook_snapshot',
   'index_outlook_outcome',
+  /** The Mac Studio market-data store's coverage summary (ADR 0223, spec rule L4, N816). */
+  'market_store_coverage',
 ] as const;
 export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 
@@ -260,6 +264,7 @@ export const PUSH_SCHEMAS = {
   lab_lockbox_result: LabLockboxResultPush,
   index_outlook_snapshot: OutlookSnapshotPush,
   index_outlook_outcome: OutlookOutcomePush,
+  market_store_coverage: MarketStoreCoveragePush,
 } as const;
 
 export interface PushSummary {
@@ -897,6 +902,14 @@ export async function applyCompanionPushes(options: {
               OutlookOutcomePush.parse(push.payload),
               push.receivedAt,
             );
+          } else if (push.kind === 'market_store_coverage') {
+            // The arrival time is the push row's own, as with the outlook snapshots.
+            applied = await applyMarketStoreCoverage(sp, {
+              connectionId: push.connectionId,
+              source: await companionLabel(sp, push.connectionId),
+              payload: push.payload,
+              receivedAt: push.receivedAt,
+            });
           } else {
             throw new PushRefused(`Unknown push kind ${push.kind}`);
           }
