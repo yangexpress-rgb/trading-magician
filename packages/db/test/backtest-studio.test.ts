@@ -19,6 +19,7 @@ import {
   getBacktest,
   heartbeatRun,
   listBacktests,
+  recordRunner,
   renewLease,
   startBacktest,
 } from '../src/backtests';
@@ -42,6 +43,7 @@ let admin: string;
 let member: string;
 let demoA: string;
 let account: string;
+let adminAccount: string;
 let studio: string;
 let macbook: string;
 
@@ -63,7 +65,7 @@ async function createUser(email: string): Promise<string> {
   return row!.id;
 }
 
-function stockDefinition(): StrategyDefinition {
+function stockDefinition(accountId = account): StrategyDefinition {
   const def = createDefinition();
   const px = {
     kind: 'market' as const,
@@ -94,7 +96,7 @@ function stockDefinition(): StrategyDefinition {
   ];
   const leg = {
     instrumentId: demoA,
-    accountId: account,
+    accountId,
     quantity: { type: 'units' as const, value: '10', rounding: 'down' as const },
     orderType: 'market' as const,
     timeInForce: 'day' as const,
@@ -130,9 +132,11 @@ beforeAll(async () => {
   member = await createUser('studio-member@example.test');
   await t.owner.db.execute(sql`insert into platform_admin (user_id) values (${admin})`);
   await provisionWorkspace(t.app.db, { userId: member, displayName: 'M' });
+  await provisionWorkspace(t.app.db, { userId: admin, displayName: 'A' });
   const rows = await t.owner.db.select().from(instruments);
   demoA = rows.find((r) => r.symbol === 'DEMO-A')!.id;
   account = (await as(member, (tx) => tx.select().from(tradingAccounts)))[0]!.id;
+  adminAccount = (await as(admin, (tx) => tx.select().from(tradingAccounts)))[0]!.id;
   await t.ownerSql`update entitlement set overrides = '{"concurrentBacktests": 10, "backtestRunsPerDay": 100}'::jsonb`;
   const pair = async () => {
     const conn = (await as(admin, (tx) => pairCompanion(tx, admin))).connection.id;
@@ -255,6 +259,14 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
     const run = await queueRun();
     await claimStudioBacktestRun(t.app.db, studio);
     const worker = studioWorkerId(studio);
+    // N820: what the claim recorded, engine and runner commits, is cleared with the rest.
+    await as(member, (tx) =>
+      recordRunner(tx, run.id, worker, {
+        name: 'Mac Studio',
+        commit: '9d62b6e42f7f',
+        runnerCommit: '2a827e7aaaaa',
+      }),
+    );
     expect(await as(member, (tx) => releaseRun(tx, run.id, 'someone-else'))).toBe(false);
     expect(await as(member, (tx) => releaseRun(tx, run.id, worker))).toBe(true);
     const back = await as(member, (tx) => getBacktest(tx, run.id));
@@ -262,6 +274,8 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
       status: 'queued',
       startedAt: null,
       ranOn: null,
+      ranCommit: null,
+      runnerCommit: null,
       claimedUnder: null,
       waitingFor: 'studio',
     });
@@ -321,5 +335,62 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
     });
     expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
     expect((await backtestRunnerStatus(t.app.db)).studio).toBeNull();
+  });
+});
+
+describe('a platform admin pins one run to the Mac Studio for parity (N824)', () => {
+  async function pinnedRun(definition = stockDefinition(adminAccount)) {
+    const s = await as(admin, (tx) => createStrategy(tx, admin, { name: 'Pin', definition }));
+    return as(admin, (tx) => startBacktest(tx, admin, s.id, inputs, { pinnedRunner: 'studio' }));
+  }
+
+  it('waits for the Studio while the setting stays Railway; Railway never claims it', async () => {
+    const pinned = await pinnedRun();
+    const plain = await queueRun();
+    expect(pinned.waitingFor).toBe('studio');
+    expect(plain.waitingFor).toBeNull();
+    // Railway takes only the run that isn't pinned.
+    expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(plain.id);
+    expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+    // Only the ML host takes the pinned one, under its own lease.
+    expect(await claimStudioBacktestRun(t.app.db, macbook)).toBeNull();
+    expect(await claimStudioBacktestRun(t.app.db, studio)).toEqual({
+      runId: pinned.id,
+      userId: admin,
+    });
+    expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
+    expect((await as(admin, (tx) => getBacktest(tx, pinned.id))).claimedUnder).toBe('studio');
+    const audit = await as(admin, (tx) =>
+      tx
+        .select()
+        .from(auditEvents)
+        .where(sql`${auditEvents.action} = 'backtest.requested'`),
+    );
+    expect(audit.find((a) => a.resourceId === pinned.id)?.context).toMatchObject({
+      pinnedRunner: 'studio',
+    });
+  });
+
+  it('says the Studio is offline when it is, and still waits for it', async () => {
+    const pinned = await pinnedRun();
+    await studioSeen(STUDIO_OFFLINE_AFTER_MS + 60_000);
+    expect((await as(admin, (tx) => getBacktest(tx, pinned.id))).waitingFor).toBe('studio_offline');
+    expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+  });
+
+  it('refuses anyone but a platform admin, and options strategies', async () => {
+    const s = await as(member, (tx) =>
+      createStrategy(tx, member, { name: 'Member', definition: stockDefinition() }),
+    );
+    await expect(
+      as(member, (tx) => startBacktest(tx, member, s.id, inputs, { pinnedRunner: 'studio' })),
+    ).rejects.toThrow(/platform admin/);
+    process.env.OPTIONS_TRADING_ENABLED = 'true';
+    onTestFinished(() => {
+      delete process.env.OPTIONS_TRADING_ENABLED;
+    });
+    await expect(
+      pinnedRun(newWheelDefinition({ underlyingId: demoA, accountId: adminAccount })),
+    ).rejects.toThrow(/options history/);
   });
 });

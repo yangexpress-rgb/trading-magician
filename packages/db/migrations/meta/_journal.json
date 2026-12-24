@@ -1373,6 +1373,20 @@
       "when": 1798094241748,
       "tag": "0196_backtest_studio_runner",
       "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1798120684017,
+      "tag": "0197_backtest_runner_commit",
+      "breakpoints": true
+    },
+    {
+      "idx": 197,
+      "version": "7",
+      "when": 1798130254208,
+      "tag": "0198_backtest_studio_pin",
+      "breakpoints": true
     }
   ]
 }

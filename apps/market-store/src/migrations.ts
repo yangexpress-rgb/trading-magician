@@ -378,6 +378,86 @@ export const MIGRATIONS: readonly Migration[] = [
        )`,
     ],
   },
+  {
+    id: 3,
+    name: 'Alpaca adjusted daily bars as served (N823)',
+    statements: [
+      // Split-adjusted and split-and-dividend daily bars exactly as Alpaca serves them
+      // (adjustment=split and =all, SIP), one symbol per request. Back tests read these, so they
+      // see the numbers Railway's back tests see; the raw bars and factors stay for the ML
+      // readers and as a cross-check (`compare`).
+      `CREATE TABLE store.bar_1d_adj (
+         instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
+         adjustment text NOT NULL CHECK (adjustment IN ('split', 'all')),
+         day date NOT NULL,
+         symbol text NOT NULL,
+         t text NOT NULL,
+         o numeric NOT NULL,
+         h numeric NOT NULL,
+         l numeric NOT NULL,
+         c numeric NOT NULL,
+         v numeric NOT NULL,
+         n bigint,
+         vw numeric,
+         ${SOURCE},
+         PRIMARY KEY (instrument_id, adjustment, day)
+       )`,
+      `CREATE INDEX bar_1d_adj_batch_idx ON store.bar_1d_adj (batch_id)`,
+    ],
+  },
+  {
+    id: 4,
+    name: 'Adjusted daily bars keep every version (N825)',
+    statements: [
+      // Each adjusted bar carries the store version that first stored its values. When Alpaca
+      // re-adjusts a series (a split or a dividend), the nightly update re-reads it whole; the
+      // values it replaces move to bar_1d_adj_prior with the version that replaced them, so a
+      // back test that recorded store version v reads exactly what it read then.
+      `ALTER TABLE store.bar_1d_adj ADD COLUMN version bigint REFERENCES store.store_version (version)`,
+      `UPDATE store.bar_1d_adj a
+          SET version = coalesce(b.store_version,
+                (SELECT max(version) FROM store.store_version WHERE status = 'done'))
+         FROM store.fetch_batch b WHERE b.batch_id = a.batch_id`,
+      `ALTER TABLE store.bar_1d_adj ALTER COLUMN version SET NOT NULL`,
+      `CREATE TABLE store.bar_1d_adj_prior (
+         instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
+         adjustment text NOT NULL CHECK (adjustment IN ('split', 'all')),
+         day date NOT NULL,
+         symbol text NOT NULL,
+         t text NOT NULL,
+         o numeric NOT NULL,
+         h numeric NOT NULL,
+         l numeric NOT NULL,
+         c numeric NOT NULL,
+         v numeric NOT NULL,
+         n bigint,
+         vw numeric,
+         ${SOURCE},
+         version bigint NOT NULL REFERENCES store.store_version (version),
+         replaced_in bigint NOT NULL REFERENCES store.store_version (version),
+         PRIMARY KEY (instrument_id, adjustment, day, version),
+         CHECK (replaced_in > version)
+       )`,
+      `CREATE INDEX bar_1d_adj_prior_batch_idx ON store.bar_1d_adj_prior (batch_id)`,
+      // Values replaced within the version that stored them were never part of a finished
+      // version, so nothing is kept for them.
+      `CREATE FUNCTION store.bar_1d_adj_keep_prior() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         IF NEW.version > OLD.version THEN
+           INSERT INTO store.bar_1d_adj_prior
+             (instrument_id, adjustment, day, symbol, t, o, h, l, c, v, n, vw,
+              vendor, feed, fetched_at, batch_id, version, replaced_in)
+           VALUES (OLD.instrument_id, OLD.adjustment, OLD.day, OLD.symbol, OLD.t, OLD.o, OLD.h,
+                   OLD.l, OLD.c, OLD.v, OLD.n, OLD.vw, OLD.vendor, OLD.feed, OLD.fetched_at,
+                   OLD.batch_id, OLD.version, NEW.version)
+           ON CONFLICT DO NOTHING;
+         END IF;
+         RETURN NEW;
+       END $$`,
+      `CREATE TRIGGER bar_1d_adj_keep_prior BEFORE UPDATE ON store.bar_1d_adj
+         FOR EACH ROW EXECUTE FUNCTION store.bar_1d_adj_keep_prior()`,
+    ],
+  },
 ];
 
 /** `YYYY-MM` plus one month. */
@@ -412,6 +492,8 @@ export const PARTITIONED_TABLES = ['store.bar_1m_raw', 'store.bar_5m_raw'] as co
  */
 export const TABLE_CLASSES: Readonly<Record<string, 'vendor' | 'derived' | 'neither'>> = {
   'store.bar_1d_raw': 'vendor',
+  'store.bar_1d_adj': 'vendor',
+  'store.bar_1d_adj_prior': 'vendor',
   'store.auction_1d_raw': 'vendor',
   'store.corporate_action': 'vendor',
   'store.vendor_listing': 'vendor',
@@ -453,6 +535,8 @@ export const TAGGED_TABLES = [
   'store.coverage',
   'store.factor_set',
   'store.bar_1d_raw',
+  'store.bar_1d_adj_prior',
+  'store.bar_1d_adj',
   'store.auction_1d_raw',
   'store.corporate_action',
   'store.vendor_listing',

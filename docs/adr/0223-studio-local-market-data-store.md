@@ -33,11 +33,28 @@ may be kept.
    February 2024).
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
+   _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside
+   the raw bars, because Alpaca's own adjustment rules could not be matched from its corporate
+   actions; raw bars and factors stay for the ML readers and the cross-check.
+   _Amended 2026-12-24 (N825), what is stored and what is read:_ the store keeps (a) raw daily
+   bars, (b) Alpaca's corporate actions with the store's own full-precision factor sets and dated
+   re-adjustments, and (c) Alpaca's split-adjusted and split-and-dividend daily bars as served.
+   Studio back tests read (c) only; the ML and research readers read (a) with (b); (a) with (b)
+   is also the cross-check of (c). Each night the update reads the last week again on both
+   adjustments; when Alpaca has re-adjusted a series (a split or dividend changes every earlier
+   bar), a held day comes back different and the instrument's whole adjusted history is read
+   again, so a new bar is never appended to a series adjusted on an older basis (tested against
+   a fresh full fetch with an ex-date between two fetches). Every adjusted value carries the
+   store version that first stored it; a value Alpaca replaces moves to `bar_1d_adj_prior` with
+   the version that replaced it. A back test records the store version it read and reads the
+   values current in that version, so an old run can be read again exactly.
 4. **Source on every row** (vendor, feed, fetch time, request id) and a tested **deletion drill**
    that removes one vendor's rows and reports what is left, so §20(d) can be met within 5 business
    days.
 5. **No vendor call at run time.** Back tests and ML read only the store; each run records store
-   version and data-through date beside `ran_on` and `ran_commit`.
+   version and data-through date beside `ran_on` and `ran_commit`. (N820: `ran_commit` names the
+   engine that ran the simulation, which parity compares; when the Studio's companion runs from
+   another checkout than the engine, its own commit is kept beside it as `runner_commit`.)
 6. **Updater limits.** At night, capped at about 10% of the shared Alpaca request budget, off the
    outlook windows (09:05–09:20, 15:50 or 12:50 on half days, 16:25–16:50, 21:25–21:50 New York).
 7. **Railway keeps recording** what cannot be fetched again (the evening option chains, CBOE

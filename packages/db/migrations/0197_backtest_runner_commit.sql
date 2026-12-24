@@ -1,0 +1,2 @@
+ALTER TABLE "backtest_run" ADD COLUMN "runner_commit" text;--> statement-breakpoint
+ALTER TABLE "backtest_run" ADD CONSTRAINT "backtest_run_runner_commit_length" CHECK (char_length("backtest_run"."runner_commit") <= 64);

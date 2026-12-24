@@ -45,6 +45,7 @@ import {
   normaliseCapital,
 } from '@tm/domain';
 import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { isPlatformAdmin } from './admin';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
 import { assertWithinLimit } from './entitlements';
@@ -132,6 +133,11 @@ export interface BacktestRunSummary {
    */
   ranOn: string | null;
   ranCommit: string | null;
+  /**
+   * N820: a Studio run's companion commit, when the companion that claimed and ran it is not
+   * the engine's checkout; ranCommit stays the engine's (parity compares it). Null on Railway.
+   */
+  runnerCommit: string | null;
   /**
    * N817: the "Back tests run on" setting the run was claimed under; null while queued and for
    * runs from before N817.
@@ -229,10 +235,12 @@ const summaryColumns = {
   progress: backtestRuns.progress,
   ranOn: backtestRuns.ranOn,
   ranCommit: backtestRuns.ranCommit,
+  runnerCommit: backtestRuns.runnerCommit,
   claimedUnder: backtestRuns.claimedUnder,
   storeVersion: backtestRuns.storeVersion,
   dataThrough: backtestRuns.dataThrough,
   optionsLegs: backtestRuns.optionsLegs,
+  pinnedRunner: backtestRuns.pinnedRunner,
   attempts: backtestRuns.attempts,
 };
 
@@ -255,6 +263,7 @@ type SummaryRow = Omit<
   attempts: number;
   claimedUnder: string | null;
   optionsLegs: boolean;
+  pinnedRunner: string | null;
 };
 
 /** The stored summary: the headline metrics, with the run's outcome beside them (N766). */
@@ -263,9 +272,11 @@ type StoredSummary = BacktestMetrics & { outcome?: RunOutcome };
 const toSummary = ({
   attempts,
   optionsLegs: _optionsLegs,
+  pinnedRunner: _pinnedRunner,
   ...r
 }: SummaryRow): BacktestRunSummary => {
   void _optionsLegs;
+  void _pinnedRunner;
   const stored = r.metrics as StoredSummary | null;
   const { outcome, ...metrics } = stored ?? ({} as StoredSummary);
   return {
@@ -309,7 +320,11 @@ async function summarise(tx: Transaction, rows: SummaryRow[]): Promise<BacktestR
       ? {
           ...r,
           waitingFor: backtestWaitingFor(
-            { status: r.status, optionsLegs: rows[i]?.optionsLegs ?? false },
+            {
+              status: r.status,
+              optionsLegs: rows[i]?.optionsLegs ?? false,
+              pinnedRunner: rows[i]?.pinnedRunner ?? null,
+            },
             status,
           ),
         }
@@ -350,7 +365,15 @@ export async function startBacktest(
   userId: string,
   strategyId: string,
   inputs: BacktestInputs,
+  /** N824: a platform admin's run pinned to the Mac Studio whatever the setting (parity). */
+  options: { pinnedRunner?: 'studio' } = {},
 ): Promise<BacktestRunDetail> {
+  if (options.pinnedRunner && !(await isPlatformAdmin(tx))) {
+    throw new StrategyError(
+      'invalid_state',
+      'Only a platform admin can send a back test to the Mac Studio',
+    );
+  }
   // One request at a time per user, so the limits below can't be raced.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('backtest:' || ${userId}))`);
 
@@ -402,6 +425,17 @@ export async function startBacktest(
   );
   if (tooBig) throw new StrategyError('invalid_state', tooBig);
 
+  const optionsLegs = needsOptionsHistory({
+    definition: machine ? machineCarrier(machine) : (rules as StrategyDefinition),
+    ...(machine ? { machine } : {}),
+  });
+  if (options.pinnedRunner && optionsLegs) {
+    throw new StrategyError(
+      'invalid_state',
+      'Options back tests can’t run on the Mac Studio yet: it has no options history',
+    );
+  }
+
   await assertWithinLimit(tx, userId, 'concurrentBacktests');
   await assertWithinLimit(tx, userId, 'backtestRunsPerDay');
 
@@ -415,10 +449,8 @@ export async function startBacktest(
       inputs: runInputs,
       dataSource: BACKTEST_DATA_SOURCE,
       // N817: the Mac Studio has no options history yet, so it leaves these runs waiting.
-      optionsLegs: needsOptionsHistory({
-        definition: machine ? machineCarrier(machine) : (rules as StrategyDefinition),
-        ...(machine ? { machine } : {}),
-      }),
+      optionsLegs,
+      pinnedRunner: options.pinnedRunner ?? null,
       createdBy: userId,
     })
     .returning({ id: backtestRuns.id });
@@ -430,7 +462,12 @@ export async function startBacktest(
     resourceType: 'backtest_run',
     resourceId: run.id,
     afterRef: pinned.row.draftHash,
-    context: { strategyId, versionId: pinned.versionId, versionNo: pinned.versionNo },
+    context: {
+      strategyId,
+      versionId: pinned.versionId,
+      versionNo: pinned.versionNo,
+      ...(options.pinnedRunner ? { pinnedRunner: options.pinnedRunner } : {}),
+    },
   });
   return getBacktest(tx, run.id);
 }
@@ -836,6 +873,12 @@ export interface BacktestRunner {
   name: string;
   /** The git commit the runner's code was built from; null when it isn't known. */
   commit: string | null;
+  /**
+   * N820: the commit of the companion that claimed and ran it, when that is not the engine's
+   * (`commit`); only the Mac Studio sends it. Absent, null or the same as `commit`: recorded as
+   * null, so runner_commit is set only when the two differ.
+   */
+  runnerCommit?: string | null;
 }
 
 /**
@@ -851,7 +894,14 @@ export async function recordRunner(
 ): Promise<boolean> {
   const rows = await tx
     .update(backtestRuns)
-    .set({ ranOn: runner.name.slice(0, 100), ranCommit: runner.commit?.slice(0, 64) ?? null })
+    .set({
+      ranOn: runner.name.slice(0, 100),
+      ranCommit: runner.commit?.slice(0, 64) ?? null,
+      runnerCommit:
+        runner.runnerCommit && runner.runnerCommit !== runner.commit
+          ? runner.runnerCommit.slice(0, 64)
+          : null,
+    })
     .where(ownedBy(runId, worker))
     .returning({ id: backtestRuns.id });
   return rows.length > 0;

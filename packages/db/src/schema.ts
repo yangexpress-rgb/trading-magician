@@ -1422,6 +1422,12 @@ export const backtestRuns = pgTable(
     ranOn: text('ran_on'),
     ranCommit: text('ran_commit'),
     /**
+     * N820: on the Mac Studio, the commit of the companion that claimed and ran the run, when
+     * it is not the engine's (ran_commit stays the engine's: parity compares it). Null on
+     * Railway, and when the companion does not send it.
+     */
+    runnerCommit: text('runner_commit'),
+    /**
      * N817: where the "Back tests run on" setting sent the run when it was claimed
      * (`railway` or `studio`); null while queued and for runs from before N817.
      */
@@ -1431,6 +1437,13 @@ export const backtestRuns = pgTable(
      * Studio does not claim such runs yet: it has no options history.
      */
     optionsLegs: boolean('options_legs').notNull().default(false),
+    /**
+     * N824: a run a platform admin sent to one runner whatever the "Back tests run on" setting
+     * says (`studio`, for the parity runs before the setting is switched). Railway's worker never
+     * claims a run pinned to the Studio; the Studio claims it even while the setting is Railway.
+     * Null for every other run.
+     */
+    pinnedRunner: text('pinned_runner'),
     /**
      * N817 (ADR 0223, decision 5): the Studio's market-store version and its data-through
      * day, recorded beside ran_on; null for runs on Railway.
@@ -1463,11 +1476,16 @@ export const backtestRuns = pgTable(
     check('backtest_run_error_length', sql`char_length(${t.error}) <= 500`),
     check('backtest_run_ran_on_length', sql`char_length(${t.ranOn}) <= 100`),
     check('backtest_run_ran_commit_length', sql`char_length(${t.ranCommit}) <= 64`),
+    check('backtest_run_runner_commit_length', sql`char_length(${t.runnerCommit}) <= 64`),
     check(
       'backtest_run_claimed_under',
       sql`${t.claimedUnder} is null or ${t.claimedUnder} in ('railway', 'studio')`,
     ),
     check('backtest_run_store_version_length', sql`char_length(${t.storeVersion}) <= 64`),
+    check(
+      'backtest_run_pinned_runner',
+      sql`${t.pinnedRunner} is null or ${t.pinnedRunner} = 'studio'`,
+    ),
   ],
 );
 
