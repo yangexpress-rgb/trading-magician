@@ -383,6 +383,23 @@ export interface PositionDto {
   unrealized: string | null;
   unrealizedPct: string | null;
   closing: boolean;
+  /** N827: the latest close you asked for on this position, with how it ended; null if none. */
+  lastClose: CloseAttemptDto | null;
+}
+
+/**
+ * N827: one close you asked for (from Stop or Close): its order's state, the
+ * stored reason (the broker's or the app's words) and the time of the outcome.
+ */
+export interface CloseAttemptDto {
+  intentId: string;
+  state: OrderState;
+  reason: string | null;
+  requestedAt: string;
+  /** When it ended (failed, rejected, canceled, expired, filled); null while still working. */
+  endedAt: string | null;
+  /** Waiting, unsent, for the market to open (options close outside market hours). */
+  heldForOpen: boolean;
 }
 
 export interface PositionListDto {

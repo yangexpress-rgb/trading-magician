@@ -256,10 +256,12 @@ export async function markOrderFailed(
 ): Promise<void> {
   const row = await lockOrder(tx, intentId);
   if (isTerminalOrderState(row.state)) return;
+  // N827: a failed order always says why; the broker's empty answer is named as such.
+  const why = reason.trim() || 'No reason was given';
   const to = transitionOrder(row.state, 'failed');
   await tx
     .update(brokerOrders)
-    .set({ state: to, reason: reason.slice(0, 500), terminalAt: new Date() })
+    .set({ state: to, reason: why.slice(0, 500), terminalAt: new Date() })
     .where(eq(brokerOrders.intentId, intentId));
   await tx.insert(orderEvents).values({
     userId: row.userId,
@@ -269,11 +271,11 @@ export async function markOrderFailed(
     toState: to,
     payload: {
       kind: 'submit_failed',
-      reason: reason.slice(0, 500),
+      reason: why.slice(0, 500),
       ...(options.by ? { by: options.by } : {}),
     },
   });
-  await announceOrderChange(tx, intentId, row.state, to, reason, undefined, {
+  await announceOrderChange(tx, intentId, row.state, to, why, undefined, {
     notify: options.notify ?? true,
   });
 }
@@ -339,6 +341,22 @@ export async function recordOrderNote(
     toState: row.state,
     payload,
   });
+}
+
+/** Whether an order's record already has a note of this kind (N827: one line, not one per pass). */
+export async function hasOrderNote(
+  tx: Transaction,
+  intentId: string,
+  kind: string,
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ seq: orderEvents.seq })
+    .from(orderEvents)
+    .where(
+      and(eq(orderEvents.intentId, intentId), sql`${orderEvents.payload} ->> 'kind' = ${kind}`),
+    )
+    .limit(1);
+  return !!row;
 }
 
 const BROKER_STATES: readonly OrderState[] = [

@@ -39,6 +39,7 @@ import { saveWatchQuotes, watchListDemand } from '../src/watch-list';
 import {
   applyBrokerUpdates,
   idempotencyKey,
+  markOrderFailed,
   markOrderSubmitted,
   OrderError,
   recordOrderIntent,
@@ -1298,6 +1299,7 @@ describe('positions and manual close', () => {
       averageCost: '100',
       runtimeStatus: 'running',
       closing: false,
+      lastClose: null,
     });
 
     await expectOrderError(
@@ -1320,10 +1322,23 @@ describe('positions and manual close', () => {
     ]);
     const [after] = await asA((tx) => listPositions(tx, { runtimeId: c.runtimeId }));
     expect(after!.closing).toBe(true);
+    expect(after!.lastClose).toMatchObject({
+      state: 'ready',
+      reason: null,
+      endedAt: null,
+      heldForOpen: false,
+    });
     await expectOrderError(
       asA((tx) => closePositions(tx, userA, { runtimeId: c.runtimeId })),
       'invalid_state',
     );
+    // N827: a close the broker refused says why and when on the position.
+    const refusal = 'options market orders are only allowed during market hours';
+    await asA((tx) => markOrderFailed(tx, after!.lastClose!.intentId, refusal, { by: 'broker' }));
+    const [failed] = await asA((tx) => listPositions(tx, { runtimeId: c.runtimeId }));
+    expect(failed!.closing).toBe(false);
+    expect(failed!.lastClose).toMatchObject({ state: 'failed', reason: refusal });
+    expect(failed!.lastClose!.endedAt).not.toBeNull();
   });
 });
 

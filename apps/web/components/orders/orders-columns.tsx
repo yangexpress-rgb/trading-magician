@@ -12,7 +12,13 @@ import {
   type ListColumn,
   type ListSort,
 } from '@/lib/list-table';
-import { formatPrice, ORDER_STATE, PHASE_LABELS, SOURCE_LABELS } from '@/lib/order-text';
+import {
+  formatPrice,
+  ORDER_STATE,
+  orderOutcomeText,
+  PHASE_LABELS,
+  SOURCE_LABELS,
+} from '@/lib/order-text';
 import { ORDER_TYPE_LABELS, SIDE_LABELS } from '@/lib/strategy-text';
 import { strategyLabel } from './strategy-ref';
 import { Ticker } from '@/components/ticker/ticker';
@@ -176,6 +182,12 @@ export function orderColumns({
           <Badge tone={ORDER_STATE[o.state].tone}>{ORDER_STATE[o.state].label}</Badge>
           {o.cancelRequested && o.state !== 'canceled' && (
             <span className="ml-1 text-xs text-ink-muted">cancel requested</span>
+          )}
+          {/* N827: an order that ended unfilled says when and why, never a bare status. */}
+          {orderOutcomeText(o, (iso) => when(iso)) && (
+            <div className="mt-0.5 max-w-xs text-xs break-words whitespace-normal text-ink-muted">
+              {orderOutcomeText(o, (iso) => when(iso))}
+            </div>
           )}
         </>
       ),
