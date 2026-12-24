@@ -118,7 +118,7 @@ export async function ingestDailyBars(
             any = true;
             rows.push({
               instrument_id: id,
-              ...(adjusted ? { adjustment } : {}),
+              ...(adjusted ? { adjustment, version } : {}),
               day,
               symbol,
               t: b.t,
@@ -145,7 +145,7 @@ export async function ingestDailyBars(
               symbol = excluded.symbol, t = excluded.t, o = excluded.o, h = excluded.h,
               l = excluded.l, c = excluded.c, v = excluded.v, n = excluded.n, vw = excluded.vw,
               vendor = excluded.vendor, feed = excluded.feed, fetched_at = excluded.fetched_at,
-              batch_id = excluded.batch_id
+              batch_id = excluded.batch_id, version = excluded.version
             WHERE (bar_1d_adj.t, bar_1d_adj.o, bar_1d_adj.h, bar_1d_adj.l, bar_1d_adj.c,
                    bar_1d_adj.v, bar_1d_adj.n, bar_1d_adj.vw)
               IS DISTINCT FROM (excluded.t, excluded.o, excluded.h, excluded.l, excluded.c,

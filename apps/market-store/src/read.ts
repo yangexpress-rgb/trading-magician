@@ -163,6 +163,11 @@ export interface StoreReadOptions {
    * `compare-5m` decides which matches Alpaca.
    */
   fiveMinute?: 'aggregate' | 'stored';
+  /**
+   * N825: read adjusted daily bars as they stood in this store version (the one a back test
+   * records), not the newest values. Without it the newest values are read.
+   */
+  asOfVersion?: () => number | null;
 }
 
 const FIVE_MIN = 5 * 60_000;
@@ -315,12 +320,32 @@ export function storeTransport(
     // held raw but not yet adjusted (its adjusted backfill has not run) is refused, never
     // computed: a back test reads exactly what Railway's reads or nothing.
     if (adjustment !== 'raw') {
-      const adj = await sql<(StoredBar & { instrument_id: string })[]>`
+      const asOf = options.asOfVersion?.() ?? null;
+      const adj =
+        asOf === null
+          ? await sql<(StoredBar & { instrument_id: string })[]>`
         SELECT instrument_id, day::text AS day, t, o::text AS o, h::text AS h, l::text AS l,
                c::text AS c, v::text AS v, n::text AS n, vw::text AS vw
           FROM store.bar_1d_adj
          WHERE instrument_id IN ${sql(ids)} AND adjustment = ${adjustment}
            AND day BETWEEN ${fromDay} AND ${toDay}
+         ORDER BY instrument_id, day`
+          : // N825: the values current in version `asOf`: stored at or before it and not
+            // replaced by then (a replaced value is in bar_1d_adj_prior with the version that
+            // replaced it).
+            await sql<(StoredBar & { instrument_id: string })[]>`
+        SELECT instrument_id, day::text AS day, t, o::text AS o, h::text AS h, l::text AS l,
+               c::text AS c, v::text AS v, n::text AS n, vw::text AS vw
+          FROM (
+            SELECT instrument_id, day, t, o, h, l, c, v, n, vw FROM store.bar_1d_adj
+             WHERE instrument_id IN ${sql(ids)} AND adjustment = ${adjustment}
+               AND day BETWEEN ${fromDay} AND ${toDay} AND version <= ${asOf}
+            UNION ALL
+            SELECT instrument_id, day, t, o, h, l, c, v, n, vw FROM store.bar_1d_adj_prior
+             WHERE instrument_id IN ${sql(ids)} AND adjustment = ${adjustment}
+               AND day BETWEEN ${fromDay} AND ${toDay}
+               AND version <= ${asOf} AND replaced_in > ${asOf}
+          ) x
          ORDER BY instrument_id, day`;
       const adjById = new Map<number, StoredBar[]>();
       for (const x of adj) {
