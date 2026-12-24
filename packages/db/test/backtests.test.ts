@@ -15,6 +15,7 @@ import {
   listBacktestPositions,
   listBacktestTrades,
   loadRunWork,
+  recordRunner,
   renewLease,
   startBacktest,
 } from '../src/backtests';
@@ -535,6 +536,28 @@ describe('the queue', () => {
     expect(await asA((tx) => completeRun(tx, userA, run.id, 'crashed', fakeResult()))).toBeNull();
     expect(await asA((tx) => failRun(tx, run.id, 'crashed', 'boom'))).toBe(false);
     expect(await asA((tx) => completeRun(tx, userA, run.id, 'w2', fakeResult()))).toBe('completed');
+  });
+
+  it('keeps which runner ran it and its commit after the run ends, the last claim winning (N812)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    expect((await asA((tx) => getBacktest(tx, run.id))).ranOn).toBeNull();
+    await claimBacktestRun(t.app.db, 'crashed', QUEUE);
+    const first = { name: 'Railway staging worker', commit: '1b3a625aaaa' };
+    expect(await asA((tx) => recordRunner(tx, run.id, 'crashed', first))).toBe(true);
+    // The retry on another runner overwrites it; the first can no longer write.
+    await expireLease(run.id);
+    await claimBacktestRun(t.app.db, 'studio', QUEUE);
+    const studio = { name: 'Mac Studio', commit: '41fcca70bbbb' };
+    expect(await asA((tx) => recordRunner(tx, run.id, 'crashed', first))).toBe(false);
+    expect(await asA((tx) => recordRunner(tx, run.id, 'studio', studio))).toBe(true);
+    expect(await asA((tx) => completeRun(tx, userA, run.id, 'studio', fakeResult()))).toBe(
+      'completed',
+    );
+    const done = await asA((tx) => getBacktest(tx, run.id));
+    expect(done).toMatchObject({ ranOn: 'Mac Studio', ranCommit: '41fcca70bbbb' });
+    const [listed] = await asA((tx) => listBacktests(tx, s.id, 5));
+    expect(listed).toMatchObject({ ranOn: 'Mac Studio', ranCommit: '41fcca70bbbb' });
   });
 
   it('fails a run that keeps losing its worker', async () => {

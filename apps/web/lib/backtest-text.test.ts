@@ -1,6 +1,7 @@
 import { runFailure, type BacktestMetrics } from '@tm/backtest';
 import { describe, expect, it } from 'vitest';
 import {
+  ranOnText,
   barsFromStrategy,
   atOnceText,
   describeRun,
@@ -441,5 +442,21 @@ describe('data quality and the one-click rerun (N788)', () => {
     expect(
       rerunInputs({ ...base, initialCapital: '25000', capitalSource: 'override' }),
     ).toMatchObject({ from: '2025-01-02', to: '2025-06-30', initialCapital: '25000' });
+  });
+});
+
+describe('ranOnText (N812)', () => {
+  it('names the runner and the short commit', () => {
+    expect(ranOnText({ ranOn: 'Mac Studio', ranCommit: '41fcca70abcdef12' })).toBe(
+      'Ran on: Mac Studio, commit 41fcca70',
+    );
+  });
+  it('says when the commit is not known', () => {
+    expect(ranOnText({ ranOn: 'Railway staging worker', ranCommit: null })).toBe(
+      'Ran on: Railway staging worker, commit not known',
+    );
+  });
+  it('says not recorded for runs from before N812', () => {
+    expect(ranOnText({ ranOn: null, ranCommit: null })).toBe('Ran on: not recorded');
   });
 });

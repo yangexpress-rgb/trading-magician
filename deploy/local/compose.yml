@@ -106,6 +106,8 @@ services:
       DATABASE_WORKER_URL: postgres://tm_worker_login:${DB_WORKER_LOGIN_PASSWORD}@core-db:5432/trading_magician
       RESEARCH_DATABASE_WORKER_URL: postgres://tm_worker_login:${DB_WORKER_LOGIN_PASSWORD}@research-db:5432/trading_magician_research
       RAILWAY_GIT_COMMIT_SHA: ${TM_COMMIT:-}
+      # N812: the name back tests record as "ran on".
+      RUNNER_NAME: ${TM_RUNNER_NAME:-Local install worker}
       SENTRY_ENVIRONMENT: local
     depends_on:
       migrate: { condition: service_completed_successfully }

@@ -229,6 +229,15 @@ export function failureText(f: RunFailure): string {
   return `Cause: ${f.causeText}. ${f.retryText}.`;
 }
 
+/**
+ * N812: which runner ran a back test and the code commit it ran, in one line. Runs from before
+ * N812 (or a claimed run not yet named) say so rather than guess.
+ */
+export function ranOnText(run: Pick<BacktestRunSummaryDto, 'ranOn' | 'ranCommit'>): string {
+  if (!run.ranOn) return 'Ran on: not recorded';
+  return `Ran on: ${run.ranOn}, commit ${run.ranCommit ? run.ranCommit.slice(0, 8) : 'not known'}`;
+}
+
 /** N783: where a run's capital came from, in words. */
 export const CAPITAL_SOURCE_WORDS: Record<NonNullable<BacktestInputs['capitalSource']>, string> = {
   override: 'typed for this run only',
