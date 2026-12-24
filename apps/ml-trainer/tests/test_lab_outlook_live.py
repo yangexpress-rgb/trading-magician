@@ -212,6 +212,27 @@ def test_a_late_vix_close_leaves_out_what_reads_it_and_the_pre_open_snapshot_sti
     assert both["rebuiltClose"] is True and {p["source"] for p in both["predictions"]} == {"base", "yesterday", "premarket"}
 
 
+def test_before_the_late_time_a_missing_prior_vix_close_is_not_ready(tmp_path):
+    # Reviewer, 2026-12-24: the wait itself. Two places hold it, so each is tested by its own words;
+    # with one of them gone, the other would still stop the run and hide it.
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 13, 13, 10, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    del series["vix"][last]
+    for kind in ("preopen", "close"):
+        with pytest.raises(live.NotReady, match=f"^The VIX close for {last} has not arrived$"):
+            live.snapshot(lake, series, pm, set(), day, last, kind, tmp_path, now)
+        with pytest.raises(live.NotReady, match=f"^The VIX close for {last} has not arrived$"):
+            live.snapshot(lake, series, pm, set(), day, last, kind, tmp_path, now, late=False)
+    with pytest.raises(live.NotReady, match=f"^SPX: no close and VIX close for {last}$"):
+        live.index_context(lake, "spx", series, set(), last)
+    # Only the prior close is waited for: an older gap does not stop the run.
+    older = series_of(official, vix, without=(day,))
+    del older["vix"][dates[-4]]
+    assert live.snapshot(lake, older, pm, set(), day, last, "preopen", tmp_path, now)["push"]["indexes"]
+
+
 def test_a_split_on_a_day_still_to_close_is_read_from_the_pre_market_price():
     # Halved or doubled at a common ratio: a split.
     assert live and o.live_split(0.5) == 0.5 and o.live_split(0.251) == 0.25 and o.live_split(4.02) == 4
