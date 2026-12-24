@@ -83,6 +83,11 @@ export interface BacktestRunSummaryDto {
   /** N812: the runner that ran it (such as "Mac Studio") and its code commit; null if not recorded. */
   ranOn: string | null;
   ranCommit: string | null;
+  /**
+   * N820: a Studio run's companion commit, when the companion that ran it is not the engine's
+   * checkout; ranCommit stays the engine's, which parity compares. Null on Railway.
+   */
+  runnerCommit: string | null;
   /** N817: the "Back tests run on" setting the run was claimed under; null while queued. */
   claimedUnder: 'railway' | 'studio' | null;
   /** N817 (ADR 0223): a Studio run's market-store version and data-through day; else null. */

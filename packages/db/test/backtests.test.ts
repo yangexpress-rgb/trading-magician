@@ -558,6 +558,50 @@ describe('the queue', () => {
     expect(done).toMatchObject({ ranOn: 'Mac Studio', ranCommit: '41fcca70bbbb' });
     const [listed] = await asA((tx) => listBacktests(tx, s.id, 5));
     expect(listed).toMatchObject({ ranOn: 'Mac Studio', ranCommit: '41fcca70bbbb' });
+    // One checkout: no separate runner commit.
+    expect(done.runnerCommit).toBeNull();
+  });
+
+  it('records the runner commit beside the engine commit only when they differ (N820)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    await claimBacktestRun(t.app.db, 'studio', QUEUE);
+    const read = async () => {
+      const r = await asA((tx) => getBacktest(tx, run.id));
+      return { ranCommit: r.ranCommit, runnerCommit: r.runnerCommit };
+    };
+    const engine = '9d62b6e42f7f65299f310a13d5891c4c55000ba7';
+    const runner = '2a827e7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    await asA((tx) =>
+      recordRunner(tx, run.id, 'studio', {
+        name: 'Mac Studio',
+        commit: engine,
+        runnerCommit: runner,
+      }),
+    );
+    expect(await read()).toEqual({ ranCommit: engine, runnerCommit: runner });
+    await asA((tx) =>
+      recordRunner(tx, run.id, 'studio', {
+        name: 'Mac Studio',
+        commit: engine,
+        runnerCommit: engine,
+      }),
+    );
+    expect(await read()).toEqual({ ranCommit: engine, runnerCommit: null });
+    await asA((tx) =>
+      recordRunner(tx, run.id, 'studio', {
+        name: 'Mac Studio',
+        commit: engine,
+        runnerCommit: runner,
+      }),
+    );
+    // A runner that does not say (Railway, or a companion from before N820) clears it.
+    await asA((tx) => recordRunner(tx, run.id, 'studio', { name: 'Railway', commit: engine }));
+    expect(await read()).toEqual({ ranCommit: engine, runnerCommit: null });
+    // The column holds at most 64 characters.
+    await expect(
+      t.ownerSql`update backtest_run set runner_commit = ${'a'.repeat(65)} where id = ${run.id}`,
+    ).rejects.toThrow(/backtest_run_runner_commit_length/);
   });
 
   it('fails a run that keeps losing its worker', async () => {

@@ -19,6 +19,7 @@ import {
   getBacktest,
   heartbeatRun,
   listBacktests,
+  recordRunner,
   renewLease,
   startBacktest,
 } from '../src/backtests';
@@ -255,6 +256,14 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
     const run = await queueRun();
     await claimStudioBacktestRun(t.app.db, studio);
     const worker = studioWorkerId(studio);
+    // N820: what the claim recorded, engine and runner commits, is cleared with the rest.
+    await as(member, (tx) =>
+      recordRunner(tx, run.id, worker, {
+        name: 'Mac Studio',
+        commit: '9d62b6e42f7f',
+        runnerCommit: '2a827e7aaaaa',
+      }),
+    );
     expect(await as(member, (tx) => releaseRun(tx, run.id, 'someone-else'))).toBe(false);
     expect(await as(member, (tx) => releaseRun(tx, run.id, worker))).toBe(true);
     const back = await as(member, (tx) => getBacktest(tx, run.id));
@@ -262,6 +271,8 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
       status: 'queued',
       startedAt: null,
       ranOn: null,
+      ranCommit: null,
+      runnerCommit: null,
       claimedUnder: null,
       waitingFor: 'studio',
     });

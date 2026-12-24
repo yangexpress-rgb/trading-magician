@@ -462,6 +462,26 @@ describe('ranOnText (N812)', () => {
   it('says not recorded for runs from before N812', () => {
     expect(ranOnText({ ranOn: null, ranCommit: null })).toBe('Ran on: not recorded');
   });
+  it('names the engine and the runner when the Studio runs them from two checkouts (N820)', () => {
+    expect(
+      ranOnText({
+        ranOn: 'Mac Studio',
+        ranCommit: '9d62b6e42f7f6529',
+        runnerCommit: '2a827e7aaaaaaaaa',
+        storeVersion: '2',
+        dataThrough: '2026-12-23',
+      }),
+    ).toBe(
+      'Ran on: Mac Studio, engine 9d62b6e4 · runner 2a827e7a · market store version 2, data through Dec 23, 2026',
+    );
+    // One checkout, or a companion that does not say: one commit, as before.
+    expect(
+      ranOnText({ ranOn: 'Mac Studio', ranCommit: '9d62b6e42f7f', runnerCommit: '9d62b6e42f7f' }),
+    ).toBe('Ran on: Mac Studio, commit 9d62b6e4');
+    expect(ranOnText({ ranOn: 'Mac Studio', ranCommit: '9d62b6e42f7f', runnerCommit: null })).toBe(
+      'Ran on: Mac Studio, commit 9d62b6e4',
+    );
+  });
 });
 
 describe('back tests on the Mac Studio (N817)', () => {
