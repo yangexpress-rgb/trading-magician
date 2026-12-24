@@ -1,7 +1,6 @@
 # ADR 0223: One local market-data store on the Mac Studio, fed by Alpaca, for all back tests and ML
 
-- **Status:** accepted (owner's decision 2026-12-24); additions A to C below are Claude's reading,
-  awaiting the reviewer's confirmation
+- **Status:** accepted (owner's decision 2026-12-24; additions A to C confirmed by the reviewer 2026-12-24)
 - **Date:** 2026-12-24
 - **Design refs:** N813; design doc §16.10. Spec `studio_local_data_and_compute_spec_v1.md` (owner,
   Drive). Builds on ADR 0205 (ML host), ADR 0220 (discovery priority) and N812 (ran on).
@@ -54,21 +53,26 @@ may be kept.
     starts after the December 24–28 hold. Every PR has auto-merge off and the reviewer's review
     before merge and before any install on the Studio.
 
-### Additions (Claude's reading of the reviewer's three short names; to be confirmed)
+### Additions (reviewer, 2026-12-24)
 
-- **A. Backups.** The raw store is backed up to the owner's encrypted external drive (Time Machine
-  plus a scheduled clean export), never to a cloud-synced folder. Backup copies are "stored copies"
-  under §20(d): the deletion drill names them and they are wiped with the store.
+- **A. Backups.** The vendor store lives in its own database or schema, with its own export to its
+  own folder on the owner's encrypted external drive, never to a cloud-synced folder. That folder is
+  excluded from the general Time Machine set, so a deletion wipes the vendor copies alone and leaves
+  the backups of results and the outlook record. The vendor copies in that folder are "stored
+  copies" under §20(d): the deletion drill names them and they are wiped with the store.
 - **B. Derived tables.** Features, labels, factor snapshots and other tables computed from vendor
   bars carry the same source tag and are deleted with the store, unless they cannot reproduce or
-  stand in for Market Data. Back test results, trades, summaries and model scores are kept as
-  Customer Output in tables that hold no vendor prices.
+  stand in for Market Data. Stored back-test trades hold fill prices taken from vendor bars; whether
+  those are Market Data under §20(d) is not settled, so the results tables are not treated as free
+  of vendor prices. The P1 schema PR carries a table list marking each table as holding vendor
+  prices, derived from them, or neither.
 - **C. Vendors not read.** Databento's surviving sections, Sharadar and CBOE's terms were not read;
   Massive and ThetaData were read (both bar ML for individuals and require deletion within 30
   days). Any later change of source needs that vendor's terms read first.
 
 ## Consequences
 
-- The store exists only while the subscription does; results survive it.
+- The store exists only while the subscription does. Results survive it, except where they hold
+  vendor prices and §20(d) is read to cover them (open, see B).
 - The pre-close phase 2 study is not part of this decision and still needs its own go.
 - The index outlook, discovery runs and the 41fcca70 install continue unchanged.
