@@ -1755,8 +1755,8 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N824                                               | A platform admin pins one back test to the Mac Studio for parity                                                            | §16.10              |
 | N825                                               | Adjusted daily bars keep every version                                                                                      | §16.10              |
 | N826                                               | A replaced Alpaca key is picked up and a refused key is told                                                                | §16.10              |
-| N828                                               | Stop dialog names the run's open positions, with the close choice beside them                                               | §12.9               |
 | N827                                               | Close attempts show outcome, reason and time; options closes wait for the open                                              | §12.9               |
+| N828                                               | Stop dialog names the run's open positions, with the close choice beside them                                               | §12.9               |
 | N770                                               | Delisted former index members registered for back tests                                                                     | §16.9               |
 | N771                                               | Start: a reason with each acknowledged warning, kept in run history                                                         | §11.4               |
 | N772                                               | Runs that stop themselves: run-until date, stop after first cycle, Test badge                                               | §11.4               |
