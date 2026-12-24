@@ -26,7 +26,7 @@ export interface StopPositions {
   anySoldOption: boolean;
   /**
    * Any option: the broker takes options market orders only in market hours, so
-   * a close asked for outside them is refused (S00387, Dec 23 2026).
+   * a close asked for while shut waits for the next open (S00387 Dec 23 2026, N827).
    */
   anyOption: boolean;
 }
