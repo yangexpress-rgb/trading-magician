@@ -2,8 +2,10 @@
 
 `apps/market-store` is the Studio's one local market-data store, fed only by Alpaca (the owner's
 Algo Trader Plus key, SIP feed), scope (b): every index and group member past and present plus the
-ETFs the app uses, from 2016-01-04. This first part holds **daily bars**; 1-minute bars and options
-daily bars come later in the same tables' pattern.
+ETFs the app uses, from 2016-01-04. It holds **daily bars** (P1), and since N818 (P2) **1-minute
+bars** from 2020-01-02, **options daily bars** from February 2024 and a mirror of **Railway's
+recorded option chains**, in the same tables' pattern (see "1-minute, options daily and the chain
+mirror (N818)" below).
 
 It is a separate Node process run from **its own checkout** (`~/tm-market-store`), beside the
 companion. The companion's code, folder, installed commit, Postgres server and data are not
@@ -19,24 +21,34 @@ the universe.
 
 ## What it keeps
 
-| Table                     | Holds                                                                                                     | Class (addition B) |
-| ------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------ |
-| `store.bar_1d_raw`        | Daily OHLCV, VWAP and trade count exactly as Alpaca returns them with `adjustment=raw`                    | vendor prices      |
-| `store.auction_1d_raw`    | Each day's opening and closing auction prints (SIP), unadjusted; back tests open at the official auction  | vendor prices      |
-| `store.corporate_action`  | Splits, stock and cash dividends, spin-offs, renames, mergers, redemptions, as served (with the raw JSON) | vendor prices      |
-| `store.vendor_listing`    | Alpaca's asset record (status, exchange, name)                                                            | vendor prices      |
-| `store.factor_set`        | One numbered factor set per instrument and change; the current one is marked                              | derived            |
-| `store.factor`            | Per ex-date: split ratio, dividend and spin-off factors, cumulative split and all multipliers (numeric)   | derived            |
-| `store.readjustment`      | A dated row each time a set changes: before, after, which ex-dates, and before which day bars moved       | derived            |
-| `store.coverage`          | Per instrument: first and last day, rows, expected trading days, gaps, misses                             | derived            |
-| `store.instrument`        | The store's instruments: the app's instrument id where it has one, else a former member's symbol          | neither            |
-| `store.symbol_history`    | Symbol valid-from and valid-to (from the app, and from Alpaca's renames)                                  | neither            |
-| `store.membership_period` | Group membership periods from the cloud (the universe)                                                    | neither            |
-| `store.fetch_batch`       | One row per group of requests: vendor, feed, endpoint, request (no secrets), counts                       | neither            |
-| `store.store_version`     | One row per run (backfill, update), monotonic, with its data-through date and commit                      | neither            |
+| Table                         | Holds                                                                                                     | Class (addition B) |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------ |
+| `store.bar_1d_raw`            | Daily OHLCV, VWAP and trade count exactly as Alpaca returns them with `adjustment=raw`                    | vendor prices      |
+| `store.auction_1d_raw`        | Each day's opening and closing auction prints (SIP), unadjusted; back tests open at the official auction  | vendor prices      |
+| `store.corporate_action`      | Splits, stock and cash dividends, spin-offs, renames, mergers, redemptions, as served (with the raw JSON) | vendor prices      |
+| `store.vendor_listing`        | Alpaca's asset record (status, exchange, name)                                                            | vendor prices      |
+| `store.factor_set`            | One numbered factor set per instrument and change; the current one is marked                              | derived            |
+| `store.factor`                | Per ex-date: split ratio, dividend and spin-off factors, cumulative split and all multipliers (numeric)   | derived            |
+| `store.readjustment`          | A dated row each time a set changes: before, after, which ex-dates, and before which day bars moved       | derived            |
+| `store.coverage`              | Per instrument: first and last day, rows, expected trading days, gaps, misses                             | derived            |
+| `store.instrument`            | The store's instruments: the app's instrument id where it has one, else a former member's symbol          | neither            |
+| `store.symbol_history`        | Symbol valid-from and valid-to (from the app, and from Alpaca's renames)                                  | neither            |
+| `store.membership_period`     | Group membership periods from the cloud (the universe)                                                    | neither            |
+| `store.bar_1m_raw`            | 1-minute OHLCV, VWAP, trade count as Alpaca returns them (`adjustment=raw`, SIP), partitioned by month    | vendor prices      |
+| `store.bar_5m_raw`            | Alpaca's own 5Min bars, raw, partitioned by month (only after `backfill-minute --series 5m`)              | vendor prices      |
+| `store.option_contract`       | Alpaca's option contracts, active and expired, as served                                                  | vendor prices      |
+| `store.option_bar_1d_raw`     | Daily OPRA bars of each contract, raw                                                                     | vendor prices      |
+| `store.option_bar_open30_raw` | Each session's first 30-minute OPRA bar of each contract (its VWAP is the options fill, N664)             | vendor prices      |
+| `store.option_chain_mirror`   | Railway's recorded option chains (CBOE or Alpaca), mirrored nightly; tagged `tm-cloud`, origin kept       | vendor prices      |
+| `store.intraday_day`          | Per instrument and New York day: intraday bars held (coverage reads this)                                 | derived            |
+| `store.intraday_progress`     | The minute backfill's ledger: per series, instrument and month, the last day asked for                    | derived            |
+| `store.option_progress`       | The options backfill's ledger: contracts per underlying, bars per underlying and expiry month             | derived            |
+| `store.mirror_state`          | Where the chain mirror's next pull starts (the cloud's `nextUpdatedSince`)                                | neither            |
+| `store.fetch_batch`           | One row per group of requests: vendor, feed, endpoint, request (no secrets), counts                       | neither            |
+| `store.store_version`         | One row per run (backfill, update), monotonic, with its data-through date and commit                      | neither            |
 
-Every row of every table above but the last two carries the source tag: `vendor`, `feed`,
-`fetched_at`, `batch_id`. Rows computed from vendor rows carry the vendor's tag, so the deletion
+Every row of every table above but `mirror_state`, `fetch_batch` and `store_version` carries the
+source tag: `vendor`, `feed`, `fetched_at`, `batch_id`. Rows computed from vendor rows carry the vendor's tag, so the deletion
 drill removes them with the vendor's rows. Instrument and membership rows carry `tm-cloud`.
 
 **Adjusted prices are never stored.** They are computed from raw bars and the current factor set:
@@ -187,10 +199,103 @@ pnpm --filter @tm/market-store cli drill
   instance. These two are for the owner's go only (MSA §20(d): within 5 business days of
   termination).
 
+## 1-minute, options daily and the chain mirror (N818, ADR 0223 P2)
+
+### What is kept, and how it is read
+
+- **1-minute bars** of every instrument in scope from 2020-01-02 (setting `minuteFrom`), exactly as
+  Alpaca returns them with `adjustment=raw` on the SIP feed, extended hours included, in
+  `store.bar_1m_raw` (partitioned by the bar's UTC month; partitions 2020–2027 are made by the
+  migration, later ones as needed). Alpaca's time text is kept only when it is not the usual
+  `2024-06-10T13:30:00Z` form. Adjusted 1-minute and 5-minute bars are computed like daily ones:
+  raw × the current factors of the bar's New York day, rounded per the store's settings.
+- **5-minute bars for back tests** are built from the 1-minute bars as Alpaca builds its own:
+  buckets on the clock (:00, :05 …), every minute that traded (extended hours too, nothing special
+  on half days: the session filter is the app's), open of the first minute, high and low over all,
+  close of the last, volume and trade count summed, VWAP weighted by volume. Alpaca computes its
+  5-minute VWAP from trades, so it can differ in the last digits, and the app's data version is a
+  digest that includes VWAP. **`compare-5m` decides**: it fetches Alpaca's raw 5Min bars for a
+  sample and compares every field. If all match, the setting `fiveMinuteSource` stays `aggregate`;
+  otherwise `compare-5m --apply` sets it to `stored`, and `backfill-minute --series 5m` stores
+  Alpaca's own 5Min bars (`store.bar_5m_raw`), which back tests then read. Until `compare-5m` has
+  run against the real API, exact parity of the Studio's 5-minute data versions with Railway's is
+  **unverified** (the prices themselves are built exactly).
+- The store answers `/v2/stocks/bars` with `timeframe=1Min` and `5Min` in Alpaca's shape and paging
+  (symbols in name order, each one's bars oldest first, `limit` per page, a page token while more
+  may follow), so the app's own `createAlpacaHistory` reads 5-minute bars from it exactly as on
+  Railway (it does not take 1-minute requests; the transport serves them to code that asks
+  Alpaca's endpoint directly). A symbol-month of the asked range that was never filled (before
+  2020, a stopped backfill, an instrument never asked) is **refused**, never answered empty.
+- **Options**: the contracts of the app's options seed list (`OPTION_SEED_SYMBOLS`) and every S&P
+  500 member since February 2024 (the universe's `sp500` periods and the app's current list),
+  listed through Alpaca's contracts endpoint, expired and active, with expiries from 2024-02-01 to
+  three years ahead; their **daily OPRA bars** from 2024-02-01 (the earliest Alpaca serves); and
+  each session's **first 30-minute bar**, whose VWAP is the fill price of Railway's options back
+  tests (N664). The store answers `/v2/options/contracts` and `/v1beta1/options/bars` (1Day; 30Min
+  answers hold only each session's opening bar, which is all the app's `fetchOptionOpeningVwap`
+  reads), so `createStoreOptionsHistory(sql)` (and `optionsHistory` from `bar-store.ts`) is the
+  app's own `fetchOptionContracts`, `fetchOptionBars` and `fetchOptionOpeningVwap` over the store.
+  The companion does **not** use it yet: options back tests still wait for Railway until that is
+  turned on in the companion by its own change.
+- **Railway's recorded option chains** (the evening CBOE or Alpaca chains Railway stores because
+  they cannot be fetched again, `option_chain_snapshot` in the Research Store) are mirrored nightly
+  through the core_mirror dataset `option_chains`: whole underlying-days, at most 50 and 20,000
+  contract rows a page, `updatedSince` for changed pulls (which also resend the last 10 days, since
+  the app's own IV fills carry no stamp), a full pull on the first night and every 7 days. Rows
+  carry the cloud's tag (`tm-cloud`, `core-mirror`) and keep the chain's own source, feed, file
+  time, fetch time and data version; `origin_vendor` names the market-data vendor behind it
+  (`alpaca` for OPRA and indicative chains, `cboe` for CBOE's), so the deletion drill removes
+  Alpaca-sourced chains with Alpaca's rows.
+
+### On the Mac Studio (after the daily backfill)
+
+```sh
+cd ~/tm-market-store && pnpm --filter @tm/market-store cli migrate      # adds the N818 tables
+pnpm --filter @tm/market-store cli plan                                 # counts and times, no request
+pnpm --filter @tm/market-store cli backfill-minute                      # 1-minute bars from 2020-01-02
+pnpm --filter @tm/market-store cli compare-5m --apply                   # which 5-minute source matches Alpaca
+pnpm --filter @tm/market-store cli backfill-minute --series 5m          # only if compare-5m chose `stored`
+pnpm --filter @tm/market-store cli backfill-options                     # contracts and option bars from Feb 2024
+pnpm --filter @tm/market-store cli mirror-chains                        # Railway's recorded chains (first: full)
+```
+
+- `plan` prints, from the store's own counts and stated assumptions (about 600 1-minute bars a
+  symbol a day, 0.6 s a page, 185 bytes a stored 1-minute row as measured on Postgres 18), the
+  requests, the time at the cap and as run, the rows, size and write time of each backfill and of
+  the nightly increments. For scope (b) (about 1,300 symbols) it says roughly: **1-minute about
+  138,000 requests** (2.3 h at the cap of 1,000 a minute; about 6 h as run with 4 units side by
+  side), about 1.4 billion rows, **about 250 GB** and about 8 h of writes; Alpaca's 5Min bars about
+  35,000 requests and 63 GB; options about 1,300 requests to list contracts and 25,000 each for
+  daily and opening bars (an assumption of 2.5 million contracts until they are listed; `plan` uses
+  the listed count after). Outlook windows pause everything and add to these times.
+- `backfill-minute [--from D] [--to D] [--symbols A,B] [--series 1m|5m|both] [--concurrency n]`
+  works by symbol-month (100 symbols a request, every page written as it comes) and records each
+  finished symbol-month in `store.intraday_progress`; a stopped run is simply run again and asks
+  only for what is not done. `--concurrency` (default the setting `backfillConcurrency`, 4) runs
+  units side by side, all under the one cap and the outlook windows.
+- `backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]` lists each
+  underlying's contracts once (expired, then active) and fetches bars by underlying and expiry
+  month, resumable the same way (`store.option_progress`). `--without-opening` leaves out the
+  opening 30-minute bars (options back tests then could not fill as Railway does).
+- `mirror-chains [--full]` pulls through the companion's fetch queue with its pairing token (the
+  owner is a platform admin; the request is admin-only).
+- `update` (and so the nightly LaunchAgent) now also extends each N818 dataset **once its backfill
+  has started**: 1-minute (and stored 5Min) bars from a week before the store's newest minute day,
+  history for instruments new in scope, new option listings of every underlying, option bars from
+  a week back for live contracts, and the chain mirror. A failure of one of these is recorded in the
+  version's detail and does not stop the others or fail the daily update. `status` shows how far
+  each one is held.
+- `drill` and `export` cover the new tables (exports copy the partitioned tables by query; restores
+  make missing partitions first). A drill copy of a store holding 1-minute bars is as large as the
+  store: check free space first (`plan` gives the size).
+
 ## For other Studio programs
 
 `@tm/market-store` exports `createStoreHistory(sql, { rounding, now, openingAuctions })`, a
 `HistoricalDataProvider` with the worker's back-test provider's behaviour and no vendor behind it.
+Its options pick `fiveMinute: 'aggregate' | 'stored'` (N818). `createStoreOptionsHistory(sql)`
+is the options history (contracts, daily bars, opening VWAP) over the store, and `bar-store.ts`'s
+`openBarStore()` also returns it as `optionsHistory` (not read by the companion yet).
 It also exports `dailyBars(sql, symbols, from, to, adjustment, options)` and
 `currentStoreVersion(sql)` (the version and data-through date a run records beside `ran_on`).
 To connect, `resolveInstance(await readStoreSettings(storeHome()))` gives the instance,

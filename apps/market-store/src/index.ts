@@ -3,8 +3,16 @@
  * back-test runner, the ML readers): read bars as the app reads Alpaca, and
  * the store version to record beside `ran_on` (ADR 0223, decision 5).
  */
-export { createStoreHistory, dailyBars, NotInStoreError, storeTransport } from './read';
-export type { StoreReadOptions } from './read';
+export {
+  createStoreHistory,
+  createStoreOptionsHistory,
+  dailyBars,
+  NotHeldError,
+  NotInStoreError,
+  storeTransport,
+} from './read';
+export type { StoreOptionsHistory, StoreReadOptions } from './read';
+export { aggregateBars } from './intraday';
 export type { Rounding } from './adjust';
 export { connect, currentStoreVersion, type ServerAddress, type Sql } from './db';
 export {

@@ -1,7 +1,15 @@
-import { AlpacaRequestError, createAlpacaHistory, type AlpacaClient } from '@tm/alpaca';
+import {
+  AlpacaRequestError,
+  createAlpacaHistory,
+  fetchOptionBars,
+  fetchOptionContracts,
+  fetchOptionOpeningVwap,
+  type AlpacaClient,
+} from '@tm/alpaca';
 import {
   addDays,
   nyDate,
+  regularSession,
   type BarSeries,
   type HistoricalDataProvider,
   type PriceAdjustment,
@@ -9,6 +17,16 @@ import {
 import { adjustBars, type Adjustment, type Rounding, type StoredBar } from './adjust';
 import type { Sql } from './db';
 import type { EventFactors } from './factors';
+import {
+  aggregateBars,
+  missingIntraday,
+  readIntradayRows,
+  toStoredBar,
+  type IntradayRow,
+  type IntradaySeries,
+  monthOf,
+} from './intraday';
+import { OPTION_BARS_FROM, optionThrough, type OptionBarSeries } from './options-store';
 
 /**
  * Reading the store as the app reads Alpaca (ADR 0223, decision 5: no vendor
@@ -33,7 +51,49 @@ export class NotInStoreError extends AlpacaRequestError {
   }
 }
 
+/**
+ * Intraday bars or option bars the store has not been filled with for part of
+ * the asked range (a backfill not run or not finished): refused, like an
+ * unknown symbol, so a run never reads a hole as "no trades".
+ */
+export class NotHeldError extends AlpacaRequestError {
+  constructor(what: string) {
+    super(404, undefined, `Not held by the market store: ${what}`);
+    this.name = 'NotHeldError';
+  }
+}
+
 type Query = Record<string, string | number | boolean | undefined>;
+
+/** Alpaca's page size bounds: default 1,000, at most 10,000. */
+const pageLimit = (q: Query) => Math.max(1, Math.min(10_000, Number(q.limit ?? 1_000) || 1_000));
+
+/** Page tokens: where the next page starts (symbol index, last time sent). Opaque to callers. */
+interface Cursor {
+  i: number;
+  ts?: number;
+  t?: string;
+}
+const encodeCursor = (c: Cursor) => Buffer.from(JSON.stringify(c)).toString('base64url');
+function decodeCursor(token: unknown): Cursor {
+  if (token === undefined || token === null || token === '') return { i: 0 };
+  try {
+    const c = JSON.parse(Buffer.from(String(token), 'base64url').toString('utf8')) as Cursor;
+    if (Number.isInteger(c.i) && c.i >= 0) return c;
+  } catch {
+    // fall through
+  }
+  throw new AlpacaRequestError(422, undefined, 'The page token is not one the store gave');
+}
+
+const symbolList = (q: Query, key = 'symbols') => [
+  ...new Set(
+    String(q[key] ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  ),
+];
 
 const ADJUSTMENTS = new Set<Adjustment>(['raw', 'split', 'all']);
 
@@ -97,14 +157,139 @@ export interface StoreReadOptions {
   rounding: Rounding;
   /** The day actions count up to (an ex-date after it is not applied yet). Default: today in New York. */
   now?: () => Date;
+  /**
+   * Where 5-minute bars come from (N818): built from the stored 1-minute bars
+   * (`aggregate`, the default) or Alpaca's own stored 5Min bars (`stored`);
+   * `compare-5m` decides which matches Alpaca.
+   */
+  fiveMinute?: 'aggregate' | 'stored';
 }
 
-/** The store as the slice of Alpaca's market-data API that the app's history code calls. */
-export function storeTransport(sql: Sql, options: StoreReadOptions): Pick<AlpacaClient, 'data'> {
+const FIVE_MIN = 5 * 60_000;
+
+/** The store as the slice of Alpaca's API that the app's history and options code calls. */
+export function storeTransport(
+  sql: Sql,
+  options: StoreReadOptions,
+): Pick<AlpacaClient, 'data' | 'trading'> {
   const now = options.now ?? (() => new Date());
+
+  /**
+   * 1-minute and 5-minute bars in Alpaca's shape and paging (N818): symbols in
+   * name order, each one's bars oldest first, at most `limit` a page, a page
+   * token while more may follow. Adjusted like the daily bars (raw × the
+   * current factors of each bar's New York day).
+   */
+  async function intraday(query: Query, timeframe: '1Min' | '5Min') {
+    const adjustment = String(query.adjustment ?? 'raw') as Adjustment;
+    if (!ADJUSTMENTS.has(adjustment)) {
+      throw new AlpacaRequestError(422, undefined, `Adjustment ${adjustment} is not served`);
+    }
+    const aggregate = timeframe === '5Min' && (options.fiveMinute ?? 'aggregate') === 'aggregate';
+    const series: IntradaySeries = timeframe === '1Min' || aggregate ? 'bar_1m' : 'bar_5m';
+    const symbols = symbolList(query).sort();
+    const start = Date.parse(String(query.start));
+    const end = query.end ? Date.parse(String(query.end)) : now().getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end)) {
+      throw new AlpacaRequestError(422, undefined, 'start and end must be RFC 3339 times');
+    }
+    const asOf = nyDate(now());
+    const resolved = await resolveSymbols(sql, symbols, asOf);
+    const ids = [...new Set([...resolved.values()].map((r) => r.instrumentId))];
+    const lastDay = nyDate(new Date(Math.min(end, now().getTime())));
+    const firstDay = nyDate(new Date(start));
+    if (firstDay <= lastDay) {
+      const missing = await missingIntraday(sql, series, ids, firstDay, lastDay);
+      if (missing.length) {
+        const byId = new Map([...resolved.values()].map((r) => [r.instrumentId, r.symbol]));
+        const shown = missing
+          .slice(0, 5)
+          .map((m) => `${byId.get(m.instrumentId) ?? m.instrumentId} ${m.month}`);
+        throw new NotHeldError(
+          `${series === 'bar_1m' ? '1-minute' : '5-minute'} bars for ${shown.join(', ')}` +
+            (missing.length > 5 ? ` and ${missing.length - 5} more symbol-months` : ''),
+        );
+      }
+    }
+    const limit = pageLimit(query);
+    const cursor = decodeCursor(query.page_token);
+    const events = adjustment === 'raw' ? new Map() : await currentEvents(sql, ids);
+    const out: Record<string, unknown[]> = {};
+    let count = 0;
+    let next: Cursor | null = null;
+    for (let i = cursor.i; i < symbols.length && count < limit; i++) {
+      const symbol = symbols[i] as string;
+      const r = resolved.get(symbol);
+      if (!r) continue;
+      const remaining = limit - count;
+      let rows: IntradayRow[];
+      let more: boolean;
+      if (aggregate) {
+        // Whole buckets only: Alpaca's 5Min bar at t holds minutes [t, t + 5).
+        const first =
+          i === cursor.i && cursor.ts !== undefined
+            ? cursor.ts + FIVE_MIN
+            : Math.ceil(start / FIVE_MIN) * FIVE_MIN;
+        const last = Math.floor(end / FIVE_MIN) * FIVE_MIN + FIVE_MIN - 1;
+        const want = remaining * 5 + 5;
+        const minutes = await readIntradayRows(
+          sql,
+          'bar_1m',
+          r.instrumentId,
+          first,
+          last,
+          want,
+          true,
+        );
+        const buckets = aggregateBars(minutes, 5);
+        more = minutes.length === want;
+        if (more) buckets.pop();
+        rows = buckets.slice(0, remaining);
+        more = more || buckets.length > remaining;
+      } else {
+        const first = i === cursor.i && cursor.ts !== undefined ? cursor.ts : start;
+        const inclusive = !(i === cursor.i && cursor.ts !== undefined);
+        const got = await readIntradayRows(
+          sql,
+          series,
+          r.instrumentId,
+          first,
+          end,
+          remaining + 1,
+          inclusive,
+        );
+        more = got.length > remaining;
+        rows = got.slice(0, remaining);
+      }
+      if (rows.length) {
+        out[symbol] = adjustBars(
+          rows.map(toStoredBar),
+          events.get(r.instrumentId) ?? [],
+          adjustment,
+          asOf,
+          options.rounding,
+        );
+        count += rows.length;
+      }
+      if (more) {
+        next = { i, ts: (rows.at(-1) as IntradayRow).ts };
+        break;
+      }
+      if (count >= limit && i + 1 < symbols.length) next = { i: i + 1 };
+    }
+    return { bars: out, next_page_token: next ? encodeCursor(next) : null };
+  }
+
   async function bars(query: Query) {
+    if (query.timeframe === '1Min' || query.timeframe === '5Min') {
+      return intraday(query, query.timeframe);
+    }
     if (query.timeframe !== '1Day') {
-      throw new AlpacaRequestError(422, undefined, 'The market store holds daily bars only');
+      throw new AlpacaRequestError(
+        422,
+        undefined,
+        'The market store holds daily, 5-minute and 1-minute bars only',
+      );
     }
     const adjustment = String(query.adjustment ?? 'raw') as Adjustment;
     if (!ADJUSTMENTS.has(adjustment)) {
@@ -180,12 +365,239 @@ export function storeTransport(sql: Sql, options: StoreReadOptions): Pick<Alpaca
     return { auctions: out, next_page_token: null };
   }
 
+  /**
+   * Alpaca's option contracts list (N818) from the store: active and expired
+   * as of today (a contract past its expiry is inactive), filtered as asked,
+   * in symbol order with Alpaca's paging. An underlying whose contracts were
+   * never listed is refused.
+   */
+  async function contracts(query: Query) {
+    const underlyings = symbolList(query, 'underlying_symbols');
+    if (!underlyings.length) throw new AlpacaRequestError(422, undefined, 'underlying_symbols');
+    const listed = new Set(
+      (
+        await sql<{ underlying: string }[]>`
+          SELECT underlying FROM store.option_progress
+           WHERE series = 'contracts' AND unit = 'all' AND underlying IN ${sql(underlyings)}`
+      ).map((r) => r.underlying),
+    );
+    const notListed = underlyings.filter((u) => !listed.has(u));
+    if (notListed.length) throw new NotHeldError(`option contracts of ${notListed.join(', ')}`);
+    const asOf = nyDate(now());
+    const status = query.status === undefined ? null : String(query.status);
+    const limit = pageLimit({ limit: query.limit ?? 100 });
+    const after = query.page_token ? String(decodeCursor(query.page_token).t ?? '') : '';
+    const gte = query.expiration_date_gte ? String(query.expiration_date_gte) : null;
+    const lte = query.expiration_date_lte ? String(query.expiration_date_lte) : null;
+    const sgte = query.strike_price_gte === undefined ? null : String(query.strike_price_gte);
+    const slte = query.strike_price_lte === undefined ? null : String(query.strike_price_lte);
+    const rows = await sql<
+      {
+        symbol: string;
+        underlying_symbol: string;
+        root_symbol: string | null;
+        expiry: string;
+        option_right: 'call' | 'put';
+        strike: string;
+        status: string | null;
+        payload: Record<string, unknown>;
+      }[]
+    >`SELECT symbol, underlying_symbol, root_symbol, expiry::text AS expiry, option_right,
+             strike::text AS strike, status, payload
+        FROM store.option_contract
+       WHERE underlying_symbol IN ${sql(underlyings)}
+         AND symbol > ${after}
+         AND (${gte}::date IS NULL OR expiry >= ${gte}::date)
+         AND (${lte}::date IS NULL OR expiry <= ${lte}::date)
+         AND (${sgte}::numeric IS NULL OR strike >= ${sgte}::numeric)
+         AND (${slte}::numeric IS NULL OR strike <= ${slte}::numeric)
+         AND (${status}::text IS NULL OR
+              CASE WHEN expiry < ${asOf}::date OR status = 'inactive' THEN 'inactive' ELSE 'active' END
+                = ${status}::text)
+       ORDER BY symbol LIMIT ${limit + 1}`;
+    const page = rows.slice(0, limit);
+    return {
+      option_contracts: page.map((r) => ({
+        ...r.payload,
+        symbol: r.symbol,
+        underlying_symbol: r.underlying_symbol,
+        root_symbol: r.root_symbol,
+        expiration_date: r.expiry,
+        type: r.option_right,
+        strike_price: r.strike,
+        status: r.expiry < asOf || r.status === 'inactive' ? 'inactive' : 'active',
+      })),
+      next_page_token:
+        rows.length > limit
+          ? encodeCursor({ i: 0, t: (page.at(-1) as { symbol: string }).symbol })
+          : null,
+    };
+  }
+
+  /**
+   * Alpaca's option bars (N818): daily bars, and 30-minute bars of which the
+   * store keeps each session's opening one only (what the app's
+   * fetchOptionOpeningVwap reads). Unknown contracts, and contracts whose
+   * expiry month was not filled for the asked days, are refused.
+   */
+  async function optionBars(query: Query) {
+    const timeframe = String(query.timeframe ?? '');
+    if (timeframe !== '1Day' && timeframe !== '30Min') {
+      throw new AlpacaRequestError(422, undefined, 'The market store holds option bars by the day');
+    }
+    const series: OptionBarSeries = timeframe === '1Day' ? 'option_1d' : 'option_open30';
+    const table =
+      series === 'option_1d' ? 'store.option_bar_1d_raw' : 'store.option_bar_open30_raw';
+    const symbols = symbolList(query).sort();
+    const start = Date.parse(String(query.start));
+    const end = query.end ? Date.parse(String(query.end)) : now().getTime();
+    const known = await sql<
+      { contract_id: string; symbol: string; underlying_symbol: string; expiry: string }[]
+    >`SELECT contract_id, symbol, underlying_symbol, expiry::text AS expiry
+        FROM store.option_contract WHERE symbol IN ${sql(symbols)}`;
+    const bySymbol = new Map(known.map((k) => [k.symbol, k]));
+    const unknown = symbols.filter((s) => !bySymbol.has(s));
+    if (unknown.length)
+      throw new NotHeldError(`option contracts ${unknown.slice(0, 5).join(', ')}`);
+    // Each contract's expiry month must be filled through the asked end (or its expiry, or the
+    // store's newest day, whichever is first).
+    const through = (await optionThrough(sql, series)) ?? '0000-00-00';
+    const endDay = nyDate(new Date(Math.min(end, now().getTime())));
+    const ledger = await sql<{ underlying: string; unit: string; through: string }[]>`
+      SELECT underlying, unit, through::text AS through FROM store.option_progress
+       WHERE series = ${series} AND underlying IN ${sql([...new Set(known.map((k) => k.underlying_symbol))])}`;
+    const done = new Map(ledger.map((l) => [`${l.underlying}|${l.unit}`, l.through]));
+    const short: string[] = [];
+    for (const k of known) {
+      if (k.expiry < OPTION_BARS_FROM) continue;
+      const need = [endDay, k.expiry, through].sort()[0] as string;
+      const got = done.get(`${k.underlying_symbol}|${monthOf(k.expiry)}`);
+      if (need >= OPTION_BARS_FROM && (got === undefined || got < need)) short.push(k.symbol);
+    }
+    if (short.length)
+      throw new NotHeldError(
+        `${timeframe} option bars for ${short.slice(0, 5).join(', ')}${short.length > 5 ? ` and ${short.length - 5} more` : ''}`,
+      );
+    const limit = pageLimit(query);
+    const cursor = decodeCursor(query.page_token);
+    const out: Record<string, unknown[]> = {};
+    let count = 0;
+    let next: Cursor | null = null;
+    const fromDay = addDays(nyDate(new Date(start)), -1);
+    const toDay = addDays(nyDate(new Date(end)), 1);
+    for (let i = cursor.i; i < symbols.length && count < limit; i++) {
+      const symbol = symbols[i] as string;
+      const k = bySymbol.get(symbol) as (typeof known)[number];
+      const after = i === cursor.i && cursor.t ? cursor.t : '';
+      const remaining = limit - count;
+      const rows = await sql<
+        {
+          t: string;
+          o: string;
+          h: string;
+          l: string;
+          c: string;
+          v: string;
+          n: string | null;
+          vw: string | null;
+        }[]
+      >`SELECT t, o::text AS o, h::text AS h, l::text AS l, c::text AS c, v::text AS v,
+               n::text AS n, vw::text AS vw
+          FROM ${sql(table)}
+         WHERE contract_id = ${k.contract_id} AND day BETWEEN ${fromDay} AND ${toDay}
+           AND day > ${after ? optionDayOf(series, after) : '0001-01-01'}::date
+         ORDER BY day`;
+      const kept = rows.filter((r) => {
+        const t = Date.parse(r.t);
+        return t >= start && t <= end;
+      });
+      const pageRows = kept.slice(0, remaining);
+      if (pageRows.length) {
+        out[symbol] = pageRows.map((r) => ({
+          t: r.t,
+          o: Number(r.o),
+          h: Number(r.h),
+          l: Number(r.l),
+          c: Number(r.c),
+          v: Number(r.v),
+          n: r.n === null ? undefined : Number(r.n),
+          vw: r.vw === null ? undefined : Number(r.vw),
+        }));
+        count += pageRows.length;
+      }
+      if (kept.length > remaining) {
+        next = { i, t: (pageRows.at(-1) as { t: string }).t };
+        break;
+      }
+      if (count >= limit && i + 1 < symbols.length) next = { i: i + 1 };
+    }
+    return { bars: out, next_page_token: next ? encodeCursor(next) : null };
+  }
+
   return {
     async data<T>(path: string, query: Query = {}): Promise<T> {
       if (path === '/v2/stocks/bars') return (await bars(query)) as T;
       if (path === '/v2/stocks/auctions') return (await auctions(query)) as T;
+      if (path === '/v1beta1/options/bars') return (await optionBars(query)) as T;
       throw new AlpacaRequestError(404, undefined, `The market store does not serve ${path}`);
     },
+    async trading<T>(
+      method: string,
+      path: string,
+      request: { query?: Query; body?: unknown } = {},
+    ): Promise<T> {
+      if (method === 'GET' && path === '/v2/options/contracts')
+        return (await contracts(request.query ?? {})) as T;
+      throw new AlpacaRequestError(404, undefined, `The market store does not serve ${path}`);
+    },
+  };
+}
+
+const HOUR = 3_600_000;
+/** The New York day a stored option bar's `t` belongs to. */
+const optionDayOf = (series: OptionBarSeries, t: string) =>
+  nyDate(new Date(Date.parse(t) + (series === 'option_1d' ? 12 * HOUR : 0)));
+
+/** The app's options history interface (packages/backtest options-history.ts), structurally. */
+export interface StoreOptionsHistory {
+  contracts(q: {
+    underlying: string;
+    expirationGte: string;
+    expirationLte: string;
+    strikeGte?: number;
+    strikeLte?: number;
+  }): Promise<{ symbol: string; expiry: string; right: 'call' | 'put'; strike: number }[]>;
+  bars(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, { t: string; o: number; h: number; l: number; c: number; v: number }[]>>;
+  openingVwap(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, Map<string, number>>>;
+}
+
+/**
+ * The options history Railway's back tests use (contracts, daily bars and the
+ * first 30 minutes' VWAP, N664), built by the app's own @tm/alpaca functions
+ * over the store, so filtering, symbol rules and VWAP reading are the same
+ * code. For the Studio runner's later option-leg runs; not enabled yet.
+ */
+export function createStoreOptionsHistory(
+  sql: Sql,
+  options: Pick<StoreReadOptions, 'now'> = {},
+): StoreOptionsHistory {
+  const client = storeTransport(sql, {
+    rounding: { priceDecimals: null, roundVolume: false },
+    ...(options.now ? { now: options.now } : {}),
+  }) as unknown as AlpacaClient;
+  return {
+    contracts: (q) => fetchOptionContracts(client, q),
+    bars: (symbols, from, to) => fetchOptionBars(client, symbols, from, to),
+    openingVwap: (symbols, from, to) =>
+      fetchOptionOpeningVwap(client, symbols, from, to, (d) => regularSession(d)?.open),
   };
 }
 

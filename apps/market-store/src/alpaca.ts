@@ -12,7 +12,17 @@ import { addDays } from '@tm/domain';
 import type { Adjustment, VendorBar } from './adjust';
 import type { ActionKind } from './factors';
 import type { Clock, TokenBucket } from './rate-limit';
-import type { AuctionDay, Fetched, MarketDataVendor, VendorAction, VendorListing } from './vendor';
+import type {
+  AuctionDay,
+  Fetched,
+  IntradayVendor,
+  MarketDataVendor,
+  OptionsVendor,
+  VendorAction,
+  VendorListing,
+  VendorOptionBar,
+  VendorOptionContract,
+} from './vendor';
 import type { WindowGuard } from './windows';
 
 /**
@@ -25,6 +35,13 @@ import type { WindowGuard } from './windows';
 
 export const ALPACA_VENDOR = 'alpaca';
 export const ALPACA_FEED = 'sip';
+/** The feed tag on option rows: Alpaca's option bars are OPRA trades. */
+export const ALPACA_OPTIONS_FEED = 'opra';
+/** Contracts per contracts page, and bars per bars page (Alpaca's largest). */
+export const CONTRACT_PAGE = 10_000;
+export const BAR_PAGE = 10_000;
+/** Option symbols per option bars request (as the app's fetchOptionBars asks). */
+export const OPTION_BAR_BATCH = 100;
 
 /** Symbols per multi-symbol bars or auctions request. */
 export const BAR_BATCH = 100;
@@ -145,7 +162,7 @@ export function dateRanges(from: string, to: string, days: number): [string, str
   return out;
 }
 
-export interface AlpacaVendor extends MarketDataVendor {
+export interface AlpacaVendor extends MarketDataVendor, IntradayVendor, OptionsVendor {
   /** Alpaca's market-data API behind the same cap and guard, for the app's own history code (`compare`). */
   readonly appClient: Pick<AlpacaClient, 'data'>;
 }
@@ -173,6 +190,35 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
       await options.bucket.take();
       try {
         const out = await client.data<T>(path, query);
+        options.bucket.ok();
+        return out;
+      } catch (e) {
+        if (e instanceof AlpacaRateLimitError) {
+          if (attempt >= 12) throw e;
+          const hold = options.bucket.throttled(e.retryAfterMs);
+          log(`Alpaca said 429: holding every request for ${Math.round(hold / 1000)} s.`);
+          continue;
+        }
+        if (e instanceof AlpacaUnavailableError && !(e instanceof AlpacaAuthError)) {
+          if (attempt >= 4) throw e;
+          await options.clock.sleep(2_000 * 2 ** attempt);
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+
+  /** A trading-host GET behind the same guard and cap (the contracts list lives there). */
+  async function trading<T>(
+    path: string,
+    query: Record<string, string | number | boolean | undefined>,
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      await options.guard.clear();
+      await options.bucket.take();
+      try {
+        const out = await client.trading<T>('GET', path, { query });
         options.bucket.ok();
         return out;
       } catch (e) {
@@ -234,6 +280,111 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
     feed: ALPACA_FEED,
     appClient: { data: (path, query) => data(path, query ?? {}) },
     dailyBars: bars,
+    optionsFeed: ALPACA_OPTIONS_FEED,
+
+    async intradayBars(symbols, timeframe, start, end, onPage) {
+      let requests = 0;
+      for (let at = 0; at < symbols.length; at += BAR_BATCH) {
+        const batch = symbols.slice(at, at + BAR_BATCH);
+        let token: string | undefined;
+        for (let page = 0; page < MAX_PAGES * 50; page++) {
+          const r = await data<{
+            bars?: Record<string, VendorBar[] | null> | null;
+            next_page_token?: string | null;
+          }>('/v2/stocks/bars', {
+            symbols: batch.join(','),
+            timeframe,
+            start,
+            end,
+            adjustment: 'raw',
+            feed: ALPACA_FEED,
+            limit: BAR_PAGE,
+            sort: 'asc',
+            page_token: token,
+          });
+          requests += 1;
+          const got = new Map<string, VendorBar[]>();
+          for (const [symbol, list] of Object.entries(r.bars ?? {}))
+            if (list?.length) got.set(symbol, list);
+          await onPage(got);
+          if (!r.next_page_token) break;
+          token = r.next_page_token;
+        }
+      }
+      return { requests };
+    },
+
+    async optionContracts(underlying, query, onPage) {
+      let requests = 0;
+      let token: string | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const r = await trading<{
+          option_contracts?: Raw[] | null;
+          next_page_token?: string | null;
+        }>('/v2/options/contracts', {
+          underlying_symbols: underlying,
+          status: query.status,
+          expiration_date_gte: query.expirationGte,
+          expiration_date_lte: query.expirationLte,
+          limit: CONTRACT_PAGE,
+          page_token: token,
+        });
+        requests += 1;
+        const list: VendorOptionContract[] = [];
+        for (const c of r.option_contracts ?? []) {
+          const symbol = str(c.symbol);
+          const expiry = str(c.expiration_date);
+          const strike = rate(c.strike_price);
+          const type = c.type === 'call' || c.type === 'put' ? c.type : null;
+          if (!symbol || !expiry || !strike || !type || !(Number(strike) > 0)) continue;
+          list.push({
+            symbol,
+            underlying: str(c.underlying_symbol) ?? underlying,
+            rootSymbol: str(c.root_symbol),
+            expiry,
+            right: type,
+            strike,
+            status: str(c.status),
+            payload: c,
+          });
+        }
+        await onPage(list);
+        if (!r.next_page_token) break;
+        token = r.next_page_token;
+      }
+      return { requests };
+    },
+
+    async optionBars(symbols, timeframe, from, to, onPage) {
+      let requests = 0;
+      for (let at = 0; at < symbols.length; at += OPTION_BAR_BATCH) {
+        const batch = symbols.slice(at, at + OPTION_BAR_BATCH);
+        let token: string | undefined;
+        for (let page = 0; page < MAX_PAGES; page++) {
+          // The same window the app's fetchOptionBars asks for.
+          const r = await data<{
+            bars?: Record<string, VendorOptionBar[] | null> | null;
+            next_page_token?: string | null;
+          }>('/v1beta1/options/bars', {
+            symbols: batch.join(','),
+            timeframe,
+            start: `${from}T00:00:00Z`,
+            end: `${to}T23:59:59Z`,
+            limit: BAR_PAGE,
+            sort: 'asc',
+            page_token: token,
+          });
+          requests += 1;
+          const got = new Map<string, VendorOptionBar[]>();
+          for (const [symbol, list] of Object.entries(r.bars ?? {}))
+            if (list?.length) got.set(symbol, list);
+          await onPage(got);
+          if (!r.next_page_token) break;
+          token = r.next_page_token;
+        }
+      }
+      return { requests };
+    },
 
     async auctions(symbols, from, to) {
       const out = new Map<string, AuctionDay[]>();

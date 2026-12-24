@@ -2,8 +2,10 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { instrumentRefs } from '../src/backtests';
 import {
+  CORE_MIRROR_CHAIN_ROWS,
   CORE_MIRROR_PAGE,
   MirrorRequestRefused,
+  type MirrorOptionChainRow,
   readCoreMirrorPage,
   type CoreMirrorAnswer,
   type CoreMirrorRequest,
@@ -308,6 +310,67 @@ describe('Core mirror for the Studio store (N816)', () => {
       MirrorRequestRefused,
     );
     await expect(read({ dataset: 'fundamentals', cursor: ids[0]! })).rejects.toBeInstanceOf(
+      MirrorRequestRefused,
+    );
+  });
+
+  it('pages recorded option chains by underlying-day, whole days only (N818)', async () => {
+    const db = t.owner.db;
+    // Three underlyings × two days; MIRB's second day has three contracts.
+    for (const [i, id] of ids.entries()) {
+      for (const [d, day] of ['2025-12-01', '2025-12-02'].entries()) {
+        const strikes = i === 1 && d === 1 ? [100, 105, 110] : [100, 105];
+        for (const strike of strikes) {
+          const [c] = await db.execute<{ id: string }>(sql`
+            insert into option_contract (underlying_id, expiry, strike, "right", occ_symbol)
+            values (${id}::uuid, '2026-01-16', ${String(strike)}, 'call',
+                    ${`${SYMBOLS[i]}260116C00${strike}000`})
+            on conflict (underlying_id, expiry, strike, "right") do update set last_seen_at = now()
+            returning id::text`);
+          await db.execute(sql`
+            insert into option_chain_snapshot (contract_id, underlying_id, as_of_date, underlying_close,
+              bid, ask, volume, open_interest, iv, source, feed, file_timestamp, fetched_at, data_version)
+            values (${c!.id}::uuid, ${id}::uuid, ${day}::date, '101.5', ${String(strike / 50)},
+              ${String(strike / 50 + 0.1)}, ${strike}, 10, '0.25', 'alpaca',
+              ${i === 2 ? 'cboe' : 'opra'}, '2025-12-01T21:00:00Z', now() - interval '1 day',
+              ${`v-${day}`})`);
+        }
+      }
+    }
+    const pages = await walk({ dataset: 'option_chains', limit: 2 });
+    expect(pages.length).toBe(3);
+    expect(pages.every((p) => p.count <= 2 && p.mode === 'full')).toBe(true);
+    const days = rowsOf<MirrorOptionChainRow>(pages);
+    // Every underlying-day once, in (day, underlying) order, with all its contracts.
+    expect(days.map((d) => `${d.asOfDate}|${d.symbol}`)).toEqual(
+      [...ids.entries()]
+        .flatMap(([i, id]) =>
+          ['2025-12-01', '2025-12-02'].map((day) => ({ day, id, symbol: SYMBOLS[i]! })),
+        )
+        .sort((a, b) => (a.day + a.id < b.day + b.id ? -1 : 1))
+        .map((x) => `${x.day}|${x.symbol}`),
+    );
+    const mirb = days.find((d) => d.symbol === 'MIRB' && d.asOfDate === '2025-12-02')!;
+    expect(mirb.contracts.map((c) => [c[0], c[2], c[4], c[7]])).toEqual([
+      ['MIRB260116C00100000', '100', '2', 100],
+      ['MIRB260116C00105000', '105', '2.1', 105],
+      ['MIRB260116C00110000', '110', '2.2', 110],
+    ]);
+    expect(mirb).toMatchObject({ feed: 'opra', source: 'alpaca', underlyingClose: '101.5' });
+    expect(days.find((d) => d.symbol === 'MIRC')!.feed).toBe('cboe');
+    expect(CORE_MIRROR_CHAIN_ROWS).toBeGreaterThan(1000);
+
+    // Changed: only days fetched since (and the resend window before it).
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await db.execute(sql`
+      update option_chain_snapshot set fetched_at = now() + interval '2 minutes'
+      where underlying_id = ${ids[0]!}::uuid and as_of_date = '2025-12-02'`);
+    const changed = await walk({ dataset: 'option_chains', updatedSince: later });
+    expect(changed[0]!.mode).toBe('changed');
+    expect(rowsOf<MirrorOptionChainRow>(changed).map((d) => `${d.asOfDate}|${d.symbol}`)).toEqual([
+      '2025-12-02|MIRA',
+    ]);
+    await expect(read({ dataset: 'option_chains', cursor: ids[0]! })).rejects.toBeInstanceOf(
       MirrorRequestRefused,
     );
   });

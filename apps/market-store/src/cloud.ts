@@ -50,19 +50,120 @@ export interface UniverseSource {
   membership(): Promise<MembershipPeriod[]>;
 }
 
-export class CloudClient implements UniverseSource {
+// --- Core mirror pages through the companion's fetch queue (N816, N818) -----------------
+
+const num = z.string().nullable();
+/** One recorded chain contract: MIRROR_CHAIN_COLUMNS of packages/db core-mirror.ts. */
+const ChainContract = z.tuple([
+  z.string().nullable(),
+  z.string(),
+  z.string(),
+  z.string(),
+  num,
+  num,
+  num,
+  z.number().nullable(),
+  z.number().nullable(),
+  z.string().nullable(),
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+  num,
+]);
+export const MirrorChainDay = z.object({
+  underlyingId: z.string(),
+  symbol: z.string().nullable(),
+  asOfDate: z.string(),
+  source: z.string(),
+  feed: z.string(),
+  underlyingClose: z.string().nullable(),
+  fileTimestamp: z.string(),
+  fetchedAt: z.string(),
+  dataVersion: z.string(),
+  contracts: z.array(ChainContract),
+});
+export type MirrorChainDay = z.infer<typeof MirrorChainDay>;
+
+export const ChainMirrorPage = z.object({
+  dataset: z.literal('option_chains'),
+  format: z.number(),
+  mode: z.enum(['full', 'changed']),
+  updatedSince: z.string().nullable(),
+  asOf: z.string(),
+  nextUpdatedSince: z.string(),
+  next: z.string().nullable(),
+  count: z.number(),
+  digest: z.string(),
+  rows: z.array(MirrorChainDay),
+});
+export type ChainMirrorPage = z.infer<typeof ChainMirrorPage>;
+
+export interface ChainMirrorRequest {
+  dataset: 'option_chains';
+  cursor?: string;
+  updatedSince?: string;
+  limit?: number;
+}
+
+/** One page of the cloud's recorded option chains. */
+export interface ChainMirrorSource {
+  chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage>;
+}
+
+const FetchReply = z.object({ fetchId: z.string() });
+const FetchState = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('pending') }),
+  z.object({ status: z.literal('done'), answer: z.unknown() }),
+  z.object({ status: z.literal('failed'), error: z.string() }),
+]);
+
+export class CloudClient implements UniverseSource, ChainMirrorSource {
   private readonly base: string;
 
   constructor(
     apiBase: string,
     private readonly token: string,
     private readonly fetcher: typeof fetch = fetch,
+    private readonly sleep: (ms: number) => Promise<void> = (ms) =>
+      new Promise((r) => setTimeout(r, ms)),
   ) {
     this.base = `${apiBase.replace(/\/+$/, '')}/api/companion/v1`;
   }
 
   toJSON() {
     return { base: this.base };
+  }
+
+  /**
+   * A core_mirror page through the companion's outbound fetch (the queue the
+   * companion's own requests use, with its pairing token; ADR 0118): asks,
+   * then polls until the worker has answered. Read only; nothing is pushed.
+   */
+  async chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage> {
+    const { fetchId } = await this.send(
+      'POST',
+      '/fetches',
+      FetchReply,
+      JSON.stringify({ kind: 'core_mirror', request }),
+    );
+    const deadline = Date.now() + 15 * 60_000;
+    for (let wait = 1_000; ; wait = Math.min(wait * 2, 10_000)) {
+      const state = await this.get(`/fetches/${encodeURIComponent(fetchId)}`, FetchState);
+      if (state.status === 'done') {
+        const ok = ChainMirrorPage.safeParse(state.answer);
+        if (!ok.success) throw new CloudError(200, 'Unexpected core_mirror answer');
+        return ok.data;
+      }
+      if (state.status === 'failed') throw new CloudError(200, `core_mirror: ${state.error}`);
+      if (Date.now() > deadline) throw new CloudError(0, 'core_mirror was not answered in time');
+      await this.sleep(wait);
+    }
   }
 
   async allInstruments(): Promise<Instrument[]> {
@@ -82,11 +183,26 @@ export class CloudClient implements UniverseSource {
     return (await this.get('/membership', MembershipReply)).periods;
   }
 
-  private async get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+  private get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
+    return this.send('GET', path, schema);
+  }
+
+  private async send<T>(
+    method: 'GET' | 'POST',
+    path: string,
+    schema: z.ZodType<T>,
+    body?: string,
+  ): Promise<T> {
     let response: Response;
     try {
       response = await this.fetcher(`${this.base}${path}`, {
-        headers: { authorization: `Bearer ${this.token}`, accept: 'application/json' },
+        method,
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          accept: 'application/json',
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
+        ...(body !== undefined ? { body } : {}),
         signal: AbortSignal.timeout(60_000),
       });
     } catch {

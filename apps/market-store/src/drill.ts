@@ -1,7 +1,7 @@
 import { readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assertDbName, connect, type ServerAddress, type Sql } from './db';
-import { TABLE_CLASSES, TAGGED_TABLES } from './migrations';
+import { ORIGIN_TABLES, TABLE_CLASSES, TAGGED_TABLES } from './migrations';
 
 /**
  * The deletion drill (ADR 0223 decision 4, addition A; Alpaca MSA §20(d)):
@@ -23,8 +23,11 @@ export interface DrillReport {
   vendor: string;
   /** Per table: rows before, the vendor's rows before, rows after. */
   tables: { table: string; class: string; before: number; vendorBefore: number; after: number }[];
-  /** Rows left per table and vendor (nothing of `vendor` should be left). */
-  remaining: { table: string; vendor: string; rows: number }[];
+  /**
+   * Rows left per table and vendor (nothing of `vendor` should be left). Rows the cloud
+   * delivered that hold another vendor's prices (recorded option chains) name it as `origin`.
+   */
+  remaining: { table: string; vendor: string; origin?: string; rows: number }[];
   batchesRemoved: number;
   /** Each export folder and the store exports in it (wiped when live). */
   exportFolders: { dir: string; files: string[] }[];
@@ -51,11 +54,15 @@ export async function exportFilesIn(
   }
 }
 
+/** A vendor's rows in a table: its own tag, or (cloud-delivered tables) its origin. */
+const ofVendor = (table: string) =>
+  ORIGIN_TABLES.has(table) ? '(vendor = $1 OR origin_vendor = $1)' : 'vendor = $1';
+
 async function counts(sql: Sql, vendor: string) {
   const out = new Map<string, { total: number; vendor: number }>();
   for (const table of [...TAGGED_TABLES, 'store.fetch_batch']) {
     const [r] = await sql.unsafe<{ total: string; mine: string }[]>(
-      `SELECT count(*) AS total, count(*) FILTER (WHERE vendor = $1) AS mine FROM ${table}`,
+      `SELECT count(*) AS total, count(*) FILTER (WHERE ${ofVendor(table)}) AS mine FROM ${table}`,
       [vendor],
     );
     out.set(table, { total: Number(r?.total ?? 0), vendor: Number(r?.mine ?? 0) });
@@ -67,7 +74,7 @@ async function counts(sql: Sql, vendor: string) {
 export async function deleteVendorRows(sql: Sql, vendor: string): Promise<number> {
   return sql.begin(async (tx) => {
     for (const table of TAGGED_TABLES) {
-      await tx.unsafe(`DELETE FROM ${table} WHERE vendor = $1`, [vendor]);
+      await tx.unsafe(`DELETE FROM ${table} WHERE ${ofVendor(table)}`, [vendor]);
     }
     const r = await tx`DELETE FROM store.fetch_batch WHERE vendor = ${vendor}`;
     return r.count;
@@ -116,6 +123,15 @@ export async function runDrill(
     const after = await counts(sql, input.vendor);
     const remaining: DrillReport['remaining'] = [];
     for (const table of [...TAGGED_TABLES, 'store.fetch_batch']) {
+      if (ORIGIN_TABLES.has(table)) {
+        const rows = await sql.unsafe<{ vendor: string; origin: string; n: string }[]>(
+          `SELECT vendor, origin_vendor AS origin, count(*) AS n FROM ${table}
+            GROUP BY vendor, origin_vendor ORDER BY vendor, origin_vendor`,
+        );
+        for (const r of rows)
+          remaining.push({ table, vendor: r.vendor, origin: r.origin, rows: Number(r.n) });
+        continue;
+      }
       const rows = await sql.unsafe<{ vendor: string; n: string }[]>(
         `SELECT vendor, count(*) AS n FROM ${table} GROUP BY vendor ORDER BY vendor`,
       );
