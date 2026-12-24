@@ -314,6 +314,20 @@ tm-companion backtest-store ~/tm-market-store/apps/market-store/src/bar-store.ts
 
 (The path must be absolute; `~` is expanded by the shell.) With no store module set, or a store with no finished version, the companion claims no back test and runs wait. Whether back tests run on Railway or the Studio is the owner's choice in Settings › Local research storage.
 
+## Looking at the companion's store (N831)
+
+Use these commands to look at what the running companion holds. Do not write a script that signs in to the store: that reads the companion's settings file and its password.
+
+```sh
+tm-companion store-read arrivals [--from DAY]                    # when each outlook input was first held
+tm-companion store-read snapshots [--from DAY] [--to DAY]        # each snapshot, its numbers, what was left out, or why it was missed
+tm-companion store-read outcomes [--from DAY] [--to DAY]         # what each session did and how its numbers scored
+tm-companion store-read series [--series vix,spx] [--from DAY]   # stored index closes, their source and times
+tm-companion store-read counts [--schema lab] [--exact]          # rows per table; a large table shows an estimate without --exact
+```
+
+Days are `YYYY-MM-DD` and times are New York. Without `--from`, a read covers the last two weeks (`arrivals`: since Dec 21 2026). `--json` prints the rows as JSON, except for `arrivals`. The database refuses writes on this connection. If the companion is not running, the command says so and starts nothing.
+
 ## ML and research readers on the store (N819)
 
 The ML and research code on the Studio (`apps/ml-trainer`, run by the companion from its own

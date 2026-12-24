@@ -41,6 +41,8 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion backtest-store [<module>|off]           (N817: the market store module the Mac Studio's back tests
  *                                                         read bars from, an absolute path to a module exporting
  *                                                         openBarStore; restart `run` to apply; no argument shows it)
+ *   tm-companion store-read <arrivals|snapshots|outcomes|series|counts> (N831: read-only looks at the running
+ *                                                         companion's store; the database refuses writes on it)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -1640,6 +1642,85 @@ async function agent(args: string[], home: string): Promise<number> {
   return 2;
 }
 
+/**
+ * Read-only looks at the running companion's store (N831), so that nobody signs in to it with a
+ * script of their own. It never starts the store and the database refuses writes on its connection.
+ */
+async function storeRead(args: string[], home: string): Promise<number> {
+  const read = await import('./store-read');
+  const what = read.STORE_READS.find((k) => k === args[0]);
+  if (!what) {
+    err(
+      'Usage: tm-companion store-read arrivals [--from DAY]\n' +
+        '       tm-companion store-read snapshots [--from DAY] [--to DAY] [--json]\n' +
+        '       tm-companion store-read outcomes [--from DAY] [--to DAY] [--json]\n' +
+        '       tm-companion store-read series [--series vix,spx,…] [--from DAY] [--to DAY] [--json]\n' +
+        '       tm-companion store-read counts [--schema lab] [--exact] [--json]\n' +
+        'Reads only. Days are YYYY-MM-DD; without --from, the last two weeks.',
+    );
+    return 2;
+  }
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' }).format(
+    new Date(),
+  );
+  const range = read.dayRange(flag(args, 'from'), flag(args, 'to'), today);
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: true,
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const needs = {
+      arrivals: ['lab.outlook_input_arrival', 'lab.outlook_snapshot'],
+      snapshots: ['lab.outlook_snapshot', 'lab.outlook_missed', 'lab.outlook_arrival'],
+      outcomes: ['lab.outlook_outcome', 'lab.outlook_score'],
+      series: ['lab.index_series'],
+      counts: [],
+    }[what];
+    const absent = await read.missingTable(store.sql, needs);
+    if (absent) {
+      out(`This store has no ${absent} yet.`);
+      return 0;
+    }
+    if (what === 'arrivals') return await mlOutlookLive('arrivals', args, home, config, store);
+    const show = <T>(rows: T[], lines: (rows: T[]) => string[]): number => {
+      if (args.includes('--json')) out(JSON.stringify(rows, null, 2));
+      else if (!rows.length) out('Nothing stored for these days.');
+      else for (const line of lines(rows)) out(line);
+      return 0;
+    };
+    if (what === 'snapshots')
+      return show(await read.snapshotSummaries(store.sql, range), read.snapshotLines);
+    if (what === 'outcomes')
+      return show(await read.outcomeSummaries(store.sql, range), read.outcomeLines);
+    if (what === 'series')
+      return show(
+        await read.seriesRows(store.sql, range, flag(args, 'series')?.split(',').filter(Boolean)),
+        read.seriesLines,
+      );
+    const schema = flag(args, 'schema');
+    return show(
+      await read.tableCounts(store.sql, {
+        ...(schema ? { schema } : {}),
+        exact: args.includes('--exact'),
+      }),
+      read.countLines,
+    );
+  } finally {
+    await store.stop();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -1701,9 +1782,11 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     case 'backtest-store':
       return backtestStore(home, args);
+    case 'store-read':
+      return storeRead(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read>',
       );
       return 2;
   }
