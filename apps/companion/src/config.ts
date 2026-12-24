@@ -22,6 +22,18 @@ export const CompanionConfig = z.object({
   mlBackupDir: z.string().min(1).optional(),
   /** The owner's contact for the SEC's User-Agent rule (`lab-earnings contact`); never printed. */
   secContact: z.email().max(254).optional(),
+  /**
+   * N817: the market store module the Mac Studio's back tests read bars from (an absolute
+   * path to a module exporting openBarStore; `tm-companion backtest-store`). Absent: this
+   * computer runs no back tests.
+   */
+  barStoreModule: z.string().min(1).optional(),
+  /**
+   * N817 on the 41fcca70 companion: main's apps/companion/src/backtest-child.ts in the market
+   * store's checkout, which runs each back test with main's engine (`tm-companion
+   * backtest-child`). Absent: this computer runs no back tests (no engine of its own).
+   */
+  backtestChildScript: z.string().min(1).optional(),
   /** The owner's free FRED key (`lab-index fred-key`, read hidden); never printed or logged. */
   fredApiKey: z
     .string()
@@ -68,6 +80,8 @@ export function newConfig(
     pgPassword: existing?.pgPassword ?? randomBytes(24).toString('base64url'),
     pairedAt: now.toISOString(),
     ...(existing?.mlBackupDir ? { mlBackupDir: existing.mlBackupDir } : {}),
+    ...(existing?.barStoreModule ? { barStoreModule: existing.barStoreModule } : {}),
+    ...(existing?.backtestChildScript ? { backtestChildScript: existing.backtestChildScript } : {}),
   };
 }
 

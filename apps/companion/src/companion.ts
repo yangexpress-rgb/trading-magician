@@ -23,6 +23,11 @@ import { outlookPrepare, readClosingQuotes, pythonOutlookStage } from './lab-out
 import { secReader } from './lab-earnings';
 import { runOutlookClock } from './lab-outlook-clock';
 import { backupOutlookRecord } from './outlook-backup';
+import { BACKTEST_JOB, BACKTESTS_EVERY_MS, StudioBacktests } from './backtest-runner';
+import { backtestChildScript, forkExecutor, resolveChildScript } from './backtest-child';
+import { barStoreModule, loadBarStore, type OpenBarStore } from './backtest-store';
+import { companionCommit } from './commit';
+import { dirname } from 'node:path';
 
 /** The companion's version, sent with each hello. */
 export const COMPANION_VERSION = '0.4.0';
@@ -63,6 +68,8 @@ export function companionJobs(
   mlBackup?: () => Promise<MlBackupResult>,
   /** Pattern Lab's daily summary, built after the Parquet files (lab-summary.ts). */
   mlSummary?: MlSummaryJob,
+  /** N817: back tests on the Mac Studio, when a market store and main's child are set up. */
+  backtests?: StudioBacktests,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -218,6 +225,17 @@ export function companionJobs(
         }
       },
     },
+    ...(backtests
+      ? [
+          {
+            // N817: one back test at a time from the queue, in the background, clear of the
+            // index outlook's windows (backtest-runner.ts).
+            name: BACKTEST_JOB,
+            everyMs: BACKTESTS_EVERY_MS,
+            run: () => backtests.pass(),
+          },
+        ]
+      : []),
     {
       // ML (ADR 0117): mirror the cloud's runs, train locally, push what is new.
       name: 'ml',
@@ -357,6 +375,12 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             ),
         }
       : undefined;
+    // N817: back tests on the Mac Studio, only with both the market store module and main's
+    // child script set (`backtest-store`, `backtest-child`); the engine is main's, never ours.
+    const backtests =
+      options.labExecutor || options.trainer
+        ? undefined
+        : await studioBacktests(options, client, cloud);
     const labRuns = new LabRuns(store.sql, client, cloud, labExecutor, {
       log: options.log,
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
@@ -429,6 +453,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
           mlExport,
           mlBackup,
           mlSummary,
+          backtests,
         ),
         options.signal,
         {
@@ -438,6 +463,8 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
         },
       );
     } finally {
+      // A back test still running goes back to the queue, to run again later.
+      await backtests?.shutdown().catch(() => undefined);
       // The store closes only after the clock's last look has finished.
       stopClock();
       options.signal.removeEventListener('abort', stopClock);
@@ -446,4 +473,48 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
   } finally {
     await store.stop();
   }
+}
+
+/**
+ * N817 on the 41fcca70 companion: the back-test runner, or undefined (and a log line) when the
+ * market store module or main's child script is not set or does not load. A wrong path never
+ * stops the companion; it then claims no back test.
+ */
+async function studioBacktests(
+  options: RunOptions,
+  client: CompanionClient,
+  cloud: CloudData,
+): Promise<StudioBacktests | undefined> {
+  const storeModule = barStoreModule(options.config.barStoreModule);
+  const childPath = backtestChildScript(options.config.backtestChildScript);
+  if (!storeModule) return undefined;
+  if (!childPath) {
+    options.log(
+      'back tests: off, no back-test child script is set (`tm-companion backtest-child`)',
+    );
+    return undefined;
+  }
+  let open: OpenBarStore;
+  let script: string;
+  try {
+    script = await resolveChildScript(childPath);
+    open = await loadBarStore(storeModule);
+  } catch (error) {
+    options.log(`back tests: off, ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+  // Before each claim the child script must still be there: a missing engine claims nothing.
+  const openStore: OpenBarStore = async () => {
+    await resolveChildScript(script);
+    return open();
+  };
+  return new StudioBacktests({
+    client,
+    cloud,
+    openStore,
+    execute: forkExecutor({ storeModule, script }),
+    // ran_commit: the checkout whose engine runs the package (main's), not this companion's.
+    commit: companionCommit(process.env, undefined, dirname(script)),
+    log: options.log,
+  });
 }
