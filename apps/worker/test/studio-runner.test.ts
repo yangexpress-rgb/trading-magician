@@ -297,6 +297,8 @@ describe('a back test on the Mac Studio equals the worker’s (N817)', () => {
       expect(await processNextRun(worker)).toBe('completed');
       const railway = await stored(onRailway.id);
       expect(railway.run.claimedUnder).toBe('railway');
+      // N820: Railway names one commit.
+      expect(railway.run.runnerCommit).toBeNull();
 
       // On the Studio: the worker leaves it; the run says it waits for the Mac Studio.
       await setRunsOn('studio');
@@ -324,6 +326,8 @@ describe('a back test on the Mac Studio equals the worker’s (N817)', () => {
         status: 'completed',
         ranOn: 'Mac Studio',
         ranCommit: COMMIT,
+        // N820: main's companion runs its engine from its own checkout: one commit.
+        runnerCommit: null,
         claimedUnder: 'studio',
         storeVersion: '5',
         dataThrough: '2026-10-01',
@@ -338,4 +342,42 @@ describe('a back test on the Mac Studio equals the worker’s (N817)', () => {
     },
     60_000,
   );
+});
+
+describe('a Studio claim names the engine and the runner commits (N820)', () => {
+  const ENGINE = '9d62b6e42f7f65299f310a13d5891c4c55000ba7';
+  const RUNNER = '2a827e7bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+  const claimAs = async (request: Record<string, unknown>) => {
+    const client = new CompanionClient({ apiBase: APP, token: studioToken, fetch: fakeWeb });
+    const cloud = new CloudData(client, {
+      pollMs: 1,
+      sleep: async () => void (await workerPass()),
+    });
+    const answer = await cloud.ask<{ run: { runId: string } | null }>('backtest_claim', request);
+    const runId = answer.run!.runId;
+    const run = await asMember((tx) => getBacktest(tx, runId));
+    await client.backtestRelease(runId, 'outlook_window');
+    return { ranOn: run.ranOn, ranCommit: run.ranCommit, runnerCommit: run.runnerCommit };
+  };
+
+  it('records runnerCommit beside ran_commit, and a companion from before N820 still claims', async () => {
+    await t.ownerSql`delete from backtest_run`;
+    await setRunsOn('studio');
+    const start = await queue(crossover(), { from: '2023-01-03', to: '2023-03-31' });
+    await start();
+    const store = { version: '5', dataThrough: '2026-10-01' };
+    // The fallback build: the engine from the store's checkout, the runner from its own.
+    expect(await claimAs({ commit: ENGINE, runnerCommit: RUNNER, store })).toEqual({
+      ranOn: 'Mac Studio',
+      ranCommit: ENGINE,
+      runnerCommit: RUNNER,
+    });
+    // Today's companions send no runnerCommit.
+    expect(await claimAs({ commit: ENGINE, store })).toEqual({
+      ranOn: 'Mac Studio',
+      ranCommit: ENGINE,
+      runnerCommit: null,
+    });
+    await setRunsOn('railway');
+  }, 60_000);
 });
