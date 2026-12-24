@@ -109,3 +109,45 @@ describe('Alpaca streams in the worker', () => {
     expect(h.sockets).toHaveLength(0);
   });
 });
+
+describe('a replaced key lets go of its stream (N826)', () => {
+  it('closes the stream of a key no strategy asked with for 5 minutes, then the new key gets one', () => {
+    let now = 0;
+    const budget = new AlpacaRequestBudget();
+    const stopped: string[] = [];
+    const streams = new AlpacaStreams({
+      budget,
+      now: () => now,
+      create: (keyId, secretKey) => {
+        const s = new AlpacaStockStream({
+          keyId,
+          secretKey,
+          socket: () => new FakeSocket(),
+          setTimer: () => undefined,
+        });
+        const stop = s.stop.bind(s);
+        s.stop = () => {
+          stopped.push(keyId);
+          stop();
+        };
+        return s;
+      },
+    });
+    for (const k of ['OLDKEY', 'NEWKEY']) budget.learnLimit(dataBucket(k), 10_000);
+    const old = streams.for('OLDKEY', 'S');
+    expect(old).toBeDefined();
+    // The key is replaced in the app: strategies now ask with the new one only.
+    now = 60_000;
+    streams.for('NEWKEY', 'S');
+    now = 4 * 60_000;
+    streams.for('NEWKEY', 'S');
+    expect(streams.closeIdle()).toEqual([]);
+    now = 5 * 60_000 + 1;
+    streams.for('NEWKEY', 'S');
+    expect(streams.drain().map((d) => d.key)).toEqual(['DKEY', 'WKEY']);
+    expect(stopped).toEqual(['OLDKEY']);
+    expect(streams.drain().map((d) => d.key)).toEqual(['WKEY']);
+    // Asked with again, the old key would open a new stream.
+    expect(streams.for('OLDKEY', 'S')).not.toBe(old);
+  });
+});

@@ -109,6 +109,8 @@ export interface KeyTraffic {
   throttled: number;
   timeouts: number;
   failed: number;
+  /** N826: requests Alpaca refused as unauthorised (401 or 403): a dead or wrong key. */
+  refused: number;
   slowestMs: number;
   /** Requests per route, busiest first (top 8). */
   routes: { route: string; n: number; throttled: number }[];
@@ -124,6 +126,7 @@ interface TrafficState {
   throttled: number;
   timeouts: number;
   failed: number;
+  refused: number;
   slowestMs: number;
   routes: Map<string, { n: number; throttled: number }>;
 }
@@ -136,6 +139,7 @@ const emptyTraffic = (): TrafficState => ({
   throttled: 0,
   timeouts: 0,
   failed: 0,
+  refused: 0,
   slowestMs: 0,
   routes: new Map(),
 });
@@ -304,6 +308,7 @@ export class AlpacaRequestBudget {
     if (throttled) t.throttled++;
     else if (outcome.status === 'timeout') t.timeouts++;
     else if (typeof outcome.status !== 'number' || outcome.status >= 400) t.failed++;
+    if (outcome.status === 401 || outcome.status === 403) t.refused++;
     t.slowestMs = Math.max(t.slowestMs, outcome.ms);
     const r = t.routes.get(outcome.route) ?? { n: 0, throttled: 0 };
     r.n++;
@@ -324,6 +329,7 @@ export class AlpacaRequestBudget {
         throttled: t.throttled,
         timeouts: t.timeouts,
         failed: t.failed,
+        refused: t.refused,
         slowestMs: Math.round(t.slowestMs),
         routes: [...t.routes]
           .map(([route, r]) => ({ route, ...r }))

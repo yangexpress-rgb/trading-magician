@@ -2,7 +2,7 @@ import {
   AlpacaClient,
   describeCorporateAction,
   fetchCorporateActions,
-  type AlpacaCredentials,
+  type AlpacaClientOptions,
   type Fetch,
 } from '@tm/alpaca';
 import {
@@ -26,7 +26,8 @@ import { addDays, nyDate } from '@tm/domain';
 
 export interface CorporateActionJobOptions {
   db: Database;
-  credentials: AlpacaCredentials;
+  /** The app key, or a function giving the current one (N826). */
+  credentials: AlpacaClientOptions['credentials'];
   fetch?: Fetch | undefined;
   fake?: { tradingUrl: string; dataUrl: string } | undefined;
   logger: { info(obj: object, msg: string): void; warn(obj: object, msg: string): void };
