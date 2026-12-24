@@ -84,10 +84,12 @@ export async function backtestRunnerStatus(
 
 /** Why a queued run waits under this status; null when Railway's worker will take it. */
 export function backtestWaitingFor(
-  run: { status: string; optionsLegs: boolean },
+  run: { status: string; optionsLegs: boolean; pinnedRunner?: string | null },
   status: BacktestRunnerStatus,
 ): BacktestWaitingFor | null {
-  if (run.status !== 'queued' || status.runsOn !== 'studio') return null;
+  // N824: a run pinned to the Studio waits for it whatever the setting says.
+  const toStudio = status.runsOn === 'studio' || run.pinnedRunner === 'studio';
+  if (run.status !== 'queued' || !toStudio) return null;
   if (run.optionsLegs) return 'studio_options';
   return status.studio?.online ? 'studio' : 'studio_offline';
 }

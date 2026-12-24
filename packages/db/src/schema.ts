@@ -1438,6 +1438,13 @@ export const backtestRuns = pgTable(
      */
     optionsLegs: boolean('options_legs').notNull().default(false),
     /**
+     * N824: a run a platform admin sent to one runner whatever the "Back tests run on" setting
+     * says (`studio`, for the parity runs before the setting is switched). Railway's worker never
+     * claims a run pinned to the Studio; the Studio claims it even while the setting is Railway.
+     * Null for every other run.
+     */
+    pinnedRunner: text('pinned_runner'),
+    /**
      * N817 (ADR 0223, decision 5): the Studio's market-store version and its data-through
      * day, recorded beside ran_on; null for runs on Railway.
      */
@@ -1475,6 +1482,10 @@ export const backtestRuns = pgTable(
       sql`${t.claimedUnder} is null or ${t.claimedUnder} in ('railway', 'studio')`,
     ),
     check('backtest_run_store_version_length', sql`char_length(${t.storeVersion}) <= 64`),
+    check(
+      'backtest_run_pinned_runner',
+      sql`${t.pinnedRunner} is null or ${t.pinnedRunner} = 'studio'`,
+    ),
   ],
 );
 
