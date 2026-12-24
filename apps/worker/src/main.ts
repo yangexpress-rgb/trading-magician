@@ -94,7 +94,6 @@ import { cnnClient } from './sentiment/cnn';
 import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
 import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
 import { startIndexLoop, type IndexLoop } from './indices/job';
-import { indexQuotesReader } from './indices/quote';
 import { runAlpacaProbe } from './alpaca-probe';
 import { alpacaEtfPrices } from './indices/etf-prices';
 import { startMarketListLoop, type MarketListLoop } from './market-lists/job';
@@ -851,12 +850,6 @@ if (databaseUrl) {
         connectionId,
         request,
       ),
-    // The ML host's after-close read of the strip's quotes (N795); INDEX_QUOTES=off refuses it.
-    indexQuotes: indexQuotesReader({
-      quotes: env.INDEX_QUOTES === 'on',
-      fetch: cboeFetch,
-      quoteUrl: env.INDEX_QUOTE_URL,
-    }),
     patternMembers: async () => {
       const owner = (await db.transaction((tx) => sharedFeedOwner(tx))) ?? '';
       return {
@@ -986,21 +979,17 @@ if (databaseUrl) {
   } else {
     logger.info('fear & greed: not read (ADR 0218); stored days stay');
   }
-  // The indices strip (ADR 0146): Cboe's delayed quotes for SPX, NDX and the VIX,
-  // shared by everyone. INDEX_QUOTES=off stops every quote request. Live SPX/NDX
-  // estimates from SPY/QQQ on the app's key (N687); INDEX_ESTIMATES=off, the fake or
-  // no key sends none.
+  // The indices strip (ADR 0146): daily figures for SPX, NDX and the VIX, shared by
+  // everyone. Live SPX/NDX estimates from SPY/QQQ on the app's key (N687);
+  // INDEX_ESTIMATES=off, the fake or no key sends none.
   const estimates = env.INDEX_ESTIMATES === 'on' && !env.ALPACA_FAKE && !!sipClient;
   indexStrip = startIndexLoop({
     db,
     cboe,
-    quotes: env.INDEX_QUOTES === 'on',
-    fetch: cboeFetch,
-    quoteUrl: env.INDEX_QUOTE_URL,
     etfs: estimates && sipClient ? alpacaEtfPrices(sipClient) : undefined,
     logger,
   });
-  logger.info({ quotes: env.INDEX_QUOTES, estimates }, 'index strip job started');
+  logger.info({ estimates }, 'index strip job started');
   if (env.PRICE_RANGES === 'on') {
     // 52-week lows and highs (N290, ADR 0099), through the sharing admin's feeds.
     let groupsResolvedOn = '';

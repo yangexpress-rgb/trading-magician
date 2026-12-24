@@ -68,3 +68,9 @@ The app already reads Cboe's delayed quotes for the same three indexes for the i
 
 The strip's reader stays for the closing quotes until a test request that names the app has been
 answered or refused. ADR 0218 lists every such reader and each permission's date.
+
+## Amendment 2026-12-24 (N833)
+
+The owner turned the reader off (ADR 0218). The worker refuses `index_quotes`, so no new close is held
+from a quote. Closes stored from quotes stay, and the publishers' rows replace them as before.
+The ML host no longer asks for them, and the evening snapshot they were for has stopped (N832, ADR 0222).

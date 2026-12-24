@@ -8,29 +8,18 @@ import { usePhone } from '@/lib/phone';
 /**
  * The indices strip (index brief v0.1 as reviewed, N524, ADR 0146): SPX, NDX
  * and the VIX, top of the Sentiment tab. Every figure carries its time or
- * date: "15-min delayed · 3:00 PM" for Cboe's delayed quote, "Close · Tue Dec
- * 1" for a daily figure, "Quotes unavailable — last close shown" in the
- * session without a fresh quote. Words that differ from the mood chart's
- * Behind and Too old on purpose. No volume: Cboe writes 0 for every index.
+ * date: "Close · Tue Dec 1" for a daily figure, "Estimate unavailable — last
+ * close shown" in the session without a fresh estimate. Words that differ from
+ * the mood chart's Behind and Too old on purpose. No volume: no free source has it.
  * On phones each index is a card of its own, fitting the screen's width (N554);
  * only one of the two layouts is ever rendered.
  *
  * In the session SPX and NDX show a live estimate from SPY and QQQ (N687, ADR
- * 0190): "≈" before the value, "Live est. from SPY · 10:32:15 AM" as its time,
- * and Cboe's official 15-min delayed value under it. The index rows are read
+ * 0190): "≈" before the value and "Estimate from SPY · 10:32:15 AM" as its
+ * time. The VIX has no ETF and shows its last close. The index rows are read
  * again every 5 seconds while the tab is visible (Yong 2026-12-10); the F&G row
  * stays as the page drew it.
  */
-
-/** The estimate's accuracy so far, per index (N687). */
-export interface EstimateAccuracy {
-  symbol: string;
-  proxy: string;
-  date: string;
-  n: number;
-  meanAbsPct: number;
-  maxAbsPct: number;
-}
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -47,17 +36,6 @@ const signed = (v: number | null, locale: string, suffix = '') =>
         maximumFractionDigits: 2,
       })}${suffix}`;
 
-/** Under a live estimate: Cboe's official delayed value and its time. */
-function officialLine(row: StripRow, prefs: DisplayPreferences): string | null {
-  if (row.state !== 'live') return null;
-  if (!row.official) return 'Official 15-min delayed: not in yet';
-  return `Official ${level(row.official.last, prefs.locale)} · 15-min delayed ${formatDateTime(
-    row.official.at,
-    prefs,
-    { hour: 'numeric', minute: '2-digit' },
-  )}`;
-}
-
 const shown = (row: StripRow, locale: string) =>
   `${row.state === 'live' ? '≈ ' : ''}${level(row.last, locale)}`;
 
@@ -65,13 +43,11 @@ const tone = (v: number | null) => (v === null || v === 0 ? '' : v > 0 ? 'text-o
 
 function asOf(row: StripRow, prefs: DisplayPreferences): string {
   if (row.state === 'live' && row.at)
-    return `Live est. from ${row.proxy ?? 'ETF'} · ${formatDateTime(row.at, prefs, {
+    return `Estimate from ${row.proxy ?? 'ETF'} · ${formatDateTime(row.at, prefs, {
       hour: 'numeric',
       minute: '2-digit',
       second: '2-digit',
     })}`;
-  if (row.state === 'delayed' && row.at)
-    return `15-min delayed · ${formatDateTime(row.at, prefs, { hour: 'numeric', minute: '2-digit' })}`;
   if (!row.date) return 'No data yet';
   const day = formatDateTime(
     `${row.date}T12:00:00Z`,
@@ -83,7 +59,7 @@ function asOf(row: StripRow, prefs: DisplayPreferences): string {
     },
   );
   return row.state === 'unavailable'
-    ? `Quotes unavailable — last close shown · ${day}`
+    ? `Estimate unavailable — last close shown · ${day}`
     : `Close · ${day}`;
 }
 
@@ -172,12 +148,10 @@ export function IndicesStrip({
   rows: drawn,
   prefs,
   attribution,
-  accuracy = [],
 }: {
   rows: StripRow[];
   prefs: DisplayPreferences;
   attribution: string;
-  accuracy?: EstimateAccuracy[];
 }) {
   const phone = usePhone();
   const fresh = useIndexRows();
@@ -248,9 +222,6 @@ export function IndicesStrip({
                     data-testid="strip-as-of"
                   >
                     {asOf(r, prefs)}
-                    {officialLine(r, prefs) && (
-                      <div data-testid="strip-official">{officialLine(r, prefs)}</div>
-                    )}
                   </td>
                 </tr>
               ))}
@@ -259,17 +230,10 @@ export function IndicesStrip({
         </div>
       )}
       <p className="mt-3 text-xs text-ink-muted">
-        {closesOnly &&
-          '* From daily closes, with today’s delayed high and low once quotes are in. '}
+        {closesOnly && '* From daily closes. '}
         {live &&
-          'Live values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day, corrected by how far that ran from Cboe’s official values earlier today; they can differ from the official index by a few points. '}
-        {accuracy.map((a) => (
-          <span key={a.symbol} data-testid="strip-accuracy">
-            {a.symbol} est. vs official on {a.date}: average gap {a.meanAbsPct.toFixed(2)}%, largest{' '}
-            {a.maxAbsPct.toFixed(2)}% ({a.n} readings).{' '}
-          </span>
-        ))}
-        Indices can&rsquo;t be traded. Strategies read their daily closes, never these quotes. No
+          'Live values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day. They can differ from the official index by a few points. '}
+        Indices can&rsquo;t be traded. Strategies read their daily closes, never these estimates. No
         volume: no free source publishes index volume. Staging and personal research only.{' '}
         {attribution}
       </p>
@@ -334,11 +298,6 @@ function IndexCards({ rows, prefs }: { rows: StripRow[]; prefs: DisplayPreferenc
             data-testid="strip-as-of"
           >
             {asOf(r, prefs)}
-            {officialLine(r, prefs) && (
-              <span className="block" data-testid="strip-official">
-                {officialLine(r, prefs)}
-              </span>
-            )}
           </p>
         </li>
       ))}

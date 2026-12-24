@@ -237,15 +237,8 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
       MARKET_LISTS: z.enum(['on', 'off']).default('on'),
       /** Corporate actions on held symbols (N662, ADR 0181): the kill switch, on by default. */
       CORPORATE_ACTIONS: z.enum(['on', 'off']).default('on'),
-      /**
-       * The indices strip's Cboe delayed quotes (ADR 0146): the kill switch, on
-       * by default. Off stops every quote request; daily figures still show.
-       */
-      INDEX_QUOTES: z.enum(['on', 'off']).default('on'),
       /** Live SPX/NDX estimates from SPY/QQQ on the app's Alpaca key (N687): `off` sends no request. */
       INDEX_ESTIMATES: z.enum(['on', 'off']).default('on'),
-      /** Cboe's delayed-quote folder; Cboe's own when unset. */
-      INDEX_QUOTE_URL: z.string().url().startsWith('https://').optional(),
       /** Tests only: runs the Fear & Greed job against an in-process fake; CNN itself is never read. */
       FNG_FAKE: z
         .enum(['true', 'false'])

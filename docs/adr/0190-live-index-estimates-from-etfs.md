@@ -63,3 +63,10 @@ already pays for.
   index slightly in the first minutes and in fast markets.
 - A licensed feed (Massive, Cboe, Nasdaq) can later replace the estimate per index without changing
   the strip's states.
+
+## Amendment 2026-12-24 (N833)
+
+Cboe's delayed quotes are no longer read (ADR 0218). The estimate stands alone: there is no official
+value under it, no correction during the day (N695) and no new accuracy readings. The label is
+"Estimate from SPY" or "Estimate from QQQ". After the close the strip shows the last published close
+with its date, which for the finished session arrives in the evening.

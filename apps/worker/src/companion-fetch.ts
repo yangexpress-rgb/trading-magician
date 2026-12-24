@@ -19,7 +19,6 @@ import {
   type FetchRequest,
   type AlpacaProbeAnswer,
   type BacktestClaimAnswer,
-  type IndexQuotesAnswer,
   type LabSymbolBarsAnswer,
   type TrackbSipAnswer,
 } from '@tm/db';
@@ -53,11 +52,6 @@ export interface CompanionFetchDeps {
   /** Pattern Lab's bars by ticker (N745) through the admin's Alpaca key; absent when there is none. */
   labSymbolBars?:
     ((request: FetchRequest<'lab_symbol_bars'>) => Promise<LabSymbolBarsAnswer>) | undefined;
-  /**
-   * The indices strip's Cboe quotes read now (N795, ADR 0216); throws when they are switched off.
-   * Absent: the request is refused.
-   */
-  indexQuotes?: (() => Promise<IndexQuotesAnswer>) | undefined;
   /** The fixed, read-only Alpaca coverage check through the admin's key (outlook-model 4). */
   alpacaProbe?: ((check?: 'first' | 'second') => Promise<AlpacaProbeAnswer>) | undefined;
   /** Whether the person may use the admin's key: a platform admin. */
@@ -169,11 +163,8 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
           throw new Error('Only a platform admin may ask for the pre-open calls');
         return outlookCallsSince(deps.db, (request as FetchRequest<'index_outlook_calls'>).from);
       case 'index_quotes':
-        // The same terms as the strip (ADR 0146): staging and the owner's own research only.
-        if (!deps.indexQuotes) throw new Error('The index quotes are not set up on this server');
-        if (!(await deps.isAdmin?.(userId)))
-          throw new Error('Only a platform admin may ask for the index quotes');
-        return deps.indexQuotes();
+        // An installed companion still asks; it goes on with the publishers' files (N833).
+        throw new Error("Cboe's delayed quotes are no longer read (ADR 0218)");
       case 'alpaca_probe':
         if (!deps.alpacaProbe) throw new Error('No Alpaca key is available for the check');
         if (!(await deps.isAdmin?.(userId)))

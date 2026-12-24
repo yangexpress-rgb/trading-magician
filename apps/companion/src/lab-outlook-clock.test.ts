@@ -9,14 +9,12 @@ describe('the times the ML host is watched at', () => {
       HOST_WATCH.preopenBeforeOpenMin,
       HOST_WATCH.precloseBeforeCloseMin,
       HOST_WATCH.outcomeAfterCloseMin,
-      HOST_WATCH.eveningAfterOpenMin,
     ];
     expect(watched).toEqual([
       OUTLOOK_CLOCK.preopenBeforeOpenMin,
       OUTLOOK_CLOCK.precloseBeforeCloseMin,
-      OUTLOOK_CLOCK.eveningAfterCloseMin,
-      OUTLOOK_CLOCK.eveningFreezeAfterOpenMin,
+      OUTLOOK_CLOCK.outcomeAfterCloseMin,
     ]);
-    expect(watched).toEqual([20, 10, 31, 720]);
+    expect(watched).toEqual([20, 10, 31]);
   });
 });

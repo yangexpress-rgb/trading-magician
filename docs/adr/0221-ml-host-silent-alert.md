@@ -42,3 +42,9 @@ so, the 4:31 PM and 9:30 PM runs would have been missed and the app would have s
   without calling the app, close to a run, would read as silence.
 - If the app itself can't be reached, the host can't contact it either and the notice is about the
   host.
+
+## Amendment 2026-12-24 (N832)
+
+The 9:30 PM run has stopped (ADR 0222), so the watch covers the runs at 9:10 AM, 3:50 PM (12:50 PM on a
+half day) and 31 minutes after the close. A host that goes silent at night is reported from 8:40 AM on the
+next trading day.

@@ -107,21 +107,19 @@ Send no invite until every line is ticked.
       plain requests; Yong's call 2026-12-01: staging and his own research only, ADR 0140); then set
       `reviewed: true` in `CNN_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`). The app no
       longer reads CNN (ADR 0218, N806).
-- [ ] **Blocking:** Cboe's terms for its delayed index quotes, and S&P Dow Jones Indices' and Nasdaq's
-      terms for showing the S&P 500 and the Nasdaq-100, read by a person before any paid or
-      member-facing display of the indices strip or of SPX/NDX (Cboe's quote files refuse plain
-      requests and the worker sends browser-like headers; Yong's call 2026-12-02: staging and his own
-      research only, ADR 0146); then set `reviewed: true` in `SPX_DISPLAY_TERMS` and
-      `NDX_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`). `INDEX_QUOTES=off` on the worker
-      stops all quote requests to Cboe.
+- [ ] **Blocking:** S&P Dow Jones Indices' and Nasdaq's terms for showing the S&P 500 and the
+      Nasdaq-100, and Cboe's for its S&P 500 history file, read by a person before any paid or
+      member-facing display of the indices strip or of SPX/NDX (ADR 0146); then set `reviewed: true`
+      in `SPX_DISPLAY_TERMS` and `NDX_DISPLAY_TERMS` (`packages/domain/src/market/indices.ts`). The
+      app no longer reads Cboe's delayed quotes (ADR 0218, N833).
 - [ ] Cboe's terms for the delayed options chains reviewed for a paid service (derived values are
       shown as strategy inputs and screener columns, and Research shows the app's own computed IVs
       and greeks with open interest and volume; CBOE's quotes and greeks are never shown, ADR 0048);
       then set `reviewed: true` in
       `CBOE_OPTIONS_DISPLAY_TERMS` (`packages/domain/src/options/cboe.ts`, ADR 0047)
 - [ ] **O45 (scope narrowed by Yong 2026-12-06):** whether Cboe-sourced data may be shown to
-      members. Covers Cboe-sourced displays only: the indices strip (Cboe's delayed SPX, NDX and VIX
-      quotes, item above) and any display of CBOE open interest or volume. Option chain data from
+      members. Covers Cboe-sourced displays only: the indices strip (Cboe's SPX and VIX closes,
+      item above) and any display of CBOE open interest or volume. Option chain data from
       Alpaca on OPRA (ADRs 0134, 0160) is out of its scope; its display terms are the Alpaca options
       check below (design v1.4 §20.4, §25).
 - [ ] Alpaca's terms checked for showing other users the options history rebuilt from the app's

@@ -34,7 +34,6 @@ const RUN_WORDS: Record<HostRun, string> = {
   preopen: 'pre-open outlook',
   preclose: 'overnight outlook',
   outcome: 'outcome run',
-  evening: 'evening outlook',
 };
 
 const nyTime = (instant: string | Date) =>

@@ -34,7 +34,6 @@ describe('worker env', () => {
       ALPACA_STREAM: 'on',
       MARKET_LISTS: 'on',
       CORPORATE_ACTIONS: 'on',
-      INDEX_QUOTES: 'on',
       INDEX_ESTIMATES: 'on',
       VALUATION_EVERY_SEC: 300,
       HEARTBEAT_MS: 30_000,
