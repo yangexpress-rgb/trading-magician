@@ -210,12 +210,17 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
   });
 
   it('stores a checked result with the store version, and refuses a malformed or huge one', async () => {
-    const runId = await held();
-    const bad = await act(runId, 'complete', studioToken, {
+    const refused = await held();
+    const bad = await act(refused, 'complete', studioToken, {
       result: encodeValue({ ...result(), trades: [{ cycle: 'x' }] }),
       store: STORE,
     });
     expect(bad.status).toBe(400);
+    // It ends saying what was refused, not left to lapse and run again (N830).
+    const ended = await as(member, (tx) => getBacktest(tx, refused));
+    expect(ended).toMatchObject({ status: 'failed', failure: { cause: 'engine' } });
+    expect(ended.error).toContain("refused the Mac Studio's result (trades.0.cycle:");
+    const runId = await held();
     const huge = handleStudioBacktest(
       new Request(`${APP_URL}/api/companion/v1/backtests/${runId}/complete`, {
         method: 'POST',
@@ -261,6 +266,24 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
       (await act(runId, 'complete', studioToken, { result: encodeValue(result()), store: STORE }))
         .status,
     ).toBe(409);
+  });
+
+  it('stores a result whose warnings carry whole data notes as their codes (N830)', async () => {
+    const runId = await held();
+    // The note every stock back test on SIP bars carries.
+    const note =
+      "Each day's open is the official opening auction price (SIP auctions), so at-the-open orders fill there; a day without an auction print keeps the first trade";
+    const warnings = [
+      { code: `data:${note}`, message: note, count: 1 },
+      { code: `data:${'x'.repeat(2_000)}`, message: 'x'.repeat(2_000), count: 1 },
+    ];
+    const ok = await act(runId, 'complete', studioToken, {
+      result: encodeValue({ ...result(), warnings }),
+      store: STORE,
+    });
+    expect(ok.status).toBe(200);
+    const run = await as(member, (tx) => getBacktest(tx, runId));
+    expect(run).toMatchObject({ status: 'completed', result: { warnings } });
   });
 
   it('fails a run with the Studio’s words', async () => {

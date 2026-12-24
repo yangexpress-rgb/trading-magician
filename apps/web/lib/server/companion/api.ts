@@ -1,4 +1,4 @@
-import { decodeValue, type BacktestResult } from '@tm/backtest';
+import { decodeValue, ENGINE_FAILURE_TEXT, type BacktestResult } from '@tm/backtest';
 import {
   completeRun,
   failRun,
@@ -434,8 +434,22 @@ export function handleStudioBacktest(
           return refuse(400, 'bad_payload', 'The result could not be read');
         }
         // Checked for shape only; the result is stored exactly as decoded.
-        if (!StudioBacktestResult.safeParse(result).success)
-          return refuse(400, 'bad_payload', 'The result is malformed');
+        const shape = StudioBacktestResult.safeParse(result);
+        if (!shape.success) {
+          // The same run would give the same result, so it ends here, saying which part was
+          // refused, instead of its lease lapsing and the Studio running it again (N830).
+          const issue = shape.error.issues[0];
+          const why = `${issue?.path.join('.') || 'result'}: ${issue?.message ?? 'malformed'}`;
+          await asOwner((tx) =>
+            failRun(
+              tx,
+              runId,
+              worker,
+              `${ENGINE_FAILURE_TEXT} The app refused the Mac Studio's result (${why})`,
+            ),
+          );
+          return refuse(400, 'bad_payload', `The result is malformed (${why})`);
+        }
         const status = await asOwner(async (tx) => {
           if (!(await recordStudioStore(tx, runId, worker, store))) return null;
           return completeRun(

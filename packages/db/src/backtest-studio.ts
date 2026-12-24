@@ -244,8 +244,13 @@ export const StudioBacktestResult = z.looseObject({
   ),
   fills: z.array(z.unknown()),
   contributions: z.array(z.unknown()),
+  // A note about the data is its own code, `data:<the whole note>`, so a code is as long as a message.
   warnings: z.array(
-    z.looseObject({ code: z.string().max(100), message: z.string().max(2_000), count: z.number() }),
+    z.looseObject({
+      code: z.string().max(2_100),
+      message: z.string().max(2_000),
+      count: z.number(),
+    }),
   ),
   timeline: z.array(z.unknown()).optional(),
 });
