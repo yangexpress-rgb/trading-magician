@@ -1,0 +1,74 @@
+# ADR 0223: One local market-data store on the Mac Studio, fed by Alpaca, for all back tests and ML
+
+- **Status:** accepted (owner's decision 2026-12-24); additions A to C below are Claude's reading,
+  awaiting the reviewer's confirmation
+- **Date:** 2026-12-24
+- **Design refs:** N813; design doc §16.10. Spec `studio_local_data_and_compute_spec_v1.md` (owner,
+  Drive). Builds on ADR 0205 (ML host), ADR 0220 (discovery priority) and N812 (ran on).
+  Phase 0 report and P1 decision record are in the Trading Magician Drive folder.
+
+## Context
+
+Every back test runs on the Railway staging worker and fetches its bars from Alpaca at run time.
+The Mac Studio already holds daily bars for 925 instruments (2016 onward), 1-minute bars for
+2016–2019 and the ML tables, but its daily bars are back-adjusted as of the last fetch, keep only
+the raw close, keep no history of re-adjustments, and 101 instruments have no symbol. Phase 0
+measured room (1.7 TiB free; scope (b) 1-minute bars about 103 GB in Postgres) and read the
+vendors' terms.
+
+Alpaca's Market Data MSA (updated 2026-10-19) §9(i) bars using Market Data to train, fine-tune,
+evaluate or distill any AI Tool unless the Product T&Cs or an Order Form allow it; no Product T&Cs
+for Algo Trader Plus were found published. §20(d) requires deleting affected Market Data,
+including stored and historical copies, within 5 business days of termination; Customer Output
+may be kept.
+
+## Decision
+
+1. **Owner's decision, 2026-12-24.** Build the spec in full, phases 1 to 4, with Alpaca under the
+   owner's Algo Trader Plus subscription as the store's only source. **Machine learning on the
+   store is included (phase 4).** The owner was shown MSA §9(i) and §20(d) and decided to proceed.
+   Claude accepted no terms and contacted no vendor; the owner enters his Alpaca key on the Studio
+   himself.
+2. **Scope (b):** every index and group member past and present plus the ETFs the app uses, about
+   1,300 symbols, from 2016: daily bars, 1-minute bars, and options daily bars (Alpaca OPRA, from
+   February 2024).
+3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
+   series are computed, never the stored source. Each re-adjustment is a dated row.
+4. **Source on every row** (vendor, feed, fetch time, request id) and a tested **deletion drill**
+   that removes one vendor's rows and reports what is left, so §20(d) can be met within 5 business
+   days.
+5. **No vendor call at run time.** Back tests and ML read only the store; each run records store
+   version and data-through date beside `ran_on` and `ran_commit`.
+6. **Updater limits.** At night, capped at about 10% of the shared Alpaca request budget, off the
+   outlook windows (09:05–09:20, 15:50 or 12:50 on half days, 16:25–16:50, 21:25–21:50 New York).
+7. **Railway keeps recording** what cannot be fetched again (the evening option chains, CBOE
+   pages); the Studio mirrors it nightly. Non-bar inputs that live in Core (earnings, filings,
+   option signals, rates, short interest, group membership) are mirrored and versioned in P1.
+8. **Seals** from 2025 onward apply in the ML and research readers, not in the store or back tests.
+9. **No silent fallback.** A back test set to run on the Studio waits and says the Studio is
+   offline; moving back to Railway is the owner's switch. A parity gate (summary, every trade and
+   data versions identical) comes before any switch.
+10. **Order and stops:** this ADR, then P1 (store and daily updater), P3a (daily back tests from the
+    store), P2 (1-minute and options daily, chain mirror), P3b (5-minute and options back tests),
+    P4 (ML). The owner and the reviewer stop the work at the end of each phase. Work on the Studio
+    starts after the December 24–28 hold. Every PR has auto-merge off and the reviewer's review
+    before merge and before any install on the Studio.
+
+### Additions (Claude's reading of the reviewer's three short names; to be confirmed)
+
+- **A. Backups.** The raw store is backed up to the owner's encrypted external drive (Time Machine
+  plus a scheduled clean export), never to a cloud-synced folder. Backup copies are "stored copies"
+  under §20(d): the deletion drill names them and they are wiped with the store.
+- **B. Derived tables.** Features, labels, factor snapshots and other tables computed from vendor
+  bars carry the same source tag and are deleted with the store, unless they cannot reproduce or
+  stand in for Market Data. Back test results, trades, summaries and model scores are kept as
+  Customer Output in tables that hold no vendor prices.
+- **C. Vendors not read.** Databento's surviving sections, Sharadar and CBOE's terms were not read;
+  Massive and ThetaData were read (both bar ML for individuals and require deletion within 30
+  days). Any later change of source needs that vendor's terms read first.
+
+## Consequences
+
+- The store exists only while the subscription does; results survive it.
+- The pre-close phase 2 study is not part of this decision and still needs its own go.
+- The index outlook, discovery runs and the 41fcca70 install continue unchanged.
