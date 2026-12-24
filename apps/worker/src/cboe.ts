@@ -2,19 +2,20 @@ import { createHash } from 'node:crypto';
 import {
   BrokerUnavailableError,
   CBOE_HISTORY_URL,
-  cboeBars,
   cboeHistoryPath,
   FRED_CSV_URL,
   fredSeriesQuery,
   INDEX_LISTINGS,
+  indexHistorySeries,
   indexListingBySymbol,
+  indexListingFor,
   parseCboeHistory,
   parseFredSeries,
   regularSession,
-  UnsupportedBarRequestError,
   type BarSeries,
   type CboeDay,
   type HistoricalDataProvider,
+  type IndexHistory,
 } from '@tm/domain';
 import type { MarketDataProvider, WatchPriceResult } from './providers';
 
@@ -46,19 +47,9 @@ export interface CboeProviderOptions {
   fredUrl?: string | undefined;
 }
 
-interface History {
-  days: CboeDay[];
-  digest: string;
-  /** Where the days came from, and rows refused as malformed or impossible. */
-  source: 'cboe' | 'fred';
-  skipped: number;
-  /** No open, high or low: FRED, or Cboe's close-only S&P 500 file (ADR 0146). */
-  closeOnly: boolean;
-  /** FRED is the listing's own source (NDX), not a stand-in for an unreachable Cboe. */
-  fredByDesign: boolean;
-}
-
 const DEFAULTS = { refreshMs: 6 * 3600_000, timeoutMs: 20_000 };
+/** How old a downloaded history may be when the Studio's store asks for it (N834). */
+const FULL_HISTORY_MAX_AGE_MS = 10 * 60_000;
 /** A history shorter than this is not the file we expect. */
 const MIN_DAYS = 100;
 
@@ -78,6 +69,11 @@ export interface IndexDailyHistory {
 
 export type CboeProvider = MarketDataProvider & {
   dailyHistory(symbol: string, now: Date): Promise<IndexDailyHistory>;
+  /**
+   * The whole history for the Studio's store (N834). A copy already downloaded is used only
+   * while it is minutes old: the evening's value appears hours after the last download.
+   */
+  fullHistory(symbol: string, now: Date): Promise<IndexHistory>;
 };
 
 export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
@@ -87,8 +83,8 @@ export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
   // One download per index per process, shared by every tenant: the file is public.
   const historyUrl = (options.historyUrl ?? CBOE_HISTORY_URL).replace(/\/+$/, '');
   const fredUrl = options.fredUrl ?? FRED_CSV_URL;
-  const cache = new Map<string, History & { at: number }>();
-  const inFlight = new Map<string, Promise<History>>();
+  const cache = new Map<string, IndexHistory & { at: number }>();
+  const inFlight = new Map<string, Promise<IndexHistory>>();
 
   async function get(url: string, who: string, symbol: string): Promise<string> {
     let res: Response;
@@ -106,7 +102,7 @@ export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
 
   const digestOf = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
-  async function fromCboe(symbol: string): Promise<History> {
+  async function fromCboe(symbol: string): Promise<IndexHistory> {
     const text = await get(`${historyUrl}${cboeHistoryPath(symbol)}`, 'CBOE', symbol);
     let parsed: ReturnType<typeof parseCboeHistory>;
     try {
@@ -127,7 +123,7 @@ export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
     };
   }
 
-  async function fromFred(symbol: string, series: string): Promise<History> {
+  async function fromFred(symbol: string, series: string): Promise<IndexHistory> {
     const text = await get(`${fredUrl}${fredSeriesQuery(series)}`, 'FRED', symbol);
     let parsed: ReturnType<typeof parseFredSeries>;
     try {
@@ -148,7 +144,7 @@ export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
     };
   }
 
-  async function download(symbol: string): Promise<History> {
+  async function download(symbol: string): Promise<IndexHistory> {
     const listing = indexListingBySymbol(symbol);
     // Cboe has no history file for NDX: FRED is its source (ADR 0146).
     if (listing?.history === 'fred' && listing.fredSeries) {
@@ -169,9 +165,9 @@ export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
     }
   }
 
-  async function history(symbol: string, now: number) {
+  async function history(symbol: string, now: number, maxAge = refreshMs) {
     const hit = cache.get(symbol);
-    if (hit && now - hit.at < refreshMs) return hit;
+    if (hit && now - hit.at < maxAge) return hit;
     let pending = inFlight.get(symbol);
     if (!pending) {
       pending = download(symbol).finally(() => inFlight.delete(symbol));
@@ -193,50 +189,10 @@ export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
     id: 'cboe-eod',
     intervals: ['1d'],
     async getBars(req): Promise<BarSeries> {
-      const listing = indexListingBySymbol(req.symbol);
-      if (!listing || listing.provider !== 'cboe') {
-        throw new UnsupportedBarRequestError(`CBOE has no index history for ${req.symbol}`);
-      }
-      if (req.interval !== '1d') {
-        throw new UnsupportedBarRequestError(
-          `CBOE gives ${req.symbol} as daily bars only, not ${req.interval}`,
-        );
-      }
-      if (req.from > req.to)
-        throw new UnsupportedBarRequestError('The start date is after the end date');
+      const listing = indexListingFor(req);
       const at = now();
       const h = await history(listing.providerId, at.getTime());
-      const { bars, dropped } = cboeBars(h.days, req.from, req.to, at);
-      const warnings = [
-        h.fredByDesign
-          ? `${req.symbol} is its end-of-day close, aligned to NYSE trading days (${listing.terms.attribution})`
-          : `${req.symbol} is CBOE's end-of-day value, aligned to NYSE trading days (${listing.terms.attribution})`,
-      ];
-      if (h.fredByDesign) {
-        warnings.push(
-          `${req.symbol} comes from FRED (${listing.fredSeries}), closes only: each bar's open, high and low are its close`,
-        );
-      } else if (h.source === 'fred') {
-        warnings.push(
-          `CBOE could not be reached, so ${req.symbol} comes from FRED (${listing.fredSeries}): closes only, so each bar's open, high and low are its close`,
-        );
-      }
-      if (h.source === 'cboe' && h.closeOnly) {
-        warnings.push(
-          `Cboe publishes ${req.symbol}'s history as closes only: each bar's open, high and low are its close`,
-        );
-      }
-      if (h.skipped > 0) {
-        warnings.push(
-          `${h.skipped} ${h.skipped === 1 ? 'row' : 'rows'} of the ${req.symbol} file ${h.skipped === 1 ? 'was' : 'were'} left out as malformed or impossible (such as a high below the close)`,
-        );
-      }
-      if (dropped.length > 0) {
-        warnings.push(
-          `${dropped.length} ${req.symbol} value${dropped.length === 1 ? '' : 's'} published on days the NYSE was closed ${dropped.length === 1 ? 'was' : 'were'} left out`,
-        );
-      }
-      return { bars, dataVersion: `${h.source}-${h.digest}`, warnings };
+      return indexHistorySeries(listing, h, req, at);
     },
   });
 
@@ -268,6 +224,17 @@ export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
     async dailyHistory(symbol, now) {
       const h = await history(symbol, now.getTime());
       return { days: h.days, source: h.source, closeOnly: h.closeOnly };
+    },
+    async fullHistory(symbol, now) {
+      const h = await history(symbol, now.getTime(), Math.min(refreshMs, FULL_HISTORY_MAX_AGE_MS));
+      return {
+        days: h.days,
+        digest: h.digest,
+        source: h.source,
+        skipped: h.skipped,
+        closeOnly: h.closeOnly,
+        fredByDesign: h.fredByDesign,
+      };
     },
     /** Every index the feed carries: a broken SPX file must not pass as OK (ADR 0146). */
     async check({ now }) {

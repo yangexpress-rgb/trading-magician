@@ -116,6 +116,41 @@ export interface ChainMirrorSource {
   chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage>;
 }
 
+/** One index's history: MirrorIndexHistoryRow of packages/db core-mirror.ts (N834). */
+export const MirrorIndexHistory = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('file'),
+    symbol: z.string(),
+    source: z.enum(['cboe', 'fred']),
+    digest: z.string().min(1),
+    skipped: z.number(),
+    closeOnly: z.boolean(),
+    fredByDesign: z.boolean(),
+    /** [date, open, high, low, close] */
+    days: z.array(z.tuple([z.string(), z.string(), z.string(), z.string(), z.string()])).min(1),
+  }),
+  z.object({
+    kind: z.literal('platform'),
+    symbol: z.string(),
+    days: z.array(
+      z.object({ date: z.string(), score: z.string(), rating: z.string(), knownAt: z.string() }),
+    ),
+  }),
+  z.object({ kind: z.literal('error'), symbol: z.string(), error: z.string() }),
+]);
+export type MirrorIndexHistory = z.infer<typeof MirrorIndexHistory>;
+export const IndexMirrorPage = z.object({
+  dataset: z.literal('index_history'),
+  next: z.string().nullable(),
+  rows: z.array(MirrorIndexHistory),
+});
+export type IndexMirrorPage = z.infer<typeof IndexMirrorPage>;
+
+/** One page of the indices' daily histories as Railway's back tests read them (N834). */
+export interface IndexMirrorSource {
+  indexPage(request: { cursor?: string }): Promise<IndexMirrorPage>;
+}
+
 const FetchReply = z.object({ fetchId: z.string() });
 const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),
@@ -123,7 +158,7 @@ const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('failed'), error: z.string() }),
 ]);
 
-export class CloudClient implements UniverseSource, ChainMirrorSource {
+export class CloudClient implements UniverseSource, ChainMirrorSource, IndexMirrorSource {
   private readonly base: string;
 
   constructor(
@@ -145,7 +180,15 @@ export class CloudClient implements UniverseSource, ChainMirrorSource {
    * companion's own requests use, with its pairing token; ADR 0118): asks,
    * then polls until the worker has answered. Read only; nothing is pushed.
    */
-  async chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage> {
+  chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage> {
+    return this.mirrorPage(request, ChainMirrorPage);
+  }
+
+  indexPage(request: { cursor?: string }): Promise<IndexMirrorPage> {
+    return this.mirrorPage({ dataset: 'index_history', ...request }, IndexMirrorPage);
+  }
+
+  private async mirrorPage<T>(request: object, schema: z.ZodType<T>): Promise<T> {
     const { fetchId } = await this.send(
       'POST',
       '/fetches',
@@ -156,7 +199,7 @@ export class CloudClient implements UniverseSource, ChainMirrorSource {
     for (let wait = 1_000; ; wait = Math.min(wait * 2, 10_000)) {
       const state = await this.get(`/fetches/${encodeURIComponent(fetchId)}`, FetchState);
       if (state.status === 'done') {
-        const ok = ChainMirrorPage.safeParse(state.answer);
+        const ok = schema.safeParse(state.answer);
         if (!ok.success) throw new CloudError(200, 'Unexpected core_mirror answer');
         return ok.data;
       }

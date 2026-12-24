@@ -458,6 +458,34 @@ export const MIGRATIONS: readonly Migration[] = [
          FOR EACH ROW EXECUTE FUNCTION store.bar_1d_adj_keep_prior()`,
     ],
   },
+  {
+    id: 5,
+    name: 'Index histories copied from Railway (N834)',
+    statements: [
+      // Each index's whole daily history (VIX, SPX, NDX from Cboe or FRED; FNG from the app's own
+      // stored days) as Railway's back tests read it, one row per store version that brought a
+      // different one. A back test that recorded store version v reads the newest row up to v.
+      // Rows are never updated; origin_vendor names whose data it is, for the deletion drill.
+      `CREATE TABLE store.index_history (
+         symbol text NOT NULL,
+         version bigint NOT NULL REFERENCES store.store_version (version),
+         kind text NOT NULL CHECK (kind IN ('file', 'platform')),
+         source text NOT NULL,
+         digest text NOT NULL,
+         skipped integer NOT NULL DEFAULT 0,
+         close_only boolean NOT NULL DEFAULT false,
+         fred_by_design boolean NOT NULL DEFAULT false,
+         first_day date,
+         last_day date,
+         rows integer NOT NULL,
+         days jsonb NOT NULL,
+         origin_vendor text NOT NULL,
+         ${SOURCE},
+         PRIMARY KEY (symbol, version)
+       )`,
+      `CREATE INDEX index_history_batch_idx ON store.index_history (batch_id)`,
+    ],
+  },
 ];
 
 /** `YYYY-MM` plus one month. */
@@ -508,6 +536,8 @@ export const TABLE_CLASSES: Readonly<Record<string, 'vendor' | 'derived' | 'neit
   'store.option_bar_open30_raw': 'vendor',
   // Railway's recorded chains: vendor prices (CBOE's or Alpaca's), mirrored from the cloud.
   'store.option_chain_mirror': 'vendor',
+  // The indices' histories (Cboe's, FRED's, CNN's values), mirrored from the cloud (N834).
+  'store.index_history': 'vendor',
   'store.intraday_day': 'derived',
   'store.intraday_progress': 'derived',
   'store.option_progress': 'derived',
@@ -530,6 +560,7 @@ export const TAGGED_TABLES = [
   'store.option_bar_open30_raw',
   'store.option_contract',
   'store.option_chain_mirror',
+  'store.index_history',
   'store.factor',
   'store.readjustment',
   'store.coverage',
@@ -550,4 +581,7 @@ export const TAGGED_TABLES = [
  * deletes a vendor's rows there by `origin_vendor` too (an Alpaca-sourced chain goes with
  * Alpaca even though the cloud delivered it).
  */
-export const ORIGIN_TABLES: ReadonlySet<string> = new Set(['store.option_chain_mirror']);
+export const ORIGIN_TABLES: ReadonlySet<string> = new Set([
+  'store.option_chain_mirror',
+  'store.index_history',
+]);

@@ -15,3 +15,4 @@ export * from './watch-list';
 export * from './membership';
 export * from './index-quotes';
 export * from './news';
+export * from './index-series';

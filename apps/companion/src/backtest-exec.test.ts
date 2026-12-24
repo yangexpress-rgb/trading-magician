@@ -1,5 +1,16 @@
-import { BarLoadError, ENGINE_FAILURE_TEXT } from '@tm/backtest';
-import { UnsupportedBarRequestError } from '@tm/domain';
+import {
+  BarLoadError,
+  DEFAULT_BACKTEST_INPUTS,
+  encodeWorkPackage,
+  ENGINE_FAILURE_TEXT,
+  WORK_PACKAGE_VERSION,
+} from '@tm/backtest';
+import {
+  createDefinition,
+  sequentialIds,
+  UnsupportedBarRequestError,
+  type BarRequest,
+} from '@tm/domain';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { childExecArgv, forkExecutor } from './backtest-child';
@@ -36,6 +47,60 @@ describe('running a work package on the Studio (N817)', () => {
     await expect(
       loadBarStore(fileURLToPath(new URL('./backtest-windows.ts', import.meta.url))),
     ).rejects.toThrow(/does not export openBarStore/);
+  });
+
+  it('has the store fetch what it lacks before the version and the bars are read (N834)', async () => {
+    const spec = {
+      instrumentId: 'i1',
+      interval: '1d',
+      adjustment: 'split_only',
+      session: 'regular',
+    } as const;
+    const inputs = { ...DEFAULT_BACKTEST_INPUTS, from: '2024-02-01', to: '2024-04-19' };
+    const text = encodeWorkPackage({
+      version: WORK_PACKAGE_VERSION,
+      runId: '00000000-0000-4000-8000-0000000000c1',
+      inputs,
+      definition: createDefinition(sequentialIds('g')),
+      instruments: new Map([['i1', { symbol: 'TQQQ', assetClass: 'stock', lotSize: '1' }]]),
+      members: [],
+      plans: [{ spec, from: '2024-01-02', to: '2024-04-19' }],
+      universeWarnings: [],
+      readWarnings: [],
+    });
+    const order: string[] = [];
+    let asked: readonly BarRequest[] = [];
+    const store = (lacks: string | null) => ({
+      ensure: async (requests: readonly BarRequest[]) => {
+        order.push('ensure');
+        asked = requests;
+        return lacks;
+      },
+      version: async () => {
+        order.push('version');
+        return { version: '4', dataThrough: '2026-12-23' };
+      },
+      bars: {
+        getBars: async () => {
+          order.push('bars');
+          throw new UnsupportedBarRequestError('no bars');
+        },
+      },
+    });
+    const run = (lacks: string | null) =>
+      executeWorkPackage(text, store(lacks), { onProgress: () => undefined });
+    await run(null);
+    expect(order).toEqual(['ensure', 'version', 'bars']);
+    expect(asked).toEqual([
+      { ...spec, symbol: 'TQQQ', assetClass: 'stock', from: '2024-01-02', to: '2024-04-19' },
+    ]);
+    // What could not be fetched stops the run before it reads anything.
+    order.length = 0;
+    expect(await run('The store lacks TQQQ')).toEqual({
+      ok: false,
+      message: 'The store lacks TQQQ',
+    });
+    expect(order).toEqual(['ensure']);
   });
 
   it('keeps the parent loader flags and adds the heap size', () => {

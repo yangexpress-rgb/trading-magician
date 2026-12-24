@@ -1,4 +1,4 @@
-import { isTradingDay, tradingDays } from '@tm/domain';
+import { addDays, isTradingDay, nyClock, nyDate, tradingDays } from '@tm/domain';
 import type { CoverageSummary } from './cloud';
 import { closeBatch, currentStoreVersion, openBatch, schemaVersion, type Sql } from './db';
 import { must } from './util';
@@ -71,9 +71,36 @@ export function lastTradingDayOnOrBefore(day: string): string {
   return d;
 }
 
+/** New York wall clock as HH:MM, midnight as 00:00 (some ICU builds say 24:00). */
+export function nyHHMM(now: Date): string {
+  const c = nyClock(now).padStart(5, '0');
+  return c.startsWith('24') ? `00${c.slice(2)}` : c;
+}
+
+/**
+ * The newest day whose daily bar is final: today once the evening has
+ * started (20:00 New York), else the session before.
+ */
+export function lastFinalDay(now: Date): string {
+  const today = nyDate(now);
+  const day = nyHHMM(now) >= '20:00' ? today : addDays(today, -1);
+  return lastTradingDayOnOrBefore(day);
+}
+
+/**
+ * Each instrument's coverage row, which also says its daily history was read to the end: bars
+ * without a row are not served (N834). So a run that read only some instruments names them.
+ */
 export async function refreshCoverage(
   sql: Sql,
-  input: { version: number; vendor: string; feed: string; scopeFrom: string; through: string },
+  input: {
+    version: number;
+    vendor: string;
+    feed: string;
+    scopeFrom: string;
+    through: string;
+    instrumentIds?: number[];
+  },
 ): Promise<{ instruments: number; misses: number; withGaps: number }> {
   const batch = await openBatch(sql, {
     version: input.version,
@@ -83,7 +110,9 @@ export async function refreshCoverage(
     request: { scopeFrom: input.scopeFrom, through: input.through },
   });
   const instruments = await sql<{ id: string; symbol: string }[]>`
-    SELECT instrument_id AS id, symbol FROM store.instrument WHERE in_scope ORDER BY instrument_id`;
+    SELECT instrument_id AS id, symbol FROM store.instrument
+     WHERE ${input.instrumentIds ? sql`instrument_id IN ${sql(input.instrumentIds)}` : sql`in_scope`}
+     ORDER BY instrument_id`;
   let misses = 0;
   let withGaps = 0;
   for (const i of instruments) {

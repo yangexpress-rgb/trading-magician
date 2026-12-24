@@ -1,23 +1,20 @@
 #!/usr/bin/env -S npx tsx
 import { writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
 import { nyDate } from '@tm/domain';
-import { createAlpacaVendor } from './alpaca';
-import { CloudClient } from './cloud';
 import { COMPARE_SAMPLE, ROUNDING_CANDIDATES, runCompare } from './compare';
 import {
   companionHome,
   exportFolders,
   logDir,
-  readCompanionSettings,
   readStoreSettings,
   STORE_DB,
   storeHome,
   writeStoreSettings,
   type StoreSettings,
 } from './config';
+import { openRunContext, openVendor } from './context';
 import { coverageSummary } from './coverage';
 import {
   assertDbName,
@@ -47,22 +44,20 @@ import {
   type Instance,
   type InstanceDeps,
 } from './instance';
-import { hasStorePgPassword, PG_PASSWORD_SERVICE, readAlpacaKey } from './keychain';
+import { hasStorePgPassword, PG_PASSWORD_SERVICE } from './keychain';
 import { makeLog } from './log';
-import { TokenBucket, realClock } from './rate-limit';
 import {
   backfillDaily,
   backfillMinute,
   backfillOptions,
   mirrorChains,
-  gitCommit,
+  mirrorIndices,
   lastFinalDay,
   nightlyDue,
+  nightlyIndicesDue,
   nightOf,
   updateNightly,
-  type RunContext,
 } from './run';
-import { WindowGuard } from './windows';
 import { must } from './util';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
 import type { IntradaySeries } from './intraday';
@@ -81,18 +76,20 @@ import { scopeInstruments } from './universe';
  *   status                         the instance, store version, data-through date, schema
  *   migrate                        creates the market_store database and its tables
  *   check-key                      one tiny Alpaca request: does SIP data come back?
- *   backfill-daily [--from D] [--to D] [--symbols A,B] [--with-app-stocks]
+ *   backfill-daily [--from D] [--to D] [--symbols A,B]
  *   backfill-minute [--from D] [--to D] [--symbols A,B] [--series 1m|5m|both] [--concurrency n]
  *                                  1-minute bars from 2020-01-02 (N818), resumable by symbol-month;
  *                                  --series 5m also stores Alpaca's own 5Min bars
  *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
  *                                  option contracts (expired too) and daily OPRA bars from Feb 2024
  *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
+ *   mirror-indices                 the indices' daily histories (VIX, SPX, NDX, FNG) from Railway
  *   plan [--to D]                  request counts, run times and sizes of every backfill (no request)
  *   compare-5m [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's 5Min bars against those built from 1-minute bars
- *   update [--with-app-stocks]     the nightly incremental (daily bars, auctions, actions, factors,
- *                                  and once their backfills ran: 1-minute, options, chain mirror)
+ *   update                         the nightly incremental (daily bars, auctions, actions, factors,
+ *                                  the index histories and chain mirror, and once their backfills
+ *                                  ran: 1-minute, options)
  *   nightly                        the LaunchAgent's tick: runs `update` once a night from 22:00 New York
  *   coverage [--json]              coverage summary (and misses)
  *   compare [--symbols A,B] [--from D] [--to D] [--apply]
@@ -111,7 +108,6 @@ import { scopeInstruments } from './universe';
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
-const APP_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 
 function flags(argv: string[]) {
   const named = new Map<string, string | true>();
@@ -182,34 +178,9 @@ async function withStore<T>(e: Env, fn: (sql: Sql) => Promise<T>): Promise<T> {
   }
 }
 
-async function vendorFor(e: Env, guarded: boolean) {
-  const credentials = await readAlpacaKey();
-  const bucket = new TokenBucket(e.settings.requestsPerMinute, e.settings.burst);
-  const guard = new WindowGuard(realClock, e.log, guarded);
-  return createAlpacaVendor({ credentials, bucket, guard, clock: realClock, log: e.log });
-}
-
-async function runContext(e: Env, sql: Sql, withUniverse: boolean): Promise<RunContext> {
-  // The companion's settings give the cloud address and pairing token (the universe and the
-  // core_mirror fetches) only.
-  const companion = withUniverse ? await readCompanionSettings(companionHome()) : null;
-  const vendor = await vendorFor(e, true);
-  const cloud = companion ? new CloudClient(companion.apiBase, companion.token) : null;
-  return {
-    sql,
-    vendor,
-    intraday: vendor,
-    options: vendor,
-    universe: cloud,
-    chains: cloud,
-    now: () => new Date(),
-    log: e.log,
-    scopeFrom: e.settings.scopeFrom,
-    minuteFrom: e.settings.minuteFrom,
-    concurrency: e.settings.backfillConcurrency,
-    commit: await gitCommit(APP_DIR),
-  };
-}
+const vendorFor = (e: Env, guarded: boolean) => openVendor(e.settings, e.log, guarded);
+const runContext = (e: Env, sql: Sql, withUniverse: boolean) =>
+  openRunContext(e.settings, sql, e.log, withUniverse);
 
 const list = (v: string | undefined) =>
   v
@@ -316,7 +287,6 @@ async function main(argv: string[]): Promise<number> {
           ...(from ? { from } : {}),
           ...(to ? { to } : {}),
           ...(symbols?.length ? { symbols } : {}),
-          withAppStocks: f.has('with-app-stocks'),
         });
         out(`Store version ${r.version} done.`);
         return 0;
@@ -378,6 +348,17 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       });
     }
+    case 'mirror-indices': {
+      const e = await env();
+      return withStore(e, async (sql) => {
+        const r = await mirrorIndices(await runContext(e, sql, true));
+        for (const h of r.held)
+          out(`${h.symbol}: ${h.rows} days, ${h.firstDay} to ${h.lastDay} (${h.source}).`);
+        for (const x of r.failed) out(`${x.symbol}: not copied (${x.error}).`);
+        out(`Store version ${r.version} done.`);
+        return r.failed.length ? 1 : 0;
+      });
+    }
     case 'plan': {
       const e = await env();
       return withStore(e, async (sql) => {
@@ -428,7 +409,7 @@ async function main(argv: string[]): Promise<number> {
       const e = await env();
       return withStore(e, async (sql) => {
         const ctx = await runContext(e, sql, true);
-        const r = await updateNightly(ctx, { withAppStocks: f.has('with-app-stocks') });
+        const r = await updateNightly(ctx);
         out(`Store version ${r.version} done.`);
         return 0;
       });
@@ -447,6 +428,12 @@ async function main(argv: string[]): Promise<number> {
       try {
         const due = await nightlyDue(sql, new Date());
         if (!due.due) {
+          const behind = await nightlyIndicesDue(sql, new Date());
+          if (behind.length) {
+            e.log(`Nightly tick: copying the index histories again (${behind.join(', ')} behind).`);
+            await mirrorIndices(await runContext(e, sql, true));
+            return 0;
+          }
           e.log(`Nightly tick: nothing to do (${due.why}).`);
           return 0;
         }

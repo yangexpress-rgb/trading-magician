@@ -850,6 +850,8 @@ if (databaseUrl) {
         connectionId,
         request,
       ),
+    // The Studio's store copies the index histories Railway's back tests read (N834).
+    indexHistory: (providerId) => cboe.fullHistory(providerId, now?.() ?? new Date()),
     patternMembers: async () => {
       const owner = (await db.transaction((tx) => sharedFeedOwner(tx))) ?? '';
       return {

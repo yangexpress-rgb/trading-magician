@@ -24,6 +24,7 @@ export {
   AlpacaRequestError,
   AlpacaRateLimitError,
   AlpacaUnavailableError,
+  BarsNotHeldError,
   type AlpacaClientOptions,
   type AlpacaCredentials,
   routeOf,

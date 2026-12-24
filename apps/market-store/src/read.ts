@@ -1,5 +1,6 @@
 import {
   AlpacaRequestError,
+  BarsNotHeldError,
   createAlpacaHistory,
   fetchOptionBars,
   fetchOptionContracts,
@@ -10,12 +11,14 @@ import {
   addDays,
   nyDate,
   regularSession,
+  type BarRequest,
   type BarSeries,
   type HistoricalDataProvider,
   type PriceAdjustment,
 } from '@tm/domain';
 import { adjustBars, rawToVendor, type Adjustment, type Rounding, type StoredBar } from './adjust';
-import type { Sql } from './db';
+import { lastFinalDay } from './coverage';
+import { currentStoreVersion, type Sql } from './db';
 import type { EventFactors } from './factors';
 import {
   aggregateBars,
@@ -44,9 +47,12 @@ import { OPTION_BARS_FROM, optionThrough, type OptionBarSeries } from './options
  * so a run cannot quietly lose an instrument.
  */
 
-export class NotInStoreError extends AlpacaRequestError {
+export class NotInStoreError extends BarsNotHeldError {
   constructor(symbols: readonly string[]) {
-    super(404, undefined, `Not in the market store: ${symbols.join(', ')}`);
+    super(
+      `the Mac Studio's market store does not hold ${symbols.join(', ')} yet. ` +
+        'Its nightly update adds every stock and ETF the app lists',
+    );
     this.name = 'NotInStoreError';
   }
 }
@@ -56,9 +62,9 @@ export class NotInStoreError extends AlpacaRequestError {
  * the asked range (a backfill not run or not finished): refused, like an
  * unknown symbol, so a run never reads a hole as "no trades".
  */
-export class NotHeldError extends AlpacaRequestError {
+export class NotHeldError extends BarsNotHeldError {
   constructor(what: string) {
-    super(404, undefined, `Not held by the market store: ${what}`);
+    super(`Not held by the market store: ${what}`);
     this.name = 'NotHeldError';
   }
 }
@@ -102,7 +108,7 @@ interface Resolved {
   instrumentId: number;
 }
 
-async function resolveSymbols(sql: Sql, symbols: readonly string[], day: string) {
+async function findSymbols(sql: Sql, symbols: readonly string[], day: string) {
   const rows = await sql<{ symbol: string; instrument_id: string; current: boolean }[]>`
     SELECT i.symbol, i.instrument_id, true AS current FROM store.instrument i
     WHERE i.symbol IN ${sql(symbols as string[])}
@@ -115,9 +121,109 @@ async function resolveSymbols(sql: Sql, symbols: readonly string[], day: string)
     if (!out.has(r.symbol))
       out.set(r.symbol, { symbol: r.symbol, instrumentId: Number(r.instrument_id) });
   }
+  return out;
+}
+
+async function resolveSymbols(sql: Sql, symbols: readonly string[], day: string) {
+  const out = await findSymbols(sql, symbols, day);
   const missing = symbols.filter((s) => !out.has(s));
   if (missing.length) throw new NotInStoreError(missing);
   return out;
+}
+
+/** The instruments whose daily history was never read to the end (no coverage row, N834). */
+async function unreadDaily(sql: Sql, ids: readonly number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const rows = await sql<{ id: string }[]>`
+    SELECT instrument_id AS id FROM store.coverage
+     WHERE series = 'bar_1d' AND instrument_id IN ${sql(ids as number[])}`;
+  const read = new Set(rows.map((r) => Number(r.id)));
+  return ids.filter((id) => !read.has(id));
+}
+
+/** What the store lacks of the bars a back test will ask for (N834). */
+export interface LackingBars {
+  /** Symbols the store has no instrument for. */
+  unknown: string[];
+  /** Instruments whose daily history (raw or adjusted) is not held. */
+  daily: Resolved[];
+  /** Instruments with a month of minute bars not held, over the days asked. */
+  intraday: { series: IntradaySeries; from: string; to: string; instruments: Resolved[] }[];
+}
+
+export async function lackingBars(
+  sql: Sql,
+  requests: readonly BarRequest[],
+  options: { fiveMinute?: 'aggregate' | 'stored'; now?: () => Date } = {},
+): Promise<LackingBars> {
+  const at = (options.now ?? (() => new Date()))();
+  const symbols = [...new Set(requests.map((r) => r.symbol))];
+  const known = new Map<string, Resolved>();
+  const unknown: string[] = [];
+  if (symbols.length) {
+    const found = await findSymbols(sql, symbols, nyDate(at));
+    for (const s of symbols) {
+      const r = found.get(s);
+      if (r) known.set(s, r);
+      else unknown.push(s);
+    }
+  }
+  const ids = [...new Set([...known.values()].map((r) => r.instrumentId))];
+  const unread = new Set(await unreadDaily(sql, ids));
+  if (ids.length) {
+    // Bars held raw but not adjusted are refused too (N823). A run reads the adjusted bars of the
+    // newest finished version, so those stored only by a fetch cut short after it do not count.
+    const asOf = (await currentStoreVersion(sql))?.version ?? 0;
+    const adjusted = (adjustment: 'split' | 'all') => sql`(
+      EXISTS (SELECT 1 FROM store.bar_1d_adj a WHERE a.instrument_id = i.id
+                 AND a.adjustment = ${adjustment} AND a.version <= ${asOf})
+      OR EXISTS (SELECT 1 FROM store.bar_1d_adj_prior p WHERE p.instrument_id = i.id
+                    AND p.adjustment = ${adjustment} AND p.version <= ${asOf}
+                    AND p.replaced_in > ${asOf}))`;
+    const rows = await sql<{ id: string }[]>`
+      SELECT i.id FROM unnest(${sql.array(ids)}::bigint[]) AS i(id)
+       WHERE EXISTS (SELECT 1 FROM store.bar_1d_raw r WHERE r.instrument_id = i.id)
+         AND NOT (${adjusted('split')} AND ${adjusted('all')})`;
+    for (const r of rows) unread.add(Number(r.id));
+  }
+  const intraday = new Map<string, LackingBars['intraday'][number]>();
+  const final = lastFinalDay(at);
+  const series: IntradaySeries = options.fiveMinute === 'stored' ? 'bar_5m' : 'bar_1m';
+  for (const r of requests) {
+    if (r.interval !== '5m') continue;
+    // The app's Alpaca code asks two days past the end, to be sure of the last session.
+    const wantedTo = addDays(r.to, 2);
+    const to = wantedTo < final ? wantedTo : final;
+    if (r.from > to) continue;
+    const key = `${r.from}|${to}`;
+    const g = intraday.get(key) ?? { series, from: r.from, to, instruments: [] };
+    const inst = known.get(r.symbol);
+    if (inst && !g.instruments.some((x) => x.instrumentId === inst.instrumentId))
+      g.instruments.push(inst);
+    intraday.set(key, g);
+  }
+  const lacking: LackingBars['intraday'] = [];
+  for (const g of intraday.values()) {
+    const missing = new Set(
+      (
+        await missingIntraday(
+          sql,
+          series,
+          g.instruments.map((i) => i.instrumentId),
+          g.from,
+          g.to,
+          final,
+        )
+      ).map((m) => m.instrumentId),
+    );
+    const instruments = g.instruments.filter((i) => missing.has(i.instrumentId));
+    if (instruments.length) lacking.push({ ...g, instruments });
+  }
+  return {
+    unknown,
+    daily: [...known.values()].filter((r) => unread.has(r.instrumentId)),
+    intraday: lacking,
+  };
 }
 
 async function currentEvents(sql: Sql, ids: readonly number[]) {
@@ -204,7 +310,14 @@ export function storeTransport(
     const lastDay = nyDate(new Date(Math.min(end, now().getTime())));
     const firstDay = nyDate(new Date(start));
     if (firstDay <= lastDay) {
-      const missing = await missingIntraday(sql, series, ids, firstDay, lastDay);
+      const missing = await missingIntraday(
+        sql,
+        series,
+        ids,
+        firstDay,
+        lastDay,
+        lastFinalDay(now()),
+      );
       if (missing.length) {
         const byId = new Map([...resolved.values()].map((r) => [r.instrumentId, r.symbol]));
         const shown = missing
@@ -290,10 +403,8 @@ export function storeTransport(
       return intraday(query, query.timeframe);
     }
     if (query.timeframe !== '1Day') {
-      throw new AlpacaRequestError(
-        422,
-        undefined,
-        'The market store holds daily, 5-minute and 1-minute bars only',
+      throw new BarsNotHeldError(
+        "the Mac Studio's market store holds daily, 5-minute and 1-minute bars only",
       );
     }
     const adjustment = String(query.adjustment ?? 'raw') as Adjustment;
@@ -308,6 +419,14 @@ export function storeTransport(
     const asOf = nyDate(now());
     const resolved = await resolveSymbols(sql, symbols, asOf);
     const ids = [...new Set([...resolved.values()].map((r) => r.instrumentId))];
+    const unread = await unreadDaily(sql, ids);
+    if (unread.length)
+      throw new NotHeldError(
+        `daily bars for ${[...resolved.values()]
+          .filter((r) => unread.includes(r.instrumentId))
+          .map((r) => r.symbol)
+          .join(', ')}`,
+      );
     const fromDay = addDays(new Date(start).toISOString().slice(0, 10), -1);
     const toDay = addDays(new Date(end).toISOString().slice(0, 10), 1);
     const rows = await sql<(StoredBar & { instrument_id: string })[]>`

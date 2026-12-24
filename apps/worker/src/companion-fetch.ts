@@ -19,6 +19,7 @@ import {
   type FetchRequest,
   type AlpacaProbeAnswer,
   type BacktestClaimAnswer,
+  type IndexHistoryReader,
   type LabSymbolBarsAnswer,
   type TrackbSipAnswer,
 } from '@tm/db';
@@ -52,6 +53,8 @@ export interface CompanionFetchDeps {
   /** Pattern Lab's bars by ticker (N745) through the admin's Alpaca key; absent when there is none. */
   labSymbolBars?:
     ((request: FetchRequest<'lab_symbol_bars'>) => Promise<LabSymbolBarsAnswer>) | undefined;
+  /** The indices' daily histories for the Studio's store (N834), as the index feed holds them. */
+  indexHistory?: IndexHistoryReader | undefined;
   /** The fixed, read-only Alpaca coverage check through the admin's key (outlook-model 4). */
   alpacaProbe?: ((check?: 'first' | 'second') => Promise<AlpacaProbeAnswer>) | undefined;
   /** Whether the person may use the admin's key: a platform admin. */
@@ -177,6 +180,7 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
         // Recorded option chains (N818) live in the Research Store.
         return readCoreMirrorPage(deps.db, request as FetchRequest<'core_mirror'>, {
           research: deps.research,
+          indexHistory: deps.indexHistory,
         });
       case 'backtest_claim':
         if (!context) throw new Error('The asking computer is unknown');
