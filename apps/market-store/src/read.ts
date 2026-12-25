@@ -850,7 +850,7 @@ export interface StoreOptionsHistory {
  * The options history Railway's back tests use (contracts, daily bars and the
  * first 30 minutes' VWAP, N664), built by the app's own @tm/alpaca functions
  * over the store, so filtering, symbol rules and VWAP reading are the same
- * code. For the Studio runner's later option-leg runs; not enabled yet.
+ * code. The Studio's option-leg runs read it (N846).
  */
 export function createStoreOptionsHistory(
   sql: Sql,

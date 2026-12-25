@@ -22,8 +22,8 @@ import { indicesBehind, pullIndexHistories } from './index-history';
 import { pullChainMirror } from './mirror';
 import { coveragePush } from './report';
 import {
-  discoverContracts,
   ingestOptionBars,
+  listAll,
   optionThrough,
   storeOptionUnderlyings,
   type OptionBarSeries,
@@ -575,7 +575,8 @@ export async function backfillOptions(ctx: RunContext, input: OptionsBackfillInp
     );
     try {
       const concurrency = { concurrency: ctx.concurrency ?? 1 };
-      const contracts = await discoverContracts(
+      // Those a back test had fetched before (N846), or a stopped backfill, are listed again.
+      const { added, listedAgain } = await listAll(
         ctx.sql,
         vendor,
         underlyings,
@@ -583,7 +584,7 @@ export async function backfillOptions(ctx: RunContext, input: OptionsBackfillInp
         concurrency,
         ctx.log,
       );
-      const detail: Record<string, unknown> = { contracts };
+      const detail: Record<string, unknown> = { contracts: added, listedAgain };
       const series: OptionBarSeries[] = input.withoutOpening
         ? ['option_1d']
         : ['option_1d', 'option_open30'];
@@ -612,6 +613,13 @@ async function minuteBackfillStarted(sql: Sql, series: IntradaySeries): Promise<
     SELECT EXISTS (SELECT 1 FROM store.store_version
       WHERE kind = 'backfill' AND detail->>'dataset' = 'intraday'
         AND detail->'series' @> ${sql.json([series])}) AS ok`;
+  return row?.ok ?? false;
+}
+
+async function optionsBackfillStarted(sql: Sql): Promise<boolean> {
+  const [row] = await sql<{ ok: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM store.store_version
+      WHERE kind = 'backfill' AND detail->>'dataset' = 'options') AS ok`;
   return row?.ok ?? false;
 }
 
@@ -669,30 +677,15 @@ async function nightlyExtras(
   }
   if (ctx.options) {
     try {
-      const listed = new Set(
-        (
-          await ctx.sql<{ underlying: string }[]>`
-            SELECT underlying FROM store.option_progress WHERE series = 'contracts'`
-        ).map((r) => r.underlying),
-      );
-      if (listed.size > 0) {
+      // Started by backfill-options, not by contracts one back test had fetched (N846).
+      if (await optionsBackfillStarted(ctx.sql)) {
         const underlyings = await storeOptionUnderlyings(ctx.sql);
-        const fresh = underlyings.filter((u) => !listed.has(u));
-        const known = underlyings.filter((u) => listed.has(u));
         const opts = { concurrency };
-        const added = await discoverContracts(
+        const { added, listedAgain } = await listAll(
           ctx.sql,
           ctx.options,
-          fresh,
+          underlyings,
           { today: input.today, version },
-          opts,
-          ctx.log,
-        );
-        const listedAgain = await discoverContracts(
-          ctx.sql,
-          ctx.options,
-          known,
-          { today: input.today, version, activeOnly: true },
           opts,
           ctx.log,
         );

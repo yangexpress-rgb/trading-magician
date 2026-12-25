@@ -4,6 +4,7 @@ import { closeVersion, openVersion, type Sql } from './db';
 import { heldIndices, indicesBehind, pullIndexHistories } from './index-history';
 import { recomputeFactors } from './ingest';
 import { ingestIntraday } from './intraday';
+import { fetchOptions, lackingOptions, type OptionNeed } from './options-store';
 import { lackingBars, type LackingBars } from './read';
 import { readRecentDays, readWholeHistory, withRunLock, type RunContext } from './run';
 import { syncUniverse } from './universe';
@@ -25,16 +26,25 @@ interface Lacking extends LackingBars {
   indices: string[];
   /** Held indices whose copy ends before the run's last session (N836). */
   staleIndices: string[];
+  /** Underlyings whose option contracts or their bars are not held to the run's end (N846). */
+  options: string[];
 }
 
 const held = (l: Lacking) =>
-  !l.unknown.length && !l.daily.length && !l.behind && !l.intraday.length && !l.indices.length;
+  !l.unknown.length &&
+  !l.daily.length &&
+  !l.behind &&
+  !l.intraday.length &&
+  !l.indices.length &&
+  !l.options.length;
 const nothing = (l: Lacking) => held(l) && !l.staleIndices.length;
 
 export interface OnDemandOptions {
   fiveMinute?: 'aggregate' | 'stored';
   now?: () => Date;
   waitMs?: number;
+  /** The option contracts and bars an options back test reads (N846). */
+  optionNeeds?: readonly OptionNeed[];
   /** Told each thing the fetch brought, in words with the days, for the run's record (N836). */
   onFetched?: (what: string) => void;
 }
@@ -68,6 +78,7 @@ async function lacking(
           wanted.filter((s) => copies.has(s)),
         )
       : [],
+    options: await lackingOptions(sql, options.optionNeeds ?? [], final),
   };
 }
 
@@ -91,6 +102,7 @@ const lackingText = (l: Lacking) =>
       ...(l.behind?.instruments.map((r) => r.symbol) ?? []),
       ...l.intraday.flatMap((g) => g.instruments.map((i) => i.symbol)),
       ...l.indices,
+      ...l.options.map((s) => `${s} options`),
     ]),
   ])}`;
 
@@ -156,6 +168,7 @@ async function fetchNow(
         symbols: g.instruments.map((i) => i.symbol),
       })),
       indices: [...need.indices, ...need.staleIndices],
+      options: need.options,
     },
     ctx.commit,
   );
@@ -245,6 +258,20 @@ async function fetchNow(
           g.instruments,
           { from: `${g.from.slice(0, 7)}-01`, to: g.to },
           version,
+          { concurrency: ctx.concurrency ?? 1 },
+          ctx.log,
+        );
+      });
+    }
+    if (need.options.length) {
+      const underlyings = need.options;
+      await part(`Option contracts and their bars through ${to} (${named(underlyings)})`, () => {
+        if (!ctx.options) throw new Error('no source for option bars');
+        return fetchOptions(
+          sql,
+          ctx.options,
+          underlyings,
+          { today, to, version },
           { concurrency: ctx.concurrency ?? 1 },
           ctx.log,
         );

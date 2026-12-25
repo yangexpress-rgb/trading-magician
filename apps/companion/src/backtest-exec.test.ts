@@ -7,17 +7,36 @@ import {
 } from '@tm/backtest';
 import {
   createDefinition,
+  newWheelDefinition,
+  regularSession,
   sequentialIds,
+  tradingDays,
   UnsupportedBarRequestError,
   type BarRequest,
 } from '@tm/domain';
+import Decimal from 'decimal.js';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { childExecArgv, forkExecutor } from './backtest-child';
-import { executeWorkPackage, failureMessage } from './backtest-exec';
+import { executeWorkPackage, failureMessage, OPTIONS_NOT_ON_STUDIO } from './backtest-exec';
 import { loadBarStore } from './backtest-store';
 
 /** N817: a Studio back test fails in the worker's words, and runs in its own process. */
+
+/** One flat daily bar a session. */
+const createDemoBars = () => ({
+  getBars: async (req: BarRequest) => {
+    const p = new Decimal(500);
+    return {
+      bars: tradingDays(req.from, req.to).map((d) => {
+        const { open: start, close: end } = regularSession(d)!;
+        return { start, end, open: p, high: p, low: p, close: p, volume: p };
+      }),
+      dataVersion: 'test@1',
+      warnings: [],
+    };
+  },
+});
 
 const FAKE_STORE = fileURLToPath(new URL('./fixtures/fake-bar-store.ts', import.meta.url));
 
@@ -101,6 +120,55 @@ describe('running a work package on the Studio (N817)', () => {
       message: 'The store lacks TQQQ',
     });
     expect(order).toEqual(['ensure']);
+  });
+
+  it('names the underlyings an options run trades, and reads their contracts in the store (N846)', async () => {
+    const inputs = { ...DEFAULT_BACKTEST_INPUTS, from: '2024-03-01', to: '2024-04-19' };
+    const spec = {
+      instrumentId: 'i1',
+      interval: '1d',
+      adjustment: 'split_only',
+      session: 'regular',
+    } as const;
+    const text = encodeWorkPackage({
+      version: WORK_PACKAGE_VERSION,
+      runId: '00000000-0000-4000-8000-0000000000c2',
+      inputs,
+      definition: newWheelDefinition({ underlyingId: 'i1', accountId: 'a1' }),
+      instruments: new Map([['i1', { symbol: 'SPY', assetClass: 'etf', lotSize: '1' }]]),
+      members: [],
+      plans: [{ spec, from: '2024-03-01', to: '2024-04-19' }],
+      universeWarnings: [],
+      readWarnings: [],
+      optionsSettings: { enabled: true, fillSlippagePct: '5' },
+    });
+    let asked: unknown;
+    const listed: string[] = [];
+    const store = {
+      ensure: async (_: readonly BarRequest[], needs: unknown) => {
+        asked = needs;
+        return null;
+      },
+      version: async () => ({ version: '4', dataThrough: '2024-04-19' }),
+      bars: createDemoBars(),
+    };
+    const run = (s: Parameters<typeof executeWorkPackage>[1]) =>
+      executeWorkPackage(text, s, { onProgress: () => undefined });
+    // A store from before N846 has no options history: refused, and nothing is fetched.
+    expect(await run(store)).toEqual({ ok: false, message: OPTIONS_NOT_ON_STUDIO });
+    expect(asked).toBeUndefined();
+    await run({
+      ...store,
+      optionsHistory: () => ({
+        contracts: async (q) => {
+          listed.push(q.underlying);
+          return [];
+        },
+        bars: async () => new Map(),
+      }),
+    });
+    expect(asked).toEqual([{ underlying: 'SPY', to: '2024-04-19' }]);
+    expect(listed).toEqual(['SPY']);
   });
 
   it('keeps the parent loader flags and adds the heap size', () => {

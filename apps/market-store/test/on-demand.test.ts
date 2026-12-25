@@ -15,9 +15,9 @@ import {
 import { createIndexStoreHistory, withIndexHistory } from '../src/index-history';
 import { intradayThrough } from '../src/intraday';
 import { fetchLacking, type OnDemandOptions } from '../src/on-demand';
-import { createStoreHistory, readThroughOf } from '../src/read';
+import { createStoreHistory, createStoreOptionsHistory, readThroughOf } from '../src/read';
 import { backfillDaily, updateNightly, withRunLock, type RunContext } from '../src/run';
-import type { IntradayVendor, MarketDataVendor } from '../src/vendor';
+import type { IntradayVendor, MarketDataVendor, OptionsVendor } from '../src/vendor';
 
 /**
  * What a back test needs and the store lacks is fetched once, before the run (N834), on a real
@@ -104,6 +104,64 @@ const intraday: IntradayVendor = {
     return { requests: 1 };
   },
 };
+/** KO's contracts: symbol, expiry, and the day each was first listed. */
+const CONTRACTS = [
+  ['KO240517C00060000', '2024-05-17', '2024-04-01'],
+  ['KO240613C00061000', '2024-06-13', '2024-06-13'],
+  ['KO240719C00062000', '2024-07-19', '2024-05-01'],
+] as const;
+/** The day the vendor's answers stand at. */
+let optionsAsOf = '2024-06-14';
+const optionsVendor: OptionsVendor = {
+  vendor: 'alpaca',
+  optionsFeed: 'opra',
+  async optionContracts(underlying, q, onPage) {
+    call(`${q.status} ${underlying} from ${q.expirationGte}`);
+    await onPage(
+      CONTRACTS.filter(
+        ([s, expiry, from]) =>
+          s.startsWith(underlying) &&
+          from <= optionsAsOf &&
+          (expiry < optionsAsOf ? 'inactive' : 'active') === q.status &&
+          expiry >= q.expirationGte &&
+          expiry <= q.expirationLte,
+      ).map(([symbol, expiry]) => ({
+        symbol,
+        underlying,
+        rootSymbol: underlying,
+        expiry,
+        right: 'call',
+        strike: symbol.slice(-7, -3).replace(/^0+/, ''),
+        status: q.status,
+        payload: {},
+      })),
+    );
+    return { requests: 1 };
+  },
+  async optionBars(symbols, timeframe, from, to, onPage) {
+    call(`${timeframe} ${symbols.join(',')} ${from} to ${to}`);
+    const at = timeframe === '1Day' ? '04:00' : '13:30';
+    const days = DAYS.filter((d) => d >= from && d <= to);
+    await onPage(
+      new Map(
+        symbols.map((s) => [
+          s,
+          days.map((d) => ({
+            t: `${d}T${at}:00Z`,
+            o: 1,
+            h: 2,
+            l: 1,
+            c: 1.5,
+            v: 10,
+            n: 2,
+            vw: 1.2,
+          })),
+        ]),
+      ),
+    );
+    return { requests: 1 };
+  },
+};
 const indices: IndexMirrorSource = {
   async indexPage() {
     return {
@@ -154,7 +212,7 @@ const now = () => NOW;
 const ensure = (
   requests: BarRequest[],
   patch: Partial<RunContext> = {},
-  options: Pick<OnDemandOptions, 'onFetched'> = {},
+  options: Pick<OnDemandOptions, 'onFetched' | 'optionNeeds'> = {},
 ) => fetchLacking(sql, async () => ctx(patch), requests, { now, waitMs: 50, ...options });
 /** Bars as a run reads them: pinned to the newest finished version. */
 const read = async (r: BarRequest) => {
@@ -336,6 +394,70 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     };
     expect(await ensure([VIX], { indices: early })).toBeNull();
     expect((await read(VIX)).warnings.join()).toMatch(/copy of VIX ends on 2024-06-12/);
+  });
+
+  it('fetches the option contracts and bars an options run trades (N846)', async () => {
+    const history = createStoreOptionsHistory(sql, { now });
+    const list = () =>
+      history.contracts({
+        underlying: 'KO',
+        expirationGte: '2024-02-01',
+        expirationLte: '2024-12-31',
+      });
+    const need = (to: string) => ({ optionNeeds: [{ underlying: 'KO', to }] });
+    const patch = { options: optionsVendor };
+    await expect(list()).rejects.toThrow(/Not held by the market store: option contracts of KO/);
+    // Two nights before: one contract is not listed yet.
+    const before = { ...patch, now: () => new Date('2024-06-13T03:00:00Z') };
+    optionsAsOf = '2024-06-12';
+    calls = [];
+    const fetched: string[] = [];
+    expect(
+      await ensure([request('KO', { to: '2024-06-12' })], before, {
+        ...need('2024-06-12'),
+        onFetched: (w) => void fetched.push(w),
+      }),
+    ).toBeNull();
+    expect(calls).toEqual([
+      'inactive KO from 2024-02-01',
+      'active KO from 2024-02-01',
+      '1Day KO240517C00060000 2024-02-01 to 2024-05-31',
+      '1Day KO240719C00062000 2024-02-01 to 2024-06-12',
+      '30Min KO240517C00060000 2024-02-01 to 2024-05-31',
+      '30Min KO240719C00062000 2024-02-01 to 2024-06-12',
+    ]);
+    expect(fetched).toEqual(['option contracts and their bars through 2024-06-12 (KO)']);
+    expect((await list()).map((c) => c.symbol)).toEqual(['KO240517C00060000', 'KO240719C00062000']);
+    calls = [];
+    expect(await ensure([request('KO')], patch, need('2024-06-12'))).toBeNull();
+    expect(calls).toEqual([]);
+
+    // A later run: the new contracts, one listed and expired in between, and only the new days.
+    optionsAsOf = '2024-06-14';
+    expect(await ensure([request('KO')], patch, need('2024-06-14'))).toBeNull();
+    expect(calls).toEqual([
+      'inactive KO from 2024-06-12',
+      'active KO from 2024-06-14',
+      '1Day KO240613C00061000 2024-02-01 to 2024-06-14',
+      '1Day KO240719C00062000 2024-06-13 to 2024-06-14',
+      '30Min KO240613C00061000 2024-02-01 to 2024-06-14',
+      '30Min KO240719C00062000 2024-06-13 to 2024-06-14',
+    ]);
+    const all = (await list()).map((c) => c.symbol);
+    expect(all).toEqual(CONTRACTS.map(([s]) => s));
+    const bars = await history.bars(all, '2024-06-10', '2024-06-14');
+    expect(bars.get('KO240719C00062000')).toHaveLength(5);
+    const vwap = await history.openingVwap(all, '2024-06-10', '2024-06-14');
+    expect(vwap.get('KO240719C00062000')?.get('2024-06-14')).toBe(1.2);
+
+    // One run's contracts do not start the whole options backfill at night.
+    calls = [];
+    await updateNightly(ctx(patch));
+    expect(calls.filter((c) => /active|1Day|30Min/.test(c))).toEqual([]);
+    // Without a source the run says what it lacks.
+    expect(
+      await ensure([request('KO')], {}, { optionNeeds: [{ underlying: 'PEP', to: '2024-06-14' }] }),
+    ).toMatch(/\(PEP\) could not be fetched: no source for option bars/);
   });
 
   it('waits for another writer, then says so', async () => {

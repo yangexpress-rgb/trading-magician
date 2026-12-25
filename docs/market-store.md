@@ -418,7 +418,9 @@ that reads hourly or 5-minute bars, is marked `railway_only` when it is queued, 
 claims it. It shows "Ran on: Railway staging worker" and why it went there. Every other run still
 waits for the Studio, with no fallback. 5-minute runs join the Studio once a 5-minute pair matches
 and the minute bars are filled, and hourly runs likewise (N844); until then an admin can pin one of
-either to the Studio for a pair.
+either to the Studio for a pair. The same holds for a run with option legs (N846): pinned, it reads
+contracts, their daily bars and the first 30 minutes' prices from the store, which first fetches what
+it lacks of the underlyings the run trades.
 
 **The engine commit is read at each claim (N836)**, from the checkout the child process runs, so a
 store checkout moved without a companion restart is named correctly.

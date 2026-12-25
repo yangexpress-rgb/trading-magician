@@ -1,4 +1,9 @@
-import { DEFAULT_BACKTEST_INPUTS, type BacktestInputs } from '@tm/backtest';
+import {
+  DEFAULT_BACKTEST_INPUTS,
+  type BacktestInputs,
+  type BarSource,
+  type OptionsHistory,
+} from '@tm/backtest';
 import {
   answerCompanionFetches,
   createStrategy,
@@ -6,6 +11,7 @@ import {
   listBacktestTrades,
   pairCompanion,
   provisionWorkspace,
+  registerInstrument,
   schema,
   setBacktestRunsOn,
   startBacktest,
@@ -17,11 +23,15 @@ import {
   createDefinition,
   DEFAULT_MACHINE_EXECUTION,
   DEFAULT_MACHINE_RISK,
+  newWheelDefinition,
+  regularSession,
+  tradingDays,
   type MachineDefinition,
   type StrategyDefinition,
 } from '@tm/domain';
 import { createDemoHistoryProvider } from '@tm/market-data';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import Decimal from 'decimal.js';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
 // The other two sides of the trip, from their own apps: the companion's client and job, and
 // the web app's companion API, which is what the companion's calls reach.
 import { CompanionClient } from '../../companion/src/api';
@@ -127,12 +137,14 @@ const workerPass = () =>
     }),
   });
 
-function studio() {
+function studio(
+  source: { bars: BarSource; optionsHistory?: () => OptionsHistory } = { bars: demo },
+) {
   const client = new CompanionClient({ apiBase: APP, token: studioToken, fetch: fakeWeb });
   // Each poll for an answer lets the worker answer first.
   const cloud = new CloudData(client, { pollMs: 1, sleep: async () => void (await workerPass()) });
   const store = {
-    bars: demo,
+    ...source,
     version: async () => ({ version: '5', dataThrough: '2026-10-01' }),
     close: async () => undefined,
   };
@@ -343,6 +355,118 @@ describe('a back test on the Mac Studio equals the worker’s (N817)', () => {
     },
     60_000,
   );
+});
+
+describe('an options back test on the Mac Studio equals the worker’s (N846)', () => {
+  /** SPY climbing gently from 50, and its calls and puts at whole strikes on Fridays. */
+  const bars: BarSource & { id: string; intervals: ['1d'] } = {
+    id: 'test-history',
+    intervals: ['1d'],
+    getBars: async (req) => ({
+      bars: tradingDays(req.from, req.to).map((d, i) => {
+        const { open: start, close: end } = regularSession(d)!;
+        const v = new Decimal(50 + i * 0.02);
+        return { start, end, open: v, high: v, low: v, close: v, volume: v };
+      }),
+      dataVersion: 'test-history@1',
+      warnings: [],
+    }),
+  };
+  const fridays = tradingDays('2024-02-20', '2024-07-31').filter(
+    (d) => new Date(`${d}T12:00:00Z`).getUTCDay() === 5,
+  );
+  const history: OptionsHistory = {
+    contracts: async (q) =>
+      fridays
+        .filter((e) => e >= q.expirationGte && e <= q.expirationLte)
+        .flatMap((expiry) =>
+          [48, 49, 50, 51, 52, 53, 54].flatMap((strike) =>
+            (['call', 'put'] as const).map((right) => ({
+              symbol: `SPY${expiry.slice(2).replaceAll('-', '')}${right === 'call' ? 'C' : 'P'}${String(strike * 1000).padStart(8, '0')}`,
+              expiry,
+              right,
+              strike,
+            })),
+          ),
+        ),
+    bars: async (symbols, from, to) =>
+      new Map(
+        symbols.map((s, k) => [
+          s,
+          tradingDays(from, to).map((d, i) => {
+            const v = 0.5 + ((i + k) % 7) * 0.1;
+            return { t: `${d}T04:00:00Z`, o: v, h: v + 0.5, l: v - 0.25, c: v + 0.1, v: 100 };
+          }),
+        ]),
+      ),
+  };
+
+  it('a Wheel pinned to the Studio', async () => {
+    process.env.OPTIONS_TRADING_ENABLED = 'true';
+    onTestFinished(() => {
+      delete process.env.OPTIONS_TRADING_ENABLED;
+    });
+    await t.ownerSql`delete from backtest_run`;
+    const [{ capabilities: held }] = (await t.ownerSql`
+      select capabilities from trading_account where id = ${account}`) as [
+      { capabilities: unknown },
+    ];
+    const spy = await t.worker.db.transaction((tx) =>
+      registerInstrument(tx, {
+        assetClass: 'etf',
+        symbol: 'SPY',
+        venue: 'ARCA',
+        displayName: 'SPDR S&P 500 ETF Trust',
+        provider: 'alpaca',
+        providerId: 'spy-test',
+      }),
+    );
+    // The demo account trades US-listed symbols for this test.
+    await t.ownerSql`update trading_account
+      set capabilities = jsonb_set(capabilities, '{coverage}', '"us"') where id = ${account}`;
+    onTestFinished(async () => {
+      await t.ownerSql`update trading_account set capabilities = ${t.ownerSql.json(held as never)}
+        where id = ${account}`;
+    });
+    const wheel = newWheelDefinition({ underlyingId: spy, accountId: account });
+    wheel.entry.orders = wheel.entry.orders.map((o) => ({
+      ...o,
+      option: {
+        ...o.option!,
+        strikeRule: { type: 'atm' },
+        expiryRule: { targetDte: 30, minDte: 1 },
+      },
+    }));
+    const start = await queue(wheel, { from: '2024-03-01', to: '2024-06-28' });
+    await setRunsOn('railway');
+    const onRailway = await start();
+    const worker = {
+      db: t.app.db,
+      provider: bars,
+      optionsHistory: () => history,
+      workerId: 'w-railway',
+      logger: quiet,
+      heartbeatMs: 0,
+    };
+    expect(await processNextRun(worker)).toBe('completed');
+
+    // Pinned as an admin's run is; the setting stays Railway.
+    const onStudio = await start();
+    await t.ownerSql`update backtest_run set pinned_runner = 'studio', railway_only = false
+      where id = ${onStudio.id}`;
+    expect(await processNextRun(worker)).toBe('idle');
+    const runner = studio({ bars, optionsHistory: () => history });
+    expect(await runner.pass()).toEqual({ claimed: onStudio.id });
+    await runner.settle();
+    expect(runner.last).toEqual({ runId: onStudio.id, outcome: 'completed' });
+
+    const [railway, mac] = [await stored(onRailway.id), await stored(onStudio.id)];
+    expect(mac.run.ranOn).toBe('Mac Studio');
+    expect(mac.compared).toEqual(railway.compared);
+    // A process reports its contracts sold, not stock trades.
+    const got = mac.compared as { result: { process: { sales: unknown[] } } };
+    expect(got.result.process.sales.length).toBeGreaterThan(0);
+  }, 60_000);
 });
 
 describe('a Studio claim names the engine and the runner commits (N820)', () => {

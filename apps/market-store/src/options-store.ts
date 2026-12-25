@@ -6,6 +6,7 @@ import {
   regularSession,
   stockGroupSymbols,
 } from '@tm/domain';
+import { lastTradingDayOnOrBefore } from './coverage';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import { monthEnd, monthOf, monthsBetween, pool } from './intraday';
 import type { OptionsVendor, VendorOptionBar, VendorOptionContract } from './vendor';
@@ -139,6 +140,14 @@ async function writeContracts(sql: Sql, batch: Batch, list: readonly VendorOptio
   return rows;
 }
 
+/** The day each underlying's contracts were last listed. */
+export async function listedThrough(sql: Sql): Promise<Map<string, string>> {
+  const rows = await sql<{ underlying: string; through: string }[]>`
+    SELECT underlying, through::text AS through FROM store.option_progress
+     WHERE series = 'contracts' AND unit = 'all'`;
+  return new Map(rows.map((r) => [r.underlying, r.through]));
+}
+
 export interface ContractCounts {
   requests: number;
   contracts: number;
@@ -148,7 +157,8 @@ export interface ContractCounts {
 /**
  * Lists each underlying's contracts (expired, then active) with expiries from
  * February 2024 to three years ahead. `activeOnly` (the nightly increment)
- * lists only active contracts expiring from `today` on, for new listings.
+ * lists only active contracts expiring from `today` on, for new listings, and
+ * after a night missed also those that expired since the last listing (N846).
  * Underlyings already listed are skipped unless `refresh`.
  */
 export async function discoverContracts(
@@ -159,12 +169,8 @@ export async function discoverContracts(
   options: { concurrency?: number } = {},
   log: (line: string) => void = () => {},
 ): Promise<ContractCounts> {
-  const done = new Set(
-    (
-      await sql<{ underlying: string }[]>`
-        SELECT underlying FROM store.option_progress WHERE series = 'contracts' AND unit = 'all'`
-    ).map((r) => r.underlying),
-  );
+  const done = await listedThrough(sql);
+  const lastNight = lastTradingDayOnOrBefore(addDays(input.today, -1));
   const todo = underlyings.filter((u) => input.refresh || input.activeOnly || !done.has(u));
   const total: ContractCounts = { requests: 0, contracts: 0, underlyings: 0 };
   const lte = addDays(input.today, CONTRACTS_AHEAD_DAYS);
@@ -176,13 +182,17 @@ export async function discoverContracts(
     try {
       let requests = 0;
       let rows = 0;
-      const statuses = input.activeOnly ? (['active'] as const) : (['inactive', 'active'] as const);
+      const since = done.get(underlying);
+      const missed = since !== undefined && since < lastNight;
+      const statuses =
+        input.activeOnly && !missed ? (['active'] as const) : (['inactive', 'active'] as const);
       for (const status of statuses) {
+        const recent = status === 'inactive' ? (since ?? input.today) : input.today;
         const r = await vendor.optionContracts(
           underlying,
           {
             status,
-            expirationGte: input.activeOnly ? input.today : OPTION_BARS_FROM,
+            expirationGte: input.activeOnly ? recent : OPTION_BARS_FROM,
             expirationLte: lte,
           },
           async (page) => {
@@ -331,6 +341,99 @@ export function isOpeningBar(t: string): boolean {
   return regularSession(nyDate(new Date(Date.parse(t))))?.open === start;
 }
 
+/** The stored contracts of these underlyings, in symbol order. */
+async function contractsOf(sql: Sql, underlyings: readonly string[]) {
+  const rows = await sql<{ id: string; symbol: string; underlying: string; expiry: string }[]>`
+    SELECT contract_id AS id, symbol, underlying_symbol AS underlying, expiry::text AS expiry
+      FROM store.option_contract
+     WHERE underlying_symbol IN ${sql(underlyings as string[])}
+     ORDER BY symbol`;
+  return rows.map((r) => ({
+    contractId: Number(r.id),
+    symbol: r.symbol,
+    underlying: r.underlying,
+    expiry: r.expiry,
+  }));
+}
+
+/** An options back test's need (N846): an underlying's contracts and their bars to a day. */
+export interface OptionNeed {
+  underlying: string;
+  to: string;
+}
+
+/**
+ * The underlyings whose contracts were not listed since the day asked, or whose contract bars
+ * (daily, or the session-opening ones) are not read to it. Days after `final` are not required.
+ */
+export async function lackingOptions(
+  sql: Sql,
+  needs: readonly OptionNeed[],
+  final: string,
+): Promise<string[]> {
+  const listed = needs.length ? await listedThrough(sql) : new Map<string, string>();
+  const out = new Set<string>();
+  const ledgers = needs.length
+    ? [await optionLedger(sql, 'option_1d'), await optionLedger(sql, 'option_open30')]
+    : [];
+  for (const need of needs) {
+    if (out.has(need.underlying)) continue;
+    const to = need.to < final ? need.to : final;
+    const through = listed.get(need.underlying);
+    if (through === undefined || through < to) {
+      out.add(need.underlying);
+      continue;
+    }
+    const contracts = await contractsOf(sql, [need.underlying]);
+    if (ledgers.some((ledger) => planOptionUnits(contracts, ledger, to).length > 0))
+      out.add(need.underlying);
+  }
+  return [...out];
+}
+
+/**
+ * Lists these underlyings' contracts and reads what their bars lack through `to` (N846), for a
+ * back test that needs them now. `backfill-options` and the nightly update do the rest.
+ */
+export async function fetchOptions(
+  sql: Sql,
+  vendor: OptionsVendor,
+  underlyings: readonly string[],
+  input: { today: string; to: string; version: number },
+  options: { concurrency?: number } = {},
+  log: (line: string) => void = () => {},
+): Promise<void> {
+  await listAll(sql, vendor, underlyings, input, options, log);
+  for (const series of ['option_1d', 'option_open30'] as const)
+    await ingestOptionBars(sql, vendor, series, underlyings, input, options, log);
+}
+
+/** Every contract of the underlyings never listed, and the new ones of those listed before. */
+export async function listAll(
+  sql: Sql,
+  vendor: OptionsVendor,
+  underlyings: readonly string[],
+  input: { today: string; version: number },
+  options: { concurrency?: number } = {},
+  log: (line: string) => void = () => {},
+): Promise<{ added: ContractCounts; listedAgain: ContractCounts }> {
+  const listed = await listedThrough(sql);
+  const { today, version } = input;
+  const fresh = underlyings.filter((u) => !listed.has(u));
+  const known = underlyings.filter((u) => (listed.get(u) ?? today) < today);
+  return {
+    added: await discoverContracts(sql, vendor, fresh, { today, version }, options, log),
+    listedAgain: await discoverContracts(
+      sql,
+      vendor,
+      known,
+      { today, version, activeOnly: true },
+      options,
+      log,
+    ),
+  };
+}
+
 export interface OptionBarCounts {
   requests: number;
   inserted: number;
@@ -348,18 +451,7 @@ export async function ingestOptionBars(
   log: (line: string) => void = () => {},
 ): Promise<OptionBarCounts> {
   const spec = OPTION_SERIES[series];
-  const contracts = (
-    await sql<{ id: string; symbol: string; underlying: string; expiry: string }[]>`
-      SELECT contract_id AS id, symbol, underlying_symbol AS underlying, expiry::text AS expiry
-        FROM store.option_contract
-       WHERE vendor = ${vendor.vendor} AND underlying_symbol IN ${sql(underlyings as string[])}
-       ORDER BY symbol`
-  ).map((r) => ({
-    contractId: Number(r.id),
-    symbol: r.symbol,
-    underlying: r.underlying,
-    expiry: r.expiry,
-  }));
+  const contracts = await contractsOf(sql, underlyings);
   const units = planOptionUnits(contracts, await optionLedger(sql, series), input.to, input);
   const total: OptionBarCounts = { requests: 0, inserted: 0, changed: 0, units: 0 };
   log(`${series}: ${units.length} units (underlying × expiry month) to fetch.`);

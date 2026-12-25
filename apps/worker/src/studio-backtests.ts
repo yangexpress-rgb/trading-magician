@@ -8,6 +8,7 @@ import {
   recordStudioStore,
   releaseRun,
   renewLease,
+  STUDIO_OPTIONS,
   STUDIO_LEASE_SECONDS,
   STUDIO_RUNNER_NAME,
   studioWorkerId,
@@ -62,9 +63,12 @@ export async function claimForStudio(
         await inTenant((tx) => finishCanceled(tx, runId, worker));
         continue;
       }
-      // A run queued before N817 has no options flag; the Studio has no options history, so
-      // it goes back to the queue marked for Railway's worker (N836).
+      // The Studio takes a run with option legs only when it is pinned there (N846) until all of
+      // them run on it; one that reaches it otherwise (queued before N817, with no options flag)
+      // goes back to the queue marked for Railway's worker (N836).
       if (
+        !STUDIO_OPTIONS &&
+        work.pinnedRunner !== 'studio' &&
         needsOptionsHistory({
           definition: work.definition,
           ...(work.machine ? { machine: work.machine } : {}),
