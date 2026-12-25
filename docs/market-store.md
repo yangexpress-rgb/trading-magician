@@ -423,6 +423,24 @@ of its bars, the largest price difference in percent and when. A missing factor 
 percents, a rounding difference as hundredths of one (N855). Exit code 0 means all equal, 2 means a difference or a
 sampled stock the store does not hold. It changes nothing in the store.
 
+**Why a figure differs (N861).** Two commands show what the store works a daily figure out from. Both
+only read the store.
+
+```bash
+pnpm --filter @tm/market-store cli compare --explain                       # every differing daily figure
+pnpm --filter @tm/market-store cli compare --explain --symbols CCEP --from 2017-04-03 --to 2017-04-11
+```
+
+- **Without days** (no request) `compare-explain-<time>.csv` lists each differing figure with the raw
+  figure, the factor, the result before rounding, its distance from the nearest value that rounds to
+  Alpaca's (in units of the last digit, and as a part of the factor), and what Alpaca's own bars between
+  the same two events say about the factor: how many prices the store's factor gives, how many the best
+  one gives, and the range where that best holds. A price is called a tie when the factor that gives
+  Alpaca's price lies in that range; every other one is printed.
+- **With days** (at most 31 days and 5 symbols; three requests a symbol) it shows those bars raw and
+  adjusted: as kept, as worked out, and as Alpaca has them now, with the events listed around them and
+  the factor used for each.
+
 **Every night** the update runs both checks on a sample that moves: 200 stocks on daily bars and 20 of
 them on 5-minute bars, plus every stock that split in the last 7 days and every stock that differed
 the night before. The counts go to Admin › Market data store. While any bar differs, the rule "Market

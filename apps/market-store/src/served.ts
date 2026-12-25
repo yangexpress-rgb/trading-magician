@@ -39,7 +39,7 @@ export interface ServedDay {
 }
 
 /** One day's prices of one adjustment. */
-interface PriceDay {
+export interface PriceDay {
   day: string;
   raw: readonly number[];
   served: readonly number[];
@@ -66,11 +66,11 @@ export interface MovesRead {
   after: number;
 }
 
-interface Range {
+export interface Range {
   lo: number;
   hi: number;
 }
-interface Overlap extends Range {
+export interface Overlap extends Range {
   /** How many of the ranges hold at the best point. */
   count: number;
 }
@@ -93,7 +93,7 @@ const ENDED_DAYS = 7;
 export const UNLISTED_NEAR_DAYS = 10;
 
 /** The constants one served price allows: half a unit of its last decimal either way. */
-function priceRanges(d: PriceDay): Range[] {
+export function priceRanges(d: PriceDay): Range[] {
   const out: Range[] = [];
   d.raw.forEach((raw, i) => {
     const served = d.served[i] as number;
@@ -108,7 +108,7 @@ function priceRanges(d: PriceDay): Range[] {
 }
 
 /** Where most ranges overlap, widened to where at most `slack` fewer do; within `within` only. */
-function overlap(ranges: readonly Range[], slack: number, within?: Range): Overlap | null {
+export function overlap(ranges: readonly Range[], slack: number, within?: Range): Overlap | null {
   const los: number[] = [];
   const his: number[] = [];
   for (const r of ranges) {
