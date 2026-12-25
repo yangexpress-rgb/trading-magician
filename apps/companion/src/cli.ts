@@ -43,6 +43,9 @@ import type * as OutlookBackup from './outlook-backup';
  *                                                         openBarStore; restart `run` to apply; no argument shows it)
  *   tm-companion store-read <arrivals|snapshots|outcomes|series|counts> (N831: read-only looks at the running
  *                                                         companion's store; the database refuses writes on it)
+ *   tm-companion lab-features <check|repair> [--json]    (N840: compares every stored Pattern Lab feature with its
+ *                                                         bars; check only reads, repair marks the stocks that
+ *                                                         differ and the running companion works them out again)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -1702,6 +1705,62 @@ async function storeRead(args: string[], home: string): Promise<number> {
   }
 }
 
+/**
+ * Pattern Lab's stored features against their bars (N840). `check` cannot write: the database
+ * refuses it. `repair` sets a mark on the stocks that differ, and the companion's next lab passes
+ * replace their features and every day's ranks (N839).
+ */
+async function labFeatures(args: string[], home: string): Promise<number> {
+  const what = args[0];
+  if (what !== 'check' && what !== 'repair') {
+    err('Usage: tm-companion lab-features <check|repair> [--json]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: what === 'check',
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const stale = await import('./lab-stale');
+    const { loadSeries } = await import('./lab');
+    if (what === 'repair' && !(await stale.hasMark(store.sql))) {
+      err(
+        'The running companion is older than this command and would not repair anything. Install this version first. Nothing was changed.',
+      );
+      return 3;
+    }
+    const report = await stale.staleFeatures(store.sql, (id) => loadSeries(store.sql, id));
+    const marked = what === 'repair' ? await stale.markStale(store.sql, report.stale) : 0;
+    const progress = await stale.repairProgress(store.sql);
+    if (args.includes('--json'))
+      out(JSON.stringify({ ...report, newlyMarked: marked, progress }, null, 2));
+    else {
+      for (const line of stale.staleLines(report)) out(line);
+      if (what === 'repair')
+        out(
+          marked
+            ? `${marked} stocks marked for the companion's next lab passes (one every 10 minutes).`
+            : 'Nothing new to mark.',
+        );
+      out(stale.progressLine(progress));
+    }
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -1765,9 +1824,11 @@ async function main(argv: string[]): Promise<number> {
       return backtestStore(home, args);
     case 'store-read':
       return storeRead(args, home);
+    case 'lab-features':
+      return labFeatures(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read|lab-features>',
       );
       return 2;
   }

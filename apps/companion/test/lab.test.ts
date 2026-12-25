@@ -24,7 +24,15 @@ import {
 } from '../src/lab';
 import { localDatabase } from '../src/features';
 import { formerInstrumentId } from '../src/lab-former';
-import { startLocalStore, type LocalStore } from '../src/store';
+import {
+  hasMark,
+  markStale,
+  progressLine,
+  repairProgress,
+  staleFeatures,
+  staleLines,
+} from '../src/lab-stale';
+import { connectRunningStore, startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
 
 /**
@@ -508,6 +516,79 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     // Once: the next pass has nothing to do.
     const next = await pass(now);
     expect([next.featureRows, next.rankedDays, next.rebased]).toEqual([0, 0, 0]);
+  });
+
+  it('finds features that no longer match their bars, and has them worked out again once (N840)', async () => {
+    const sql = store.sql;
+    const id = MEMBERS[8]!.id;
+    const now = new Date('2026-12-19T01:00:00Z');
+    const reader = await connectRunningStore({
+      home: join(dir, 'home'),
+      port,
+      password: 'test-password',
+      readOnly: true,
+    });
+    const check = () => staleFeatures(reader!.sql, (i) => loadSeries(reader!.sql, i));
+    try {
+      const clean = await check();
+      expect(clean.stale).toEqual([]);
+      const [all] = await sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
+      expect(clean).toMatchObject({ stocks: 27, rows: all!.n });
+      expect(staleLines(clean)[1]).toBe('All equal.');
+
+      // As a store from before N839: bars rounded on a new factor, features and mark left alone.
+      await sql`
+        update lab.bar set open = round((open * 0.9871)::numeric, 2),
+               high = round((high * 0.9871)::numeric, 2), low = round((low * 0.9871)::numeric, 2),
+               close = round((close * 0.9871)::numeric, 2)
+         where instrument_id = ${id}`;
+      rebase.set('S09', { before: '2027-01-01', factor: 0.9871 }); // and the feed agrees from here on
+      cents.add('S09');
+      expect((await pass(now)).featureRows).toBe(0); // nothing repairs it by itself
+      const found = await check();
+      expect(found.stale.map((s) => [s.symbol, s.noBar, s.marked])).toEqual([['S09', 0, false]]);
+      expect(found.stale[0]!.differ).toBeGreaterThan(1_000);
+      expect(staleLines(found)[2]).toMatch(/^ {2}S09: [\d,]+ of 2,\d{3} rows, 2016-/);
+      await expect(markStale(reader!.sql, found.stale)).rejects.toThrow(/read-only/);
+
+      expect(await hasMark(sql)).toBe(true);
+      expect(await markStale(sql, found.stale)).toBe(1);
+      expect(await markStale(sql, found.stale)).toBe(0);
+      const out = await pass(now);
+      expect(out.featureRows).toBe(found.stale[0]!.rows);
+      expect(out.rankedDays).toBeGreaterThan(2_000);
+      expect(out.checksFailed).toBe(0);
+      expect((await check()).stale).toEqual([]);
+      const next = await pass(now);
+      expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
+
+      // More stocks than one pass works out: the ranks wait for the last of them, then once.
+      expect(await markStale(sql, MEMBERS.slice(9, 12))).toBe(3);
+      const passes = [];
+      const progress = [await repairProgress(reader!.sql)];
+      for (let i = 0; i < 3; i++) {
+        passes.push(await pass(now, undefined, 10, 2));
+        progress.push(await repairProgress(reader!.sql));
+      }
+      expect(progress.map((p) => [p.marked, p.ranked])).toEqual([
+        [3, true],
+        [1, false],
+        [0, true],
+        [0, true],
+      ]);
+      expect(progressLine(progress[1]!)).toMatch(
+        /1 stocks still .*Don't start a discovery run yet/,
+      );
+      expect(progressLine({ marked: 0, ranked: false })).toContain(
+        "Don't start a discovery run yet",
+      );
+      expect(progressLine(progress[2]!)).toContain('finished');
+      expect(passes.map((p) => p.pendingFeatures)).toEqual([1, 0, 0]);
+      expect(passes.map((p) => p.rankedDays > 2_000)).toEqual([false, true, false]);
+      expect(passes.map((p) => p.rankedDays > 0)).toEqual([false, true, false]);
+    } finally {
+      await reader?.stop();
+    }
   });
 
   it('ranks the universe without a member whose bars stopped, and names it', async () => {

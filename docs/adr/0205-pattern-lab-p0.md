@@ -50,7 +50,11 @@ reuses all of that instead of a second agent.
    `lab.bar_state.features_stale`, until one transaction replaces them; ranks and market context are
    replaced in one transaction too. The `ml_v1` store (ADR 0210) keeps its rows on a dividend.
    Rows made stale before this version are not repaired by it: each is replaced at that stock's
-   next dividend.
+   next dividend, and a stock that pays none any more would stay stale.
+   _Amended 2026-12-25 (N840):_ so the version is installed together with a one-time repair.
+   `tm-companion lab-features repair` compares every stored row with its bars at the check's 1e-5 and
+   marks the stocks that differ; the next lab passes replace their features and rank every day again.
+   It runs only when someone types it. `lab-features check` does the same comparison and only reads.
 3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
    volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored
