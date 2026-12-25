@@ -262,6 +262,11 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     expect(calls).toEqual(['1Min KO']);
     expect((await read(five)).bars).toHaveLength(6); // 13:30 and 13:35 on three days
     expect(await ensure([five])).toBeNull();
+    // N844: hourly bars are built from the same minutes, so nothing more is fetched.
+    const hourly = { ...five, interval: '1h' as const };
+    expect(await ensure([hourly])).toBeNull();
+    expect(calls).toEqual(['1Min KO']);
+    expect((await read(hourly)).bars).toHaveLength(3);
     expect(await intradayThrough(sql, 'bar_1m')).toBe('2024-06-14');
     calls = [];
     await updateNightly(ctx());

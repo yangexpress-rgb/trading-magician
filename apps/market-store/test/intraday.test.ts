@@ -110,9 +110,8 @@ const minuteBars: Record<string, VendorBar[]> = Object.fromEntries(
   SYMBOLS.map((s) => [s, makeMinutes(s)]),
 );
 
-/** Alpaca's 5Min bars as the stand-in builds them: `exact` VWAP, or `trades` (off in the last digits). */
-function fiveOf(list: readonly VendorBar[], mode: 'exact' | 'trades'): VendorBar[] {
-  const size = 300_000;
+/** Alpaca's 5Min (or 1Hour) bars as the stand-in builds them: `exact` VWAP, or `trades` (off in the last digits). */
+function fiveOf(list: readonly VendorBar[], mode: 'exact' | 'trades', size = 300_000): VendorBar[] {
   const buckets = new Map<number, VendorBar[]>();
   for (const b of list) {
     const k = Math.floor(Date.parse(b.t) / size) * size;
@@ -137,7 +136,9 @@ function fiveOf(list: readonly VendorBar[], mode: 'exact' | 'trades'): VendorBar
 
 let fiveMode: 'exact' | 'trades' = 'exact';
 const barsOf = (symbol: string, timeframe: IntradayTimeframe) =>
-  timeframe === '1Min' ? (minuteBars[symbol] ?? []) : fiveOf(minuteBars[symbol] ?? [], fiveMode);
+  timeframe === '1Min'
+    ? (minuteBars[symbol] ?? [])
+    : fiveOf(minuteBars[symbol] ?? [], fiveMode, timeframe === '1Hour' ? 3_600_000 : 300_000);
 
 /**
  * Alpaca's split adjustment of NVDA before 2024-06-10, every adjusted intraday price rounded as
@@ -622,35 +623,44 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     expect(JSON.stringify(b.out)).toBe(JSON.stringify(a.out));
     expect(b.out.NVDA!.length).toBe(3 * MINUTES.length);
     expect(b.pages).toBeGreaterThanOrEqual(a.pages);
+    // N844: hourly bars, built from the minutes, over the same small pages.
+    fiveMode = 'exact';
+    q.timeframe = '1Hour';
+    const hours = await walk(store);
+    expect(JSON.stringify(hours.out)).toBe(JSON.stringify((await walk(railwayAlpaca)).out));
+    expect(hours.pages).toBeGreaterThan(1);
   });
 
-  it('serves 5-minute bars built from 1-minute bars exactly as the app reads Alpaca’s', async () => {
-    fiveMode = 'exact';
-    const railway = createAlpacaHistory(railwayAlpaca, { now: () => NOW, openingAuctions: true });
-    const studio = createStoreHistory(sql, { rounding, now: () => NOW, openingAuctions: true });
-    for (const adjustment of ['none', 'split_only'] as const) {
-      const reqs: BarRequest[] = SYMBOLS.map((symbol) => ({
-        instrumentId: symbol,
-        symbol,
-        assetClass: 'stock',
-        interval: '5m',
-        from: '2024-06-03',
-        to: '2024-06-11',
-        adjustment,
-        session: 'regular',
-      }));
-      const a = await railway.getBarsMany!(reqs);
-      const b = await studio.getBarsMany!(reqs);
-      for (const [i, x] of a.entries()) {
-        const y = b[i]!;
-        if (x instanceof Error || y instanceof Error) throw x instanceof Error ? x : y;
-        expect(y.bars.length).toBeGreaterThan(0);
-        expect(JSON.stringify(y.bars)).toBe(JSON.stringify(x.bars));
-        expect(y.dataVersion).toBe(x.dataVersion);
-        expect(y.warnings).toEqual(x.warnings);
+  it.each(['5m', '1h'] as const)(
+    'serves %s bars built from 1-minute bars exactly as the app reads Alpaca’s',
+    async (interval) => {
+      fiveMode = 'exact';
+      const railway = createAlpacaHistory(railwayAlpaca, { now: () => NOW, openingAuctions: true });
+      const studio = createStoreHistory(sql, { rounding, now: () => NOW, openingAuctions: true });
+      for (const adjustment of ['none', 'split_only'] as const) {
+        const reqs: BarRequest[] = SYMBOLS.map((symbol) => ({
+          instrumentId: symbol,
+          symbol,
+          assetClass: 'stock',
+          interval,
+          from: '2024-06-03',
+          to: '2024-06-11',
+          adjustment,
+          session: 'regular',
+        }));
+        const a = await railway.getBarsMany!(reqs);
+        const b = await studio.getBarsMany!(reqs);
+        for (const [i, x] of a.entries()) {
+          const y = b[i]!;
+          if (x instanceof Error || y instanceof Error) throw x instanceof Error ? x : y;
+          expect(y.bars.length).toBeGreaterThan(0);
+          expect(JSON.stringify(y.bars)).toBe(JSON.stringify(x.bars));
+          expect(y.dataVersion).toBe(x.dataVersion);
+          expect(y.warnings).toEqual(x.warnings);
+        }
       }
-    }
-  });
+    },
+  );
 
   it('refuses intraday bars it was not filled with instead of answering empty', async () => {
     const studio = createStoreHistory(sql, { rounding, now: () => NOW });
@@ -688,6 +698,18 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     expect(study.differing.vw).toBe(study.compared);
     expect(study.differing.o + study.differing.c + study.differing.v + study.differing.n).toBe(0);
     expect(study.recommended).toBe('stored');
+    // N844: hourly bars measured the same way, all their prices equal.
+    const hourly = await runCompareFive(
+      sql,
+      intradayVendor,
+      sample,
+      { from: '2024-06-03', to: '2024-06-11' },
+      '1Hour',
+    );
+    expect(hourly.compared).toBeGreaterThan(0);
+    expect(hourly.compared).toBeLessThan(study.compared);
+    expect(hourly.onlyAlpaca + hourly.onlyStore).toBe(0);
+    expect(hourly.differing).toMatchObject({ o: 0, h: 0, l: 0, c: 0, v: 0, n: 0 });
     // The built bars carry the same prices; only the data version (a digest with VWAP) differs.
     const railway = createAlpacaHistory(railwayAlpaca, { now: () => NOW });
     const built = createStoreHistory(sql, { rounding, now: () => NOW, fiveMinute: 'aggregate' });

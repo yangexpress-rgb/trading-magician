@@ -290,7 +290,7 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
     }
   });
 
-  it('pins a 5-minute run to the Studio, never an hourly one (N836)', async () => {
+  it('pins hourly and 5-minute runs to the Studio (N836, N844)', async () => {
     const pin = async (interval: '1h' | '5m') => {
       const s = await as(admin, (tx) =>
         createStrategy(tx, admin, {
@@ -302,11 +302,12 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
         startBacktest(tx, admin, s.id, { ...inputs, ...SHORT }, { pinnedRunner: 'studio' }),
       );
     };
-    await expect(pin('1h')).rejects.toThrow(/no hourly bars/);
-    const five = await pin('5m');
-    expect(five.waitingFor).toBe('studio');
-    expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
-    expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(five.id);
+    for (const interval of ['1h', '5m'] as const) {
+      const run = await pin(interval);
+      expect(run.waitingFor).toBe('studio');
+      expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+      expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(run.id);
+    }
   });
 
   it('sends a run the Studio finds it cannot serve to Railway (N836)', async () => {

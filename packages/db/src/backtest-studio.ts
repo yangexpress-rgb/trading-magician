@@ -33,16 +33,17 @@ export const STUDIO_MAX_ATTEMPTS = 2;
 export const STUDIO_OFFLINE_AFTER_MS = LAB_HOST_OFFLINE_AFTER_MS;
 
 /**
- * The bar sizes the Studio's store serves to every back test (N836). It has no hourly bars, and
- * its 1-minute bars, which 5-minute ones are built from, are not backfilled yet: add '5m' here
- * once `backfill-minute` is done and 5-minute pairs match Railway's.
+ * The bar sizes the Studio's store serves to every back test (N836). Its 1-minute bars, which
+ * 5-minute and hourly ones are built from, are not backfilled yet: add each size here once
+ * `backfill-minute` is done and that size's pairs match Railway's.
  */
 export const STUDIO_BARS: readonly BarInterval[] = ['1d'];
 /**
- * The sizes a run pinned to the Studio may read (N824): 5-minute bars too, which the store then
- * fetches for that run alone (N834), so 5-minute pairs can be compared before they are routed.
+ * The sizes a run pinned to the Studio may read (N824): 5-minute and hourly (N844) bars too,
+ * whose minutes the store then fetches for that run alone (N834), so pairs can be compared
+ * before they are routed.
  */
-export const STUDIO_PINNED_BARS: readonly BarInterval[] = ['1d', '5m'];
+export const STUDIO_PINNED_BARS: readonly BarInterval[] = ['1d', '1h', '5m'];
 
 /** Whether the Studio's store serves everything a run reads: no options, only these bars (N836). */
 export const studioServes = (

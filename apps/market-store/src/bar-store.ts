@@ -16,8 +16,8 @@ import { createStoreHistory, createStoreOptionsHistory, readThroughOf } from './
  * The bars come from the store alone; `ensure`, called before a run, fills it with what the
  * run needs and it lacks (N834).
  *
- * `bars` serves daily, 5-minute (from the stored 1-minute bars, or Alpaca's stored 5Min bars
- * per the store's `fiveMinuteSource`) and, through the transport, 1-minute bars (N818).
+ * `bars` serves daily, hourly (built from the stored 1-minute bars, N844), 5-minute (built the
+ * same way, or Alpaca's stored 5Min bars per the store's `fiveMinuteSource`) and, through the transport, 1-minute bars (N818).
  * `optionsHistory` is the options history Railway's back tests use, over the store; the
  * companion does not read it yet (option-leg runs stay on Railway until enabled there).
  */

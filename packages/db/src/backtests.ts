@@ -442,7 +442,7 @@ export async function startBacktest(
       'invalid_state',
       optionsLegs
         ? 'Options back tests can’t run on the Mac Studio yet: it has no options history'
-        : 'Hourly back tests can’t run on the Mac Studio yet: its store has no hourly bars',
+        : 'This back test can’t run on the Mac Studio: its store has no bars of a size it reads',
     );
   }
 

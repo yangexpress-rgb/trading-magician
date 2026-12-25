@@ -254,14 +254,15 @@ export async function lackingBars(
   const intraday = new Map<string, LackingBars['intraday'][number]>();
   const final = lastFinalDay(at);
   const behind = await behindDaily(sql, requests, known, unread, final);
-  const series: IntradaySeries = options.fiveMinute === 'stored' ? 'bar_5m' : 'bar_1m';
   for (const r of requests) {
-    if (r.interval !== '5m') continue;
+    if (r.interval !== '5m' && r.interval !== '1h') continue;
+    const series: IntradaySeries =
+      r.interval === '5m' && options.fiveMinute === 'stored' ? 'bar_5m' : 'bar_1m';
     // The app's Alpaca code asks two days past the end, to be sure of the last session.
     const wantedTo = addDays(r.to, 2);
     const to = wantedTo < final ? wantedTo : final;
     if (r.from > to) continue;
-    const key = `${r.from}|${to}`;
+    const key = `${series}|${r.from}|${to}`;
     const g = intraday.get(key) ?? { series, from: r.from, to, instruments: [] };
     const inst = known.get(r.symbol);
     if (inst && !g.instruments.some((x) => x.instrumentId === inst.instrumentId))
@@ -274,7 +275,7 @@ export async function lackingBars(
       (
         await missingIntraday(
           sql,
-          series,
+          g.series,
           g.instruments.map((i) => i.instrumentId),
           g.from,
           g.to,
@@ -357,7 +358,8 @@ export interface StoreReadOptions {
   asOfVersion?: () => number | null;
 }
 
-const FIVE_MIN = 5 * 60_000;
+/** The bar sizes built from the stored 1-minute bars, in minutes. */
+const BUILT_MINUTES = { '5Min': 5, '1Hour': 60 } as const;
 
 /** The store as the slice of Alpaca's API that the app's history and options code calls. */
 export function storeTransport(
@@ -367,18 +369,23 @@ export function storeTransport(
   const now = options.now ?? (() => new Date());
 
   /**
-   * 1-minute and 5-minute bars in Alpaca's shape and paging (N818): symbols in
+   * 1-minute, 5-minute and hourly (N844) bars in Alpaca's shape and paging (N818): symbols in
    * name order, each one's bars oldest first, at most `limit` a page, a page
    * token while more may follow. Adjusted like the daily bars (raw × the
    * current factors of each bar's New York day).
    */
-  async function intraday(query: Query, timeframe: '1Min' | '5Min') {
+  async function intraday(query: Query, timeframe: '1Min' | '5Min' | '1Hour') {
     const adjustment = String(query.adjustment ?? 'raw') as Adjustment;
     if (!ADJUSTMENTS.has(adjustment)) {
       throw new AlpacaRequestError(422, undefined, `Adjustment ${adjustment} is not served`);
     }
-    const aggregate = timeframe === '5Min' && (options.fiveMinute ?? 'aggregate') === 'aggregate';
-    const series: IntradaySeries = timeframe === '1Min' || aggregate ? 'bar_1m' : 'bar_5m';
+    // Hourly bars are always built: the store keeps none of Alpaca's own (N844).
+    const minutes =
+      timeframe === '1Min' ||
+      (timeframe === '5Min' && (options.fiveMinute ?? 'aggregate') === 'stored')
+        ? null
+        : BUILT_MINUTES[timeframe];
+    const series: IntradaySeries = timeframe === '1Min' || minutes ? 'bar_1m' : 'bar_5m';
     const symbols = symbolList(query).sort();
     const start = Date.parse(String(query.start));
     const end = query.end ? Date.parse(String(query.end)) : now().getTime();
@@ -425,17 +432,19 @@ export function storeTransport(
       const ownerIds = withFormers(owners, [r.instrumentId]);
       let rows: IntradayRow[];
       let more: boolean;
-      if (aggregate) {
-        // Whole buckets only: Alpaca's 5Min bar at t holds minutes [t, t + 5).
+      if (minutes) {
+        // Whole buckets only: Alpaca's 5Min bar at t holds minutes [t, t + 5), its 1Hour bar
+        // [t, t + 60).
+        const size = minutes * 60_000;
         const first =
           i === cursor.i && cursor.ts !== undefined
-            ? cursor.ts + FIVE_MIN
-            : Math.ceil(start / FIVE_MIN) * FIVE_MIN;
-        const last = Math.floor(end / FIVE_MIN) * FIVE_MIN + FIVE_MIN - 1;
-        const want = remaining * 5 + 5;
-        const minutes = await readTickerRows(sql, 'bar_1m', ownerIds, first, last, want, true);
-        const buckets = aggregateBars(minutes, 5);
-        more = minutes.length === want;
+            ? cursor.ts + size
+            : Math.ceil(start / size) * size;
+        const last = Math.floor(end / size) * size + size - 1;
+        const want = (remaining + 1) * minutes;
+        const read = await readTickerRows(sql, 'bar_1m', ownerIds, first, last, want, true);
+        const buckets = aggregateBars(read, minutes);
+        more = read.length === want;
         if (more) buckets.pop();
         rows = buckets.slice(0, remaining);
         more = more || buckets.length > remaining;
@@ -473,12 +482,12 @@ export function storeTransport(
   }
 
   async function bars(query: Query) {
-    if (query.timeframe === '1Min' || query.timeframe === '5Min') {
+    if (query.timeframe === '1Min' || query.timeframe === '5Min' || query.timeframe === '1Hour') {
       return intraday(query, query.timeframe);
     }
     if (query.timeframe !== '1Day') {
       throw new BarsNotHeldError(
-        "the Mac Studio's market store holds daily, 5-minute and 1-minute bars only",
+        "the Mac Studio's market store serves daily, hourly, 5-minute and 1-minute bars only",
       );
     }
     const adjustment = String(query.adjustment ?? 'raw') as Adjustment;
