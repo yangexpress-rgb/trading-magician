@@ -151,7 +151,7 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
       third Friday of March, June, September and December) after `SP500_CHANGES_CHECKED` and the
       last listed change has taken effect, so the hand-kept list is not forgotten.
 
-11. **Corrected bars make a new revision of a row (N855, 2026-12-25).** Since 2026-12-17 the daily
+11. **Corrected bars make a new revision of a row (N856, 2026-12-25).** Since 2026-12-17 the daily
     job makes each day's rows from the read soon after the close, which can hold part of the day's
     volume, and nothing went back to them. On the ML host the volume columns of Dec 17 to 23
     differed from their bars for most stocks (found by the PR 808 comparison). Now a read that

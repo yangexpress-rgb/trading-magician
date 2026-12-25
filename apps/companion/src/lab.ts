@@ -149,7 +149,7 @@ export const LAB_SCHEMA = [
   // read soon after the close can hold part of the day's volume, and the next evening's read holds
   // it all. The feature step works that day and every later one out again, then clears this.
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS features_from date`,
-  // The same for the ML feature store's rows (N855), which keep the row they replace.
+  // The same for the ML feature store's rows (N856), which keep the row they replace.
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS ml_from date`,
   // What made a stored history be downloaded again, kept before the download replaces it (owner,
   // 2026-12-21): each overlap day's stored and fetched closes, adjusted and as traded. Only added
@@ -645,7 +645,7 @@ async function storeBars(
   }
   await sql.begin(async (tx) => {
     if (plan.full) {
-      // The download can also bring the last days' whole volume: ml_v1 rows made before it (N855).
+      // The download can also bring the last days' whole volume: ml_v1 rows made before it (N856).
       const from = await firstNewVolume(tx as unknown as postgres.Sql, id, rawByDay);
       if (from) await markMlFrom(tx as unknown as postgres.Sql, id, from);
       await tx`delete from lab.bar where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
@@ -661,7 +661,7 @@ async function storeBars(
       // A dividend's re-basing scales every earlier price by one factor, but the feed rounds the
       // scaled prices to the cent, so ratios between days move by about 1e-4: the library's
       // features are worked out again too (N839). ml_v1 rows and labels are not (ADR 0205), apart
-      // from the last days' when their volume was still short (N855).
+      // from the last days' when their volume was still short (N856).
       await tx`
         update lab.bar_state set features_stale = exists (
                  select 1 from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR})
@@ -765,7 +765,7 @@ async function markCorrected(
 
 /**
  * ml_v1 rows from `from` on rest on a bar corrected since: worked out again, the rows before kept
- * in `lab.ml_feature_prior` (N855). Without an id, every instrument's.
+ * in `lab.ml_feature_prior` (N856). Without an id, every instrument's.
  */
 async function markMlFrom(tx: postgres.Sql, id: string | null, from: string): Promise<void> {
   await tx`

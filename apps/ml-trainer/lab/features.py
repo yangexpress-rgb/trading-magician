@@ -281,7 +281,7 @@ def members_digest(periods: list[tuple[str, str, str, str | None]], year: int) -
 
 def revised_rows(conn: Any) -> dict[int, tuple[str, int]]:
     """Per year, when its rows were last replaced because their bars were corrected, and how many
-    replacements it has had (N855). A store from before that keeps no such table."""
+    replacements it has had (N856). A store from before that keeps no such table."""
     if not conn.execute("select to_regclass('lab.ml_feature_prior')").fetchone()[0]:
         return {}
     return {

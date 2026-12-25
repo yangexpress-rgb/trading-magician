@@ -913,7 +913,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
   });
 
-  it('replaces ml_v1 rows of corrected bars and keeps the rows before (N855)', async () => {
+  it('replaces ml_v1 rows of corrected bars and keeps the rows before (N856)', async () => {
     const sql = store.sql;
     const id = MEMBERS.find((m) => m.symbol === 'S05')!.id;
     // The test above: S05's Tuesday was read with a third of its volume, then in full.
@@ -937,7 +937,7 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(left).toBeUndefined();
   });
 
-  it('corrects the volume values of days made before N855 once, from their bars', async () => {
+  it('corrects the volume values of days made before N856 once, from their bars', async () => {
     const sql = store.sql;
     const { correctMlVolumes, exportMlParquet, mlVolumeLines } = await import('../src/lab-ml');
     const load = (i: string) => loadSeries(sql, i);

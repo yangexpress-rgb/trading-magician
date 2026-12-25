@@ -60,6 +60,25 @@ export interface Mismatch {
   store: number | null;
 }
 
+/** A stock with a bar that differs (N855): every one of them, however many figures differ. */
+export interface StockOff {
+  symbol: string;
+  series: '1d' | '5m';
+  /** Bars compared on both adjustments, and those that differ in a price, or only one side has. */
+  bars: number;
+  priceBars: number;
+  /** Bars whose volume alone differs. */
+  volumeBars: number;
+  /** The largest price difference as a part of Alpaca's price: 0.32 is 32% off. */
+  worst: number;
+  /** Where that is; the first differing bar where no price differs. */
+  at: string;
+  adjustment: Adjusted;
+  /** The first and the last bar that differs. */
+  first: string;
+  last: string;
+}
+
 /** What one series' check found, over every stock given to it. */
 export interface SeriesResult {
   /** Stocks with at least one bar compared. */
@@ -78,6 +97,8 @@ export interface SeriesResult {
   /** Stocks the store holds no bars for to compare. */
   notHeld: string[];
   mismatches: Mismatch[];
+  /** Every stock that differs, the largest price difference first. */
+  off: StockOff[];
   /** Differing figures beyond `MISMATCHES_MAX`, which are counted and not listed. */
   unlisted: number;
   requests: number;
@@ -88,7 +109,8 @@ const tierOf = (price: number): Tier => (price >= 10 ? 'from10' : price >= 1 ? '
 
 /** Collects one series' figures. */
 class Tally {
-  private readonly stocks = new Set<string>();
+  private readonly stocks = new Map<string, number>();
+  private readonly off = new Map<string, StockOff>();
   private readonly tierStocks: Record<Tier, Set<string>> = {
     from10: new Set(),
     from1: new Set(),
@@ -108,6 +130,7 @@ class Tally {
     outsideSession: { bars: 0, reproduced: 0 },
     notHeld: [],
     mismatches: [],
+    off: [],
     unlisted: 0,
     requests: 0,
   };
@@ -137,7 +160,7 @@ class Tally {
         continue;
       }
       const tier = tierOf(bar.c);
-      this.stocks.add(symbol);
+      this.stocks.set(symbol, (this.stocks.get(symbol) ?? 0) + 1);
       this.tierStocks[tier].add(symbol);
       const counts = [r, r.tiers[tier], ...(changed(bar.t) ? [r.adjusted] : [])];
       for (const c of counts) c.bars += 1;
@@ -145,6 +168,7 @@ class Tally {
         for (const c of counts) c.reproduced += 1;
         if (a?.vw !== s?.vw || a?.n !== s?.n) r.otherFigures += 1;
       }
+      if (found.length) this.note(symbol, adjustment, bar.t, found);
       for (const f of found)
         if (r.mismatches.length < MISMATCHES_MAX)
           r.mismatches.push({ symbol, series: this.series, adjustment, t: bar.t, ...f });
@@ -152,8 +176,41 @@ class Tally {
     }
   }
 
+  private note(
+    symbol: string,
+    adjustment: Adjusted,
+    t: string,
+    found: ReturnType<typeof differences>,
+  ): void {
+    const o = this.off.get(symbol) ?? {
+      symbol,
+      series: this.series,
+      bars: 0,
+      priceBars: 0,
+      volumeBars: 0,
+      worst: 0,
+      at: t,
+      adjustment,
+      first: t,
+      last: t,
+    };
+    this.off.set(symbol, o);
+    if (Date.parse(t) < Date.parse(o.first)) o.first = t;
+    if (Date.parse(t) > Date.parse(o.last)) o.last = t;
+    if (found.every((f) => f.field === 'v')) o.volumeBars += 1;
+    else o.priceBars += 1;
+    for (const { field, alpaca, store } of found) {
+      if (field === 'v' || field === 'bar' || !alpaca || store === null) continue;
+      const by = Math.abs(store - alpaca) / alpaca;
+      if (by > o.worst) Object.assign(o, { worst: by, at: t, adjustment });
+    }
+  }
+
   done(): SeriesResult {
     this.result.stocks = this.stocks.size;
+    this.result.off = [...this.off.values()]
+      .map((o) => ({ ...o, bars: this.stocks.get(o.symbol) ?? 0 }))
+      .sort((a, b) => b.worst - a.worst || (a.symbol < b.symbol ? -1 : 1));
     for (const t of ['from10', 'from1', 'below1'] as const)
       this.result.tiers[t].stocks = this.tierStocks[t].size;
     return this.result;
@@ -507,6 +564,34 @@ export function seriesText(label: string, r: SeriesResult): string {
     (r.notHeld.length ? `; not held: ${r.notHeld.join(', ')}` : '') +
     '.'
   );
+}
+
+/** How many stocks are off by how much: a missing factor shows here, rounding does not. */
+export function offText(label: string, off: readonly StockOff[]): string {
+  const over = (part: number) => off.filter((o) => o.worst > part).length;
+  return (
+    `${label}: ${n(off.length)} stocks differ. A price is off by more than 1% in ${n(over(0.01))}, ` +
+    `by more than 0.1% in ${n(over(0.001))}, by less in ${n(over(0) - over(0.001))}; ` +
+    `in ${n(off.filter((o) => o.worst === 0).length)} no price differs, only volume or a missing bar.`
+  );
+}
+
+/** Every stock that differs as CSV lines, a heading first. */
+export function offCsv(off: readonly StockOff[]): string {
+  const line = (o: StockOff) =>
+    [
+      o.symbol,
+      o.series,
+      o.bars,
+      o.priceBars,
+      o.volumeBars,
+      (o.worst * 100).toFixed(4),
+      o.at,
+      o.adjustment,
+      o.first,
+      o.last,
+    ].join(',');
+  return `${['symbol,series,bars,price_bars,volume_bars,worst_percent,worst_at,adjustment,first,last', ...off.map(line)].join('\n')}\n`;
 }
 
 // ---------------------------------------------------------------------------

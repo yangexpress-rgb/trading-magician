@@ -255,7 +255,7 @@ def test_job_writes_parquet_by_year_with_manifest(tmp_path):
             cwd=ROOT, env=env, capture_output=True, text=True, check=True,
         )
         assert (out / "ml_v1" / "year=2016" / "data.parquet").stat().st_mtime_ns == before
-        # A row of it is replaced after a corrected bar (N855): written again, once.
+        # A row of it is replaced after a corrected bar (N856): written again, once.
         with psycopg.connect(url, autocommit=True) as c:
             c.execute(
                 "create table lab.ml_feature_prior (version text, instrument_id uuid, day date, revision int, "

@@ -33,7 +33,7 @@ export const LAB_ML_SCHEMA = [
    )`,
   `CREATE INDEX IF NOT EXISTS lab_ml_feature_day_idx ON lab.ml_feature (version, day)`,
   // Which version of the row this is: 1 as first worked out, one more each time a corrected bar
-  // replaced it (N855). Every reader reads lab.ml_feature, so the newest; the rows before are
+  // replaced it (N856). Every reader reads lab.ml_feature, so the newest; the rows before are
   // kept beside it and never changed.
   `ALTER TABLE lab.ml_feature ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1`,
   `CREATE TABLE IF NOT EXISTS lab.ml_feature_prior (
@@ -197,7 +197,7 @@ export async function refreshMlInstruments(
 }
 
 /**
- * Replaces stored rows whose values changed, keeping each row it replaces (N855). Rows equal to
+ * Replaces stored rows whose values changed, keeping each row it replaces (N856). Rows equal to
  * what is stored stay as they are. One transaction per call, given by the caller.
  */
 async function replaceMlRows(
@@ -238,7 +238,7 @@ export const ML_REASON_VOLUME = 'volume of days first read before it was final';
  * `ml_v1` rows for instruments whose bars are ahead of their stored features.
  * New bars append; a history worked out again (new basis) was dropped by the
  * bar loader and comes back whole. Rows resting on a bar corrected since are
- * replaced, the ones before kept (N855).
+ * replaced, the ones before kept (N856).
  */
 export async function computeMlFeatures(
   sql: postgres.Sql,
@@ -317,7 +317,7 @@ export interface MlVolumeDay {
 }
 
 /**
- * The one-time correction of the days first read before their volume was final (N855; owner,
+ * The one-time correction of the days first read before their volume was final (N856; owner,
  * 2026-12-25): the four volume columns only, from the bars held now. Every other value stays as it
  * was, and the row before is kept. Without `write` it only compares.
  */
@@ -375,7 +375,7 @@ function sameValue(a: number, b: number): boolean {
   return Math.abs(a - b) <= ML_VOLUME_TOLERANCE * Math.max(Math.abs(a), Math.abs(b));
 }
 
-/** Whether this store keeps replaced rows: a companion with N855 has run on it. */
+/** Whether this store keeps replaced rows: a companion with N856 has run on it. */
 export async function keepsPriorMlRows(sql: postgres.Sql): Promise<boolean> {
   const [row] = await sql<{ there: boolean }[]>`
     select to_regclass('lab.ml_feature_prior') is not null as there`;
@@ -565,7 +565,7 @@ export async function exportMlParquet(
   const [done] = await sql<
     { through: string | null; ok: boolean; ran_at: Date | string; members: string | null }[]
   >`select through::text, ok, ran_at, members from lab.ml_export where id = 1`;
-  // Rows replaced since the last build (N855) are written to the files too.
+  // Rows replaced since the last build (N856) are written to the files too.
   const [revised] = await sql<{ since: boolean }[]>`
     select coalesce(max(replaced_at) > (select ran_at from lab.ml_export where id = 1), false) as since
       from lab.ml_feature_prior where version = ${ML_FEATURE_VERSION}`;

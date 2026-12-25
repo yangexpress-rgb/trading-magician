@@ -46,7 +46,7 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion lab-features <check|repair> [--json]    (N840: compares every stored Pattern Lab feature with its
  *                                                         bars; check only reads, repair marks the stocks that
  *                                                         differ and the running companion works them out again)
- *   tm-companion ml-features <check|correct> [--from YYYY-MM-DD] [--json] (N855: compares ml_v1's volume columns with
+ *   tm-companion ml-features <check|correct> [--from YYYY-MM-DD] [--json] (N856: compares ml_v1's volume columns with
  *                                                         the bars; correct replaces them and keeps the rows before)
  */
 
@@ -1764,7 +1764,7 @@ async function labFeatures(args: string[], home: string): Promise<number> {
 }
 
 /**
- * The ML feature store's volume columns against their bars (N855). `check` cannot write. `correct`
+ * The ML feature store's volume columns against their bars (N856). `check` cannot write. `correct`
  * replaces them in the rows from `--from` (the first day the daily job made) and keeps the rows
  * before; the companion's next pass writes the files again.
  */
