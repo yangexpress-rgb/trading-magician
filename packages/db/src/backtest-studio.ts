@@ -220,17 +220,22 @@ export async function recordStudioStore(
   return rows.length > 0;
 }
 
+/** The note of a run Railway took because the Studio's store was busy (N851). */
+export const STORE_BUSY_NOTE =
+  "The Mac Studio's market store was being written to (a download or the nightly update) and lacked data for this run, so the run was sent to Railway.";
+
 /**
  * Hands a run back to the queue untouched (N817): the Studio stops it before an index-outlook
  * window, or finds it trades options. The attempt is not counted, and what the claim wrote
  * is cleared. With `optionsLegs` the run is marked for Railway's worker, which then takes it
- * whatever the setting (N836), and any pin to the Studio is dropped.
+ * whatever the setting (N836), and any pin to the Studio is dropped. `toRailway` marks it the same
+ * way for another reason, which is kept as the run's note (N851).
  */
 export async function releaseRun(
   tx: Transaction,
   runId: string,
   worker: string,
-  options: { optionsLegs?: boolean } = {},
+  options: { optionsLegs?: boolean; toRailway?: { note: string } } = {},
 ): Promise<boolean> {
   const rows = await tx
     .update(backtestRuns)
@@ -248,7 +253,11 @@ export async function releaseRun(
       storeVersion: null,
       dataThrough: null,
       storeFetched: null,
-      ...(options.optionsLegs ? { optionsLegs: true, railwayOnly: true, pinnedRunner: null } : {}),
+      ...(options.optionsLegs ? { optionsLegs: true } : {}),
+      ...(options.optionsLegs || options.toRailway
+        ? { railwayOnly: true, pinnedRunner: null }
+        : {}),
+      ...(options.toRailway ? { runNote: options.toRailway.note.slice(0, 500) } : {}),
     })
     .where(held(runId, worker))
     .returning({ id: backtestRuns.id });

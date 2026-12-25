@@ -401,9 +401,15 @@ the run will read. For what it lacks, the store opens a version of its own (`det
 `on-demand`), fetches it once within the request cap and outside the outlook windows, and the run
 then starts and reads only the store. It fetches the whole daily history of an instrument, the
 minute bars of the run's months, or the index histories; a symbol it does not know first has the
-app's list read again. It waits up to 10 minutes for an update or backfill that is writing. If
-something can't be had, the run does not start, and its message says what and why. Minute bars
-fetched for one run do not start the nightly minute update; only `backfill-minute` does.
+app's list read again. It waits up to a minute for an update or backfill that is writing (10 minutes
+before N851). If something can't be had, the run does not start, and its message says what and why.
+Minute bars fetched for one run do not start the nightly minute update; only `backfill-minute` does.
+
+**A busy store sends the run to Railway (N851).** When that wait ends with the other writer still at
+work, the run does not fail: the app marks it `railway_only`, drops any pin to the Studio, and
+Railway runs it. Its page shows "Ran on: Railway staging worker" and a note saying why. The app does
+this on the Studio's own sentence, so it needs no install there. A run whose data the store holds is
+not affected: it runs on the Studio during a download.
 
 **Days after the last update are read first (N836).** A run may end after the last day the store
 read. Its bars would then stop early, and the run would complete as if the later days had not
