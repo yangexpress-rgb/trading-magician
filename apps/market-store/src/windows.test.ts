@@ -38,9 +38,14 @@ describe('outlook windows', () => {
     expect(new Date(winter!.start).toISOString()).toBe('2026-12-22T13:40:00.000Z');
   });
 
-  it('keeps the windows on weekends and holidays too', () => {
-    expect(windowAt(ny('2026-12-25T21:10'))?.name).toBe('evening');
-    expect(windowAt(ny('2026-12-26T09:00'))?.name).toBe('pre-open');
+  it('has no window on weekends and holidays (N858)', () => {
+    for (const d of ['2026-12-25', '2026-12-26', '2026-12-27'])
+      for (const t of ['09:00', '12:30', '15:30', '21:10'])
+        expect(windowAt(ny(`${d}T${t}`))).toBeUndefined();
+    // The next one after Christmas Friday is Monday morning's.
+    expect(new Date(nextWindow(ny('2026-12-25T10:00')).start).toISOString()).toBe(
+      '2026-12-28T13:40:00.000Z',
+    );
   });
 
   it('names the next window and the next 22:00 run', () => {
@@ -77,6 +82,17 @@ describe('WindowGuard', () => {
     // Outside a window it returns at once.
     await guard.clear();
     expect(slept).toHaveLength(1);
+  });
+
+  it('does not wait on a holiday (N858)', async () => {
+    const guard = new WindowGuard({
+      now: () => ny('2026-12-25T15:20'),
+      sleep: async () => {
+        throw new Error('should not wait');
+      },
+    });
+    await guard.clear();
+    expect(guard.pauses).toBe(0);
   });
 
   it('can be turned off (one-off owner commands)', async () => {

@@ -80,6 +80,8 @@ may be kept.
 6. **Updater limits.** At night, capped at about 10% of the shared Alpaca request budget, off the
    outlook windows (09:05–09:20, 15:50 or 12:50 on half days, 16:25–16:50, 21:25–21:50 New York).
    _Amended 2026-12-24 (N835):_ the copies from Railway keep off the outlook windows too.
+   _Amended 2026-12-25 (N858):_ the windows are kept on trading days only, because no outlook run is
+   due on weekends and holidays.
 7. **Railway keeps recording** what cannot be fetched again (the evening option chains, CBOE
    pages); the Studio mirrors it nightly. Non-bar inputs that live in Core (earnings, filings,
    option signals, rates, short interest, group membership) are mirrored and versioned in P1.
