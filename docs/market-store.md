@@ -65,16 +65,35 @@ its adjustment, the warnings and the data version's digest come from the same co
 A symbol the store does not hold, or whose first read was cut short (it has no `store.coverage`
 row), is refused, never answered empty.
 
-**Events with no price (N838).** The factor of a spin-off needs the spun-off company's close, and
-that of a dividend a higher close before it. Where the store has neither, the event takes the factor
-Alpaca itself applied, read off `store.bar_1d_adj`. Its row is tagged status `vendor_adjusted`:
-derived from the vendor's adjusted series, not from a price. It is the split-and-dividend price
-over the split price before the ex-date, over the same ratio from it on, across up to 20 sessions a
-side so that rounding to cents averages out. A dividend of the same day keeps its own factor; the
-spin-off gets the rest. A factor of 1 means Alpaca changed no price for the event. The factor stays as
-it is while Alpaca's bars agree with it, so a later dividend's rounding is no re-adjustment. Where
-the bars cannot tell, the event stays `unpriced`, its factor 1, and the update's log says why. It
-needs no request and runs with every factor recompute, so with each nightly update.
+**Factors as Alpaca applied them (N838, N852).** The arithmetic above gives Alpaca's prices for most
+events, not for all. Alpaca's list lacks some events and names others that it never applied. A stock
+dividend's rate comes as 0.05 or as 1.05. A dividend or a spin-off is sometimes priced at another
+close than the store's, and a spun-off company may have no close in the store at all. So every
+recompute compares the factors with Alpaca's own adjusted daily bars (`served.ts`; no request):
+
+- Between two ex-dates an adjusted price is raw × one constant, rounded, so each served price allows
+  a small range for that constant. Where the store's constant lies in the ranges, the arithmetic
+  stands and the row is `ok`.
+- Where it does not, the factor is read from every bar before the event. A value that arithmetic can
+  explain (another close in cents, one of two dividends, a plain split ratio) is taken when it lies
+  in the range; else the simplest number in it. The row is `vendor_adjusted`.
+- Where Alpaca's bars move on a day without an event, that day gets a row without an action. It
+  gives way when the list names the event later.
+- An event Alpaca never applied keeps its row with factor 1.
+- A single day that fits nothing around it moves no factor. A correction is used only when it
+  reproduces more of Alpaca's prices than the arithmetic did, and it stays as it is while the bars
+  agree with it.
+
+An event without a price that no served bar tells anything about stays `unpriced`, its factor 1. The
+update's log says how many of Alpaca's adjusted prices the factors reproduce.
+`coverage --unpriced` lists the events with a factor read from the bars.
+
+**Former tickers (N852).** Alpaca lists a split or dividend under the ticker of its day, but returns
+a renamed company's bars whole under today's ticker, adjusted for all of them. When the list names a
+rename that led to a stock's ticker, the store asks for the former ticker's whole history once, then
+records it in `store.symbol_history`; a company renamed twice takes two rounds. Actions under a
+former ticker count until the day before the rename. Where the store also holds the old ticker as a
+stock of its own, the actions stay filed there and count for both.
 
 **Rounding.** Alpaca's rounding of adjusted bars is not published. The store rounds adjusted
 prices to 4 decimals (half-up) and volume to whole shares by default. `compare` measures which
@@ -82,7 +101,9 @@ rounding reproduces Alpaca's numbers exactly and `compare --apply` saves it. Unt
 run against the real API, exact parity with Railway's adjusted bars is **unverified**. Raw bars
 (`adjustment: none`) are byte-identical by construction. Adjusted **intraday** bars, which the
 store computes, are rounded as Alpaca rounds its own (N843; `alpacaPrice` in `adjust.ts`): two
-decimals from $10, three from $1, four below; a price no event changes keeps its own decimals. A
+decimals from $10, three from $1, four below; a price no event changes keeps its own decimals.
+Adjusted volume is whole shares with the fraction cut off, minute by minute for bars built from
+1-minute bars (N852). A
 split leaves many exact half cents, and Alpaca works them out in binary floating point (raw ÷ the
 split, × 100, rounded, ÷ 100), so a few go down: 1208.55 / 10 is 120.85. Measured on Alpaca's own
 bars: SPY's 5-minute bars (12,336 changed prices, read 2026-12-24) and the daily bars of SNDK, NFLX

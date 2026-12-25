@@ -139,16 +139,16 @@ export interface ServedEvent {
   symbol: string;
   day: string;
   event: string;
-  /** What the event multiplies every earlier price by, dividend and spin-off together. */
+  /** What the event multiplies every earlier price by: split, dividend and spin-off together. */
   factor: number;
 }
 
-/** The events of the current factor sets that took Alpaca's own factor (N838). */
+/** The events of the current factor sets that took Alpaca's own factor (N838, N852). */
 export async function servedEvents(sql: Sql): Promise<ServedEvent[]> {
   const rows = await sql<
     { symbol: string; day: string; factor: string; kinds: string[] | null }[]
   >`SELECT i.symbol, f.ex_date::text AS day,
-           (f.dividend_factor * f.spinoff_factor)::text AS factor,
+           (f.split_ratio * f.dividend_factor * f.spinoff_factor)::text AS factor,
            (SELECT array_agg(DISTINCT a.kind ORDER BY a.kind) FROM store.corporate_action a
              WHERE a.vendor = f.vendor AND a.vendor_action_id = ANY (f.action_ids)) AS kinds
       FROM store.factor f
@@ -159,7 +159,9 @@ export async function servedEvents(sql: Sql): Promise<ServedEvent[]> {
   return rows.map((r) => ({
     symbol: r.symbol,
     day: r.day,
-    event: (r.kinds ?? []).map((k) => KIND_WORDS[k] ?? k).join(' and ') || 'corporate action',
+    event:
+      (r.kinds ?? []).map((k) => KIND_WORDS[k] ?? k).join(' and ') ||
+      'move in Alpaca’s bars that its list does not name',
     factor: Number(r.factor),
   }));
 }

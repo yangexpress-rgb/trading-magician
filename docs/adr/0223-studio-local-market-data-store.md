@@ -43,6 +43,11 @@ may be kept.
    the served adjusted bars. Its own arithmetic stays first; Alpaca's bars fill only what it cannot
    price, and the row says so (status `vendor_adjusted`: from the vendor's adjusted series, not from
    a price).
+   _Amended 2026-12-25 (N852):_ Alpaca's bars now decide every factor, not only those without a
+   price. The first check over all stocks reproduced 83% of the daily bars an event changes: splits
+   and dividends under former tickers were missing, and Alpaca's list and its own bars disagree for
+   some events. The arithmetic stands wherever it gives Alpaca's prices; elsewhere the factor is read
+   from the served bars. Former tickers' actions are fetched and counted.
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
    _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside

@@ -11,6 +11,7 @@ import { mismatchText, nightlyPriceCheck } from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
 import {
+  adoptFormerTickers,
   ingestAuctions,
   ingestCorporateActions,
   ingestDailyBars,
@@ -170,16 +171,11 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
         version,
         ctx.log,
       );
-      const actions = await ingestCorporateActions(
-        ctx.sql,
-        ctx.vendor,
-        await symbolsWithHistory(
-          ctx.sql,
-          instruments.map((i) => i.instrumentId),
-        ),
+      const actions = await ingestActions(
+        ctx,
+        instruments,
         { from, to: addDays(today, ACTIONS_AHEAD_DAYS) },
         version,
-        ctx.log,
       );
       const factors = await recomputeFactors(
         ctx.sql,
@@ -232,16 +228,11 @@ export async function readWholeHistory(
   await ingestDailyBars(ctx.sql, ctx.vendor, fresh, range, version, ctx.log);
   await ingestAdjusted(ctx, fresh, range, version);
   await ingestAuctions(ctx.sql, ctx.vendor, fresh, range, version, ctx.log);
-  await ingestCorporateActions(
-    ctx.sql,
-    ctx.vendor,
-    await symbolsWithHistory(
-      ctx.sql,
-      fresh.map((i) => i.instrumentId),
-    ),
+  await ingestActions(
+    ctx,
+    fresh,
     { from: ctx.scopeFrom, to: addDays(days.today, ACTIONS_AHEAD_DAYS) },
     version,
-    ctx.log,
   );
 }
 
@@ -260,19 +251,14 @@ export async function readRecentDays(
   await ingestDailyBars(ctx.sql, ctx.vendor, known, range, version, ctx.log);
   await ingestAdjusted(ctx, known, range, version, ctx.scopeFrom);
   await ingestAuctions(ctx.sql, ctx.vendor, known, range, version, ctx.log);
-  await ingestCorporateActions(
-    ctx.sql,
-    ctx.vendor,
-    await symbolsWithHistory(
-      ctx.sql,
-      known.map((i) => i.instrumentId),
-    ),
+  await ingestActions(
+    ctx,
+    known,
     {
       from: addDays(days.readThrough, -ACTIONS_BACK_DAYS),
       to: addDays(days.today, ACTIONS_AHEAD_DAYS),
     },
     version,
-    ctx.log,
   );
 }
 
@@ -341,6 +327,34 @@ async function symbolsWithHistory(sql: Sql, ids: readonly number[]): Promise<str
      WHERE h.instrument_id IN ${sql(ids as number[])} AND ${lineageRow(sql)}
     ORDER BY symbol`;
   return rows.map((r) => r.symbol);
+}
+
+/**
+ * The corporate actions of these instruments over `range`; a former ticker the list names for the
+ * first time is read whole (N852).
+ */
+async function ingestActions(
+  ctx: RunContext,
+  instruments: readonly ScopeInstrument[],
+  range: { from: string; to: string },
+  version: number,
+) {
+  const ids = instruments.map((i) => i.instrumentId);
+  const symbols = await symbolsWithHistory(ctx.sql, ids);
+  const read = await ingestCorporateActions(ctx.sql, ctx.vendor, symbols, range, version, ctx.log);
+  const former = await adoptFormerTickers(
+    ctx.sql,
+    ctx.vendor,
+    ids,
+    { from: ctx.scopeFrom, to: range.to, today: nyDate(ctx.now()) },
+    version,
+    ctx.log,
+  );
+  return {
+    requests: read.requests + former.requests,
+    actions: read.actions + former.actions,
+    renames: former.renames,
+  };
 }
 
 /**
@@ -463,16 +477,11 @@ export async function updateNightly(ctx: RunContext) {
         ? await ingestAuctions(ctx.sql, ctx.vendor, known, { from, to }, version, ctx.log)
         : null;
       const actions = known.length
-        ? await ingestCorporateActions(
-            ctx.sql,
-            ctx.vendor,
-            await symbolsWithHistory(
-              ctx.sql,
-              known.map((i) => i.instrumentId),
-            ),
+        ? await ingestActions(
+            ctx,
+            known,
             { from: addDays(today, -ACTIONS_BACK_DAYS), to: addDays(today, ACTIONS_AHEAD_DAYS) },
             version,
-            ctx.log,
           )
         : null;
       // Every instrument, every night: a pending ex-date that has arrived changes the set too.
