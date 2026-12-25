@@ -24,6 +24,10 @@ export interface Stage1File {
   commit: string | null;
   snapshot: string;
   counts: Stage1;
+  members: number;
+  leftOut: { symbol: string; reason: string }[];
+  cut: string[];
+  missing: { symbol: string; sessions: number }[];
   coverage: string[];
   priceJumps: { symbol: string; day: string; ratio: number }[];
   entriesAfterJump: { symbol: string; decided: string }[];
@@ -105,8 +109,16 @@ This is the ${last?.year ?? ''} fit, trained through ${last?.trainedThrough ?? '
 
 ## Data
 
-- ${m.membersWithBars} S&P 500 memberships by stock have bars. Left out: ${m.leftOut.length ? m.leftOut.map((x) => `${x.symbol} (${x.reason})`).join('; ') : 'none'}.
-- Tickers cut at a gap of more than ${DEFINITIONS.data.maxGapDays} days, so two companies are never joined: ${m.cut.length ? m.cut.join('; ') : 'none'}.
+- ${s.members} S&P 500 members have bars. Left out: ${s.leftOut.length ? s.leftOut.map((x) => `${x.symbol} (${x.reason})`).join('; ') : 'none'}.
+- Tickers cut where they did not trade for more than ${DEFINITIONS.data.maxGapSessions} sessions, so two companies are never joined: ${s.cut.length ? s.cut.join('; ') : 'none'}.
+- Member sessions without a bar: ${s.missing.reduce((a, x) => a + x.sessions, 0).toLocaleString('en-US')}${
+    s.missing.length
+      ? `, most of them ${s.missing
+          .slice(0, 5)
+          .map((x) => `${x.symbol} (${x.sessions})`)
+          .join(', ')}`
+      : ''
+  }.
 - Closes that moved more than threefold in a session: ${s.priceJumps.length ? s.priceJumps.map((j) => `${j.symbol} ${j.day} (${n2(j.ratio)}x)`).join('; ') : 'none'}. Entries within a year after one: ${s.entriesAfterJump.length}.
 ${s.coverage.map((w) => `- ${w}`).join('\n')}
 - Known weakness: v3b's own rules were chosen after seeing recent years, 2025 and 2026 included, so its record here is flattering in every arm. No price from 2025-01-02 on was read.

@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ARMS, backtestInputs, placeboShifts, type Arm } from './arms';
-import { loadFromStore, priceJumps, readSnapshot, type Manifest } from './data';
+import { loadFromStore, missingDays, priceJumps, readSnapshot, type Manifest } from './data';
 import { DEFINITIONS, definitionsHash } from './definitions';
 import frozen from './frozen.json' with { type: 'json' };
 import { lookaheadDates, lookaheadTest, regimeSeries, type RegimeSeries } from './regime';
@@ -170,6 +170,10 @@ async function stage1() {
     secondsPerRun: seconds,
     counts,
     entries,
+    members: s.universe.members.length,
+    leftOut: s.universe.leftOut,
+    cut: s.cut,
+    missing: missingDays(s, sessions),
     coverage: coverageOf(s).warnings,
     engineWarnings: r.warnings,
     priceJumps: jumps,

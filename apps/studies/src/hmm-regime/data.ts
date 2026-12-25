@@ -9,7 +9,7 @@ import {
   type InstrumentRef,
   type LoadedData,
 } from '@tm/backtest';
-import type { Bar, MembershipSpan } from '@tm/domain';
+import { isLongGap, type Bar, type MembershipSpan } from '@tm/domain';
 import {
   companionHome,
   connect,
@@ -83,10 +83,24 @@ export function universeOf(rows: readonly MemberRow[], spySymbol = 'SPY'): Unive
   return u;
 }
 
+const dayOf = (bar: Bar | undefined) => bar?.start.slice(0, 10) ?? '';
+
+/** A ticker's bars in parts, with no long time without a trade inside one. */
+export function tradedParts(bars: readonly Bar[]): Bar[][] {
+  const parts: { from: number; to: number }[] = [];
+  bars.forEach((b, i) => {
+    if (b.volume.isZero()) return;
+    const part = parts.at(-1);
+    if (part && !isLongGap(dayOf(bars[part.to]), dayOf(b))) part.to = i;
+    else parts.push({ from: i, to: i });
+  });
+  return parts.map((p) => bars.slice(p.from, p.to + 1));
+}
+
 /**
- * Cuts each member's bars at long gaps and gives every membership the part that holds most of its
- * days, so no stock's history joins two companies that had one ticker in turn. A membership with no
- * bars on any of its days is left out.
+ * Cuts each member's bars where the ticker stopped trading for long and gives every membership the
+ * part that holds most of its days, so no stock's history joins two companies that had one ticker
+ * in turn. A membership with no bars on any of its days is left out.
  */
 export function splitAtGaps(
   u: Universe,
@@ -102,26 +116,21 @@ export function splitAtGaps(
   const cut: string[] = [];
   for (const id of u.members) {
     const ref = u.instruments.get(id) as InstrumentRef;
-    const parts: Bar[][] = [];
-    let last = -Infinity;
-    for (const b of series.get(dailyKey(id)) ?? []) {
-      const at = Date.parse(b.start);
-      if (at - last > DEFINITIONS.data.maxGapDays * 86_400_000) parts.push([]);
-      parts.at(-1)?.push(b);
-      last = at;
-    }
+    const parts = tradedParts(series.get(dailyKey(id)) ?? []);
     out.delete(dailyKey(id));
     for (const span of u.memberSpans.get(id) ?? []) {
+      const period = `${span.from} to ${span.to ?? 'now'}`;
       const held = parts.map(
         (part) =>
-          part.filter((b) => {
-            const day = b.start.slice(0, 10);
-            return day >= span.from && (span.to === null || day < span.to);
-          }).length,
+          part.filter((b) => dayOf(b) >= span.from && (span.to === null || dayOf(b) < span.to))
+            .length,
       );
       const most = Math.max(0, ...held);
       if (most === 0) {
-        universe.leftOut.push({ symbol: ref.symbol, reason: 'no bars while it was a member' });
+        universe.leftOut.push({
+          symbol: ref.symbol,
+          reason: `no bars while it was a member, ${period}`,
+        });
         continue;
       }
       const n = held.indexOf(most);
@@ -129,7 +138,7 @@ export function splitAtGaps(
       const own = n === parts.length - 1 ? id : `${id}#${n + 1}`;
       if (parts.length > 1)
         cut.push(
-          `${ref.symbol}, member ${span.from} to ${span.to ?? 'now'}: bars ${part[0]?.start.slice(0, 10)} to ${part.at(-1)?.start.slice(0, 10)}`,
+          `${ref.symbol}, member ${period}: bars ${dayOf(part[0])} to ${dayOf(part.at(-1))}`,
         );
       universe.instruments.set(own, ref);
       universe.memberSpans.set(own, [...(universe.memberSpans.get(own) ?? []), span]);
@@ -185,8 +194,6 @@ interface Snapshot {
   universe: Universe;
   index: IndexInputs;
   series: PackedSeries[];
-  /** Memberships whose ticker's bars were cut at a long gap, and the part each kept. */
-  cut: string[];
   dataVersions: string[];
   warnings: string[];
   leftOutBars: { symbol: string; reason: string }[];
@@ -204,7 +211,6 @@ export interface Manifest {
   spx: { first: string; last: string; days: number };
   vix: { first: string; last: string; days: number };
   leftOut: { symbol: string; reason: string }[];
-  cut: string[];
   warnings: string[];
 }
 
@@ -283,12 +289,10 @@ export async function loadFromStore(dir: string, commit: string | null): Promise
       undefined,
       new Set(universe.members),
     );
-    const split = splitAtGaps(universe, data.series);
     const snapshot: Snapshot = {
-      universe: split.universe,
+      universe,
       index,
-      cut: split.cut,
-      series: [...split.series].map(([key, bars]) => packBars(key, bars)),
+      series: [...data.series].map(([key, bars]) => packBars(key, bars)),
       dataVersions: data.dataVersions,
       warnings: data.warnings,
       leftOutBars: data.leftOut ?? [],
@@ -326,7 +330,6 @@ export async function writeSnapshot(
     spx: span(snapshot.index.spx),
     vix: span(snapshot.index.vix),
     leftOut: [...snapshot.universe.leftOut, ...snapshot.leftOutBars],
-    cut: snapshot.cut,
     warnings: snapshot.warnings,
   };
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -340,24 +343,46 @@ export interface StudyData {
   universe: Universe;
   index: IndexInputs;
   data: LoadedData;
+  /** Memberships whose ticker's bars were cut, and the part each kept. */
+  cut: string[];
 }
 
-/** The snapshot, refused when its bytes are not the ones the manifest names. */
+/** The snapshot with its tickers cut into companies, refused when its bytes are not the ones the manifest names. */
 export async function readSnapshot(dir: string): Promise<StudyData> {
   const manifest = JSON.parse(await readFile(join(dir, MANIFEST_FILE), 'utf8')) as Manifest;
   const bytes = await readFile(join(dir, DATA_FILE));
   if (sha256(bytes) !== manifest.sha256) throw new Error('The snapshot has changed since its load');
   const s = deserialize(bytes) as Snapshot;
+  const split = splitAtGaps(s.universe, new Map(s.series.map((p) => [p.key, unpackBars(p)])));
   return {
     manifest,
-    universe: s.universe,
+    universe: split.universe,
     index: s.index,
+    cut: split.cut,
     data: {
-      series: new Map(s.series.map((p) => [p.key, unpackBars(p)])),
+      series: split.series,
       dataVersions: s.dataVersions,
       warnings: s.warnings,
     },
   };
+}
+
+/** Members' sessions in the sample that have no bar, by symbol, the most first. */
+export function missingDays(
+  s: StudyData,
+  sessions: readonly string[],
+): { symbol: string; sessions: number }[] {
+  return s.universe.members
+    .map((id) => {
+      const held = new Set((s.data.series.get(dailyKey(id)) ?? []).map(dayOf));
+      const spans = s.universe.memberSpans.get(id) ?? [];
+      const missing = sessions.filter(
+        (d) => !held.has(d) && spans.some((x) => d >= x.from && (x.to === null || d < x.to)),
+      );
+      return { symbol: s.universe.instruments.get(id)?.symbol ?? id, sessions: missing.length };
+    })
+    .filter((x) => x.sessions > 0)
+    .sort((a, b) => b.sessions - a.sessions);
 }
 
 export interface PriceJump {

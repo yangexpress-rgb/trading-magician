@@ -80,10 +80,11 @@ export const DEFINITIONS = {
     bars: "Alpaca's split- and dividend-adjusted daily bars as the store holds them, opening auctions included",
     // Tickers whose bars are not the S&P 500 member's (Alpaca serves the ticker's present owner).
     leftOut: ['PARA', 'STI'],
-    // A ticker's bars are cut where none come for more than this many calendar days: what follows
-    // may be another company. Each membership keeps the part that holds most of its days, and two
-    // memberships on different parts are two stocks.
-    maxGapDays: 30,
+    // A ticker's bars are cut where it did not trade for more than this many sessions (the engine's
+    // own long gap): what follows may be another company. Alpaca fills such a time with bars of no
+    // volume, which count as no bars. Each membership keeps the part that holds most of its days,
+    // and two memberships on different parts are two stocks.
+    maxGapSessions: 20,
   },
   arms: {
     A: 'no market gate',

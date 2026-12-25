@@ -121,10 +121,16 @@ describe('the universe', () => {
     ]);
     const one = tradingDays('2017-01-03', '2017-08-31');
     const two = tradingDays('2019-03-20', '2019-06-28');
+    // Alpaca carries the last price through the time between two companies, with no volume.
+    const every = tradingDays('2017-01-03', '2019-06-28');
+    const traded = new Set([...one, ...two]);
+    const carried = walk(every, 3, 0, 0).map((b, i) =>
+      traded.has(every[i] as string) ? b : { ...b, volume: new Decimal(0) },
+    );
     const series = new Map([
       [dailyKey(uuid(1)), walk(one, 1, 0, 0)],
       [dailyKey(uuid(2)), walk([...one, ...two], 2, 0, 0)],
-      [dailyKey(uuid(3)), walk([...one, ...two], 3, 0, 0)],
+      [dailyKey(uuid(3)), carried],
     ]);
     const s = splitAtGaps(u, series);
     expect(s.universe.members).toEqual([uuid(1), uuid(2), uuid(3), `${uuid(3)}#1`]);
@@ -243,7 +249,6 @@ describe('the engine runs', () => {
         dataVersions: [],
         warnings: [],
         leftOutBars: [],
-        cut: [],
       },
       1,
       null,
