@@ -98,7 +98,8 @@ import { scopeInstruments } from './universe';
  *   mirror-indices                 the indices' daily histories (VIX, SPX, NDX, FNG) from Railway
  *   plan [--to D]                  request counts, run times and sizes of every backfill (no request)
  *   compare-1h [--symbols A,B] [--from D] [--to D]
- *                                  Alpaca's hourly bars against those built from 1-minute bars
+ *                                  Alpaca's 30-minute bars, which hourly ones are joined from,
+ *                                  against those built from 1-minute bars
  *   compare-5m [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's 5Min bars against those built from 1-minute bars
  *   update                         the nightly incremental (daily bars, auctions, actions, factors,
@@ -445,7 +446,7 @@ async function main(argv: string[]): Promise<number> {
           vendor,
           await scopeInstruments(sql, symbols),
           { from, to },
-          hourly ? '1Hour' : '5Min',
+          hourly ? '30Min' : '5Min',
         );
         const file = join(
           logDir(e.home),
@@ -453,7 +454,7 @@ async function main(argv: string[]): Promise<number> {
         );
         await writeFile(file, `${JSON.stringify(r, null, 2)}\n`, { mode: 0o600 });
         out(
-          `${hourly ? 'Hourly' : '5-minute'} bars: ${r.identical}/${r.compared} identical to Alpaca's (${r.onlyAlpaca} only at Alpaca, ${r.onlyStore} only built); fields differing: ${JSON.stringify(r.differing)}.`,
+          `${hourly ? '30-minute' : '5-minute'} bars: ${r.identical}/${r.compared} identical to Alpaca's (${r.onlyAlpaca} only at Alpaca, ${r.onlyStore} only built); fields differing: ${JSON.stringify(r.differing)}.`,
         );
         if (hourly) {
           out(`Report: ${file}`);

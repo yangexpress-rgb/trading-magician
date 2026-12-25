@@ -172,19 +172,29 @@ export async function checkAlpacaData(client: AlpacaClient): Promise<AlpacaCheck
   }
 }
 
+/**
+ * Hourly bars are asked as 30-minute bars and joined by clock hour (N847): Alpaca's own hourly
+ * bar at 9:00 holds the trades from 9:00 to 9:30, before the market opens, so its open, high,
+ * low and volume are not the 9:30 to 10:00 session's.
+ */
 const TIMEFRAMES: Partial<Record<BarInterval, string>> = {
   '5m': '5Min',
-  '1h': '1Hour',
+  '1h': '30Min',
   '1d': '1Day',
 };
-const STEP_MS: Partial<Record<BarInterval, number>> = { '5m': 5 * 60_000, '1h': 3_600_000 };
+const STEP_MS = 5 * 60_000;
 const ADJUSTMENTS: Record<PriceAdjustment, string> = {
   none: 'raw',
   split_only: 'split',
   split_and_dividend: 'all',
 };
 const HOUR = 3_600_000;
-const MAX_PAGES = 200;
+/** Pages one request may take, before it is refused: bars are never left out silently (N847). */
+const MAX_PAGES = 1000;
+const tooManyPages = () =>
+  new UnsupportedBarRequestError(
+    'Alpaca sent more bars than one request may read; ask for fewer days',
+  );
 /** Symbols in one multi-symbol bars request (ADR 0087); a day of 5-minute bars for 100 fits one page. */
 export const BATCH_SYMBOLS = 100;
 
@@ -244,10 +254,10 @@ export function createAlpacaHistory(
       );
       for (const [symbol, bars] of Object.entries(result.bars ?? {}))
         raw.set(symbol, [...(raw.get(symbol) ?? []), ...(bars ?? [])]);
-      if (!result.next_page_token) break;
+      if (!result.next_page_token) return raw;
       pageToken = result.next_page_token;
     }
-    return raw;
+    throw tooManyPages();
   };
 
   /**
@@ -317,6 +327,7 @@ export function createAlpacaHistory(
       }
       raw.push(...(result.bars[req.symbol] ?? []));
       if (!result.next_page_token) break;
+      if (page === MAX_PAGES - 1) throw tooManyPages();
       pageToken = result.next_page_token;
     }
     const opens = await auctionOpens(req, [req.symbol], new Map([[req.symbol, raw]]));
@@ -363,6 +374,8 @@ export function createAlpacaHistory(
               for (const [symbol, bars] of Object.entries(result.bars ?? {}))
                 raw.set(symbol, [...(raw.get(symbol) ?? []), ...(bars ?? [])]);
               if (!result.next_page_token) break;
+              // Read one symbol at a time below, each with pages of its own.
+              if (page === MAX_PAGES - 1) throw tooManyPages();
               pageToken = result.next_page_token;
             }
           } catch (e) {
@@ -476,11 +489,23 @@ function toSeries(
       from = open;
       to = close;
     } else {
-      from = Math.max(start, open);
-      to = Math.min(start + (STEP_MS[req.interval] ?? HOUR), close);
-      if (from >= to) continue;
+      // A bar that starts before the open holds trades from before it: never the session's.
+      if (start < open || start >= close) continue;
+      // Hourly: the clock hour this half hour is in, within the session (N847).
+      const step = req.interval === '1h' ? HOUR : STEP_MS;
+      const bucket = Math.floor(start / step) * step;
+      from = Math.max(bucket, open);
+      to = Math.min(bucket + step, close);
     }
     if (to > cutoff) continue;
+    const last = bars.at(-1);
+    if (req.interval === '1h' && last && Date.parse(last.start) === from) {
+      last.high = Decimal.max(last.high, b.h);
+      last.low = Decimal.min(last.low, b.l);
+      last.close = new Decimal(b.c);
+      last.volume = last.volume.plus(b.v);
+      continue;
+    }
     let o = b.o;
     let h = b.h;
     let l = b.l;

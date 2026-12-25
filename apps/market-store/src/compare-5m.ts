@@ -19,7 +19,7 @@ import type { IntradayVendor } from './vendor';
  * tests read Alpaca's stored 5Min bars (`fiveMinuteSource: stored`, after
  * `backfill-minute --series 5m`). It reads; it writes nothing to the store.
  *
- * `compare-1h` (N844) does the same for hourly bars. Those are always built, so it only
+ * `compare-1h` (N844) does the same for the 30-minute bars hourly ones are joined from (N847). Those are always built, so it only
  * measures: a VWAP or volume that differs changes the data version, not a back test's prices.
  */
 
@@ -99,7 +99,7 @@ export async function runCompareFive(
   vendor: IntradayVendor,
   instruments: readonly ScopeInstrument[],
   range: { from: string; to: string },
-  timeframe: '5Min' | '1Hour' = '5Min',
+  timeframe: '5Min' | '30Min' = '5Min',
 ): Promise<FiveMinuteStudy & { recommended: 'aggregate' | 'stored'; requests: number }> {
   const study = emptyStudy();
   const { start, end } = dayWindow(range.from, range.to);
@@ -134,7 +134,7 @@ export async function runCompareFive(
     compareFiveMinute(
       i.symbol,
       alpaca.get(i.symbol) ?? [],
-      aggregateBars(minutes, timeframe === '1Hour' ? 60 : 5),
+      aggregateBars(minutes, timeframe === '30Min' ? 30 : 5),
       study,
     );
   }
