@@ -69,6 +69,7 @@ import {
   type ValidationResult,
   initialCapitalSchema,
 } from '@tm/domain';
+import { earlyHourlyBarsNote } from '@/lib/backtest-text';
 import {
   describeCondition,
   describeIssueLocation,
@@ -429,7 +430,12 @@ const getBacktestTool = tool({
       const run = asJson<BacktestRunDto>(await getBacktest(t, a.runId));
       const { result, ...base } = run;
       // N634: a run before the SIP switch says so in words too.
-      const summary = base.dataEra === 'iex' ? { ...base, dataNote: IEX_ERA_TEXT } : base;
+      // N848: and an hourly run from before the first bar of the day was corrected.
+      const notes = [
+        base.dataEra === 'iex' ? IEX_ERA_TEXT : null,
+        earlyHourlyBarsNote(base),
+      ].filter((n) => n !== null);
+      const summary = notes.length ? { ...base, dataNote: notes.join(' ') } : base;
       if (!result) return { ...summary, cycles: { total: 0, items: [] } };
       // N766: read from the full result, so a run from before it was stored has it too.
       const outcome = run.metrics ? runOutcome({ ...result, metrics: run.metrics }) : null;

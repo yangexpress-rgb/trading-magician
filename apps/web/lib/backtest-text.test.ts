@@ -4,6 +4,8 @@ import { BACKTEST_WAITING_TEXT } from '@tm/db';
 import { studioContactText } from '@/app/(app)/settings/research-storage/backtest-runner-text';
 import {
   WAITING_TEXT,
+  EARLY_HOURLY_BARS_TEXT,
+  earlyHourlyBarsNote,
   ranOnText,
   barsFromStrategy,
   atOnceText,
@@ -445,6 +447,18 @@ describe('data quality and the one-click rerun (N788)', () => {
     expect(
       rerunInputs({ ...base, initialCapital: '25000', capitalSource: 'override' }),
     ).toMatchObject({ from: '2025-01-02', to: '2025-06-30', initialCapital: '25000' });
+  });
+});
+
+describe('earlyHourlyBarsNote (N848)', () => {
+  const run = (interval: string, createdAt: string, status: 'completed' | 'failed' = 'completed') =>
+    earlyHourlyBarsNote({ createdAt, status, inputs: { interval } });
+  it('marks a finished hourly run made before the correction, and no other', () => {
+    expect(run('1h', '2026-11-18T21:09:17.239Z')).toBe(EARLY_HOURLY_BARS_TEXT);
+    expect(run('1h', '2026-12-28T15:00:00Z')).toBeNull();
+    expect(run('5m', '2026-11-18T21:09:17.239Z')).toBeNull();
+    expect(run('1d', '2026-11-18T21:09:17.239Z')).toBeNull();
+    expect(run('1h', '2026-11-10T21:09:17.239Z', 'failed')).toBeNull();
   });
 });
 
