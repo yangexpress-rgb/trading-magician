@@ -20,7 +20,7 @@ import Decimal from 'decimal.js';
  *
  * An event with no usable price (no close of the spun-off company, a dividend
  * not below the close before) takes the factor Alpaca itself applied, read off
- * its adjusted bars (`served.ts`, status `served`). Without that either the row
+ * its adjusted bars (`served.ts`, status `vendor_adjusted`). Without that either the row
  * is `unpriced` and the factor stays 1.
  *
  * Cumulative multipliers for a day d are the product over every ex-date
@@ -70,8 +70,11 @@ export interface RawClose {
   c: string;
 }
 
-/** `served`: the factor is the one in Alpaca's own adjusted bars (N838). */
-export type FactorStatus = 'ok' | 'served' | 'unpriced' | 'pending';
+/**
+ * `vendor_adjusted`: derived from the vendor's adjusted series, not from a price (N838). `ok`:
+ * worked out from the action and raw prices.
+ */
+export type FactorStatus = 'ok' | 'vendor_adjusted' | 'unpriced' | 'pending';
 
 /** What Alpaca's adjusted bars say about one ex-date's dividends and spin-offs together. */
 export interface ServedMove {
@@ -218,7 +221,7 @@ export function computeFactors(
     const parts = move ? servedParts(move, dv, spinoffs.length > 0) : null;
     if (parts) {
       ({ dv, sp } = parts);
-      status = 'served';
+      status = 'vendor_adjusted';
     }
     rows.push({
       exDate,

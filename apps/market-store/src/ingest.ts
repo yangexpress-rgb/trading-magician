@@ -510,7 +510,7 @@ async function servedMoves(
       continue;
     }
     const { factor, tolerance } = read;
-    const kept = current.find((c) => c.exDate === r.exDate && c.status === 'served');
+    const kept = current.find((c) => c.exDate === r.exDate && c.status === 'vendor_adjusted');
     const held = kept ? Number(kept.dividendFactor) * Number(kept.spinoffFactor) : null;
     const same = held !== null && Math.abs(held / factor - 1) <= 2 * tolerance;
     moves.set(r.exDate, { factor: same ? held : factor, tolerance });
@@ -585,7 +585,7 @@ export async function recomputeFactors(
     const moves = await servedMoves(sql, id, rows, before, log);
     if (moves.size) rows = computeFactors(closes, events, input.asOf, moves);
     unpriced += rows.filter((r) => r.status === 'unpriced').length;
-    served += rows.filter((r) => r.status === 'served').length;
+    served += rows.filter((r) => r.status === 'vendor_adjusted').length;
     const digest = factorDigest(rows);
     if (current?.digest === digest) continue;
     const setNo = (current?.set_no ?? 0) + 1;

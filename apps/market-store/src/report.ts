@@ -151,7 +151,7 @@ export async function servedEvents(sql: Sql): Promise<ServedEvent[]> {
       FROM store.factor f
       JOIN store.factor_set s ON s.instrument_id = f.instrument_id AND s.set_no = f.set_no
       JOIN store.instrument i ON i.instrument_id = f.instrument_id
-     WHERE s.is_current AND f.status = 'served'
+     WHERE s.is_current AND f.status = 'vendor_adjusted'
      ORDER BY i.symbol, f.ex_date`;
   return rows.map((r) => ({
     symbol: r.symbol,

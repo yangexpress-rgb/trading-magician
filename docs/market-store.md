@@ -67,7 +67,8 @@ row), is refused, never answered empty.
 
 **Events with no price (N838).** The factor of a spin-off needs the spun-off company's close, and
 that of a dividend a higher close before it. Where the store has neither, the event takes the factor
-Alpaca itself applied (status `served`), read off `store.bar_1d_adj`: the split-and-dividend price
+Alpaca itself applied, read off `store.bar_1d_adj`. Its row is tagged status `vendor_adjusted`:
+derived from the vendor's adjusted series, not from a price. It is the split-and-dividend price
 over the split price before the ex-date, over the same ratio from it on, across up to 20 sessions a
 side so that rounding to cents averages out. A dividend of the same day keeps its own factor; the
 spin-off gets the rest. A factor of 1 means Alpaca changed no price for the event. The factor stays as

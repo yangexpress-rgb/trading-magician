@@ -117,7 +117,7 @@ describe('computeFactors with served factors (N838)', () => {
     expect(row).toMatchObject({
       dividendFactor: '0.99',
       spinoffFactor: '0.9',
-      status: 'served',
+      status: 'vendor_adjusted',
     });
     expect(Number(row!.cumAll)).toBeCloseTo(0.891, 12);
   });
@@ -125,7 +125,11 @@ describe('computeFactors with served factors (N838)', () => {
   it('gives a dividend not below the close before Alpaca’s factor', () => {
     const dividend = act('cash_dividend', { cashRate: '120' });
     const [row] = computeFactors(closes, [dividend], EX, moves(0.999995));
-    expect(row).toMatchObject({ dividendFactor: '1', spinoffFactor: '1', status: 'served' });
+    expect(row).toMatchObject({
+      dividendFactor: '1',
+      spinoffFactor: '1',
+      status: 'vendor_adjusted',
+    });
   });
 
   it('leaves a priced event alone, and one the bars make no sense of unpriced', () => {

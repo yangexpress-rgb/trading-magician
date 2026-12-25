@@ -537,7 +537,9 @@ async function main(argv: string[]): Promise<number> {
           );
           for (const x of events) out(`  ${x.symbol} ${x.day} ${x.event}: ${x.reason}`);
           const served = await servedEvents(sql);
-          out(`${served.length} events take the factor in Alpaca's own adjusted bars.`);
+          out(
+            `${served.length} events with a factor derived from Alpaca's adjusted bars, not from a price.`,
+          );
           for (const x of served)
             out(
               `  ${x.symbol} ${x.day} ${x.event}: ` +

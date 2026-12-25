@@ -175,10 +175,10 @@ describe.skipIf(!server)('factors from Alpaca’s adjusted bars (N838)', () => {
 
   it('gives an event with no price the factor Alpaca applied', async () => {
     const [par, war] = await factors();
-    expect(par).toMatchObject({ symbol: 'PAR', day: EX, status: 'served' });
+    expect(par).toMatchObject({ symbol: 'PAR', day: EX, status: 'vendor_adjusted' });
     expect(Number(par!.dv)).toBeCloseTo(1 - 1 / closeBefore('PAR', EX), 12);
     expect(Math.abs(Number(par!.sp) / SPIN - 1)).toBeLessThan(5e-5);
-    expect(war).toMatchObject({ symbol: 'WAR', sp: '1', status: 'served' });
+    expect(war).toMatchObject({ symbol: 'WAR', sp: '1', status: 'vendor_adjusted' });
     expect(await unpricedEvents(sql)).toEqual([]);
     expect((await servedEvents(sql)).map((e) => [e.symbol, e.event, e.factor === 1])).toEqual([
       ['PAR', 'cash dividend and spin-off', false],
@@ -193,9 +193,9 @@ describe.skipIf(!server)('factors from Alpaca’s adjusted bars (N838)', () => {
     await updateNightly(ctx());
     const after = await factors();
     expect(after.map((r) => [r.symbol, r.day, r.status])).toEqual([
-      ['PAR', EX, 'served'],
+      ['PAR', EX, 'vendor_adjusted'],
       ['PAR', '2024-05-13', 'ok'],
-      ['WAR', EX, 'served'],
+      ['WAR', EX, 'vendor_adjusted'],
     ]);
     expect(after[0]!.sp).toBe(first!.sp);
     // What the readers compute from raw bars is what Alpaca serves, to the cent.
