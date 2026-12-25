@@ -66,6 +66,18 @@ describe('who a ticker belonged to (N837)', () => {
     expect(judge(nbis, [listing('NBIS', 'Nebius Group')], [end]).verdict).toBe('undecided');
   });
 
+  it('settles from public filings what Alpaca has no record of (N853)', () => {
+    const chk = { symbol: 'CHK', last: '2020-06-26', first: '2021-02-10' };
+    expect(judge(chk, [], []).verdict).toBe('reused');
+    // New shares of the company that cancelled its old ones: its name is on both sides.
+    const btu = { symbol: 'BTU', last: '2016-04-12', first: '2017-04-04' };
+    expect(judge(btu, [listing('BTU', 'Peabody Energy Corporation')], []).verdict).toBe('reused');
+    // Two gaps of one ticker, each with its own verdict.
+    const one = { symbol: 'ONE', last: '2016-08-04', first: '2018-03-28' };
+    expect(judge(one, [], []).verdict).toBe('reused');
+    expect(judge({ ...one, last: '2021-10-11', first: '2022-01-06' }, [], []).verdict).toBe('same');
+  });
+
   it('knows each gap once', () => {
     const keys = KNOWN_GAPS.map((k) => `${k.symbol} ${k.from}`);
     expect(new Set(keys).size).toBe(keys.length);

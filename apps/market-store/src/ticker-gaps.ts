@@ -151,7 +151,10 @@ const END_DAYS = 10;
  * What is known about a gap from outside the store, checked against Alpaca's records before it
  * counts. `was` is a word of the former company's name that the ticker's present one must not
  * carry; null where the two companies share a name (Beyond took Bed Bath & Beyond's with its
- * ticker). `from` is the month the ticker traded again.
+ * ticker). `from` is the month the ticker traded again. `settled` (N853): the company's end, or the
+ * cancelling of its shares, is in public filings, so it counts although Alpaca has no record of the
+ * ticker or gives both companies one name. A company whose shares were cancelled in bankruptcy and
+ * that listed new ones is split too: a price of the old shares says nothing about the new.
  */
 export interface KnownGap {
   symbol: string;
@@ -159,6 +162,7 @@ export interface KnownGap {
   verdict: 'reused' | 'same';
   was: string | null;
   note: string;
+  settled?: true;
 }
 
 const reused = (symbol: string, from: string, was: string | null, note: string): KnownGap => ({
@@ -169,12 +173,25 @@ const reused = (symbol: string, from: string, was: string | null, note: string):
   note,
 });
 
+const settled = (symbol: string, from: string, note: string): KnownGap => ({
+  ...reused(symbol, from, null, note),
+  settled: true,
+});
+
+const same = (symbol: string, from: string, note: string): KnownGap => ({
+  symbol,
+  from,
+  verdict: 'same',
+  was: null,
+  note,
+});
+
 export const KNOWN_GAPS: readonly KnownGap[] = [
   reused('ANSS', '2026-11', 'ansys', 'Ansys, bought by Synopsys in July 2025'),
   reused('APC', '2026-02', 'anadarko', 'Anadarko Petroleum, bought by Occidental in August 2019'),
   reused('AT', '2026-09', 'atlantic power', 'Atlantic Power, taken private in May 2021'),
   reused('AV', '2026-05', 'aviva', 'Aviva’s American shares, delisted in December 2016'),
-  reused('BBBY', '2025-08', null, 'Bed Bath & Beyond, delisted in May 2023; Beyond took its name'),
+  settled('BBBY', '2025-08', 'Bed Bath & Beyond, delisted in May 2023; Beyond took its name'),
   reused(
     'CAM',
     '2025-10',
@@ -194,13 +211,92 @@ export const KNOWN_GAPS: readonly KnownGap[] = [
   reused('SPLS', '2026-01', 'staples', 'Staples, taken private in September 2017'),
   reused('UN', '2026-07', 'unilever', 'Unilever N.V., merged into Unilever PLC in November 2020'),
   reused('XL', '2020-12', 'xl group', 'XL Group, bought by AXA in September 2018'),
-  {
-    symbol: 'NBIS',
-    from: '2024-10',
-    verdict: 'same',
-    was: null,
-    note: 'Yandex N.V., halted from February 2022, renamed Nebius',
-  },
+  settled(
+    'ADT',
+    '2018-01',
+    'ADT Corporation, taken private in May 2016; ADT Inc. listed in January 2018',
+  ),
+  settled(
+    'AGC',
+    '2020-12',
+    'Advent Claymore Convertible Securities and Income Fund II, merged away in August 2018',
+  ),
+  settled('CA', '2023-12', 'CA, Inc., bought by Broadcom in November 2018'),
+  settled(
+    'CART',
+    '2023-09',
+    'Carolina Trust BancShares, bought by Carolina Financial in December 2019',
+  ),
+  settled('DI', '2026-12', 'a fund that began in December 2026 has the ticker now'),
+  settled(
+    'DNB',
+    '2020-07',
+    'Dun & Bradstreet, taken private in February 2019; new shares listed in July 2020',
+  ),
+  settled(
+    'DOW',
+    '2019-04',
+    'Dow Chemical, merged into DowDuPont in August 2017; Dow Inc. listed in April 2019',
+  ),
+  settled('DV', '2021-04', 'DeVry Education, ATGE since May 2017'),
+  settled('EMC', '2023-05', 'EMC Corporation, bought by Dell in September 2016'),
+  settled(
+    'GRN',
+    '2019-09',
+    'the first iPath carbon note, off the exchange in April 2018; Series B is a new note',
+  ),
+  settled('LLL', '2021-10', 'L3 Technologies, merged with Harris in June 2019'),
+  settled('MON', '2021-03', 'Monsanto, bought by Bayer in June 2018'),
+  settled('NATL', '2023-10', 'National Interstate, bought by Great American in November 2016'),
+  settled('ONE', '2018-03', 'Higher One, bought by Blackboard in August 2016'),
+  settled(
+    'PARA',
+    '2021-02',
+    'Vicon Industries, whose ticker VII a company later named Banzai and Parabolic took in 2021',
+  ),
+  settled('PBY', '2018-06', 'Pep Boys, bought by Icahn Enterprises in February 2016'),
+  settled('PX', '2021-10', 'Praxair, merged into Linde in October 2018'),
+  settled('SHLD', '2020-11', 'Sears Holdings, off Nasdaq in October 2018'),
+  settled('SHLD', '2023-09', 'a fund that began in September 2023 has the ticker now'),
+  settled(
+    'SMI',
+    '2021-09',
+    'Semiconductor Manufacturing International, left the NYSE in June 2019',
+  ),
+  settled('SN', '2023-07', 'Sanchez Energy, off the NYSE in February 2019'),
+  settled('STR', '2022-06', 'Questar, bought by Dominion in September 2016'),
+  settled('VAL', '2019-07', 'Valspar, bought by Sherwin-Williams in June 2017'),
+  // The same company, but not the same shares.
+  settled('BTU', '2017-04', 'Peabody Energy’s old shares, cancelled in bankruptcy on 2017-04-03'),
+  settled(
+    'CHK',
+    '2021-02',
+    'Chesapeake Energy’s old shares, cancelled in bankruptcy on 2021-02-09',
+  ),
+  settled(
+    'CRC',
+    '2020-10',
+    'California Resources’ old shares, cancelled in bankruptcy on 2020-10-27',
+  ),
+  settled('DBD', '2023-08', 'Diebold Nixdorf’s old shares, cancelled in bankruptcy on 2023-08-11'),
+  settled('DO', '2022-03', 'Diamond Offshore’s old shares, cancelled in bankruptcy on 2021-04-23'),
+  settled(
+    'EXE',
+    '2021-02',
+    'Chesapeake Energy’s old shares, cancelled in bankruptcy on 2021-02-09',
+  ),
+  settled('GPOR', '2021-05', 'Gulfport Energy’s old shares, cancelled in bankruptcy on 2021-05-17'),
+  settled('MNK', '2022-10', 'Mallinckrodt’s old shares, cancelled in bankruptcy on 2022-06-16'),
+  settled('VAL', '2021-05', 'the old Valaris’ shares, ended in its bankruptcy on 2021-04-30'),
+  // One company or fund on both sides.
+  same('EFU', '2017-10', 'one fund, hardly traded'),
+  same('GRN', '2020-02', 'one note, hardly traded'),
+  same('GRN', '2020-06', 'one note, hardly traded'),
+  same('GRN', '2020-08', 'one note, hardly traded'),
+  same('ONE', '2022-01', 'OneSmart International Education before and after'),
+  same('SMCI', '2020-01', 'Super Micro Computer, off Nasdaq from August 2018 to January 2020'),
+  same('STI', '2022-09', 'Nubia Brand International, STI since February 2024, hardly traded'),
+  same('NBIS', '2024-10', 'Yandex N.V., halted from February 2022, renamed Nebius'),
 ];
 
 const knownGap = (gap: Pick<TickerGap, 'symbol' | 'first'>) =>
@@ -265,6 +361,7 @@ export function judge(
       verdict: 'reused',
       why: say(`Alpaca: ${gap.symbol} ${actionText(ended)}`, listed, known?.note),
     };
+  if (known?.settled) return { verdict: 'reused', why: say(known.note, listed) };
   if (records.length === 0)
     return { verdict: 'undecided', why: say('Alpaca gave no record of it', known?.note) };
   const names = [...new Set(records.flatMap((r) => (r.name ? [r.name] : [])))];
@@ -274,17 +371,9 @@ export function judge(
       why: say(`Alpaca lists ${gap.symbol} as ${names.join(' and as ')}`, known?.note),
     };
   if (known) {
-    if (known.was === null) {
-      return arrived
-        ? {
-            verdict: 'reused',
-            why: say(`Alpaca: ${arrived.symbol} ${actionText(arrived)}`, listed, known.note),
-          }
-        : { verdict: 'reused', why: say(known.note, listed) };
-    }
     if (!now?.name)
       return { verdict: 'undecided', why: say('Alpaca gives no name for it now', known.note) };
-    if (now.name.toLowerCase().includes(known.was))
+    if (known.was && now.name.toLowerCase().includes(known.was))
       return { verdict: 'undecided', why: say(listed, `the former company: ${known.note}`) };
     return { verdict: 'reused', why: say(listed, known.note) };
   }
