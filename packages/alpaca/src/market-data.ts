@@ -26,7 +26,6 @@ import {
 } from './client';
 import { fetchOpeningAuctions } from './auctions';
 import { ALPACA_DATA_FEED } from './endpoints';
-import { intradayBarAsServed } from './intraday-price';
 import type { AlpacaAccount, AlpacaBar, AlpacaBarsPage, AlpacaSnapshot } from './types';
 
 /**
@@ -254,8 +253,7 @@ export function createAlpacaHistory(
   /**
    * Each symbol's official open by date, on the request's adjustment: the
    * auction price times the day's adjustment factor, read as adjusted over
-   * unadjusted close of the same bar. Undefined when Alpaca gives no auctions. The unadjusted
-   * bars read for it are kept: 5-minute prices are read against them (N836).
+   * unadjusted close of the same bar. Undefined when Alpaca gives no auctions.
    */
   const auctionOpens = async (
     req: BarRequest,
@@ -284,7 +282,7 @@ export function createAlpacaHistory(
         }
         out.set(symbol, opens);
       }
-      return { opens: out, unadjusted };
+      return { opens: out };
     } catch (e) {
       if (e instanceof AlpacaRateLimitError) throw e;
       // Not on the plan (403) or not answered: the first trade stays the open, and the run says so.
@@ -296,7 +294,6 @@ export function createAlpacaHistory(
       ? {
           opens: auctions?.opens.get(symbol),
           asked: auctions !== undefined,
-          unadjusted: auctions?.unadjusted?.get(symbol),
         }
       : undefined;
   const getBars = async (req: BarRequest): Promise<BarSeries> => {
@@ -403,10 +400,9 @@ export function createAlpacaHistory(
   };
 }
 
-/** Each symbol's official opens by date, and the unadjusted bars read to adjust them. */
+/** Each symbol's official opens by date. */
 interface Auctions {
   opens: Map<string, Map<string, number>>;
-  unadjusted?: Map<string, AlpacaBar[]>;
 }
 
 /** Why Alpaca can't answer a request, before asking. */
@@ -454,7 +450,6 @@ function toSeries(
   auction?: {
     opens: Map<string, number> | undefined;
     asked: boolean;
-    unadjusted: readonly AlpacaBar[] | undefined;
   },
 ): BarSeries {
   const warnings: string[] = [];
@@ -467,11 +462,7 @@ function toSeries(
     warnings.push('Alpaca bars here cover the regular session only');
   }
   const bars: Bar[] = [];
-  const unadjusted =
-    req.interval === '5m' ? new Map(auction?.unadjusted?.map((b) => [b.t, b])) : undefined;
-  for (const served of raw) {
-    const base = unadjusted?.get(served.t);
-    const b = base ? intradayBarAsServed(served, base) : served;
+  for (const b of raw) {
     const start = Date.parse(b.t);
     const date = nyDate(new Date(req.interval === '1d' ? start + 12 * HOUR : start));
     if (date < req.from || date > req.to) continue;

@@ -5,7 +5,6 @@ import {
   fetchOptionBars,
   fetchOptionContracts,
   fetchOptionOpeningVwap,
-  intradayBarAsServed,
   type AlpacaClient,
 } from '@tm/alpaca';
 import {
@@ -17,14 +16,7 @@ import {
   type HistoricalDataProvider,
   type PriceAdjustment,
 } from '@tm/domain';
-import {
-  adjustBars,
-  rawToVendor,
-  type Adjustment,
-  type Rounding,
-  type StoredBar,
-  type VendorBar,
-} from './adjust';
+import { adjustBars, rawToVendor, type Adjustment, type Rounding, type StoredBar } from './adjust';
 import { lastFinalDay, lastTradingDayOnOrBefore } from './coverage';
 import { currentStoreVersion, type Sql } from './db';
 import type { EventFactors } from './factors';
@@ -464,12 +456,11 @@ export function storeTransport(
       }
       if (rows.length) {
         const stored = rows.map(toStoredBar);
-        const unadjusted = stored.map(rawToVendor);
-        // N836: at full precision, then to Alpaca's cents by the function Railway reads with too.
+        // N843: Railway reads Alpaca's own adjusted bars, so these are rounded as Alpaca rounds.
         out[symbol] = adjustBars(stored, events.get(r.instrumentId) ?? [], adjustment, asOf, {
           ...options.rounding,
-          priceDecimals: null,
-        }).map((b, k) => intradayBarAsServed(b, unadjusted[k] as VendorBar));
+          asAlpaca: true,
+        });
         count += rows.length;
       }
       if (more) {

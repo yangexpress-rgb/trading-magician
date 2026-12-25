@@ -41,7 +41,6 @@ export {
   isRegularSessionOpen,
   type AlpacaCheckResult,
 } from './market-data';
-export { intradayBarAsServed } from './intraday-price';
 export {
   alpacaCapabilities,
   discoverAlpacaAccount,
