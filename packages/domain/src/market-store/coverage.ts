@@ -13,8 +13,10 @@ const text = (max: number) => z.string().max(max);
 
 /** Datasets in one summary (daily, 1-minute and options daily bars, actions, factors, mirrors…). */
 export const MARKET_STORE_MAX_DATASETS = 60;
-/** Gaps sampled per dataset; the count says how many there are in all. */
-export const MARKET_STORE_GAP_SAMPLE_MAX = 20;
+/** Gaps listed per dataset; the count says how many there are in all. */
+export const MARKET_STORE_GAP_SAMPLE_MAX = 200;
+/** Known events listed per dataset (N835); the count says how many there are in all. */
+export const MARKET_STORE_KNOWN_MAX = 1_000;
 /** Summaries kept per pairing: the latest and a short history. */
 export const MARKET_STORE_COVERAGE_KEEP = 60;
 
@@ -27,6 +29,19 @@ export const MarketStoreGap = z.object({
   days: z.number().int().min(1).optional(),
 });
 export type MarketStoreGap = z.infer<typeof MarketStoreGap>;
+
+/** An event the store knows it could not use, e.g. a spin-off with no price for the new company. */
+export const MarketStoreKnownEvent = z.object({
+  symbol: text(40),
+  day,
+  /** What happened, e.g. "spin-off". */
+  event: text(120).min(1),
+  /** Why it could not be used, in one line and without prices. */
+  reason: text(200).min(1),
+  /** Whether a bar the store holds would be adjusted by it. */
+  affectsBars: z.boolean(),
+});
+export type MarketStoreKnownEvent = z.infer<typeof MarketStoreKnownEvent>;
 
 export const MarketStoreDatasetCoverage = z.object({
   /** Stable id, e.g. daily_bars, minute_bars, option_daily_bars, corporate_actions, mirror_earnings. */
@@ -48,6 +63,9 @@ export const MarketStoreDatasetCoverage = z.object({
   /** Stretches of trading days missing inside first..last, counted over every symbol. */
   gapCount: z.number().int().min(0),
   gapSample: z.array(MarketStoreGap).max(MARKET_STORE_GAP_SAMPLE_MAX),
+  /** Events the store could not use (N835): how many, and a list. */
+  knownCount: z.number().int().min(0).optional(),
+  known: z.array(MarketStoreKnownEvent).max(MARKET_STORE_KNOWN_MAX).optional(),
   /** The dataset's own version where it has one (e.g. a factor table's re-adjustment stamp). */
   version: text(80).nullable().optional(),
   /** One plain line from the store, e.g. why a dataset is behind. */

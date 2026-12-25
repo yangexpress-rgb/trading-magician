@@ -28,6 +28,7 @@ import {
   type Sql,
 } from './db';
 import { exportFilesIn, runDrill } from './drill';
+import { EXIT_PART_FAILED, LOGGED_COMMANDS, logExit, type ExitLog } from './exit-log';
 import { exportCopy, exportDump, importCopy } from './export';
 import {
   checkInstance,
@@ -56,8 +57,10 @@ import {
   nightlyDue,
   nightlyIndicesDue,
   nightOf,
+  publishCoverage,
   updateNightly,
 } from './run';
+import { checkGaps, gapList, unpricedEvents, type GapCheck, type GapRow } from './report';
 import { must } from './util';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
 import type { IntradaySeries } from './intraday';
@@ -92,6 +95,9 @@ import { scopeInstruments } from './universe';
  *                                  ran: 1-minute, options)
  *   nightly                        the LaunchAgent's tick: runs `update` once a night from 22:00 New York
  *   coverage [--json]              coverage summary (and misses)
+ *   coverage --gaps [--check]      each instrument's missing days; --check asks Alpaca for them again
+ *   coverage --unpriced            the events the store's own factors could not price
+ *   coverage --send                sends the summary to the app's page Admin › Market data store
  *   compare [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's adjusted bars against the store's computed ones
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
@@ -105,6 +111,9 @@ import { scopeInstruments } from './universe';
  * when it started it and nobody else is connected. The companion's Postgres
  * is never used. Nothing it prints holds the key, the pairing token or the
  * database password.
+ *
+ * Commands that write leave their exit code in the store's log (N835): 0 done, 1 failed, 3 the
+ * update is done but a part of it failed (the log names it), 128 + n stopped by signal n.
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -204,8 +213,24 @@ async function ask(question: string): Promise<string> {
   }
 }
 
+const dayCount = (n: number) => `${n} trading ${n === 1 ? 'day' : 'days'}`;
+
+function gapLine(g: GapRow | GapCheck): string {
+  const span = g.from === g.to ? g.from : `${g.from} to ${g.to}`;
+  const head = `  ${g.symbol}: ${span} (${dayCount(g.days.length)}; held ${g.firstDay} to ${g.lastDay})`;
+  if (!('vendorHas' in g)) return head;
+  if (g.vendorHas.length)
+    return `${head}: MISSED BY THE STORE, Alpaca has ${g.vendorHas.join(', ')}`;
+  return g.auctionOnly.length
+    ? `${head}: Alpaca has no bar either, but lists auction prints on ${g.auctionOnly.join(', ')}`
+    : `${head}: Alpaca has no bar and no auction print either`;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
+  let exitLog: ExitLog | null = null;
+  if (command && LOGGED_COMMANDS.has(command))
+    exitLog = logExit(command, makeLog(storeHome(), false));
   const f = flags(rest);
   switch (command) {
     case 'init': {
@@ -411,7 +436,8 @@ async function main(argv: string[]): Promise<number> {
         const ctx = await runContext(e, sql, true);
         const r = await updateNightly(ctx);
         out(`Store version ${r.version} done.`);
-        return 0;
+        for (const x of r.errors) out(`Failed: ${x}`);
+        return r.errors.length ? EXIT_PART_FAILED : 0;
       });
     }
     case 'nightly': {
@@ -421,6 +447,7 @@ async function main(argv: string[]): Promise<number> {
       const e = await env();
       if (!nightOf(new Date())) {
         e.log('Nightly tick: nothing to do (outside the night (22:00 to 08:00 New York)).');
+        exitLog?.idle();
         return 0;
       }
       const { server, started } = await serverFor(e, false);
@@ -431,17 +458,20 @@ async function main(argv: string[]): Promise<number> {
           const behind = await nightlyIndicesDue(sql, new Date());
           if (behind.length) {
             e.log(`Nightly tick: copying the index histories again (${behind.join(', ')} behind).`);
-            await mirrorIndices(await runContext(e, sql, true));
-            return 0;
+            const r = await mirrorIndices(await runContext(e, sql, true));
+            for (const x of r.failed) e.log(`${x.symbol}: not copied (${x.error}).`);
+            return r.failed.length ? EXIT_PART_FAILED : 0;
           }
           e.log(`Nightly tick: nothing to do (${due.why}).`);
+          exitLog?.idle();
           return 0;
         }
         e.log(`Nightly tick: running the update (${due.why}).`);
         const ctx = await runContext(e, sql, true);
         const r = await updateNightly(ctx);
         out(`Store version ${r.version} done.`);
-        return 0;
+        for (const x of r.errors) e.log(`Failed: ${x}`);
+        return r.errors.length ? EXIT_PART_FAILED : 0;
       } finally {
         const busy = started ? await otherSessions(sql).catch(() => 1) : 0;
         await sql.end();
@@ -452,6 +482,36 @@ async function main(argv: string[]): Promise<number> {
     case 'coverage': {
       const e = await env();
       return withStore(e, async (sql) => {
+        if (f.has('gaps')) {
+          const gaps = await gapList(sql);
+          const symbols = new Set(gaps.map((g) => g.instrumentId)).size;
+          out(`${symbols} instruments with gaps, ${gaps.length} missing stretches.`);
+          if (!f.has('check')) {
+            for (const g of gaps) out(gapLine(g));
+            return 0;
+          }
+          const r = await checkGaps(await vendorFor(e, true), gaps);
+          for (const g of r.checked) out(gapLine(g));
+          const missed = r.checked.filter((g) => g.vendorHas.length).length;
+          out(
+            `${missed} stretches missed by the store, ${r.checked.length - missed} missing at Alpaca too ` +
+              `(${r.requests} requests).`,
+          );
+          return missed ? 2 : 0;
+        }
+        if (f.has('unpriced')) {
+          const events = await unpricedEvents(sql);
+          out(
+            `${events.length} events with no price to compute a factor from, ` +
+              `${events.filter((x) => x.affectsBars).length} of them before bars the store holds.`,
+          );
+          for (const x of events) out(`  ${x.symbol} ${x.day} ${x.event}: ${x.reason}`);
+          return 0;
+        }
+        if (f.has('send')) {
+          const failed = await publishCoverage(await runContext(e, sql, true));
+          return failed ? 1 : 0;
+        }
         const s = await coverageSummary(sql);
         if (f.has('json')) {
           out(JSON.stringify(s, null, 2));

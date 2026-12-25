@@ -2,7 +2,7 @@ import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAlpacaHistory, type AlpacaClient } from '@tm/alpaca';
-import type { BarRequest } from '@tm/domain';
+import { MarketStoreCoveragePush, type BarRequest } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { VendorBar } from '../src/adjust';
 import type { Instrument, MembershipPeriod, UniverseSource } from '../src/cloud';
@@ -20,7 +20,8 @@ import { exportCopy, exportDump, ExportRefused, importCopy } from '../src/export
 import { TAGGED_TABLES } from '../src/migrations';
 import { recomputeFactors } from '../src/ingest';
 import { createStoreHistory, dailyBars } from '../src/read';
-import { backfillDaily, updateNightly, type RunContext } from '../src/run';
+import { checkGaps, gapList, unpricedEvents } from '../src/report';
+import { backfillDaily, publishCoverage, updateNightly, type RunContext } from '../src/run';
 import type { AuctionDay, MarketDataVendor, VendorAction } from '../src/vendor';
 
 /**
@@ -526,6 +527,70 @@ describe.skipIf(!server)('market store on Postgres', () => {
       { kind: 'backfill', status: 'done' },
       { kind: 'update', status: 'done' },
     ]);
+  });
+
+  it('lists its gaps and unpriced events, checks the gaps and sends the summary (N835)', async () => {
+    const restore = async () => {
+      await sql`UPDATE store.coverage c SET gaps = '[]' FROM store.instrument i
+                 WHERE i.instrument_id = c.instrument_id AND i.symbol = 'NVDA' AND c.series = 'bar_1d'`;
+      await sql`UPDATE store.factor SET status = 'ok' WHERE status = 'unpriced'`;
+    };
+    await sql`UPDATE store.coverage c SET gaps = ${sql.json([['2024-06-07', '2024-06-12']])}
+                FROM store.instrument i
+               WHERE i.instrument_id = c.instrument_id AND i.symbol = 'NVDA' AND c.series = 'bar_1d'`;
+    await sql`UPDATE store.factor f SET status = 'unpriced' FROM store.instrument i
+               WHERE i.instrument_id = f.instrument_id AND i.symbol = 'NVDA'`;
+    const kept = rawBars.NVDA!;
+    try {
+      const gaps = await gapList(sql);
+      expect(gaps).toHaveLength(1);
+      expect(gaps[0]).toMatchObject({
+        symbol: 'NVDA',
+        days: ['2024-06-07', '2024-06-10', '2024-06-11', '2024-06-12'],
+      });
+
+      // Alpaca now holds only one of the four days; another has an auction print and no bar.
+      rawBars.NVDA = kept.filter((b) => b.t.startsWith('2024-06-10'));
+      const checked = await checkGaps(fakeVendor, gaps);
+      expect(checked.requests).toBe(2);
+      expect(checked.checked[0]).toMatchObject({
+        vendorHas: ['2024-06-10'],
+        auctionOnly: ['2024-06-07'],
+      });
+
+      const known = await unpricedEvents(sql);
+      expect(known).toEqual([
+        {
+          symbol: 'NVDA',
+          day: '2024-06-10',
+          event: 'forward split',
+          reason: 'no usable close for the spun-off company',
+          affectsBars: true,
+        },
+      ]);
+
+      const sent: MarketStoreCoveragePush[] = [];
+      const send = { publish: async (p: MarketStoreCoveragePush) => void sent.push(p) };
+      expect(await publishCoverage({ ...ctx(), coverage: send })).toBeNull();
+      const push = MarketStoreCoveragePush.parse(sent[0]);
+      expect(push.datasets.find((d) => d.id === 'daily_bars')).toMatchObject({
+        gapCount: 1,
+        gapSample: [{ symbol: 'NVDA', from: '2024-06-07', to: '2024-06-12', days: 4 }],
+      });
+      expect(push.datasets.find((d) => d.id === 'adjustment_factors')).toMatchObject({
+        knownCount: 1,
+        known,
+      });
+
+      // A summary the app does not take fails no update: it is named, not thrown.
+      const refuse = { publish: async () => Promise.reject(new Error('the app is away')) };
+      expect(await publishCoverage({ ...ctx(), coverage: refuse })).toMatch(/the app is away/);
+    } finally {
+      rawBars.NVDA = kept;
+      await restore();
+    }
+    expect(await gapList(sql)).toEqual([]);
+    expect(await unpricedEvents(sql)).toEqual([]);
   });
 
   it('keeps a ticker renamed away to its own series: no successor actions (N822)', async () => {

@@ -159,6 +159,49 @@ describe('Market data store coverage (N816)', () => {
     expect(view?.history.map((h) => h.storeVersion)).toEqual(['store-2026-12-24.1']);
   });
 
+  it('keeps the known events and the longer gap list (N835)', async () => {
+    const known = [
+      {
+        symbol: 'CR',
+        day: '2023-04-04',
+        event: 'spin-off',
+        reason: 'no usable close for the spun-off company (CXT)',
+        affectsBars: true,
+      },
+    ];
+    await asUser(admin, (tx) =>
+      queueCompanionPush(
+        tx,
+        { connectionId: adminConn, userId: admin },
+        {
+          kind: 'market_store_coverage',
+          clientKey: 'coverage:known',
+          payload: summary({
+            datasets: [
+              dataset('daily_bars', {
+                gapCount: 45,
+                gapSample: Array.from({ length: 45 }, (_, i) => ({
+                  symbol: `S${i}`,
+                  from: '2019-03-04',
+                  to: '2019-03-04',
+                })),
+              }),
+              dataset('adjustment_factors', { knownCount: 1, known }),
+            ],
+          }),
+        },
+      ),
+    );
+    const [done] = await apply();
+    expect(done?.error).toBeUndefined();
+    const view = await asUser(admin, (tx) => marketStoreCoverageView(tx));
+    expect(view?.datasets.find((d) => d.id === 'daily_bars')?.gapSample).toHaveLength(45);
+    expect(view?.datasets.find((d) => d.id === 'adjustment_factors')).toMatchObject({
+      knownCount: 1,
+      known,
+    });
+  });
+
   it('refuses a member’s summary and a malformed one', async () => {
     await asUser(member, (tx) =>
       queueCompanionPush(

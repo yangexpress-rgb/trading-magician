@@ -34,6 +34,8 @@ export async function openRunContext(
   // core_mirror fetches) only.
   const companion = withUniverse ? await readCompanionSettings(companionHome()) : null;
   const vendor = await openVendor(settings, log, true);
+  // The copies from Railway keep out of the outlook windows too (N835).
+  const quiet = new WindowGuard(realClock, log);
   const cloud = companion ? new CloudClient(companion.apiBase, companion.token) : null;
   return {
     sql,
@@ -43,6 +45,8 @@ export async function openRunContext(
     universe: cloud,
     chains: cloud,
     indices: cloud,
+    coverage: cloud,
+    quiet: () => quiet.clear(),
     now: () => new Date(),
     log,
     scopeFrom: settings.scopeFrom,

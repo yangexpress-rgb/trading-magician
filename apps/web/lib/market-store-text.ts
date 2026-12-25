@@ -1,4 +1,9 @@
-import { labHostState, type LabHostState, type MarketStoreGap } from '@tm/domain';
+import {
+  labHostState,
+  type LabHostState,
+  type MarketStoreDatasetCoverage,
+  type MarketStoreGap,
+} from '@tm/domain';
 
 /**
  * Words for Admin › Market data store (ADR 0223, spec rule L4, N816): the
@@ -30,6 +35,20 @@ export function gapText(gap: MarketStoreGap): string {
   const span = gap.from === gap.to ? gap.from : `${gap.from} to ${gap.to}`;
   const days = gap.days ? ` (${count(gap.days)} ${gap.days === 1 ? 'day' : 'days'})` : '';
   return `${gap.symbol ?? 'All symbols'} ${span}${days}`;
+}
+
+/** What the known events of a dataset mean for whoever reads its own factors (N835). */
+export function knownText(d: Pick<MarketStoreDatasetCoverage, 'known' | 'knownCount'>): string {
+  const listed = d.known ?? [];
+  const all = Math.max(d.knownCount ?? 0, listed.length);
+  const changing = listed.filter((k) => k.affectsBars).length;
+  const events = `${count(all)} corporate-action ${all === 1 ? 'event has' : 'events have'}`;
+  const bars =
+    changing === 0
+      ? 'None of them changes a bar the store holds.'
+      : `${count(changing)} of them ${changing === 1 ? 'changes' : 'change'} bars the store holds, so anything that reads the store’s own factors, such as the ML readers, is off before those dates.`;
+  const cut = listed.length < all ? ` The first ${count(listed.length)} are listed.` : '';
+  return `${events} no price in the store to compute an adjustment factor from. ${bars}${cut}`;
 }
 
 /** "SIP via Alpaca" style source line: vendor, then feed when there is one. */

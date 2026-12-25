@@ -2,9 +2,9 @@ import { addDays, isEarlyClose, NYSE_ZONE, nyDate, zonedWallTimeToIso } from '@t
 import type { Clock } from './rate-limit';
 
 /**
- * The outlook run windows (New York) in which the store sends no vendor
- * request (owner's checks, 2026-12-24): 08:40–09:30, 15:20–16:51 (12:20–13:51
- * on NYSE half days) and 21:00–21:50. The updater and the backfill pause at
+ * The outlook run windows (New York) in which the store sends no request, to
+ * the vendor or for a copy from Railway (owner's checks, 2026-12-24; N835):
+ * 08:40–09:30, 15:20–16:51 (12:20–13:51 on NYSE half days) and 21:00–21:50. The updater and the backfill pause at
  * the start of a window and resume at its end.
  *
  * The windows are kept on every calendar day, trading day or not: a pause
@@ -74,7 +74,7 @@ export class WindowGuard {
       if (!w) return;
       this.pauses += 1;
       this.log(
-        `Paused for the ${w.name} outlook window until ${new Date(w.end).toISOString()} (no vendor requests).`,
+        `Paused for the ${w.name} outlook window until ${new Date(w.end).toISOString()} (no requests).`,
       );
       await this.clock.sleep(w.end - now + 1_000);
     }

@@ -87,7 +87,7 @@ function rowOf(h: HeldHistory) {
 export async function pullIndexHistories(
   sql: Sql,
   source: IndexMirrorSource,
-  input: { version: number },
+  input: { version: number; quiet?: (() => Promise<void>) | undefined },
   log: (line: string) => void = () => {},
 ): Promise<IndexMirrorResult> {
   const batch = await openBatch(sql, {
@@ -101,6 +101,7 @@ export async function pullIndexHistories(
   try {
     let cursor: string | undefined;
     do {
+      await input.quiet?.();
       const page = await source.indexPage(cursor ? { cursor } : {});
       pages += 1;
       for (const h of page.rows) {

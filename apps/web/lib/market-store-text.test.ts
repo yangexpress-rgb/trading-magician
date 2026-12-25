@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { gapText, gapsText, isBehind, sourceText, studioContact } from './market-store-text';
+import {
+  gapText,
+  gapsText,
+  isBehind,
+  knownText,
+  sourceText,
+  studioContact,
+} from './market-store-text';
 
 describe('Market data store words (N816)', () => {
   const now = new Date('2026-12-24T12:00:00Z');
@@ -19,6 +26,25 @@ describe('Market data store words (N816)', () => {
     );
     expect(gapText({ symbol: null, from: '2020-01-02', to: '2020-01-02', days: 1 })).toBe(
       'All symbols 2020-01-02 (1 day)',
+    );
+  });
+
+  it('says what the known events with no price mean (N835)', () => {
+    const event = {
+      symbol: 'CR',
+      day: '2023-04-04',
+      event: 'spin-off',
+      reason: 'no usable close for the spun-off company (CXT)',
+      affectsBars: true,
+    };
+    expect(knownText({ knownCount: 2, known: [event, { ...event, affectsBars: false }] })).toBe(
+      '2 corporate-action events have no price in the store to compute an adjustment factor from. ' +
+        '1 of them changes bars the store holds, so anything that reads the store’s own factors, ' +
+        'such as the ML readers, is off before those dates.',
+    );
+    expect(knownText({ knownCount: 5, known: [{ ...event, affectsBars: false }] })).toBe(
+      '5 corporate-action events have no price in the store to compute an adjustment factor from. ' +
+        'None of them changes a bar the store holds. The first 1 are listed.',
     );
   });
 
