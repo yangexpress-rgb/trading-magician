@@ -184,7 +184,7 @@ This reads the universe from the cloud (with the companion's pairing token, read
 daily bars, auction prints and corporate actions from 2016-01-04, and computes factors and
 coverage. Each instrument takes about four requests (raw, split, split and dividend, auctions), so
 the 2,220 instruments in scope on 2026-12-24 are about 9,000 requests: 9 minutes at the cap of
-1,000 a minute, longer as run. It pauses in every outlook window and
+1,000 a minute, longer as run. It pauses in every outlook window of a trading day (N858) and
 resumes by itself. It is safe to run again: rows are only rewritten when Alpaca's numbers changed.
 `--symbols NVDA,KO --from 2024-01-02 --to 2024-12-31` limits it.
 

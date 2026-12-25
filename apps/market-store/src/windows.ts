@@ -1,4 +1,11 @@
-import { addDays, isEarlyClose, NYSE_ZONE, nyDate, zonedWallTimeToIso } from '@tm/domain';
+import {
+  addDays,
+  isEarlyClose,
+  isTradingDay,
+  NYSE_ZONE,
+  nyDate,
+  zonedWallTimeToIso,
+} from '@tm/domain';
 import type { Clock } from './rate-limit';
 
 /**
@@ -7,9 +14,9 @@ import type { Clock } from './rate-limit';
  * 08:40–09:30, 15:20–16:51 (12:20–13:51 on NYSE half days) and 21:00–21:50. The updater and the backfill pause at
  * the start of a window and resume at its end.
  *
- * The windows are kept on every calendar day, trading day or not: a pause
- * on a weekend costs a few minutes of backfill, and the outlook's own clock
- * is never second-guessed here. Half days come from the app's NYSE calendar.
+ * The windows are kept on trading days only (owner's change, 2026-12-25; N858): the outlook runs on
+ * no other day, and a holiday's pauses held an update up for 90 minutes. Trading days and half days
+ * come from the app's NYSE calendar.
  */
 
 export interface Window {
@@ -26,8 +33,9 @@ const at = (date: string, hhmm: string): number => {
   return Date.parse(iso);
 };
 
-/** The windows of one New York calendar date. */
+/** The windows of one New York calendar date; none when the market is closed all day. */
 export function windowsOn(date: string): Window[] {
+  if (!isTradingDay(date)) return [];
   const half = isEarlyClose(date);
   return [
     { name: 'pre-open', start: at(date, '08:40'), end: at(date, '09:30') },
@@ -44,14 +52,14 @@ export function windowAt(t: number): Window | undefined {
   return windowsOn(date).find((w) => t >= w.start && t < w.end);
 }
 
-/** The next window starting after `t` (today's or tomorrow's). */
+/** The next window starting after `t`, over a weekend and its holidays. */
 export function nextWindow(t: number): Window {
   const date = nyDate(new Date(t));
-  for (const d of [date, addDays(date, 1), addDays(date, 2)]) {
-    const w = windowsOn(d).find((x) => x.start > t);
+  for (let i = 0; i <= 7; i += 1) {
+    const w = windowsOn(addDays(date, i)).find((x) => x.start > t);
     if (w) return w;
   }
-  throw new Error('No outlook window in the next two days');
+  throw new Error('No outlook window in the next week');
 }
 
 export class WindowGuard {
