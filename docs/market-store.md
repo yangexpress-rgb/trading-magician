@@ -224,7 +224,9 @@ pnpm --filter @tm/market-store cli tickers --split    # splits those that are an
   at the gap, when Alpaca lists the ticker under two different names, or when it is one of the known
   cases (`KNOWN_GAPS`) and the ticker's present name is not the first company's. Anything else is
   printed as undecided and left whole; `KNOWN_GAPS` is where a decision about it goes. A company
-  that was only halted (NBIS, formerly Yandex) stays one instrument.
+  that was only halted (NBIS, formerly Yandex) stays one instrument. A case marked `settled` rests
+  on public filings and needs no record at Alpaca. A company that cancelled its shares in bankruptcy
+  and listed new ones is split too: Peabody's old shares ended at nothing (N853).
 - **Splitting:** the first company gets an instrument of its own (`ticker_of` names the one that has
   the ticker now, `ticker_until` the last day the ticker counts as its own). Its bars, auctions,
   corporate actions and minute bars move there as they are, and both sides' factors and coverage are
