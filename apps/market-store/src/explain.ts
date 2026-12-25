@@ -10,7 +10,7 @@ import type { ScopeInstrument } from './universe';
 import type { MarketDataVendor } from './vendor';
 
 /**
- * Why a daily bar differs from Alpaca's (N860): `compare --explain`. For every differing figure the
+ * Why a daily bar differs from Alpaca's (N861): `compare --explain`. For every differing figure the
  * wide check finds, what the store works it out from: the raw figure, the factor, the result before
  * rounding, and how far that lies from the edge where it would round to Alpaca's figure.
  *

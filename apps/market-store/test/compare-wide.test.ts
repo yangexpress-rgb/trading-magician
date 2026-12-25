@@ -332,7 +332,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       .catch((e: Error) => expect(e.message).toBe('rolled back'));
   });
 
-  it('shows what a differing figure is worked out from, and whether it is a tie (N860)', async () => {
+  it('shows what a differing figure is worked out from, and whether it is a tie (N861)', async () => {
     await sql
       .begin(async (tx) => {
         const change = (symbol: string, day: string, set: string) =>
@@ -373,7 +373,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       .catch((e: Error) => expect(e.message).toBe('rolled back'));
   });
 
-  it('shows a few days from every side, with the events around them (N860)', async () => {
+  it('shows a few days from every side, with the events around them (N861)', async () => {
     const aaa = (await scopeInstruments(sql)).find((i) => i.symbol === 'AAA')!;
     const window = { from: '2024-06-06', to: '2024-06-10', asOf: '2024-06-14' };
     const found = await explainDays(sql, daily, aaa, window);

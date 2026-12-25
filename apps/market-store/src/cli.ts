@@ -136,7 +136,7 @@ import { scopeInstruments } from './universe';
  *   compare --explain [--symbols A,B]
  *                                  what each differing daily figure is worked out from: raw figure,
  *                                  factor, the result before rounding, how far it is from Alpaca's,
- *                                  and how well Alpaca's bars tell the factor (N860). No request
+ *                                  and how well Alpaca's bars tell the factor (N861). No request
  *   compare --explain --symbols A --from D --to D
  *                                  those days' bars as kept, as worked out and as Alpaca has them
  *                                  now, raw and adjusted, and the events around them (at most 31
@@ -323,7 +323,7 @@ async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> 
   return mismatches.length || report.fiveMinute?.notHeld.length ? 2 : 0;
 }
 
-/** `compare --explain` (N860): what differing daily figures are worked out from; only reads. */
+/** `compare --explain` (N861): what differing daily figures are worked out from; only reads. */
 async function compareExplain(
   e: Env,
   sql: Sql,

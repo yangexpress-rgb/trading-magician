@@ -423,7 +423,7 @@ of its bars, the largest price difference in percent and when. A missing factor 
 percents, a rounding difference as hundredths of one (N855). Exit code 0 means all equal, 2 means a difference or a
 sampled stock the store does not hold. It changes nothing in the store.
 
-**Why a figure differs (N860).** Two commands show what the store works a daily figure out from. Both
+**Why a figure differs (N861).** Two commands show what the store works a daily figure out from. Both
 only read the store.
 
 ```bash
