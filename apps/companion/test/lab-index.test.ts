@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  fetchIndexQuoteCloses,
   fetchIndexSeries,
   fredApiCsv,
   fredApiUrl,
@@ -13,8 +12,6 @@ import {
   indexSeriesUrl,
   LAB_INDEX_SERIES,
   PublisherStatusError,
-  quoteClose,
-  type IndexQuoteRead,
 } from '../src/lab-index';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
@@ -51,56 +48,6 @@ describe('index series files', () => {
     expect(indexSeriesUrl(series('ndx'))).toBe(
       'https://fred.stlouisfed.org/graph/fredgraph.csv?id=NASDAQ100',
     );
-  });
-});
-
-// 2026-12-17: the close is 16:00 New York, 21:00 UTC.
-const quote = (over: Partial<IndexQuoteRead> = {}): IndexQuoteRead => ({
-  symbol: 'SPX',
-  last: 6855.5,
-  prevClose: 6800.25,
-  lastTradeAt: '2026-12-17T21:00:03.000Z',
-  error: null,
-  ...over,
-});
-
-describe("a quote as the session's close (reading 29)", () => {
-  it('counts from 31 minutes after the close, when its value was struck at the close', () => {
-    expect(quoteClose(quote(), '2026-12-17T21:31:00.000Z')).toEqual({
-      day: '2026-12-17',
-      value: 6855.5,
-    });
-    // The VIX trades to 16:15: its last value is struck then.
-    expect(
-      quoteClose(
-        quote({ symbol: 'VIX', last: 20.38, lastTradeAt: '2026-12-17T21:15:00.000Z' }),
-        '2026-12-17T21:40:00.000Z',
-      ),
-    ).toEqual({ day: '2026-12-17', value: 20.38 });
-  });
-
-  it('is not taken when read too early, too late, on a day without a session, or struck at another time', () => {
-    const reason = (q: IndexQuoteRead, at: string) =>
-      (quoteClose(q, at) as { reason: string }).reason;
-    expect(reason(quote(), '2026-12-17T21:20:00.000Z')).toMatch(/too early/);
-    expect(reason(quote(), '2026-12-18T01:30:00.000Z')).toMatch(/too late/);
-    expect(reason(quote(), '2026-12-19T21:31:00.000Z')).toMatch(/not a trading day/);
-    // A value from mid-session (a feed that stopped), and the VIX's evening session.
-    expect(
-      reason(quote({ lastTradeAt: '2026-12-17T19:30:00.000Z' }), '2026-12-17T21:31:00.000Z'),
-    ).toMatch(/not at the close/);
-    expect(
-      reason(
-        quote({ symbol: 'VIX', lastTradeAt: '2026-12-17T22:20:00.000Z' }),
-        '2026-12-17T22:40:00.000Z',
-      ),
-    ).toMatch(/not at the close/);
-    expect(
-      reason(
-        quote({ last: null, lastTradeAt: null, error: 'Cboe refused the request' }),
-        '2026-12-17T21:31:00.000Z',
-      ),
-    ).toBe('Cboe refused the request');
   });
 });
 
@@ -287,35 +234,14 @@ describe.skipIf(isRoot)('index series on the host', () => {
       'api.stlouisfed.org answered 403',
     );
   });
-  it("holds a quote's close until the publisher's row replaces it, keeping the quote as the first value", async () => {
-    const read = {
-      fetchedAt: '2026-12-18T21:32:00.000Z',
-      quotes: [
-        quote({ symbol: 'SPX', last: 6900.1, lastTradeAt: '2026-12-18T21:00:02.000Z' }),
-        quote({ symbol: 'NDX', last: 25300, lastTradeAt: '2026-12-18T21:00:02.000Z' }),
-        quote({ symbol: 'VIX', last: null, lastTradeAt: null, error: 'Cboe answered 500' }),
-      ],
-    };
-    expect(await indexSeriesMissing(store.sql, '2026-12-18', ['spx', 'ndx', 'vix'])).toEqual([
-      'spx',
-      'ndx',
-      'vix',
-    ]);
-    const taken = await fetchIndexQuoteCloses(store.sql, async () => read);
-    expect(taken.map((t) => [t.series, t.status, t.value, t.reason ?? null])).toEqual([
-      ['spx', 'stored', 6900.1, null],
-      ['ndx', 'stored', 25300, null],
-      ['vix', 'not_taken', null, 'Cboe answered 500'],
-    ]);
+  it("the publisher's row replaces a quote held from December 2026, which stays as the first value", async () => {
+    await store.sql`
+      insert into lab.index_series (series, day, value, first_value, source)
+      values ('spx', '2026-12-18', 6900.1, 6900.1, 'quote'),
+             ('ndx', '2026-12-18', 25300, 25300, 'quote')`;
     expect(await indexSeriesMissing(store.sql, '2026-12-18', ['spx', 'ndx', 'vix'])).toEqual([
       'vix',
     ]);
-    // A second read changes nothing: the first value held stands.
-    const again = await fetchIndexQuoteCloses(store.sql, async () => ({
-      ...read,
-      quotes: [quote({ symbol: 'SPX', last: 6901, lastTradeAt: '2026-12-18T21:00:02.000Z' })],
-    }));
-    expect(again.map((t) => [t.series, t.status])).toEqual([['spx', 'held']]);
 
     // The publishers' files arrive: SPX a touch different, NDX the same.
     const files: Record<string, string> = {

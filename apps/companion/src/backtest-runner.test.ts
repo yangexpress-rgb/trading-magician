@@ -91,13 +91,12 @@ describe('back tests on the Mac Studio (N817)', () => {
       ny('2026-12-22', '08:25'),
       ny('2026-12-22', '16:00'),
       ny('2026-12-24', '12:30'),
-      ny('2026-12-22', '21:10'),
     ]) {
       h.setNow(at);
       expect(await h.runner.pass()).toMatchObject({ waiting: expect.any(String) });
     }
     expect(h.cloud.ask).not.toHaveBeenCalled();
-    // A half day's 15:30 is clear.
+    // A half day's 15:30 is clear, and so is every evening.
     h.setNow(ny('2026-12-24', '15:30'));
     expect(await h.runner.pass()).toEqual({ claimed: 'run-1' });
   });

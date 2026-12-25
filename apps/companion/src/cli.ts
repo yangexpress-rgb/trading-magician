@@ -4,7 +4,7 @@ import { CompanionClient } from './api';
 import { companionHome } from './paths';
 import { COMPANION_VERSION, platformName, runCompanion } from './companion';
 import { newConfig, readConfig, tokenHint, writeConfig } from './config';
-import type { AlpacaCheckRead, IndexQuotesRead } from './lab-index';
+import type { AlpacaCheckRead } from './lab-index';
 import { connectRunningStore, startLocalStore, type LocalStore } from './store';
 import { jobStates } from './sync';
 import { join } from 'node:path';
@@ -855,20 +855,18 @@ async function labVx(args: string[], home: string): Promise<number> {
 /**
  * The index outlook's daily series (spec §3, §5): `lab-index fetch [--series a,b]` reads Cboe's
  * and FRED's free files (SPX and NDX closes, the volatility indexes, two spreads) and stores
- * the days not yet held; `lab-index status` lists what is held; `lab-index quotes` asks the app
- * for its index quotes and, after the close, holds them as the day's closes (reading 29).
+ * the days not yet held; `lab-index status` lists what is held.
  */
 async function labIndex(args: string[], home: string): Promise<number> {
   const action = args[0];
   if (
     action !== 'fetch' &&
     action !== 'status' &&
-    action !== 'quotes' &&
     action !== 'alpaca-check' &&
     action !== 'fred-key'
   ) {
     err(
-      'Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check [--second]|fred-key [--clear]> [--series a,b]',
+      'Usage: tm-companion lab-index <fetch|status|alpaca-check [--second]|fred-key [--clear]> [--series a,b]',
     );
     return 2;
   }
@@ -941,30 +939,6 @@ async function labIndex(args: string[], home: string): Promise<number> {
           `${r.series.padEnd(9)} ${String(r.rows).padStart(6)} days in the file, ${r.added} new, ${r.changed} changed, newest ${r.last ?? 'none'}${r.error ? `  FAILED: ${r.error}` : ''}`,
         );
       return results.some((r) => r.error) ? 1 : 0;
-    }
-    if (action === 'quotes') {
-      // The app's index quotes read now; after the close they are held as the day's closes.
-      const { CloudData } = await import('./cloud-data');
-      const cloud = new CloudData(
-        new CompanionClient({ apiBase: config.apiBase, token: config.token }),
-        { pollMs: 2_000 },
-      );
-      let read: IndexQuotesRead | undefined;
-      const results = await index.fetchIndexQuoteCloses(
-        store.sql,
-        async () => (read = await cloud.ask<IndexQuotesRead>('index_quotes', {})),
-        { log: out },
-      );
-      out(`read by the app at ${read?.fetchedAt ?? '?'}`);
-      for (const q of read?.quotes ?? [])
-        out(
-          `${q.symbol.padEnd(4)} last ${q.last ?? '-'}  previous close ${q.prevClose ?? '-'}  struck ${q.lastTradeAt ?? '-'}${q.error ? `  FAILED: ${q.error}` : ''}`,
-        );
-      for (const r of results)
-        out(
-          `${r.series.padEnd(4)} ${r.status === 'stored' ? `close ${r.value} for ${r.day} stored` : r.status === 'held' ? `a close for ${r.day} is already held (quote ${r.value})` : `not taken: ${r.reason}`}`,
-        );
-      return 0;
     }
     out('series     first       newest      days   last new day seen');
     for (const s of await index.indexSeriesStatus(store.sql))
@@ -1117,8 +1091,9 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook live-model --precommit FILE [--check-year 2024]\n' +
         '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...]\n' +
         '       tm-companion ml-outlook table-diff --precommit FILE [--month YYYY-MM]\n' +
-        '       tm-companion ml-outlook <preclose|evening|preopen|outcome> [--day DAY] [--trial]\n' +
-        '       tm-companion ml-outlook <preclose|evening|preopen> --dry-run [--day DAY]\n' +
+        '       tm-companion ml-outlook <preclose|preopen|outcome> [--day DAY] [--trial]\n' +
+        '       tm-companion ml-outlook evening --trial [--day DAY]\n' +
+        '       tm-companion ml-outlook <preclose|preopen> --dry-run [--day DAY]\n' +
         '       tm-companion ml-outlook preclose-fit [--out DIR]\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]\n' +
@@ -1213,8 +1188,9 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
 /**
  * The index outlook's live run by hand (the companion's clock does the same):
  * `preclose` freezes the overnight number for the next session before today's
- * close, `evening` the close snapshot for the next session, `preopen` today's
- * pre-open snapshot, `outcome` records and scores the last finished session.
+ * close, `preopen` today's pre-open snapshot, `outcome` records and scores the
+ * last finished session. `evening` (the close snapshot for the next session)
+ * stopped on 2026-12-28 (reading 64) and is a trial only.
  * `--trial` computes and prints without writing the record or sending anything.
  */
 async function mlOutlookLive(
@@ -1226,17 +1202,18 @@ async function mlOutlookLive(
 ): Promise<number> {
   const outlook = await import('./lab-outlook');
   if (stage === 'arrivals') {
-    // The two-week arrival log (owner, 2026-12-18/19): when each evening input was first held,
-    // the freeze, and whether the official SPX, NDX and VIX files were in hand at the freeze.
+    // The arrival log (owner, 2026-12-18/19): when each input was first held; for the evenings
+    // that had a snapshot, its freeze and whether the official closes were in hand at it.
     const { arrivalLog, ARRIVAL_LOG_FROM } = await import('./lab-outlook-clock');
     const days = await arrivalLog(store.sql, flag(args, 'from') ?? ARRIVAL_LOG_FROM);
     if (!days.length) out('No arrivals noted yet.');
     for (const d of days) {
-      const official = Object.entries(d.officialAtFreeze)
-        .map(([name, yes]) => `${name} ${yes === null ? '-' : yes ? 'yes' : 'no'}`)
-        .join(', ');
+      const held = (at: Record<string, boolean | null>) =>
+        Object.entries(at)
+          .map(([name, yes]) => `${name} ${yes === null ? '-' : yes ? 'yes' : 'no'}`)
+          .join(', ');
       out(
-        `${d.day}  frozen ${d.frozenAt ?? 'not yet'}  official file in hand at freeze: ${official}`,
+        `${d.day}  official file in hand at the 09:10 run: ${held(d.officialAtPreopen)}${d.frozenAt ? `; at the evening freeze (${d.frozenAt}): ${held(d.officialAtFreeze)}` : ''}`,
       );
       out(
         `            ${Object.entries(d.inputs)
@@ -1295,6 +1272,12 @@ async function mlOutlookLive(
   const day = flag(args, 'day');
   const kind =
     stage === 'evening' ? 'close' : stage === 'preopen' || stage === 'preclose' ? stage : 'outcome';
+  if (kind === 'close' && !trial) {
+    err(
+      'The evening snapshot stopped on 2026-12-28: it runs with --trial only, which records nothing.',
+    );
+    return 2;
+  }
   if (args.includes('--dry-run')) {
     // Times the preparation and the stage as a live run at the snapshot's due time would run
     // them; nothing is recorded or sent (the inputs read are stored as any run stores them).
@@ -1321,8 +1304,7 @@ async function mlOutlookLive(
           outlook.outlookPrepare(
             store.sql,
             {
-              ask: <T>(k: 'lab_symbol_bars' | 'index_quotes', request: unknown) =>
-                cloud.ask<T>(k, request),
+              ask: <T>(k: 'lab_symbol_bars', request: unknown) => cloud.ask<T>(k, request),
             },
             out,
             full?.secContact ? secReader(full.secContact) : undefined,
@@ -1391,8 +1373,7 @@ async function mlOutlookLive(
     prepare: outlook.outlookPrepare(
       store.sql,
       {
-        ask: <T>(k: 'lab_symbol_bars' | 'index_quotes', request: unknown) =>
-          cloud.ask<T>(k, request),
+        ask: <T>(k: 'lab_symbol_bars', request: unknown) => cloud.ask<T>(k, request),
       },
       out,
     ),

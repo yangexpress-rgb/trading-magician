@@ -115,13 +115,15 @@ describe('the silent-host alert (N810)', () => {
     expect(sent).toHaveLength(2);
     expect(sent[1]).toMatchObject({ title: 'The ML host is checking in again' });
     expect(sent[1]!.body).toContain(
-      'Next scheduled run: evening outlook, Dec 23, 2026, 9:30 PM ET',
+      'Next scheduled run: pre-open outlook, Dec 24, 2026, 9:10 AM ET',
     );
     expect(await check('2026-12-23T22:02:00Z')).toBeUndefined();
   });
 
   it('reports the next outage on its own', async () => {
-    expect(await check('2026-12-24T02:05:00Z')).toMatchObject({ band: 'notification' });
+    // Silent through the evening, when no run is due: told before the next morning's run.
+    expect(await check('2026-12-24T02:05:00Z')).toBeUndefined();
+    expect(await check('2026-12-24T13:40:00Z')).toMatchObject({ band: 'notification' });
     expect((await notes()).map((n) => n.title)).toEqual(['Notification: ML host not checking in']);
   });
 });

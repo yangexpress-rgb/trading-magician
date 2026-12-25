@@ -282,9 +282,11 @@ def index_context(
     events: set[dt.date],
     prior: dt.date,
     quoted: dict[str, set[dt.date]] | None = None,
+    late: bool = False,
 ) -> dict[str, Any]:
     """One index as of the close of ``prior``, for the session in the lake's last column.
-    ``quoted`` names the days whose close is the app's quote, not yet the publisher's row."""
+    ``quoted`` names the days whose close is the app's quote, not yet the publisher's row.
+    With ``late`` a VIX close of ``prior`` that has not arrived is left out, not waited for."""
     dates = lake.dates
     T = len(dates)
     # The feature table's weights (owner's review of PR 726): from the prior close only, and a
@@ -301,8 +303,9 @@ def index_context(
     unchecked = None
     if prior in table:
         prior_close = table[prior]
-    elif prior in official and prior in series["vix"]:
-        # A session in the 5-day look-back has no official or VIX close (owner's review of PR 727):
+    elif prior in official and (late or prior in series["vix"]):
+        # A session in the 5-day look-back has no official or VIX close (owner's review of PR 727),
+        # or the prior session's own VIX close is late (reading 64):
         # the snapshot still goes out; what needs that session is left out, as in the table.
         prior_close, gaps = ol.partial_prior_close(official, series["vix"], grid, prior)
         unchecked = f"not checked: {', '.join(str(d) for d in gaps) or 'too little history'} missing"
@@ -325,7 +328,7 @@ def index_context(
         "detail": {
             **gate,
             "close_source": close_source,
-            "vix_source": "quote" if prior in quoted.get("vix", ()) else "official",
+            "vix_source": "missing" if prior not in series["vix"] else "quote" if prior in quoted.get("vix", ()) else "official",
             "rebuilt_days": [str(d) for d in filled],
             "rebuilt_return": float(rebuilt[T - 2]),
             "weight_by_share_source": source_weights(lake, w, T - 1),
@@ -409,21 +412,24 @@ def snapshot(
     now: dt.datetime,
     quoted: dict[str, set[dt.date]] | None = None,
     all_premarket: Callable[[], dict[dt.date, dict[str, tuple[int, float | None, float | None]]]] | None = None,
+    late: bool = False,
 ) -> dict[str, Any]:
     """One snapshot for the session ``day``: what is sent, the version behind it and the
     full feature vector, so the day can be replayed (section 10b). ``premarket`` need hold the
-    session's own day only when ``all_premarket`` can fetch every day for a fit."""
+    session's own day only when ``all_premarket`` can fetch every day for a fit. ``late``: the
+    wait for the prior VIX close is over (reading 64); without it, the snapshot goes out with
+    the numbers that do not read it, and what was left out is named."""
     dates = lake.dates
     if dates[-1] != day or len(dates) < 3:
         raise ValueError(f"The lake's last column must be {day}")
     if dates[-2] != prior:
         raise NotReady(f"The members' daily bars for {prior} are not in the store yet (newest {dates[-2]})")
-    if prior not in series["vix"]:
+    if prior not in series["vix"] and not late:
         raise NotReady(f"The VIX close for {prior} has not arrived")
     summaries = premarket.get(day, {})
     if kind == "preopen" and not summaries:
         raise NotReady(f"No pre-market summaries for {day} yet")
-    context = {index: index_context(lake, index, series, events, prior, quoted) for index in ol.INDEXES}
+    context = {index: index_context(lake, index, series, events, prior, quoted, late) for index in ol.INDEXES}
     through = month_end_before(day)
     name = version_name(day)
 
@@ -477,11 +483,14 @@ def snapshot(
             "setups_checked": fired,
             "setups_unchecked": c["setups_unchecked"],
             "baseline_fallbacks": fallbacks,
-            "missing_inputs": (
-                [{"input": "prior-close look-back", "reason": f"named setups {c['setups_unchecked']}"}]
-                if c["setups_unchecked"]
-                else missing_inputs(prior_close, series, dates)
-            ),
+            "missing_inputs": [
+                *([] if prior in series["vix"] else [{"input": "vix", "reason": f"The VIX close for {prior} had not arrived"}]),
+                *(
+                    [{"input": "prior-close look-back", "reason": f"named setups {c['setups_unchecked']}"}]
+                    if c["setups_unchecked"]
+                    else missing_inputs(prior_close, series, dates)
+                ),
+            ],
             **c["detail"],
             **(
                 {
@@ -812,7 +821,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--events-by-kind", help="JSON {FOMC|CPI|NFP: [days]}: the model's calendar columns")
     p.add_argument("--out", required=True, help="Where the result is written")
     p.add_argument("--versions", help="Where versions are kept (a trial run passes a scratch folder)")
-    p.add_argument("--late", action="store_true", help="Outcome: past the late time, light missing members may be left out")
+    p.add_argument("--late", action="store_true", help="Outcome: past the late time, light missing members may be left out. Snapshot: a late VIX close is left out")
     a = p.parse_args(argv)
     if a.stage in ("snapshot", "reconcile") and not a.snapshot:
         p.error(f"{a.stage} needs --snapshot close|preopen")
@@ -854,7 +863,7 @@ def main(argv: list[str] | None = None) -> int:
                 versions = Path(a.versions) if a.versions else ol.outlook_dir(Path(a.home)) / "versions"
                 result = snapshot(
                     lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc), quoted,
-                    all_premarket=lambda: ol.load_premarket(conn, a.day),
+                    all_premarket=lambda: ol.load_premarket(conn, a.day), late=a.late,
                 )
                 kinds = Path(a.events_by_kind) if a.events_by_kind else None
                 doc, numbers, withheld, meta = model_numbers(conn, Path(a.home), kinds, day, prior, a.snapshot)

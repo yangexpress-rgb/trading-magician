@@ -1,4 +1,4 @@
-import { addDays, isTradingDay, nyDate, regularSession, weekday } from '@tm/domain';
+import { addDays, isTradingDay, nyDate, weekday } from '@tm/domain';
 import type { Fetch } from './cboe';
 
 /**
@@ -103,58 +103,8 @@ export function fakeFredIndex(symbol: 'SPX' | 'NDX', series: string, to: string)
 }
 
 /**
- * Cboe's delayed quote file for an index at `now`: 15 minutes behind, moving
- * from the previous close, struck no later than the close.
- */
-export function fakeCboeQuote(symbol: 'SPX' | 'NDX' | 'VIX', now: Date) {
-  const today = nyDate(now);
-  const closes =
-    symbol === 'VIX'
-      ? fakeVixHistory(today)
-          .trim()
-          .split('\n')
-          .slice(-3)
-          .map((l) => Number(l.split(',')[4]))
-      : fakeIndexCloses(symbol, today, addDays(today, -10)).map(([, c]) => c);
-  const prev = closes.at(-2) ?? 100;
-  const session = regularSession(today);
-  const struck = new Date(
-    Math.min(now.getTime() - 15 * 60_000, session ? Date.parse(session.close) : now.getTime()),
-  );
-  const last = Math.round(prev * 1.002 * 100) / 100;
-  const wall = new Intl.DateTimeFormat('sv-SE', {
-    timeZone: 'America/New_York',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  })
-    .format(struck)
-    .replace(' ', 'T');
-  return {
-    timestamp: now.toISOString().slice(0, 19).replace('T', ' '),
-    data: {
-      symbol: `^${symbol}`,
-      security_type: 'index',
-      current_price: last,
-      price_change: Math.round((last - prev) * 100) / 100,
-      price_change_percent: Math.round(((last - prev) / prev) * 10000) / 100,
-      open: prev,
-      high: Math.round(prev * 1.004 * 100) / 100,
-      low: Math.round(prev * 0.997 * 100) / 100,
-      prev_day_close: prev,
-      last_trade_time: wall,
-      volume: 0,
-    },
-  };
-}
-
-/**
  * A fetch that answers CBOE's VIX and S&P 500 history files, FRED's VIXCLS,
- * SP500 and NASDAQ100 downloads, and Cboe's delayed quote files (ADR 0146).
+ * SP500 and NASDAQ100 downloads (ADR 0146).
  * NDX has no Cboe history file: 403, as the real one answers.
  */
 export function fakeCboeFetch(now: () => Date): Fetch {
@@ -167,12 +117,6 @@ export function fakeCboeFetch(now: () => Date): Fetch {
     if (/[?&]id=VIXCLS(&|$)/.test(url)) return csv(fakeVixclsHistory(today));
     if (/[?&]id=SP500(&|$)/.test(url)) return csv(fakeFredIndex('SPX', 'SP500', today));
     if (/[?&]id=NASDAQ100(&|$)/.test(url)) return csv(fakeFredIndex('NDX', 'NASDAQ100', today));
-    const q = /\/_(SPX|NDX|VIX)\.json$/.exec(url);
-    if (q)
-      return new Response(JSON.stringify(fakeCboeQuote(q[1] as 'SPX' | 'NDX' | 'VIX', now())), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
     if (url.endsWith('_History.csv')) return new Response('Forbidden', { status: 403 });
     return new Response('Not found', { status: 404 });
   };

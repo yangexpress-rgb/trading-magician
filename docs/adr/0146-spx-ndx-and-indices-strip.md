@@ -79,3 +79,8 @@ SPX and NDX the way CNBC lists them: last, change, day range, 52-week range. The
 
 The browser-like headers for the delayed quotes stay until a test request that names the app has been
 answered or refused. ADR 0218 lists every such reader and each permission's date.
+
+## Amendment 2026-12-24 (N833)
+
+Cboe's delayed quotes are no longer read, by the owner's choice (ADR 0218). The strip shows the daily
+figures, and in the session the estimates of ADR 0190.

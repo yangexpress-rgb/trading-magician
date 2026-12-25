@@ -1,42 +1,18 @@
 import { addDays, nyDate, regularSession } from './calendar';
-import { zonedWallTimeToIso } from '../time';
 import { INDEX_LISTINGS, type CboeDay, type IndexListing } from './indices';
 import { fngPublishInstant } from './sentiment';
 
 /**
  * The indices strip (brief v0.1 as reviewed, N524–N526, ADR 0146): SPX, NDX
- * and the VIX with Cboe's 15-minute-delayed quotes during the session and
- * their daily figures otherwise. The quotes are display-only: no condition,
- * ranking or back test reads them; strategies keep reading finished daily
+ * and the VIX with their daily figures, and in the session live estimates of
+ * SPX and NDX from SPY and QQQ (N687). All of it is display-only: no condition,
+ * ranking or back test reads it; strategies keep reading finished daily
  * bars (ADR 0007), as they do for the VIX.
  *
- * Cboe serves the quote files to browsers only: a plain server request gets a
- * Cloudflare challenge (403). Yong's decision (2026-12-02): the worker may send
- * browser-like headers for them, on the same terms as CNN (ADR 0140): staging
- * and his own research only, with the launch check holding until a person has
- * read Cboe's terms. `INDEX_QUOTES=off` stops every request.
+ * Until December 2026 the strip also read Cboe's delayed quotes. Cboe serves
+ * those to browsers only, and the owner turned the reader off on 2026-12-24
+ * (N833, ADR 0218): no request the app sends poses as a browser.
  */
-
-/** Cboe's delayed-quote folder; one `<id>.json` per index (`_SPX.json`). */
-export const CBOE_QUOTE_URL = 'https://cdn.cboe.com/api/global/delayed_quotes/quotes';
-
-/** What Cboe's own page sends; a plain request is refused (ADR 0146). */
-export const CBOE_QUOTE_HEADERS: Readonly<Record<string, string>> = {
-  'user-agent':
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
-  referer: 'https://www.cboe.com/',
-  origin: 'https://www.cboe.com',
-  accept: 'application/json',
-};
-
-/** Cboe's stated delay for index quotes. */
-export const INDEX_QUOTE_DELAY_MIN = 15;
-/** During the session, a quote older than this is stale (review §5 item 5). */
-export const INDEX_QUOTE_STALE_MS = 30 * 60_000;
-/** Polling runs to this long after the close; the data is 15 minutes late. */
-export const INDEX_QUOTE_TAIL_MS = 15 * 60_000;
-/** One last read this long after the close catches the official close. */
-export const INDEX_QUOTE_FINAL_MS = 20 * 60_000;
 
 /** The listings the strip shows, in its order. */
 export const STRIP_SYMBOLS = ['SPX', 'NDX', 'VIX'] as const;
@@ -44,63 +20,8 @@ export const STRIP_SYMBOLS = ['SPX', 'NDX', 'VIX'] as const;
 export const stripListings = (): IndexListing[] =>
   STRIP_SYMBOLS.map((s) => INDEX_LISTINGS.find((l) => l.symbol === s) as IndexListing);
 
-export interface IndexQuote {
-  last: number;
-  change: number;
-  changePct: number;
-  open: number;
-  high: number;
-  low: number;
-  prevClose: number;
-  /** When the quoted value was struck (Cboe's New York time, as an instant). */
-  lastTradeAt: string;
-}
-
-export class IndexQuoteShapeError extends Error {}
-
-const finite = (v: unknown, name: string): number => {
-  const n = typeof v === 'string' ? Number(v) : v;
-  if (typeof n !== 'number' || !Number.isFinite(n))
-    throw new IndexQuoteShapeError(`${name} is not a number`);
-  return n;
-};
-
-/**
- * Reads one of Cboe's quote files: `{ timestamp, data: { current_price,
- * price_change, price_change_percent, open, high, low, prev_day_close,
- * last_trade_time } }`, `last_trade_time` written in New York time with no
- * zone. Volume is left out: Cboe writes 0 for every index (review §1).
- */
-export function parseCboeQuote(json: unknown): IndexQuote {
-  const root = json as { data?: unknown } | null;
-  const d = (root && typeof root === 'object' && 'data' in root ? root.data : root) as Record<
-    string,
-    unknown
-  > | null;
-  if (!d || typeof d !== 'object') throw new IndexQuoteShapeError('no data object');
-  const last = finite(d.current_price, 'current_price');
-  if (last <= 0) throw new IndexQuoteShapeError('current_price is not positive');
-  const wall = typeof d.last_trade_time === 'string' ? d.last_trade_time.slice(0, 19) : '';
-  const at = zonedWallTimeToIso(wall, 'America/New_York');
-  if (!at) throw new IndexQuoteShapeError('last_trade_time is not a New York time');
-  return {
-    last,
-    change: finite(d.price_change, 'price_change'),
-    changePct: finite(d.price_change_percent, 'price_change_percent'),
-    open: finite(d.open, 'open'),
-    high: finite(d.high, 'high'),
-    low: finite(d.low, 'low'),
-    prevClose: finite(d.prev_day_close, 'prev_day_close'),
-    lastTradeAt: new Date(at).toISOString(),
-  };
-}
-
 /** What the worker keeps per index for the strip (one row each, replaced in place). */
 export interface IndexSnapshot {
-  quote: IndexQuote | null;
-  quoteFetchedAt: string | null;
-  /** The last quote read's failure, kept until a read succeeds. */
-  quoteError: string | null;
   /** The last finished daily bar and the close before it. */
   daily: {
     date: string;
@@ -125,12 +46,6 @@ export interface IndexSnapshot {
   /** The live estimate from the index's ETF (N687, ADR 0190); absent on older rows. */
   estimate?: IndexEstimate | null;
   estimateError?: string | null;
-  /** Estimate vs Cboe's official value, one entry per New York day, newest last (N687). */
-  estimateGaps?: EstimateGap[];
-  /** The same for the uncorrected estimate, to show what the correction buys (N695). */
-  estimateGapsRaw?: EstimateGap[];
-  /** Today's official/estimate factors the correction is taken from (N695). */
-  estimateCalibration?: EstimateCalibration | null;
 }
 
 /** The daily figures from an index's history (oldest first). */
@@ -169,23 +84,10 @@ export function dailyFigures(
   };
 }
 
-/**
- * Whether the poll should read quotes now: every pass from the open to 15
- * minutes after the close on NYSE trading days, then one last read 20
- * minutes after the close (`finalDone` once it has happened today).
- */
-export function indexQuotesDue(now: Date, finalDone: boolean): 'session' | 'final' | null {
-  const session = regularSession(nyDate(now));
-  if (!session) return null;
-  const t = now.getTime();
-  const open = Date.parse(session.open);
-  const close = Date.parse(session.close);
-  if (t >= open && t <= close + INDEX_QUOTE_TAIL_MS) return 'session';
-  if (!finalDone && t >= close + INDEX_QUOTE_FINAL_MS && t < close + 3 * 3600_000) return 'final';
-  return null;
-}
+/** In the session, an index with an ETF has its estimate by this long after the open. */
+export const INDEX_ESTIMATE_GRACE_MS = 5 * 60_000;
 
-export type StripState = 'live' | 'delayed' | 'close' | 'unavailable';
+export type StripState = 'live' | 'close' | 'unavailable';
 
 export interface StripRow {
   symbol: string;
@@ -194,7 +96,7 @@ export interface StripRow {
   last: number | null;
   change: number | null;
   changePct: number | null;
-  /** The quote's time (delayed) or the close's date (close, unavailable). */
+  /** The estimate's time (live) or the close's (close, unavailable). */
   at: string | null;
   date: string | null;
   dayLow: number | null;
@@ -206,8 +108,6 @@ export interface StripRow {
   basis52: 'high_low' | 'closes' | null;
   /** `live`: the ETF the estimate comes from (N687). */
   proxy: string | null;
-  /** `live`: Cboe's official 15-minute delayed value beside the estimate, when fresh. */
-  official: { last: number; at: string } | null;
   /** An ETF's own price (SPY, QQQ; N700), not an index: `live` = real time from the SIP feed. */
   etf?: boolean;
 }
@@ -216,13 +116,12 @@ const pctChange = (last: number, prev: number | null) =>
   prev && prev > 0 ? { change: last - prev, changePct: ((last - prev) / prev) * 100 } : null;
 
 /**
- * What one strip row shows at `now` (review §4):
- * - `delayed`: today's quote during the session, labelled with its time;
- * - `close`: the last close, labelled with its date: before the session's
- *   quotes start, after the close (today's final quote is today's close), on
- *   days the market is shut;
- * - `unavailable`: in the session, with no quote from today or one older
- *   than 30 minutes: the last close is shown, and says why.
+ * What one strip row shows at `now` (review §4, N833):
+ * - `live`: the estimate from the index's ETF, in the session;
+ * - `close`: the last close the publisher's file has, labelled with its date.
+ *   The VIX shows this all day: nothing stands in for it;
+ * - `unavailable`: in the session, for an index that should have an estimate
+ *   and has none: the last close is shown, and says why.
  * Nothing shows without its time or date.
  */
 export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now: Date): StripRow {
@@ -242,27 +141,14 @@ export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now:
     high52: snap?.week52?.high ?? null,
     basis52: snap?.week52?.basis ?? null,
     proxy: null,
-    official: null,
   };
   const t = now.getTime();
   const today = nyDate(now);
   const session = regularSession(today);
-  const q = snap?.quote ?? null;
-  const quoteToday =
-    !!q &&
-    !!session &&
-    nyDate(q.lastTradeAt) === today &&
-    Date.parse(q.lastTradeAt) >= Date.parse(session.open);
-  const inSession =
-    !!session &&
-    t >= Date.parse(session.open) &&
-    t <= Date.parse(session.close) + INDEX_QUOTE_TAIL_MS;
   const daily = snap?.daily ?? null;
 
   const est = liveEstimate(snap?.estimate ?? null, now);
   if (est) {
-    const age = q ? t - Date.parse(q.lastTradeAt) : Infinity;
-    const officialFresh = !!q && quoteToday && age >= 0 && age <= INDEX_QUOTE_STALE_MS;
     Object.assign(row, {
       state: 'live',
       last: est.value,
@@ -271,42 +157,15 @@ export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now:
       at: est.etfAt,
       date: today,
       proxy: est.etf,
-      official: officialFresh && q ? { last: q.last, at: q.lastTradeAt } : null,
     });
-    // The day range stays Cboe's official one (delayed); before its first quote there is none.
-    if (officialFresh && q) Object.assign(row, { dayLow: q.low, dayHigh: q.high });
+    row.dayRangeNote = 'no source for today’s range';
     if (row.low52 !== null && row.high52 !== null) {
-      row.low52 = Math.min(row.low52, est.value, ...(officialFresh && q ? [q.low] : []));
-      row.high52 = Math.max(row.high52, est.value, ...(officialFresh && q ? [q.high] : []));
+      row.low52 = Math.min(row.low52, est.value);
+      row.high52 = Math.max(row.high52, est.value);
     }
     return row;
   }
 
-  if (q && quoteToday) {
-    // After the session, only a quote struck at the close is the day's close.
-    const fresh = inSession
-      ? t - Date.parse(q.lastTradeAt) <= INDEX_QUOTE_STALE_MS
-      : Date.parse(q.lastTradeAt) >= Date.parse((session as { close: string }).close) - 5 * 60_000;
-    if (fresh) {
-      const after = !inSession;
-      Object.assign(row, {
-        state: after ? 'close' : 'delayed',
-        last: q.last,
-        change: q.change,
-        changePct: q.changePct,
-        at: q.lastTradeAt,
-        date: today,
-        dayLow: q.low,
-        dayHigh: q.high,
-      });
-      // The year's range takes in today's high and low once quotes are in.
-      if (row.low52 !== null && row.high52 !== null && daily && daily.date < today) {
-        row.low52 = Math.min(row.low52, q.low);
-        row.high52 = Math.max(row.high52, q.high);
-      }
-      return row;
-    }
-  }
   if (daily) {
     const moved = pctChange(daily.close, daily.prevClose);
     Object.assign(row, {
@@ -316,13 +175,15 @@ export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now:
       date: daily.date,
       at: regularSession(daily.date)?.close ?? null,
     });
-    if (daily.closeOnly) row.dayRangeNote = 'range needs Cboe quotes';
+    if (daily.closeOnly) row.dayRangeNote = 'the source has closes only';
     else Object.assign(row, { dayLow: daily.low, dayHigh: daily.high });
   }
-  // In the session, 15 minutes after the open the first delayed quote is due.
-  const quotesExpected =
-    inSession && !!session && t >= Date.parse(session.open) + INDEX_QUOTE_STALE_MS;
-  if (quotesExpected) row.state = 'unavailable';
+  const estimateExpected =
+    !!INDEX_ESTIMATE_PROXIES[listing.symbol] &&
+    !!session &&
+    t >= Date.parse(session.open) + INDEX_ESTIMATE_GRACE_MS &&
+    t <= Date.parse(session.close);
+  if (estimateExpected) row.state = 'unavailable';
   return row;
 }
 
@@ -351,7 +212,6 @@ export function fngStripRow(days: readonly (readonly [string, number])[]): Strip
     high52: null,
     basis52: null,
     proxy: null,
-    official: null,
   };
   const last = days.at(-1);
   if (!last) return row;
@@ -391,9 +251,10 @@ export function fngStripRow(days: readonly (readonly [string, number])[]): Strip
  * Alpaca's `all` adjustment, so on an ex-dividend morning the prior close is
  * already lowered by the dividend and the ratio stays right. The change is
  * against the previous session's ETF close × ratio, which is the official
- * index close when D is the previous session. Display only, like the quotes:
- * nothing a strategy, ranking or back test reads changes. The strip labels it
- * "≈ … est. from SPY" and shows Cboe's official delayed value beside it.
+ * index close when D is the previous session. Display only: nothing a
+ * strategy, ranking or back test reads changes. The strip labels it "≈" and
+ * "Estimate from SPY". It is not corrected during the day: the correction
+ * (N695) needed Cboe's delayed quotes, which are no longer read (N833).
  */
 
 /** Which ETF stands in for which index. The VIX has none. */
@@ -429,79 +290,12 @@ export interface IndexEstimate {
   ratio: number;
   ratioDate: string;
   prevClose: number;
-  /** The value shown: `rawValue × correction`. */
+  /** The value shown: ETF price × ratio. */
   value: number;
-  /** ETF price × ratio, before the correction (N695); absent on older rows. */
-  rawValue?: number;
-  /** The factor from today's matches with Cboe's official value; 1 until there are enough. */
-  correction?: number;
-  /** How many matches the correction is taken from. */
-  correctionN?: number;
   /** The ETF's last trade at that read, shown as its own price (N700); absent on older rows. */
   etfTrade?: { price: number; at: string } | null;
   fetchedAt: string;
 }
-
-/**
- * The correction (N695, Yong 2026-12-10: "refine the estimate after looking at
- * the records"). The ratio is fixed at yesterday's closes, but an ETF trades
- * at a small premium or discount to its index that moves through the day, and
- * a close-only or late index file can leave the ratio a little off. Each Cboe
- * quote, matched to the estimate made at its own time, gives
- * `official / estimate`. The median of today's last 10 such factors (at least
- * 3, each within ±1%) multiplies the live estimate. The factor is 15 minutes
- * old, so it removes the slow basis error and keeps the ETF's live moves.
- */
-export interface EstimateCalibration {
-  date: string;
-  /** official / raw estimate, oldest first. */
-  factors: number[];
-}
-
-export const CALIBRATION_MIN = 3;
-export const CALIBRATION_WINDOW = 10;
-export const CALIBRATION_MAX_ABS = 0.01;
-
-/** Adds today's factor; a new day starts a new list. Factors past ±1% are dropped as bad data. */
-export function addCalibration(
-  cal: EstimateCalibration | null | undefined,
-  date: string,
-  factor: number,
-): EstimateCalibration {
-  const base = cal && cal.date === date ? cal.factors : [];
-  if (!Number.isFinite(factor) || Math.abs(factor - 1) > CALIBRATION_MAX_ABS)
-    return { date, factors: [...base] };
-  return { date, factors: [...base, factor].slice(-CALIBRATION_WINDOW) };
-}
-
-/** Today's correction and how many factors it rests on; 1 with fewer than 3. */
-export function calibrationFactor(
-  cal: EstimateCalibration | null | undefined,
-  date: string,
-): { factor: number; n: number } {
-  const f = cal && cal.date === date ? cal.factors : [];
-  if (f.length < CALIBRATION_MIN) return { factor: 1, n: f.length };
-  const sorted = [...f].sort((a, b) => a - b);
-  const mid = sorted.length >> 1;
-  const factor =
-    sorted.length % 2
-      ? (sorted[mid] as number)
-      : ((sorted[mid - 1] as number) + (sorted[mid] as number)) / 2;
-  return { factor, n: f.length };
-}
-
-/** One day of estimate-vs-official readings (each Cboe quote matched to the estimate of its minute). */
-export interface EstimateGap {
-  date: string;
-  n: number;
-  /** Sum of (estimate − official) / official in %, and of its absolute value. */
-  sumPct: number;
-  sumAbsPct: number;
-  maxAbsPct: number;
-}
-
-/** Days of gaps kept per index. */
-export const ESTIMATE_GAP_DAYS = 10;
 
 /**
  * The ratio for `today`: from the index's last finished close and the ETF's
@@ -548,9 +342,7 @@ export function estimateFrom(
   base: IndexEstimateBase,
   price: { price: number; kind: 'mid' | 'trade'; time: string },
   fetchedAt: Date,
-  correction: { factor: number; n: number } = { factor: 1, n: 0 },
 ): IndexEstimate {
-  const raw = price.price * base.ratio;
   return {
     etf: base.etf,
     etfPrice: price.price,
@@ -559,10 +351,7 @@ export function estimateFrom(
     ratio: base.ratio,
     ratioDate: base.ratioDate,
     prevClose: base.prevClose,
-    value: raw * correction.factor,
-    rawValue: raw,
-    correction: correction.factor,
-    correctionN: correction.n,
+    value: price.price * base.ratio,
     fetchedAt: fetchedAt.toISOString(),
   };
 }
@@ -584,45 +373,6 @@ export function liveEstimate(est: IndexEstimate | null, now: Date): IndexEstimat
   if (Date.parse(est.etfAt) < open || !(est.ratioDate < today)) return null;
   if (!(est.value > 0) || !(est.prevClose > 0)) return null;
   return est;
-}
-
-/** Adds one estimate-vs-official reading to the day's gap record. */
-export function addEstimateGap(
-  gaps: readonly EstimateGap[] | undefined,
-  date: string,
-  estimate: number,
-  official: number,
-): EstimateGap[] {
-  const pct = ((estimate - official) / official) * 100;
-  const list = [...(gaps ?? [])];
-  let day = list.at(-1);
-  if (!day || day.date !== date) {
-    day = { date, n: 0, sumPct: 0, sumAbsPct: 0, maxAbsPct: 0 };
-    list.push(day);
-  } else {
-    day = { ...day };
-    list[list.length - 1] = day;
-  }
-  day.n += 1;
-  day.sumPct += pct;
-  day.sumAbsPct += Math.abs(pct);
-  day.maxAbsPct = Math.max(day.maxAbsPct, Math.abs(pct));
-  return list.slice(-ESTIMATE_GAP_DAYS);
-}
-
-/** The strip's accuracy line for one index: the latest day with readings. */
-export function estimateGapSummary(
-  gaps: readonly EstimateGap[] | undefined,
-): { date: string; n: number; meanAbsPct: number; maxAbsPct: number; meanPct: number } | null {
-  const day = [...(gaps ?? [])].reverse().find((g) => g.n > 0);
-  if (!day) return null;
-  return {
-    date: day.date,
-    n: day.n,
-    meanAbsPct: day.sumAbsPct / day.n,
-    maxAbsPct: day.maxAbsPct,
-    meanPct: day.sumPct / day.n,
-  };
 }
 
 /** The ETFs' own names, for their rows beside the indices (N700). */
@@ -664,7 +414,6 @@ export function etfStripRow(snap: IndexSnapshot | null, now: Date): StripRow | n
     high52: null,
     basis52: null,
     proxy: null,
-    official: null,
     etf: true,
   };
 }

@@ -40,8 +40,6 @@ export interface IndexListing {
    * the source itself (NDX: Cboe publishes no history file for it). Absent: `cboe`.
    */
   history?: 'cboe' | 'fred';
-  /** Cboe's delayed-quote file for it (`_SPX`), read by the indices strip's poll (ADR 0146). */
-  cboeQuoteId?: string;
   /** The data owner's display terms for it (see `IndexDataTerms`). */
   terms: IndexDataTerms;
   /**
@@ -105,25 +103,24 @@ export const CNN_DISPLAY_TERMS: IndexDataTerms = {
 
 /**
  * The S&P 500 (ADR 0146). S&P Dow Jones Indices owns it; the app shows Cboe's
- * free close history and Cboe's 15-minute-delayed quote, with FRED's SP500
- * copy as the fallback. None of these terms has been read for the app's use.
+ * free close history, with FRED's SP500 copy as the fallback. None of these terms has been read for the app's use.
  */
 export const SPX_DISPLAY_TERMS: IndexDataTerms = {
   owner: 'S&P Dow Jones Indices',
   attribution: 'S&P 500 index: S&P Dow Jones Indices; data via Cboe Global Markets and FRED',
   reviewed: false,
   note:
-    "S&P DJI's terms for showing the S&P 500, and Cboe's for its delayed quotes and history, have not " +
+    "S&P DJI's terms for showing the S&P 500, and Cboe's for its history, have not " +
     'been read for this use: staging and personal research only until a person has (ADR 0146).',
 };
 
-/** The Nasdaq-100 (ADR 0146): Nasdaq owns it; FRED's NASDAQ100 closes and Cboe's delayed quote. */
+/** The Nasdaq-100 (ADR 0146): Nasdaq owns it; the app shows FRED's NASDAQ100 closes. */
 export const NDX_DISPLAY_TERMS: IndexDataTerms = {
   owner: 'Nasdaq, Inc.',
-  attribution: 'Nasdaq-100 index: Nasdaq, Inc.; data via FRED and Cboe Global Markets',
+  attribution: 'Nasdaq-100 index: Nasdaq, Inc.; data via FRED',
   reviewed: false,
   note:
-    "Nasdaq's terms for showing the Nasdaq-100, and Cboe's for its delayed quotes, have not been read " +
+    "Nasdaq's terms for showing the Nasdaq-100 have not been read " +
     'for this use: staging and personal research only until a person has (ADR 0146).',
 };
 
@@ -143,7 +140,6 @@ export const INDEX_LISTINGS: readonly IndexListing[] = [
     fredSeries: 'VIXCLS',
     terms: CBOE_DISPLAY_TERMS,
     searchWords: ['VOLATILITY', 'VIX'],
-    cboeQuoteId: '_VIX',
   },
   // SPX and NDX (ADR 0146). No bare "S&P 500" or "NASDAQ 100" alias: those
   // name the stock groups and SPY/QQQ searches, and an alias matches exactly.
@@ -160,7 +156,6 @@ export const INDEX_LISTINGS: readonly IndexListing[] = [
     terms: SPX_DISPLAY_TERMS,
     // The whole name: "index" alone or "S&P 500" alone must not find it.
     searchWords: ['S&P 500 INDEX'],
-    cboeQuoteId: '_SPX',
   },
   {
     symbol: 'NDX',
@@ -173,7 +168,6 @@ export const INDEX_LISTINGS: readonly IndexListing[] = [
     history: 'fred',
     terms: NDX_DISPLAY_TERMS,
     searchWords: ['NASDAQ-100 INDEX'],
-    cboeQuoteId: '_NDX',
   },
   {
     symbol: 'FNG',

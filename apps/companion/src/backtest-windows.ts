@@ -14,8 +14,8 @@ import { nyDate, regularSession } from '@tm/domain';
  * test to; stopping it is the only rule that never risks an outlook run.
  *
  * Windows, from the session's own open and close (so half days and clock changes follow):
- * 08:40–09:30 (the pre-open run at 09:10), 15:20–16:51 (the overnight number at 15:50 and the
- * outcome at 16:31; 12:20–13:51 on a half day) and 21:00–21:50 (the evening snapshot at 21:30).
+ * 08:40–09:30 (the pre-open run at 09:10) and 15:20–16:51 (the overnight number at 15:50 and the
+ * outcome at 16:31; 12:20–13:51 on a half day).
  */
 
 const MIN = 60_000;
@@ -24,7 +24,6 @@ const MIN = 60_000;
 export const OUTLOOK_WINDOWS = [
   { name: 'pre-open outlook', from: ['open', -50], to: ['open', 0] },
   { name: 'overnight outlook and outcome', from: ['close', -40], to: ['close', 51] },
-  { name: 'evening outlook', from: ['open', 690], to: ['open', 740] },
 ] as const;
 
 /** No back test is claimed this long before a window opens. */

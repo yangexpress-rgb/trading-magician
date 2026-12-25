@@ -8,7 +8,7 @@ import {
 import { spawn } from 'node:child_process';
 import type postgres from 'postgres';
 import { expectedLastDay } from './lab';
-import { fetchIndexSeries, QUOTE_CLOSE_RULE } from './lab-index';
+import { fetchIndexSeries, officialSeriesMissing, type IndexSeriesResult } from './lab-index';
 import {
   ensureOutlookSchema,
   freezeSnapshot,
@@ -23,13 +23,12 @@ import type { OutlookSnapshot } from '@tm/domain';
 
 /**
  * The index outlook's clock on the ML host (spec §4, §9; readings 28 to 30, 62;
- * owner, 2026-12-18): it makes the pre-open snapshot from 09:10, the overnight
- * number at 15:50 (12:50 on a half day; owner, 2026-12-23) and the
- * evening snapshot at 21:30 New York on trading days (owner, 2026-12-18: every
- * evening input is held by then, the publishers' SPX and VIX files included),
- * logs when each input first arrived, records what each
+ * owner, 2026-12-18): it makes the pre-open snapshot from 09:10 and the overnight
+ * number at 15:50 New York (12:50 on a half day; owner, 2026-12-23) on trading days,
+ * logs when each of the next day's inputs first arrived, records what each
  * finished session did, holds the Mac awake over the trading day, and notes
- * every snapshot that was not frozen in time with the reason.
+ * every snapshot that was not frozen in time with the reason. The evening
+ * snapshot at 21:30 stopped after the one for 2026-12-28 (reading 64).
  *
  * It runs beside the companion's job loop, not in it: that loop runs one job
  * at a time and a long one (a first load of bars, a model run) would hold a
@@ -43,28 +42,33 @@ export const CLOCK_TICK_MS = 30_000;
 export const OUTLOOK_CLOCK = {
   /** The pre-open snapshot is due this long before the open (09:10). */
   preopenBeforeOpenMin: 20,
+  /**
+   * Until this long before the open (09:20) the pre-open run waits for a late SPX, NDX or VIX
+   * close; from then on it goes out without it, with time left to try again (reading 64).
+   */
+  preopenWaitUntilBeforeOpenMin: 10,
+  /**
+   * The publishers' SPX, NDX, VIX and SKEW files are fetched while one is not held, every 15
+   * minutes, the night after a session (21:00 to 02:00 New York, minutes after its open: SPX, VIX
+   * and SKEW are posted by about 21:50, NDX near midnight) and again before the next pre-open run
+   * (07:00 to 09:10, minutes before that open; reading 64).
+   */
+  filesNightAfterOpenMin: [690, 990],
+  filesMorningBeforeOpenMin: [150, 20],
+  filesRetryMin: 15,
   /** The overnight number for the next session is due this long before the close (15:50, 12:50 on a half day). */
   precloseBeforeCloseMin: PRECLOSE_BEFORE_CLOSE_MIN,
-  /** What finished sessions did is first recorded this long after the close (16:31): closing quotes are final then. */
-  eveningAfterCloseMin: 31,
-  /**
-   * The evening snapshot is frozen this long after the open: 21:30 New York, half days too
-   * (owner, 2026-12-18). What is still missing then is stored as missing with the reason,
-   * never filled from an older value. A change of this time is a new version.
-   */
-  eveningFreezeAfterOpenMin: 720,
-  /** The app's closing quotes are asked for this often while one is not held (reading 59). */
-  quotesRetryMin: 15,
+  /** What finished sessions did is first recorded this long after the close (16:31). */
+  outcomeAfterCloseMin: 31,
   /** A snapshot not ready is tried again this often while its hour lasts. */
   retryMin: 2,
-  /** After the evening hour, a snapshot or outcome still owed is tried this often. */
+  /** Once the Mac may sleep, an outcome still owed (or its official closes) is tried this often. */
   slowRetryMin: 15,
   /** The Mac is held awake from this long before the open (08:58). */
   awakeBeforeOpenMin: 32,
   /**
-   * ... until the evening snapshot is frozen and the session is scored, at the latest this long
-   * after the open (21:45 New York; owner, 2026-12-18). While it is held the evening snapshot
-   * is tried every two minutes from 21:30.
+   * ... until the session is scored, at the latest this long after the open (21:45 New York;
+   * owner, 2026-12-18).
    */
   awakeUntilAfterOpenMin: 735,
   /** Sessions looked back over for outcomes and misses after time offline. */
@@ -111,11 +115,10 @@ const nyTime = new Intl.DateTimeFormat('en-GB', {
 
 /**
  * The longest stretch the Mac is held awake on a trading day: from 08:58 to
- * 21:45 New York. The clock lets go earlier, once the evening
- * snapshot is frozen and the session is scored. macOS keeps one repeating wake
- * time only (the 08:55 the owner set), so nothing could wake it again for the
- * evening snapshot: it is kept from idling to sleep in between. A closed lid
- * still puts it to sleep.
+ * 21:45 New York. The clock lets go earlier, once the session is scored. macOS
+ * keeps one repeating wake time only (the 08:55 the owner set), so nothing could
+ * wake it again for the runs at 15:50 and 16:31: it is kept from idling to sleep
+ * in between. A closed lid still puts it to sleep.
  */
 export function awakeWindow(now: Date): { from: number; until: number } | undefined {
   const session = regularSession(nyDate(now));
@@ -126,9 +129,9 @@ export function awakeWindow(now: Date): { from: number; until: number } | undefi
 }
 
 /**
- * Notes the first time each evening input for the session `day` is held: every index series
- * dated `day` (the app's quote apart from the publisher's row), the FRED series dated the
- * session before (what the evening snapshot reads), the six cross-asset ETFs' daily bars, and
+ * Notes the first time each input dated the finished session `day` is held: every index series
+ * dated `day` (a quote apart from the publisher's row), the FRED series dated the
+ * session before, the six cross-asset ETFs' daily bars, and
  * each index's members' daily bars once every member has one. Returns the inputs noted now.
  */
 export async function noteArrivals(
@@ -168,11 +171,17 @@ export async function noteArrivals(
   return added.map((r) => r.input);
 }
 
+/**
+ * The last session the evening snapshot was made for (the run at 21:30 on 2026-12-24). The owner
+ * stopped it from 2026-12-28 (reading 64): no session after this one owes one.
+ */
+export const EVENING_LAST_SESSION = '2026-12-28';
+
 /** The two-week arrival log starts with the first session frozen at 21:30 (owner, 2026-12-18). */
 export const ARRIVAL_LOG_FROM = '2026-12-21';
 
-/** The official files whose arrival decides whether the freeze could move (owner, 2026-12-19). */
-const OFFICIAL_FILES = ['spx', 'ndx', 'vix'] as const;
+/** The official files the pre-open run needs from the evening before (reading 64). */
+const OFFICIAL_FILES = ['spx', 'ndx', 'vix', 'skew'] as const;
 
 export interface ArrivalDay {
   day: string;
@@ -182,6 +191,8 @@ export interface ArrivalDay {
   inputs: Record<string, string>;
   /** Per official file: held before the freeze (true), after it or never by now (false). */
   officialAtFreeze: Record<(typeof OFFICIAL_FILES)[number], boolean | null>;
+  /** Per official file: held by the next pre-open run at 09:10; null while that is still to come. */
+  officialAtPreopen: Record<(typeof OFFICIAL_FILES)[number], boolean | null>;
 }
 
 const nyClock = new Intl.DateTimeFormat('en-GB', {
@@ -193,13 +204,14 @@ const nyClock = new Intl.DateTimeFormat('en-GB', {
 
 /**
  * The arrival log by session from `from`: when each evening input was first held, the freeze
- * time, and whether each official file (SPX, NDX, VIX publishers' rows) was in hand at the
- * freeze. Rows first seen at the clock's first look after a start are shown as "in at start"
+ * time, and whether each official file (the publishers' SPX, NDX, VIX and SKEW rows) was in hand
+ * at the freeze and at the next session's pre-open run. Rows first seen at the clock's first look after a start are shown as "in at start"
  * and never count as in hand at a known time. `officialAtFreeze` is null without a freeze.
  */
 export async function arrivalLog(
   sql: postgres.Sql,
   from = ARRIVAL_LOG_FROM,
+  now = new Date(),
 ): Promise<ArrivalDay[]> {
   const rows = await sql<
     { day: string; input: string; held_at: Date | string; after_start: boolean }[]
@@ -228,7 +240,26 @@ export async function arrivalLog(
         return [name, !!held && held.getTime() <= frozen.getTime()];
       }),
     ) as ArrivalDay['officialAtFreeze'];
-    out.push({ day, frozenAt: frozen ? nyClock.format(frozen) : null, inputs, officialAtFreeze });
+    const preopen = at(
+      regularSession(nextTradingDay(day))?.open,
+      -OUTLOOK_CLOCK.preopenBeforeOpenMin,
+    );
+    const officialAtPreopen = Object.fromEntries(
+      OFFICIAL_FILES.map((name) => {
+        const held = asDate(mine.find((x) => x.input === name)?.held_at)?.getTime();
+        return [
+          name,
+          held !== undefined && held <= preopen ? true : now.getTime() < preopen ? null : false,
+        ];
+      }),
+    ) as ArrivalDay['officialAtPreopen'];
+    out.push({
+      day,
+      frozenAt: frozen ? nyClock.format(frozen) : null,
+      inputs,
+      officialAtFreeze,
+      officialAtPreopen,
+    });
   }
   return out;
 }
@@ -252,10 +283,8 @@ export const caffeinate: HoldAwake = (seconds) => {
 
 export interface OutlookClockDeps extends OutlookDeps {
   holdAwake?: HoldAwake;
-  /** Reads the publishers' files (tests pass a stand-in). */
-  readFiles?: (sql: postgres.Sql) => Promise<unknown>;
-  /** Takes the day's closing quotes for whichever index is not held (`readClosingQuotes`). */
-  closingQuotes?: (day: string, now: Date) => Promise<void>;
+  /** Reads the publishers' files, all or only those named (tests pass a stand-in). */
+  readFiles?: (sql: postgres.Sql, only?: readonly string[]) => Promise<IndexSeriesResult[]>;
   /** Copies the daily record to the backup folder when it has changed (outlook-backup.ts). */
   backup?: () => Promise<{ status: string; note: string }>;
 }
@@ -388,7 +417,10 @@ async function noteMisses(
     const open = Date.parse(session?.open ?? '');
     // Not opened yet, or opened before the clock ever ran on this computer.
     if (open <= now.getTime() && open > started)
-      for (const kind of ['close', 'preopen'] as const) await note(day, kind, open, 'the open');
+      for (const kind of day <= EVENING_LAST_SESSION
+        ? (['close', 'preopen'] as const)
+        : (['preopen'] as const))
+        await note(day, kind, open, 'the open');
     // The overnight number into the session after `day`, owed by the close of `day`.
     const close = Date.parse(session?.close ?? '');
     if (close <= now.getTime() && close > (state.precloseSince ?? now).getTime())
@@ -483,7 +515,7 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
   const today = nyDate(now);
   const session = regularSession(today);
 
-  // Hold the Mac awake over the trading day, until the evening's work is done (at most 21:45).
+  // Hold the Mac awake over the trading day, until the session is scored (at most 21:45).
   const window = awakeWindow(now);
   const released = `awake:${today}`;
   if (window && !state.done.has(released) && (!state.awake || state.awake.until <= t)) {
@@ -498,7 +530,7 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
     t < at(session.open, 0)
   )
     await trySnapshot(deps, state, 'preopen', today, now, {
-      waitForCloses: false,
+      waitForCloses: t < at(session.open, -OUTLOOK_CLOCK.preopenWaitUntilBeforeOpenMin),
       retryMs: OUTLOOK_CLOCK.retryMin * MIN,
     });
 
@@ -513,34 +545,44 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
       retryMs: 0,
     });
 
-  // From 16:31 to four hours after the close: the closing quotes the evening snapshot reads, asked
-  // again until all three are held. A read a second early on the app's clock is refused, and by
-  // 21:30 a quote no longer counts (owner's review of PR 753).
-  if (
-    deps.closingQuotes &&
-    session &&
-    t >= at(session.close, QUOTE_CLOSE_RULE.readFromMin) &&
-    t <= at(session.close, QUOTE_CLOSE_RULE.readToMin) &&
-    (state.next.get('quotes') ?? 0) <= t
-  ) {
-    state.next.set('quotes', t + OUTLOOK_CLOCK.quotesRetryMin * MIN);
-    await deps
-      .closingQuotes(today, now)
-      .catch((error: unknown) =>
-        deps.log?.(`index outlook: closing quotes not read: ${message(error)}`),
-      );
-  }
-
-  // From 21:30 to the next open: the evening snapshot for the next session.
+  // The finished session: what its next run reads as it arrives, and what it did.
   const last = expectedLastDay(now);
   const lastSession = regularSession(last);
   const lastClose = lastSession?.close;
-  const next = nextTradingDay(last);
-  const nextOpen = at(regularSession(next)?.open, 0);
-  const eveningFrom = at(lastClose, OUTLOOK_CLOCK.eveningAfterCloseMin);
+  const nextOpen = at(regularSession(nextTradingDay(last))?.open, 0);
+  const outcomeFrom = at(lastClose, OUTLOOK_CLOCK.outcomeAfterCloseMin);
   const awakeUntil = at(lastSession?.open, OUTLOOK_CLOCK.awakeUntilAfterOpenMin);
-  // When each evening input first arrives, from the close until the freeze (two weeks of this
-  // decide whether the freeze can move earlier; owner, 2026-12-18).
+  const readFiles =
+    deps.readFiles ??
+    ((s: postgres.Sql, only?: readonly string[]) => fetchIndexSeries(s, only ? { only } : {}));
+  // The official files its next pre-open run reads, fetched ahead of it: nothing else is made here.
+  const [nightFrom, nightTo] = OUTLOOK_CLOCK.filesNightAfterOpenMin;
+  const [morningFrom, morningTo] = OUTLOOK_CLOCK.filesMorningBeforeOpenMin;
+  if (
+    ((t >= at(lastSession?.open, nightFrom) && t < at(lastSession?.open, nightTo)) ||
+      (t >= nextOpen - morningFrom * MIN && t < nextOpen - morningTo * MIN)) &&
+    (state.next.get('files') ?? 0) <= t
+  ) {
+    state.next.set('files', t + OUTLOOK_CLOCK.filesRetryMin * MIN);
+    const missing = await officialSeriesMissing(sql, last, OFFICIAL_FILES);
+    if (missing.length) {
+      const failed = await readFiles(sql, missing).then(
+        (results) => results.filter((r) => r.error).map((r) => `${r.series}: ${r.error}`),
+        (error: unknown) => [message(error)],
+      );
+      if (failed.length) deps.log?.(`index outlook: official files not read: ${failed.join('; ')}`);
+      const still = await officialSeriesMissing(sql, last, OFFICIAL_FILES);
+      const came = missing.filter((m) => !still.includes(m));
+      if (came.length) {
+        // Noted in the arrival log at this look, not the next one.
+        if (state.next.has('arrivals')) state.next.set('arrivals', t);
+        deps.log?.(
+          `index outlook: official close of ${last} held for ${came.join(', ')}${still.length ? `; still missing: ${still.join(', ')}` : ''}`,
+        );
+      }
+    }
+  }
+  // When each input dated that session first arrives, from its close to the next open.
   if (
     lastClose &&
     t >= at(lastClose, 0) &&
@@ -553,19 +595,8 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
       deps.log?.(`index outlook: arrival times not noted: ${message(error)}`),
     );
   }
-  const freezeAt = at(lastSession?.open, OUTLOOK_CLOCK.eveningFreezeAfterOpenMin);
-  if (t >= freezeAt && t < nextOpen) {
-    const hour = t < awakeUntil;
-    await trySnapshot(deps, state, 'close', next, now, {
-      // At 21:30 nothing more is waited for: a close still missing is the app's quote or the
-      // member rebuild, marked on the record (the VIX alone has no stand-in).
-      waitForCloses: false,
-      retryMs: (hour ? OUTLOOK_CLOCK.retryMin : OUTLOOK_CLOCK.slowRetryMin) * MIN,
-    });
-  }
-
   // What finished sessions did: first on the rebuilt close, again when the official closes arrive.
-  if (t >= eveningFrom && (state.next.get('outcomes') ?? 0) <= t) {
+  if (t >= outcomeFrom && (state.next.get('outcomes') ?? 0) <= t) {
     // While the Mac is held awake for it, the finished session is tried every two minutes.
     const holding = !state.done.has(`awake:${today}`) && t < awakeUntil;
     state.next.set(
@@ -574,7 +605,11 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
     );
     const owed = await outcomesOwed(sql, last);
     if (owed.length) {
-      await (deps.readFiles ?? ((s) => fetchIndexSeries(s, {})))(sql).catch(() => undefined);
+      // Not again within 15 minutes of the last read: the publishers post once a day.
+      if ((state.next.get('files') ?? 0) <= t) {
+        state.next.set('files', t + OUTLOOK_CLOCK.filesRetryMin * MIN);
+        await readFiles(sql).catch(() => undefined);
+      }
       for (const day of owed.reverse()) {
         const [had] = await sql<{ n: number }[]>`
           select count(*)::int as n from lab.outlook_outcome where day = ${day}`;
@@ -602,7 +637,7 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
   }
 
   await noteMisses(deps, state, now);
-  await releaseAwake(deps, state, now, { last, next, eveningFrom: freezeAt });
+  await releaseAwake(deps, state, now, { last, outcomeFrom });
 
   // A copy of the record whenever it has changed (reading 22), looked at every five minutes.
   if (deps.backup && (state.next.get('backup') ?? 0) <= t) {
@@ -620,53 +655,36 @@ export async function outlookTick(deps: OutlookClockDeps, state: OutlookClockSta
 }
 
 /**
- * Lets the Mac sleep again once the evening's work is done: the snapshot for the next session
- * frozen and sent, and the finished session scored (when it had a snapshot). At the hard stop
- * with work still owed, says what was still owed; the work goes on whenever the Mac is awake.
+ * Lets the Mac sleep again once the finished session is scored (when it had a snapshot). At the
+ * hard stop with the outcome still owed, says so; the work goes on whenever the Mac is awake.
  */
 async function releaseAwake(
   deps: OutlookClockDeps,
   state: OutlookClockState,
   now: Date,
-  at_: { last: string; next: string; eveningFrom: number },
+  at_: { last: string; outcomeFrom: number },
 ): Promise<void> {
   const t = now.getTime();
   const today = nyDate(now);
   const released = `awake:${today}`;
-  if (state.done.has(released) || at_.last !== today || t < at_.eveningFrom) return;
-  const frozen = state.done.has(key(at_.next, 'close'));
-  const [row] = await deps.sql<
-    { snapshot: boolean; scored: boolean; frozen_at: Date | string | null }[]
-  >`
+  if (state.done.has(released) || at_.last !== today || t < at_.outcomeFrom) return;
+  const [row] = await deps.sql<{ snapshot: boolean; scored: boolean }[]>`
     select exists (select 1 from lab.outlook_snapshot where day = ${at_.last}::date) as snapshot,
-           exists (select 1 from lab.outlook_outcome where day = ${at_.last}::date) as scored,
-           (select frozen_at from lab.outlook_snapshot
-             where day = ${at_.next}::date and snapshot = 'close') as frozen_at`;
-  const scored = !row?.snapshot || !!row?.scored;
-  const frozenDate = asDate(row?.frozen_at);
-  const frozenAt = frozenDate ? nyTime.format(frozenDate) : null;
-  if (frozen && scored) {
+           exists (select 1 from lab.outlook_outcome where day = ${at_.last}::date) as scored`;
+  if (!row?.snapshot || row.scored) {
     state.awake?.stop();
     state.awake = undefined;
     state.done.add(released);
     deps.log?.(
-      `index outlook: the evening's work is done (snapshot for ${at_.next} frozen at ${frozenAt} New York time${row?.snapshot ? `, ${at_.last} scored` : ''}); the Mac may sleep again`,
+      `index outlook: the day's work is done (${row?.snapshot ? `${at_.last} scored` : `${at_.last} had no snapshot to score`}); the Mac may sleep again`,
     );
     return;
   }
   if (state.awake && state.awake.until <= t) {
     state.awake = undefined;
     state.done.add(released);
-    const owed = [
-      ...(frozen
-        ? []
-        : [
-            `the snapshot for ${at_.next} (${state.waiting.get(key(at_.next, 'close')) ?? 'not tried yet'})`,
-          ]),
-      ...(scored ? [] : [`the outcome of ${at_.last}`]),
-    ];
     deps.log?.(
-      `index outlook: the awake hold ended at its latest time with ${owed.join(' and ')} still owed; it is tried again whenever the Mac is awake`,
+      `index outlook: the awake hold ended at its latest time with the outcome of ${at_.last} still owed; it is tried again whenever the Mac is awake`,
     );
   }
 }

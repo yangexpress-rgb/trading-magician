@@ -120,7 +120,6 @@ export type FetchKind =
   | 'lab_runs'
   | 'lab_symbol_bars'
   | 'index_outlook_calls'
-  | 'index_quotes'
   | 'alpaca_probe'
   /** One page of Core's non-bar inputs for the Studio market-data store (N816). */
   | 'core_mirror'

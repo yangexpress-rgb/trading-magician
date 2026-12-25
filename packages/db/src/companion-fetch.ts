@@ -392,7 +392,8 @@ export interface FetchAnswers {
   lab_runs: LabRunsAnswer;
   lab_symbol_bars: LabSymbolBarsAnswer;
   index_outlook_calls: OutlookCallsAnswer;
-  index_quotes: IndexQuotesAnswer;
+  /** Always refused since N833: Cboe's delayed quotes are no longer read. */
+  index_quotes: never;
   alpaca_probe: AlpacaProbeAnswer;
   core_mirror: CoreMirrorAnswer;
   backtest_claim: BacktestClaimAnswer;
@@ -425,19 +426,6 @@ export interface AlpacaProbeStep {
 export interface AlpacaProbeAnswer {
   ranAt: string;
   steps: AlpacaProbeStep[];
-}
-
-/** Cboe's quote per index as read at `fetchedAt`; an index whose read failed carries the error. */
-export interface IndexQuotesAnswer {
-  fetchedAt: string;
-  quotes: {
-    symbol: string;
-    last: number | null;
-    prevClose: number | null;
-    /** When Cboe struck the value. */
-    lastTradeAt: string | null;
-    error: string | null;
-  }[];
 }
 
 /** Alpaca's daily bars per symbol, as it delivered them (a JSON array, as text); empty when it has none. */

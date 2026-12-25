@@ -12,9 +12,8 @@ import { usePhone } from '@/lib/phone';
  * Sentiment tab (N688, Yong 2026-12-10): a block at
  * the top of the phone's Home and a banner in the desktop sidebar's free
  * space. Same rows as the indices strip (N524, N687): "≈" marks a live
- * estimate from SPY/QQQ, otherwise Cboe's 15-min delayed quote or the last
- * close, each with its time. Read every 5 seconds (Yong 2026-12-10) while the window is
- * visible; a tap opens Research › Sentiment, or Price charts from the
+ * estimate from SPY/QQQ, otherwise the last close, each with its time. Read
+ * every 5 seconds (Yong 2026-12-10) while the window is visible; a tap opens Research › Sentiment, or Price charts from the
  * SPY and QQQ rows (N799).
  */
 
@@ -69,7 +68,7 @@ const pct = (v: number | null, locale: string) =>
 
 const tone = (v: number | null) => (v === null || v === 0 ? '' : v > 0 ? 'text-ok' : 'text-danger');
 
-/** The row's time, short: "Live est. · 1:32:15 PM", "15-min delayed · 1:17 PM", "Close · Dec 9". */
+/** The row's time, short: "Estimate from SPY · 1:32:15 PM", "Close · Dec 9". */
 export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
   const clock = (iso: string, seconds = false) =>
     formatDateTime(iso, prefs, {
@@ -82,8 +81,7 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
       ? `Real time · ${clock(row.at, true)}`
       : `Last · ${formatDateTime(row.at, prefs, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
   if (row.state === 'live' && row.at)
-    return `Live est. from ${row.proxy ?? 'ETF'} · ${clock(row.at, true)}`;
-  if (row.state === 'delayed' && row.at) return `15-min delayed · ${clock(row.at)}`;
+    return `Estimate from ${row.proxy ?? 'ETF'} · ${clock(row.at, true)}`;
   if (!row.date) return 'No data yet';
   const day = formatDateTime(
     `${row.date}T12:00:00Z`,

@@ -8,12 +8,11 @@ const hhmm = (t: number, offset = -5) =>
   new Date(t + offset * 3_600_000).toISOString().slice(11, 16);
 
 describe('outlook windows (N817)', () => {
-  it('a full day: 08:40–09:30, 15:20–16:51 and 21:00–21:50', () => {
+  it('a full day: 08:40–09:30 and 15:20–16:51, clear in the evening', () => {
     const windows = outlookWindows('2026-12-22');
     expect(windows.map((w) => `${hhmm(w.from)}–${hhmm(w.to)}`)).toEqual([
       '08:40–09:30',
       '15:20–16:51',
-      '21:00–21:50',
     ]);
   });
 
@@ -23,7 +22,6 @@ describe('outlook windows (N817)', () => {
       expect(windows.map((w) => `${hhmm(w.from)}–${hhmm(w.to)}`)).toEqual([
         '08:40–09:30',
         '12:20–13:51',
-        '21:00–21:50',
       ]);
     }
     // 15:30 on a half day is clear; it is not on a full day.
@@ -38,7 +36,6 @@ describe('outlook windows (N817)', () => {
     expect(windows.map((w) => `${hhmm(w.from, -4)}–${hhmm(w.to, -4)}`)).toEqual([
       '08:40–09:30',
       '15:20–16:51',
-      '21:00–21:50',
     ]);
   });
 
@@ -58,9 +55,8 @@ describe('outlook windows (N817)', () => {
       'the overnight outlook and outcome window opens soon',
     );
     expect(claimBlocked(ny(day, '16:51'))).toBeUndefined();
-    expect(claimBlocked(ny(day, '20:45'))).toBe('the evening outlook window opens soon');
-    expect(claimBlocked(ny(day, '21:49'))).toBe('inside the evening outlook window');
-    expect(claimBlocked(ny(day, '21:50'))).toBeUndefined();
+    expect(claimBlocked(ny(day, '20:45'))).toBeUndefined();
+    expect(claimBlocked(ny(day, '21:30'))).toBeUndefined();
   });
 
   it('a running back test stops only once a window has opened', () => {

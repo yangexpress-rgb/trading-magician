@@ -174,6 +174,65 @@ def test_the_pre_open_snapshot_adds_the_implied_move_and_its_baseline(tmp_path):
         live.snapshot(lake, series, {d: v for d, v in pm.items() if d != day}, set(), day, last, "preopen", tmp_path, now)
 
 
+def test_a_late_vix_close_leaves_out_what_reads_it_and_the_pre_open_snapshot_still_goes_out(tmp_path):
+    # Reviewer, 2026-12-24 (reading 64): a late official close must not cost the morning's numbers.
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 13, 13, 20, tzinfo=dt.timezone.utc)
+    whole = live.snapshot(lake, series_of(official, vix, without=(day,)), pm, set(), day, last, "preopen", tmp_path, now)
+    series = series_of(official, vix, without=(day,))
+    del series["vix"][last]
+    # The run waits first ...
+    with pytest.raises(live.NotReady, match="VIX close"):
+        live.snapshot(lake, series, pm, set(), day, last, "preopen", tmp_path, now)
+    # ... then goes out without it.
+    result = live.snapshot(lake, series, pm, set(), day, last, "preopen", tmp_path, now, late=True)
+    json.dumps(result, allow_nan=False)
+    for got, full in zip(result["push"]["indexes"], whole["push"]["indexes"]):
+        # Every number that does not read the VIX is the same as with it.
+        assert got["predictions"] == [p for p in full["predictions"] if p["source"] != "vix"]
+        assert {(p["label"], p["source"]) for p in got["predictions"]} >= {("cc", "base"), ("oc", "base"), ("cc", "premarket")}
+        assert got["fallbacks"] == [
+            {"label": label, "source": "vix", "reason": "VIX, VIX change missing at the freeze"} for label in ("cc", "oc")
+        ]
+        assert got["vix"] is None and got["expectedRange"] is None
+        assert got["setups"] == [] and got["setupsNotChecked"] == f"not checked: {last} missing"
+        assert got["impliedMove"] == full["impliedMove"] and got["rebuiltClose"] is False
+    f = result["features"]["spx"]
+    assert f["vix_source"] == "missing"
+    assert f["missing_inputs"][0] == {"input": "vix", "reason": f"The VIX close for {last} had not arrived"}
+    # A series whose benchmark is the VIX one names it, and the card then leads with the base rate.
+    doc = {"fit_through": "2024-12-31", "series": {"k": {
+        "index": "spx", "label": "oc", "snapshot": "preopen", "best_baseline": "vix", "no_model": False, "passed": False}}}
+    ix = live.with_model(result, doc, None, None, {}, {})["push"]["indexes"][0]
+    assert ix["headline"] == [{"label": "oc", "source": "vix"}]
+    # Both closes late: the member rebuild stands in for the index, nothing for the VIX.
+    del series["spx"][last]
+    both = live.snapshot(lake, series, pm, set(), day, last, "preopen", tmp_path, now, late=True)["push"]["indexes"][0]
+    assert both["rebuiltClose"] is True and {p["source"] for p in both["predictions"]} == {"base", "yesterday", "premarket"}
+
+
+def test_before_the_late_time_a_missing_prior_vix_close_is_not_ready(tmp_path):
+    # Reviewer, 2026-12-24: the wait itself. Two places hold it, so each is tested by its own words;
+    # with one of them gone, the other would still stop the run and hide it.
+    lake, _, dates, official, vix, pm = world()
+    day, last = dates[-1], dates[-2]
+    now = dt.datetime(2026, 4, 13, 13, 10, tzinfo=dt.timezone.utc)
+    series = series_of(official, vix, without=(day,))
+    del series["vix"][last]
+    for kind in ("preopen", "close"):
+        with pytest.raises(live.NotReady, match=f"^The VIX close for {last} has not arrived$"):
+            live.snapshot(lake, series, pm, set(), day, last, kind, tmp_path, now)
+        with pytest.raises(live.NotReady, match=f"^The VIX close for {last} has not arrived$"):
+            live.snapshot(lake, series, pm, set(), day, last, kind, tmp_path, now, late=False)
+    with pytest.raises(live.NotReady, match=f"^SPX: no close and VIX close for {last}$"):
+        live.index_context(lake, "spx", series, set(), last)
+    # Only the prior close is waited for: an older gap does not stop the run.
+    older = series_of(official, vix, without=(day,))
+    del older["vix"][dates[-4]]
+    assert live.snapshot(lake, older, pm, set(), day, last, "preopen", tmp_path, now)["push"]["indexes"]
+
+
 def test_a_split_on_a_day_still_to_close_is_read_from_the_pre_market_price():
     # Halved or doubled at a common ratio: a split.
     assert live and o.live_split(0.5) == 0.5 and o.live_split(0.251) == 0.25 and o.live_split(4.02) == 4
