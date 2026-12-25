@@ -37,6 +37,11 @@ export function connect(server: ServerAddress, database: string, max = 4): Sql {
     password: server.password,
     database,
     max,
+    // Never retire a connection by age (N841). The driver retires each one after 30 to 60 minutes,
+    // but not one that is reserved: an update holds its lock on such a connection, and once it was
+    // released `end()` waited for it forever, so the finished command never exited and launchd
+    // started no further nightly tick.
+    max_lifetime: null,
     onnotice: () => {},
     connection: { application_name: 'tm-market-store' },
   });
