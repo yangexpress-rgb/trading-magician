@@ -64,22 +64,34 @@ def finished_store(conn: psycopg.Connection) -> Iterator[None]:
     """
     with conn.transaction():
         conn.execute("set transaction isolation level repeatable read, read only")
-        if _exists(conn, "lab.bar_state") and conn.execute(
-            """select 1 from information_schema.columns where table_schema = 'lab'
-                and table_name = 'bar_state' and column_name = 'features_stale'"""
-        ).fetchone():
-            if conn.execute("select 1 from lab.bar_state where bar_size = '1d' and features_stale limit 1").fetchone():
+        for mark in ("features_stale", "features_from is not null"):
+            if not _has_column(conn, "bar_state", mark.split()[0]):
+                continue
+            if conn.execute(f"select 1 from lab.bar_state where bar_size = '1d' and {mark} limit 1").fetchone():
                 raise StoreUnfinished("Some stocks' features are being worked out again")
         if _exists(conn, "lab.rank_state") and not conn.execute(
             "select 1 from lab.rank_state where bar_size = '1d' and version = %s", (LIBRARY_VERSION,)
         ).fetchone():
             raise StoreUnfinished("Every day's ranks are being worked out again")
+        if _has_column(conn, "rank_state", "redo_from") and conn.execute(
+            "select 1 from lab.rank_state where bar_size = '1d' and version = %s and redo_from is not null",
+            (LIBRARY_VERSION,),
+        ).fetchone():
+            raise StoreUnfinished("The last days' ranks are being worked out again")
         yield
 
 
 def _exists(conn: psycopg.Connection, table: str) -> bool:
     row = conn.execute("select to_regclass(%s) is not null", (table,)).fetchone()
     return bool(row and row[0])
+
+
+def _has_column(conn: psycopg.Connection, table: str, column: str) -> bool:
+    row = conn.execute(
+        "select 1 from information_schema.columns where table_schema = 'lab' and table_name = %s and column_name = %s",
+        (table, column),
+    ).fetchone()
+    return bool(row)
 
 
 def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:

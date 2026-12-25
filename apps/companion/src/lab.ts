@@ -144,6 +144,10 @@ export const LAB_SCHEMA = [
   // The stored features were worked out from bars a dividend's re-basing has replaced since (N839).
   // They stay readable until the feature step replaces them, in this pass or a later one.
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS features_stale boolean NOT NULL DEFAULT false`,
+  // The first day whose stored bar was corrected after its features were worked out (N854): a bar
+  // read soon after the close can hold part of the day's volume, and the next evening's read holds
+  // it all. The feature step works that day and every later one out again, then clears this.
+  `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS features_from date`,
   // What made a stored history be downloaded again, kept before the download replaces it (owner,
   // 2026-12-21): each overlap day's stored and fetched closes, adjusted and as traded. Only added
   // to, never changed; it holds vendor prices, so it stays on this computer.
@@ -188,6 +192,8 @@ export const LAB_SCHEMA = [
      members text NOT NULL,
      PRIMARY KEY (bar_size, version)
    )`,
+  // The first day whose ranks or market context rest on values corrected since (N854).
+  `ALTER TABLE lab.rank_state ADD COLUMN IF NOT EXISTS redo_from date`,
   `CREATE TABLE IF NOT EXISTS lab.market (
      bar_size text NOT NULL,
      version integer NOT NULL,
@@ -669,6 +675,7 @@ async function storeBars(
         volume_raw: r ? r.volume.toNumber() : null,
       };
     });
+    if (!plan.full) await markCorrected(tx as unknown as postgres.Sql, plan.t, rows);
     for (let i = 0; i < rows.length; i += 2_000)
       await tx`
         insert into lab.bar ${tx(rows.slice(i, i + 2_000))}
@@ -684,6 +691,71 @@ async function storeBars(
     breaks.length ? `${SPINOFF_NOTE}: ${breaks.map((b) => b.day).join(', ')}` : null,
   );
   return fresh.length;
+}
+
+/**
+ * An evening's read holds the last days again. Where it changes a stored bar, or adds a day before
+ * the last one held, the features from that day on rest on the old bar: they are marked, and so are
+ * the ranks and market context when a market symbol's bar changed or came later than its day (N854).
+ */
+async function markCorrected(
+  tx: postgres.Sql,
+  t: Target,
+  rows: readonly {
+    day: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+  }[],
+): Promise<void> {
+  const first = rows[0]?.day;
+  if (!first) return;
+  const held = new Map(
+    (
+      await tx<
+        {
+          day: string;
+          open: number;
+          high: number;
+          low: number;
+          close: number;
+          volume: number;
+        }[]
+      >`
+        select day::text, open, high, low, close, volume from lab.bar
+         where instrument_id = ${t.id}::uuid and bar_size = ${BAR} and day >= ${first}`
+    ).map((r) => [r.day, r]),
+  );
+  // Rows are in day order, so the first one that differs is the earliest.
+  const from = rows.find((r) => {
+    const h = held.get(r.day);
+    return (
+      !h ||
+      h.open !== r.open ||
+      h.high !== r.high ||
+      h.low !== r.low ||
+      h.close !== r.close ||
+      h.volume !== r.volume
+    );
+  })?.day;
+  if (!from) return;
+  await tx`
+    update lab.bar_state set features_from = least(features_from, ${from}::date)
+     where instrument_id = ${t.id}::uuid and bar_size = ${BAR}
+       and exists (select 1 from lab.feature where instrument_id = ${t.id}::uuid
+                      and bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION} and day >= ${from}::date)`;
+  if (t.market) await redoRanksFrom(tx, from);
+}
+
+/** Days ranked already whose values moved are ranked again from the first of them (N854). */
+async function redoRanksFrom(tx: postgres.Sql, from: string): Promise<void> {
+  await tx`
+    update lab.rank_state set redo_from = least(redo_from, ${from}::date)
+     where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}
+       and exists (select 1 from lab.market where bar_size = ${BAR}
+                      and version = ${LAB_LIBRARY_VERSION} and day >= ${from}::date)`;
 }
 
 /** One instrument's stored bars as a Lab series. */
@@ -725,26 +797,30 @@ const OWN = () => labColumns().filter((c) => c.kind === 'own');
 
 /**
  * Own features for instruments whose bars are ahead of their features, and all of them again
- * for an instrument whose history was downloaded again on a new basis (N839).
+ * for an instrument whose history was downloaded again on a new basis (N839). A corrected bar's
+ * day and the days after it are worked out again too (N854).
  */
 async function computeFeatures(
   sql: postgres.Sql,
   options: LabPassOptions,
 ): Promise<{ rows: number; pending: number }> {
-  const behind = await sql<{ id: string; after: string | null; stale: boolean }[]>`
-    select s.instrument_id::text as id, f.last::text as after, s.features_stale as stale
+  const behind = await sql<
+    { id: string; after: string | null; stale: boolean; from: string | null }[]
+  >`
+    select s.instrument_id::text as id, f.last::text as after, s.features_stale as stale,
+           s.features_from::text as "from"
       from lab.bar_state s
       left join lateral (
         select max(day) as last from lab.feature
          where instrument_id = s.instrument_id and bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}
       ) f on true
      where s.bar_size = ${BAR} and s.last_day is not null
-       and (s.features_stale or f.last is null or f.last < s.last_day)
+       and (s.features_stale or s.features_from is not null or f.last is null or f.last < s.last_day)
      order by s.instrument_id`;
   const limit = options.maxFeatureInstruments ?? 200;
   const columns = OWN();
   let rows = 0;
-  for (const { id, after, stale } of behind.slice(0, limit)) {
+  for (const { id, after, stale, from } of behind.slice(0, limit)) {
     const series = await loadSeries(sql, id);
     const values = computeOwnFeatures(series, columns);
     const out: {
@@ -755,7 +831,7 @@ async function computeFeatures(
       v: (number | null)[];
     }[] = [];
     series.days.forEach((day, i) => {
-      if (!stale && after && day <= after) return;
+      if (!stale && after && day <= after && !(from && day >= from)) return;
       out.push({
         instrument_id: id,
         bar_size: BAR,
@@ -769,10 +845,18 @@ async function computeFeatures(
       if (stale) {
         await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
         await tx`
-          update lab.bar_state set features_stale = false
+          update lab.bar_state set features_stale = false, features_from = null
            where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
         // Its features moved, so every day is ranked again.
         await tx`delete from lab.rank_state where bar_size = ${BAR}`;
+      } else if (from) {
+        await tx`
+          delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}
+             and version = ${LAB_LIBRARY_VERSION} and day >= ${from}::date`;
+        await tx`
+          update lab.bar_state set features_from = null
+           where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+        await redoRanksFrom(tx as unknown as postgres.Sql, from);
       }
       for (let i = 0; i < out.length; i += 1_000) {
         const chunk = out.slice(i, i + 1_000);
@@ -815,15 +899,15 @@ async function computeRanks(
   settled: boolean,
 ): Promise<{ days: number; rankedTo: string | null; reranked: boolean }> {
   const members = await rankMembers(sql);
-  const [state] = await sql<{ members: string }[]>`
-    select members from lab.rank_state where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+  const [state] = await sql<{ members: string; redo: string | null }[]>`
+    select members, redo_from::text as redo from lab.rank_state where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   const [last] = await sql<{ d: string | null }[]>`
     select max(day)::text as d from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   const reranked = !!last?.d && state?.members !== members;
   const keepState = (on: postgres.Sql) => on`
       insert into lab.rank_state (bar_size, version, members)
       values (${BAR}, ${LAB_LIBRARY_VERSION}, ${members})
-      on conflict (bar_size, version) do update set members = excluded.members`;
+      on conflict (bar_size, version) do update set members = excluded.members, redo_from = null`;
   if (reranked) {
     // Stored ranks stay until every day can be ranked again in the same pass, and are replaced in
     // one transaction: a discovery run reading meanwhile never finds a day without its ranks.
@@ -837,6 +921,23 @@ async function computeRanks(
       if (again.rankedTo) await keepState(tx);
       return { ...again, reranked };
     });
+  }
+  if (state?.redo && last?.d && settled) {
+    const readyTo = await rankReadyTo(sql, expected);
+    if (readyTo && readyTo >= last.d) {
+      // Corrected days (N854): theirs and any new day's ranks, replaced in one transaction.
+      const before = addDays(state.redo, -1);
+      const after = before < last.d ? before : last.d;
+      const again = await sql.begin(async (t) => {
+        const tx = t as unknown as postgres.Sql;
+        await tx`delete from lab.feature_rank where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION} and day > ${after}::date`;
+        await tx`delete from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION} and day > ${after}::date`;
+        const days = await rankDays(tx, all, expected, after);
+        await keepState(tx);
+        return days;
+      });
+      return { ...again, reranked: false };
+    }
   }
   const ranked = await rankDays(sql, all, expected, last?.d ?? null);
   if (ranked.rankedTo && (!state || state.members !== members)) await keepState(sql);
@@ -1401,7 +1502,7 @@ export async function labStatus(
      where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   const [fp] = await sql<{ n: number }[]>`
     select count(*)::int as n from lab.bar_state s
-     where s.bar_size = ${BAR} and s.last_day is not null and (s.features_stale or coalesce((select max(day) from lab.feature x
+     where s.bar_size = ${BAR} and s.last_day is not null and (s.features_stale or s.features_from is not null or coalesce((select max(day) from lab.feature x
        where x.instrument_id = s.instrument_id and x.bar_size = ${BAR}
          and x.version = ${LAB_LIBRARY_VERSION}), '1900-01-01') < s.last_day)`;
   const [rk] = await sql<{ d: string | null }[]>`
