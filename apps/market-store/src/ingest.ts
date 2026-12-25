@@ -6,13 +6,13 @@ import {
   factorChanges,
   factorDigest,
   type ActionKind,
+  type FactorAction,
   type FactorRow,
-  type ServedMove,
 } from './factors';
-import { holderIndex, ownerOn, tickerOwners, withFormers, type TickerOwners } from './owners';
-import { SERVED_SESSIONS, servedFactor, type ServedDay } from './served';
+import { holderIndex, ownerOn, tickerOwners, withFormers } from './owners';
+import { rowsAsServed, type ServedDay } from './served';
 import type { ScopeInstrument } from './universe';
-import type { MarketDataVendor, VendorAction } from './vendor';
+import type { MarketDataVendor } from './vendor';
 
 /**
  * Writing vendor answers into the store, each group of requests under one
@@ -341,13 +341,18 @@ export function lineageRow(sql: Sql) {
   return sql`NOT (h.valid_to IS NULL AND h.symbol <> i.symbol)`;
 }
 
-/** Which instrument a symbol named on a date: its symbol history, else the current symbol. */
+/**
+ * Which instrument a symbol named on a date: its symbol history, else the current symbol. Where
+ * the store has the old ticker as a stock of its own beside the renamed company, the action is
+ * filed under the former; the renamed company finds it by its ticker's history (N852).
+ */
 async function symbolMap(sql: Sql): Promise<(symbol: string, day: string | null) => number | null> {
   const rows = await sql<
     { instrument_id: string; symbol: string; valid_from: string; valid_to: string | null }[]
   >`SELECT h.instrument_id, h.symbol, h.valid_from::text, h.valid_to::text
       FROM store.symbol_history h JOIN store.instrument i ON i.instrument_id = h.instrument_id
-     WHERE ${lineageRow(sql)}`;
+     WHERE ${lineageRow(sql)}
+     ORDER BY h.symbol <> i.symbol, h.instrument_id, h.valid_from`;
   const current = await sql<{ instrument_id: string; symbol: string }[]>`
     SELECT instrument_id, symbol FROM store.instrument
      WHERE ticker_of IS NULL ORDER BY app_instrument_id NULLS LAST`;
@@ -393,7 +398,6 @@ export async function ingestCorporateActions(
     async (batch) => {
       const got = await vendor.corporateActions(symbols, range.from, range.to);
       const map = await symbolMap(sql);
-      const owners = await tickerOwners(sql);
       let rows = 0;
       for (const a of got.data) {
         const instrumentId = map(a.symbol, a.exDate);
@@ -421,9 +425,6 @@ export async function ingestCorporateActions(
           rows += 1;
           if (x.instrument_id !== null) touched.add(Number(x.instrument_id));
         }
-        if (a.kind === 'name_change' && a.otherSymbol && a.exDate && instrumentId !== null) {
-          await recordRename(sql, batch, owners, instrumentId, a);
-        }
       }
       return { requests: got.requests, rows, result: { requests: got.requests, actions: rows } };
     },
@@ -434,93 +435,215 @@ export async function ingestCorporateActions(
   return { ...result, touched };
 }
 
+interface Rename {
+  instrumentId: number;
+  /** The ticker given up, the one taken, and the first day of the latter. */
+  from: string;
+  to: string;
+  day: string;
+  /** The last day the instrument had `to` (null: it has it now). */
+  until: string | null;
+}
+
 /**
- * A vendor rename: the old symbol until the day before, the new one from its date. Recorded
- * only for the instrument that now trades under the new symbol (its history came along under
- * the old one). An instrument still known by the old symbol keeps it alone (N822): the
- * successor ticker's later actions are not its own series'.
+ * The renames in Alpaca's list that led to a ticker these instruments have or had, and that their
+ * symbol history does not name yet. Only towards the instrument's own ticker: one still known by
+ * the old ticker keeps it alone (N822), as the successor's later actions are not its series'.
  */
-async function recordRename(
+async function newRenames(sql: Sql, ids: readonly number[], today: string): Promise<Rename[]> {
+  if (!ids.length) return [];
+  const owners = await tickerOwners(sql, ids);
+  const rows = await sql<
+    { id: string; from: string; to: string; day: string; until: string | null }[]
+  >`SELECT DISTINCT ON (t.instrument_id, a.symbol) t.instrument_id AS id, a.symbol AS "from",
+           a.other_symbol AS "to", a.ex_date::text AS day, t.until::text AS until
+      FROM (SELECT instrument_id, symbol, NULL::date AS since, NULL::date AS until
+              FROM store.instrument WHERE instrument_id IN ${sql(ids as number[])}
+            UNION ALL
+            SELECT h.instrument_id, h.symbol, h.valid_from, h.valid_to
+              FROM store.symbol_history h JOIN store.instrument i USING (instrument_id)
+             WHERE h.instrument_id IN ${sql(ids as number[])} AND h.symbol <> i.symbol
+               AND ${lineageRow(sql)}) t
+      JOIN store.corporate_action a ON a.kind = 'name_change' AND a.other_symbol = t.symbol
+     WHERE a.ex_date <= ${today} AND a.symbol <> a.other_symbol
+       AND (t.since IS NULL OR a.ex_date >= t.since) AND (t.until IS NULL OR a.ex_date <= t.until)
+     ORDER BY t.instrument_id, a.symbol, a.ex_date DESC`;
+  const known = new Set(
+    (
+      await sql<{ id: string; symbol: string }[]>`
+        SELECT instrument_id AS id, symbol FROM store.symbol_history`
+    ).map((h) => `${h.id}|${h.symbol}`),
+  );
+  return rows
+    .map((r) => {
+      // A rename from before another company took the ticker is its former owner's (N837).
+      const holder = Number(r.id);
+      const instrumentId = r.until === null ? ownerOn(owners, holder, r.day) : holder;
+      const former = owners.get(holder)?.find((f) => f.instrumentId === instrumentId);
+      const { from, to, day } = r;
+      return { instrumentId, from, to, day, until: r.until ?? former?.until ?? null };
+    })
+    .filter((r) => !known.has(`${r.instrumentId}|${r.from}`));
+}
+
+/**
+ * The splits and dividends an instrument had under its former tickers (N852). Alpaca lists an
+ * action under the ticker of its day, while the bars come back under today's, adjusted for all of
+ * them. Each former ticker is asked for its whole history once, and only then written to the
+ * symbol history, so a run cut short asks again. A company renamed twice takes two rounds.
+ */
+export async function adoptFormerTickers(
   sql: Sql,
-  batch: Batch,
-  owners: TickerOwners,
-  holder: number,
-  a: VendorAction,
-) {
-  const day = a.exDate as string;
-  // A rename from before another company took the ticker is its former owner's (N837).
-  const instrumentId = ownerOn(owners, holder, day);
-  const until = owners.get(holder)?.find((f) => f.instrumentId === instrumentId)?.until ?? null;
-  const [own] = await sql<{ symbol: string }[]>`
-    SELECT symbol FROM store.instrument WHERE instrument_id = ${instrumentId}`;
-  if (!own || own.symbol !== a.otherSymbol) return;
-  await sql`
-    INSERT INTO store.symbol_history
-      (instrument_id, symbol, valid_from, valid_to, vendor, feed, fetched_at, batch_id)
-    VALUES (${instrumentId}, ${a.symbol}, '2000-01-01', ${addDays(day, -1)},
-            ${batch.vendor}, ${batch.feed}, ${batch.fetchedAt}, ${batch.batchId}),
-           (${instrumentId}, ${a.otherSymbol}, ${day}, ${until},
-            ${batch.vendor}, ${batch.feed}, ${batch.fetchedAt}, ${batch.batchId})
-    ON CONFLICT (instrument_id, valid_from, vendor) DO UPDATE SET
-      symbol = excluded.symbol, valid_to = excluded.valid_to`;
+  vendor: MarketDataVendor,
+  ids: readonly number[],
+  range: { from: string; to: string; today: string },
+  version: number,
+  log: (line: string) => void = () => {},
+): Promise<{ renames: number; requests: number; actions: number }> {
+  let renames = 0;
+  let actions = 0;
+  let requests = 0;
+  for (let round = 0; round < 5; round++) {
+    const found = await newRenames(sql, ids, range.today);
+    if (!found.length) break;
+    log(
+      `Former tickers: ${found.map((r) => `${r.from} (now ${r.to}, ${r.day})`).join(', ')}; ` +
+        'reading their splits and dividends.',
+    );
+    const symbols = [...new Set(found.map((r) => r.from))].sort();
+    const got = await ingestCorporateActions(sql, vendor, symbols, range, version, log);
+    requests += got.requests;
+    actions += got.actions;
+    renames += found.length;
+    await tagged(
+      sql,
+      { version, vendor, endpoint: 'derive:former-tickers', request: { symbols } },
+      async (batch) => {
+        await sql.begin(async (tx) => {
+          for (const r of found) {
+            const until = addDays(r.day, -1);
+            await tx`
+              INSERT INTO store.symbol_history
+                (instrument_id, symbol, valid_from, valid_to, vendor, feed, fetched_at, batch_id)
+              VALUES (${r.instrumentId}, ${r.from}, '2000-01-01', ${until},
+                      ${batch.vendor}, ${batch.feed}, ${batch.fetchedAt}, ${batch.batchId}),
+                     (${r.instrumentId}, ${r.to}, ${r.day}, ${r.until},
+                      ${batch.vendor}, ${batch.feed}, ${batch.fetchedAt}, ${batch.batchId})
+              ON CONFLICT (instrument_id, valid_from, vendor) DO UPDATE SET
+                symbol = excluded.symbol, valid_to = excluded.valid_to`;
+            await tx`
+              UPDATE store.corporate_action SET instrument_id = ${r.instrumentId}
+               WHERE vendor = ${batch.vendor} AND symbol = ${r.from} AND instrument_id IS NULL
+                 AND ex_date <= ${until}`;
+          }
+        });
+        return { requests: 0, rows: found.length, result: null };
+      },
+    );
+  }
+  return { renames, requests, actions };
 }
 
 export interface RecomputeResult {
   instruments: number;
   readjusted: number;
   unpriced: number;
-  /** Events that took the factor Alpaca itself applied (N838). */
+  /** Events whose factor is the one Alpaca itself applied, not the arithmetic's (N838, N852). */
   served: number;
+  /** Prices of Alpaca's split-and-dividend bars, and those the factors reproduce. */
+  prices: number;
+  reproduced: number;
+}
+
+/** An instrument's daily bars with both of Alpaca's adjusted versions, for days that have all three. */
+async function servedDays(sql: Sql, id: number): Promise<ServedDay[]> {
+  return sql<ServedDay[]>`
+    SELECT b.day::text AS day, ARRAY[b.o, b.h, b.l, b.c]::float8[] AS raw,
+           ARRAY[s.o, s.h, s.l, s.c]::float8[] AS split,
+           ARRAY[a.o, a.h, a.l, a.c]::float8[] AS "all"
+      FROM store.bar_1d_raw b
+      JOIN store.bar_1d_adj s
+        ON s.instrument_id = b.instrument_id AND s.day = b.day AND s.adjustment = 'split'
+      JOIN store.bar_1d_adj a
+        ON a.instrument_id = b.instrument_id AND a.day = b.day AND a.adjustment = 'all'
+     WHERE b.instrument_id = ${id} ORDER BY b.day`;
 }
 
 /**
- * What Alpaca's own adjusted bars say about the events of `rows` that have no price (N838), by
- * ex-date. A factor the current set already took from them is kept while the bars still agree
- * with it: every later dividend re-rounds the whole served series, and that is no re-adjustment.
+ * The actions that belong to an instrument's series: under its own ticker, and under its former
+ * tickers while it had them, also when the store files those under a stock of the old name. One
+ * event listed under both tickers counts once.
  */
-async function servedMoves(
-  sql: Sql,
-  id: number,
-  rows: readonly FactorRow[],
-  current: readonly FactorRow[],
-  log: (line: string) => void,
-): Promise<Map<string, ServedMove>> {
-  const moves = new Map<string, ServedMove>();
-  const open = rows.filter((r) => r.status === 'unpriced' && r.prevClose !== null);
-  if (!open.length) return moves;
-  const exDates = rows.filter((r) => r.status !== 'pending').map((r) => r.exDate);
-  for (const r of open) {
-    const days = await sql<ServedDay[]>`
-      SELECT b.day::text AS day, ARRAY[b.o, b.h, b.l, b.c]::float8[] AS raw,
-             ARRAY[s.o, s.h, s.l, s.c]::float8[] AS split,
-             ARRAY[a.o, a.h, a.l, a.c]::float8[] AS "all"
-        FROM ((SELECT * FROM store.bar_1d_raw WHERE instrument_id = ${id} AND day < ${r.exDate}
-                ORDER BY day DESC LIMIT ${SERVED_SESSIONS})
-              UNION ALL
-              (SELECT * FROM store.bar_1d_raw WHERE instrument_id = ${id} AND day >= ${r.exDate}
-                ORDER BY day LIMIT ${SERVED_SESSIONS})) b
-        JOIN store.bar_1d_adj s
-          ON s.instrument_id = b.instrument_id AND s.day = b.day AND s.adjustment = 'split'
-        JOIN store.bar_1d_adj a
-          ON a.instrument_id = b.instrument_id AND a.day = b.day AND a.adjustment = 'all'
-       ORDER BY b.day`;
-    const read = servedFactor(days, r.exDate, exDates, Number(r.splitRatio));
-    if (read.factor === null) {
-      log(`Factor of instrument ${id} on ${r.exDate} not known: ${read.reason}.`);
-      continue;
+async function actionsOf(sql: Sql, id: number, vendor: string): Promise<FactorAction[]> {
+  const rows = await sql<
+    {
+      id: string;
+      symbol: string;
+      kind: ActionKind;
+      ex_date: string | null;
+      old_rate: string | null;
+      new_rate: string | null;
+      cash_rate: string | null;
+      child_close: string | null;
+    }[]
+  >`
+    SELECT a.vendor_action_id AS id, a.symbol, a.kind, a.ex_date::text AS ex_date,
+           a.old_rate::text AS old_rate, a.new_rate::text AS new_rate,
+           a.cash_rate::text AS cash_rate,
+           (SELECT b.c::text FROM store.instrument ci
+              JOIN store.bar_1d_raw b ON b.instrument_id = ci.instrument_id AND b.day = a.ex_date
+             WHERE a.kind = 'spin_off' AND ci.symbol = a.other_symbol LIMIT 1) AS child_close
+      FROM store.corporate_action a
+     WHERE a.vendor = ${vendor} AND a.vendor_action_id IN (
+       SELECT x.vendor_action_id FROM store.corporate_action x
+         JOIN store.instrument i ON i.instrument_id = x.instrument_id AND i.symbol = x.symbol
+        WHERE x.instrument_id = ${id} AND x.vendor = ${vendor}
+       UNION
+       SELECT x.vendor_action_id FROM store.symbol_history h
+         JOIN store.instrument i ON i.instrument_id = h.instrument_id
+         JOIN store.corporate_action x ON x.symbol = h.symbol AND x.vendor = ${vendor}
+        WHERE h.instrument_id = ${id} AND ${lineageRow(sql)} AND h.symbol <> i.symbol
+          AND (x.instrument_id = ${id}
+               OR (x.ex_date >= h.valid_from AND (h.valid_to IS NULL OR x.ex_date <= h.valid_to))))
+     ORDER BY a.vendor_action_id`;
+  const seen = new Map<string, string>();
+  return rows
+    .filter((r) => {
+      const event = [r.kind, r.ex_date, r.old_rate, r.new_rate, r.cash_rate].join('|');
+      const under = seen.get(event);
+      if (under === undefined) seen.set(event, r.symbol);
+      return under === undefined || under === r.symbol;
+    })
+    .map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      exDate: r.ex_date,
+      oldRate: r.old_rate,
+      newRate: r.new_rate,
+      cashRate: r.cash_rate,
+      childClose: r.child_close,
+    }));
+}
+
+/** Alpaca adjusts a ticker's whole series, so a former owner's bars carry the later owners' factors. */
+async function newestOwnerFirst(sql: Sql, ids: readonly number[]) {
+  const owners = await tickerOwners(sql);
+  const wanted = new Set(ids);
+  const out: { id: number; after: number | null }[] = [];
+  for (const [holder, formers] of owners) {
+    let after: number | null = null;
+    for (const id of [holder, ...formers.map((f) => f.instrumentId).reverse()]) {
+      if (wanted.delete(id)) out.push({ id, after });
+      after = id;
     }
-    const { factor, tolerance } = read;
-    const kept = current.find((c) => c.exDate === r.exDate && c.status === 'vendor_adjusted');
-    const held = kept ? Number(kept.dividendFactor) * Number(kept.spinoffFactor) : null;
-    const same = held !== null && Math.abs(held / factor - 1) <= 2 * tolerance;
-    moves.set(r.exDate, { factor: same ? held : factor, tolerance });
   }
-  return moves;
+  return [...[...wanted].map((id) => ({ id, after: null })), ...out];
 }
 
 /**
- * Recomputes each instrument's factors from its raw closes and actions; a
- * changed set gets a new set number and a dated readjustment row.
+ * Recomputes each instrument's factors from its raw closes and actions, corrected where Alpaca's
+ * own adjusted bars show another factor (`served.ts`); a changed set gets a new set number and a
+ * dated readjustment row.
  */
 export async function recomputeFactors(
   sql: Sql,
@@ -542,48 +665,36 @@ export async function recomputeFactors(
   let readjusted = 0;
   let unpriced = 0;
   let served = 0;
-  for (const id of ids) {
+  let prices = 0;
+  let reproduced = 0;
+  let corrected = 0;
+  // What each instrument's own factors multiply its oldest bars by, with its ticker's later owners'.
+  const whole = new Map<number, { split: number; all: number }>();
+  for (const { id, after } of await newestOwnerFirst(sql, ids)) {
     const closes = await sql<{ day: string; c: string }[]>`
       SELECT day::text AS day, c::text AS c FROM store.bar_1d_raw
       WHERE instrument_id = ${id} ORDER BY day`;
-    const actions = await sql<
-      {
-        id: string;
-        kind: ActionKind;
-        ex_date: string | null;
-        old_rate: string | null;
-        new_rate: string | null;
-        cash_rate: string | null;
-        child_close: string | null;
-      }[]
-    >`
-      SELECT a.vendor_action_id AS id, a.kind, a.ex_date::text AS ex_date,
-             a.old_rate::text AS old_rate, a.new_rate::text AS new_rate,
-             a.cash_rate::text AS cash_rate,
-             (SELECT b.c::text FROM store.instrument ci
-                JOIN store.bar_1d_raw b ON b.instrument_id = ci.instrument_id AND b.day = a.ex_date
-               WHERE a.kind = 'spin_off' AND ci.symbol = a.other_symbol LIMIT 1) AS child_close
-      FROM store.corporate_action a
-      WHERE a.instrument_id = ${id} AND a.vendor = ${input.vendor}
-        AND (a.symbol = (SELECT symbol FROM store.instrument WHERE instrument_id = ${id})
-          OR a.symbol IN (SELECT h.symbol FROM store.symbol_history h
-                            JOIN store.instrument i ON i.instrument_id = h.instrument_id
-                           WHERE h.instrument_id = ${id} AND ${lineageRow(sql)}))`;
-    const events = actions.map((a) => ({
-      id: a.id,
-      kind: a.kind,
-      exDate: a.ex_date,
-      oldRate: a.old_rate,
-      newRate: a.new_rate,
-      cashRate: a.cash_rate,
-      childClose: a.child_close,
-    }));
+    const events = await actionsOf(sql, id, input.vendor);
     const [current] = await sql<{ set_no: number; digest: string }[]>`
       SELECT set_no, digest FROM store.factor_set WHERE instrument_id = ${id} AND is_current`;
     const before = current ? await loadFactorRows(sql, id, current.set_no) : [];
-    let rows = computeFactors(closes, events, input.asOf);
-    const moves = await servedMoves(sql, id, rows, before, log);
-    if (moves.size) rows = computeFactors(closes, events, input.asOf, moves);
+    const base = (after !== null && whole.get(after)) || { split: 1, all: 1 };
+    const read = rowsAsServed({
+      days: await servedDays(sql, id),
+      rowsWith: (moves) => computeFactors(closes, events, input.asOf, moves),
+      actions: events,
+      current: before,
+      asOf: input.asOf,
+      base,
+    });
+    const { rows } = read;
+    prices += read.prices;
+    reproduced += read.after;
+    if (read.corrected) corrected += 1;
+    whole.set(id, {
+      split: base.split * Number(rows[0]?.cumSplit ?? 1),
+      all: base.all * Number(rows[0]?.cumAll ?? 1),
+    });
     unpriced += rows.filter((r) => r.status === 'unpriced').length;
     served += rows.filter((r) => r.status === 'vendor_adjusted').length;
     const digest = factorDigest(rows);
@@ -646,7 +757,12 @@ export async function recomputeFactors(
     `Factors: ${ids.length} instruments checked, ${readjusted} re-adjusted, ${unpriced} events unpriced, ` +
       `${served} with Alpaca's own factor.`,
   );
-  return { instruments: ids.length, readjusted, unpriced, served };
+  if (prices)
+    log(
+      `Factors reproduce ${reproduced} of ${prices} of Alpaca's adjusted prices; ` +
+        `its bars corrected ${corrected} instruments.`,
+    );
+  return { instruments: ids.length, readjusted, unpriced, served, prices, reproduced };
 }
 
 export async function loadFactorRows(sql: Sql, id: number, setNo: number): Promise<FactorRow[]> {

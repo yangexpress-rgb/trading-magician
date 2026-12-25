@@ -211,13 +211,15 @@ const split: VendorAction = {
 const dailyVendor: MarketDataVendor = {
   vendor: 'alpaca',
   feed: 'sip',
-  async dailyBars(symbols) {
+  async dailyBars(symbols, _from, _to, adjustment) {
     const out = new Map<string, VendorBar[]>();
     for (const s of symbols)
       if (minuteBars[s])
         out.set(
           s,
-          DAYS.map((d) => ({ t: `${d}T04:00:00Z`, o: 1, h: 1, l: 1, c: 1, v: 1, n: 1, vw: 1 })),
+          DAYS.map((d) => ({ t: `${d}T04:00:00Z`, o: 1, h: 1, l: 1, c: 1, v: 1, n: 1, vw: 1 })).map(
+            (b) => (adjustment === 'raw' ? b : adjusted(s, b)),
+          ),
         );
     return { data: out, requests: 1 };
   },

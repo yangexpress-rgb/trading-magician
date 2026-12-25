@@ -43,7 +43,7 @@ export interface Rounding {
   roundVolume: boolean;
   /** Decimal.js rounding mode; half-up unless `compare` shows otherwise. */
   mode?: Decimal.Rounding;
-  /** Prices as Alpaca itself rounds them (`alpacaPrice`); `priceDecimals` and `mode` are not used. */
+  /** Prices and volume as Alpaca itself rounds them (`alpacaPrice`); `priceDecimals` and `mode` are not used. */
   asAlpaca?: boolean;
 }
 
@@ -63,6 +63,44 @@ export function alpacaPrice(raw: number, split: Decimal, all: Decimal): number {
     : new FactorDecimal(raw).times(all).toNumber();
   const unit = x >= 10 ? 100 : x >= 1 ? 1_000 : 10_000;
   return Math.round(x * unit) / unit;
+}
+
+/**
+ * An adjusted volume as Alpaca serves it (N852): whole shares, the fraction cut off. Measured on
+ * the wide checks of 2026-12-25: every daily volume that rounding gave wrong was one share too many
+ * (3-for-2, 5-for-4 and reverse splits), every 5-minute one up to four too many, as the fraction is
+ * cut off each minute (`minuteShares`). A ratio such as 1/3 leaves the last digits short of a whole
+ * share, hence the millionth.
+ */
+const wholeShares = (v: Decimal) => v.plus('0.000001').floor();
+
+/**
+ * The adjusted volume of bars built from 1-minute bars, by the bar's start, for the days where
+ * cutting off each minute's fraction makes a difference: not where one share became a whole number.
+ */
+export function minuteShares(
+  minutes: readonly { ts: number; v: string }[],
+  size: number,
+  splitOn: (ts: number) => Decimal,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  let current = -1;
+  let split = new FactorDecimal(1);
+  let whole = true;
+  for (const m of minutes) {
+    // A split ratio changes between sessions, never within a UTC hour.
+    const hour = Math.floor(m.ts / 3_600_000);
+    if (hour !== current) {
+      current = hour;
+      split = splitOn(m.ts);
+      whole = new FactorDecimal(1).div(split).toDecimalPlaces(12).isInteger();
+    }
+    if (whole) continue;
+    const start = Math.floor(m.ts / size) * size;
+    const v = wholeShares(new FactorDecimal(m.v).div(split)).toNumber();
+    out.set(start, (out.get(start) ?? 0) + v);
+  }
+  return out;
 }
 
 const num = (s: string) => Number(s);
@@ -116,6 +154,7 @@ export function adjustBars(
     const m = adjustment === 'split' ? split : all;
     // Volume follows share counts: splits only, whatever the price adjustment.
     const vol = new FactorDecimal(b.v).div(split);
+    const whole = () => (rounding.asAlpaca ? wholeShares(vol) : vol.toDecimalPlaces(0, mode));
     return {
       c: price(b.c, m, split),
       h: price(b.h, m, split),
@@ -123,7 +162,7 @@ export function adjustBars(
       n: b.n === null ? undefined : num(b.n),
       o: price(b.o, m, split),
       t: b.t,
-      v: rounding.roundVolume ? vol.toDecimalPlaces(0, mode).toNumber() : vol.toNumber(),
+      v: rounding.roundVolume ? whole().toNumber() : vol.toNumber(),
       vw: b.vw === null ? undefined : price(b.vw, m, split),
     };
   });

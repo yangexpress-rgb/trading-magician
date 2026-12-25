@@ -16,10 +16,17 @@ import {
   type HistoricalDataProvider,
   type PriceAdjustment,
 } from '@tm/domain';
-import { adjustBars, rawToVendor, type Adjustment, type Rounding, type StoredBar } from './adjust';
+import {
+  adjustBars,
+  minuteShares,
+  rawToVendor,
+  type Adjustment,
+  type Rounding,
+  type StoredBar,
+} from './adjust';
 import { lastFinalDay, lastTradingDayOnOrBefore } from './coverage';
 import { currentStoreVersion, type Sql } from './db';
-import type { EventFactors } from './factors';
+import { multipliers, type EventFactors } from './factors';
 import {
   aggregateBars,
   missingIntraday,
@@ -31,6 +38,7 @@ import {
 } from './intraday';
 import { holderIndex, tickerOwners, withFormers, type TickerOwners } from './owners';
 import { OPTION_BARS_FROM, optionThrough, type OptionBarSeries } from './options-store';
+import { must } from './util';
 
 /**
  * Reading the store as the app reads Alpaca (ADR 0223, decision 5: no vendor
@@ -358,6 +366,12 @@ export interface StoreReadOptions {
   asOfVersion?: () => number | null;
 }
 
+/** The split ratio that applies to a bar's New York day. */
+function splitOn(events: readonly EventFactors[], asOf: string) {
+  return (ts: number) =>
+    must(multipliers([nyDate(new Date(ts))], events, asOf)[0], 'multiplier').split;
+}
+
 /** The bar sizes built from the stored 1-minute bars, in minutes. */
 const BUILT_MINUTES = { '5Min': 5, '30Min': 30 } as const;
 
@@ -430,6 +444,8 @@ export function storeTransport(
       if (!r) continue;
       const remaining = limit - count;
       const ownerIds = withFormers(owners, [r.instrumentId]);
+      const mine = events.get(r.instrumentId) ?? [];
+      let shares = new Map<number, number>();
       let rows: IntradayRow[];
       let more: boolean;
       if (minutes) {
@@ -448,6 +464,8 @@ export function storeTransport(
         if (more) buckets.pop();
         rows = buckets.slice(0, remaining);
         more = more || buckets.length > remaining;
+        if (mine.length && options.rounding.roundVolume)
+          shares = minuteShares(read, size, splitOn(mine, asOf));
       } else {
         const first = i === cursor.i && cursor.ts !== undefined ? cursor.ts : start;
         const inclusive = !(i === cursor.i && cursor.ts !== undefined);
@@ -466,10 +484,16 @@ export function storeTransport(
       if (rows.length) {
         const stored = rows.map(toStoredBar);
         // N843: Railway reads Alpaca's own adjusted bars, so these are rounded as Alpaca rounds.
-        out[symbol] = adjustBars(stored, events.get(r.instrumentId) ?? [], adjustment, asOf, {
+        const bars = adjustBars(stored, mine, adjustment, asOf, {
           ...options.rounding,
           asAlpaca: true,
         });
+        rows.forEach((row, k) => {
+          const v = shares.get(row.ts);
+          const b = bars[k];
+          if (b && v !== undefined) b.v = v;
+        });
+        out[symbol] = bars;
         count += rows.length;
       }
       if (more) {

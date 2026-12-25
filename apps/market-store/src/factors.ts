@@ -18,10 +18,11 @@ import Decimal from 'decimal.js';
  * - spinoff_factor: 1 − (new_rate / source_rate) × the spun-off company's
  *   raw close on the ex-date / previous close.
  *
- * An event with no usable price (no close of the spun-off company, a dividend
- * not below the close before) takes the factor Alpaca itself applied, read off
- * its adjusted bars (`served.ts`, status `vendor_adjusted`). Without that either the row
- * is `unpriced` and the factor stays 1.
+ * Where that is not what Alpaca did to its own bars, the factor is the one Alpaca applied, read
+ * off its adjusted bars (`served.ts`, status `vendor_adjusted`): an event with no usable price (no
+ * close of the spun-off company, a dividend not below the close before), one Alpaca priced
+ * otherwise or never applied, and one its list lacks. An event without a price that no served bar
+ * tells anything about is `unpriced` and its factor stays 1.
  *
  * Cumulative multipliers for a day d are the product over every ex-date
  * after d: `split` uses split ratios only; `all` uses all three, matching
@@ -76,11 +77,13 @@ export interface RawClose {
  */
 export type FactorStatus = 'ok' | 'vendor_adjusted' | 'unpriced' | 'pending';
 
-/** What Alpaca's adjusted bars say about one ex-date's dividends and spin-offs together. */
+/** What Alpaca's adjusted bars say about one ex-date, where it is not what the arithmetic says. */
 export interface ServedMove {
-  factor: number;
-  /** Relative error of `factor`, from prices served in cents. */
-  tolerance: number;
+  split?: Dec;
+  /** Dividends and spin-offs together. */
+  rest?: Dec;
+  /** The bars bear out the row's factor, also one that has no price of its own. */
+  checked?: boolean;
 }
 
 export interface FactorRow {
@@ -133,31 +136,21 @@ function closeBefore(closes: readonly RawClose[], day: string): RawClose | undef
   return found;
 }
 
-/** Decimals of a factor read off served bars; their cents carry no more. */
-const SERVED_DECIMALS = 8;
-
 /**
- * The served factor split over the row: the dividend keeps its own factor where it has one and the
- * rest is the spin-off's. A rest within the error of 1 is 1: Alpaca changed no price for it. Null
- * when what is left could not be a dividend or a spin-off.
+ * A served factor split over the row: with a spin-off the dividend keeps its own factor and the
+ * rest is the spin-off's, unless that would be a gain.
  */
-function servedParts(
-  move: ServedMove,
-  dividend: Dec,
-  spinoff: boolean,
-): { dv: Dec; sp: Dec } | null {
-  const rest = new D(move.factor).div(dividend);
-  if (rest.lte(0) || rest.gt(1 + move.tolerance)) return null;
-  const own = rest.minus(1).abs().lte(move.tolerance) ? ONE : rest.toDecimalPlaces(SERVED_DECIMALS);
-  return spinoff ? { dv: dividend, sp: own } : { dv: own, sp: ONE };
+function servedParts(rest: Dec, dividend: Dec, spinoff: boolean): { dv: Dec; sp: Dec } {
+  const own = rest.div(dividend);
+  return spinoff && own.lte(1) ? { dv: dividend, sp: own } : { dv: rest, sp: ONE };
 }
 
 /**
  * The factor rows of one instrument. `asOf` is the last day whose actions
  * count (an ex-date after it is `pending` and leaves the cumulative
  * multipliers alone, as the vendor applies an action only once it is ex).
- * `served` holds what Alpaca's adjusted bars say, by ex-date; it is used only
- * for a row that would otherwise be `unpriced`.
+ * `served` holds what Alpaca's adjusted bars say, by ex-date. It wins over the
+ * arithmetic, and a date without an action gets a row of its own.
  */
 export function computeFactors(
   closes: readonly RawClose[],
@@ -171,6 +164,8 @@ export function computeFactors(
     if (!a.exDate || !isPriceAction(a.kind)) continue;
     byDate.set(a.exDate, [...(byDate.get(a.exDate) ?? []), a]);
   }
+  for (const [exDate, m] of served)
+    if (!byDate.has(exDate) && !(m.split ?? ONE).times(m.rest ?? ONE).eq(1)) byDate.set(exDate, []);
   const rows: (Omit<FactorRow, 'cumSplit' | 'cumAll'> & {
     s: Dec;
     dv: Dec;
@@ -198,6 +193,8 @@ export function computeFactors(
         }
       } else if (a.kind === 'spin_off') spinoffs.push(a);
     }
+    const move = served.get(exDate);
+    if (move?.split) split = move.split;
     const before = closeBefore(sorted, exDate);
     // The previous close on the ex-date's share basis.
     const prev = before ? new D(before.c).times(split) : null;
@@ -217,12 +214,9 @@ export function computeFactors(
         else if (status === 'ok') status = 'unpriced';
       } else if (status === 'ok') status = 'unpriced';
     }
-    const move = status === 'unpriced' && before ? served.get(exDate) : undefined;
-    const parts = move ? servedParts(move, dv, spinoffs.length > 0) : null;
-    if (parts) {
-      ({ dv, sp } = parts);
-      status = 'vendor_adjusted';
-    }
+    if (move?.rest) ({ dv, sp } = servedParts(move.rest, dv, spinoffs.length > 0));
+    if (status !== 'pending' && (move?.split || move?.rest)) status = 'vendor_adjusted';
+    if (status === 'unpriced' && move?.checked) status = 'vendor_adjusted';
     rows.push({
       exDate,
       s: split,

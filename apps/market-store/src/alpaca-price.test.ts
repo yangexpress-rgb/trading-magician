@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { adjustBars, alpacaPrice, type StoredBar } from './adjust';
+import { adjustBars, alpacaPrice, minuteShares, type StoredBar } from './adjust';
 import { studyRounding } from './compare';
 import { FactorDecimal, type EventFactors } from './factors';
 
@@ -102,5 +102,36 @@ describe('adjusted prices as Alpaca rounds them (N843)', () => {
     expect(s.asAlpaca).toEqual({ exact: 1, samples: [] });
     expect(s.exact['2 decimals half-up, whole volume']).toBe(0);
     expect(s.best).toBeNull();
+  });
+});
+
+describe('adjusted volume as Alpaca cuts it (N852)', () => {
+  const shares = (v: string, ratio: string) => {
+    const bar = { ...stored('2023-01-03', '50', '51', '49', '50'), v };
+    return adjustBars([bar], [event('2023-08-17', ratio)], 'split', '2026-12-24', served)[0]!.v;
+  };
+
+  it('drops the part of a share a split leaves', () => {
+    const threeForTwo = new FactorDecimal(2).div(3).toString();
+    expect(shares('101', threeForTwo)).toBe(151); // 151.5
+    expect(shares('100', threeForTwo)).toBe(150);
+    expect(shares('104', '5')).toBe(20); // 20.8, a 1-for-5 reverse split
+    expect(shares('3', new FactorDecimal(1).div(3).toString())).toBe(9);
+    expect(shares('41238580', '0.1')).toBe(412385800);
+  });
+
+  it('drops it in every minute of a longer bar', () => {
+    const at = Date.parse('2026-01-12T14:30:00Z');
+    const minutes = [104, 103, 100, 109].map((v, i) => ({ ts: at + i * 60_000, v: String(v) }));
+    const later = { ts: at + 300_000, v: '7' };
+    const size = 300_000;
+    const five = new FactorDecimal(5);
+    expect([...minuteShares([...minutes, later], size, () => five)]).toEqual([
+      [at, 20 + 20 + 20 + 21],
+      [at + size, 1],
+    ]);
+    // One share that became ten leaves no part of a share: the bars' own volume stands.
+    expect(minuteShares(minutes, size, () => new FactorDecimal('0.1')).size).toBe(0);
+    expect(minuteShares(minutes, size, () => new FactorDecimal(1)).size).toBe(0);
   });
 });

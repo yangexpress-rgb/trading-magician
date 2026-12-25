@@ -1,146 +1,267 @@
 import { tradingDays } from '@tm/domain';
+import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
-import { computeFactors, type FactorAction } from './factors';
-import { SERVED_SESSIONS, servedFactor, type ServedDay } from './served';
+import { alpacaPrice } from './adjust';
+import { computeFactors, multipliers, type FactorAction, type FactorRow } from './factors';
+import { rowsAsServed, simplestFraction, type ServedDay } from './served';
 
+/**
+ * Factors as Alpaca applied them (N838, N852), from bars made up here: raw prices, and both
+ * adjusted versions rounded by Alpaca's rule for what "Alpaca" did, which the list of actions the
+ * store holds says only in part.
+ */
+
+interface Applied {
+  day: string;
+  split?: Decimal.Value;
+  /** Dividends and spin-offs, from the raw close before. */
+  rest?: (close: Decimal) => Decimal;
+}
+
+const FROM = '2021-01-04';
+const LAST = '2024-06-28';
 const cents = (x: number) => Number(x.toFixed(2));
 
-interface Event {
-  day: string;
-  split?: number;
-  rest?: number;
-}
-
-/** Bars as Alpaca serves them: raw, and on both adjustments rounded to the cent. */
-function served(from: string, to: string, price: number, events: Event[]): ServedDay[] {
-  return tradingDays(from, to).map((day, i) => {
-    let split = 1;
-    let rest = 1;
-    let level = price;
-    for (const e of events) {
-      if (day < e.day) {
-        split *= e.split ?? 1;
-        rest *= e.rest ?? 1;
-      } else level *= (e.split ?? 1) * (e.rest ?? 1);
-    }
-    const c = level * (1 + 0.01 * Math.sin(i * 1.7));
-    const raw = [c * 0.998, c * 1.011, c * 0.987, c].map(cents);
+/** Bars of a stock near `price`, and what `applied` made of them. */
+function market(price: number, applied: Applied[]) {
+  const days = tradingDays(FROM, LAST);
+  let level = price;
+  const raw = days.map((day, i) => {
+    const e = applied.find((a) => a.day === day);
+    if (e?.split) level *= new Decimal(e.split).toNumber();
+    const c = level * (1 + 0.03 * Math.sin(i * 1.7) + 0.02 * Math.sin(i * 0.31));
+    return [c * 0.998, c * 1.011, c * 0.987, c].map(cents);
+  });
+  const events = applied.map((a) => {
+    const split = new Decimal(a.split ?? 1);
+    const close = new Decimal(raw[days.indexOf(a.day) - 1]![3]!);
     return {
-      day,
-      raw,
-      split: raw.map((x) => cents(x * split)),
-      all: raw.map((x) => cents(x * split * rest)),
+      exDate: a.day,
+      splitRatio: split.toString(),
+      dividendFactor: (a.rest?.(close.times(split)) ?? new Decimal(1)).toString(),
+      spinoffFactor: '1',
+      status: 'ok' as const,
     };
   });
+  const by = multipliers(days, events, LAST);
+  const served: ServedDay[] = days.map((day, i) => {
+    const { split, all } = by[i]!;
+    const px = (m: Decimal) => raw[i]!.map((x) => (m.eq(1) ? x : alpacaPrice(x, split, m)));
+    return { day, raw: raw[i]!, split: px(split), all: px(all) };
+  });
+  return { days: served, by, closes: days.map((day, i) => ({ day, c: String(raw[i]![3]) })) };
 }
 
-const EX = '2022-04-01';
+let ids = 0;
+const act = (kind: FactorAction['kind'], exDate: string, rest: Partial<FactorAction> = {}) => ({
+  id: `a${(ids += 1)}`,
+  kind,
+  exDate,
+  oldRate: null,
+  newRate: null,
+  cashRate: null,
+  ...rest,
+});
+const dividend = (day: string, cash: string) => act('cash_dividend', day, { cashRate: cash });
+const paid = (cash: Decimal.Value) => (close: Decimal) =>
+  new Decimal(1).minus(new Decimal(cash).div(close));
 
-describe('servedFactor (N838)', () => {
-  it('reads a spin-off’s factor to far below a cent’s worth', () => {
-    const days = served('2022-01-03', '2022-07-01', 266.41, [{ day: EX, rest: 0.9731 }]);
-    const r = servedFactor(days, EX, [EX], 1);
-    expect(r.factor).not.toBeNull();
-    if (r.factor === null) return;
-    expect(Math.abs(r.factor / 0.9731 - 1)).toBeLessThan(r.tolerance);
-    expect(r.tolerance).toBeLessThan(2e-5);
-    expect(r.days).toBe(2 * SERVED_SESSIONS);
+function read(
+  m: ReturnType<typeof market>,
+  actions: FactorAction[],
+  current: FactorRow[] = [],
+  asOf = LAST,
+) {
+  return rowsAsServed({
+    days: m.days,
+    rowsWith: (moves) => computeFactors(m.closes, actions, asOf, moves),
+    actions,
+    current,
+    asOf,
   });
+}
+const rest = (r: FactorRow) => new Decimal(r.dividendFactor).times(r.spinoffFactor);
+/** The largest relative difference between the rows' multipliers and what was applied. */
+function error(m: ReturnType<typeof market>, rows: FactorRow[]) {
+  const got = multipliers(
+    m.days.map((d) => d.day),
+    rows,
+    LAST,
+  );
+  return Math.max(...got.map((g, i) => Math.abs(g.all.div(m.by[i]!.all).toNumber() - 1)));
+}
 
-  it('counts neither the split of the same day nor the events around it', () => {
-    const events = [
-      { day: '2022-03-25', rest: 0.99 },
-      { day: EX, split: 2, rest: 0.8 },
-      { day: '2022-04-08', rest: 0.985 },
+const A = '2022-03-10';
+const B = '2022-09-15';
+const C = '2023-05-11';
+
+describe('factors as Alpaca applied them (N852)', () => {
+  it('leaves the arithmetic alone where it gives Alpaca’s prices', () => {
+    const m = market(61, [
+      { day: A, rest: paid('0.41') },
+      { day: B, split: '0.25' },
+      { day: C, rest: paid('0.12') },
+    ]);
+    const actions = [
+      dividend(A, '0.41'),
+      act('forward_split', B, { oldRate: '1', newRate: '4' }),
+      dividend(C, '0.12'),
     ];
-    const days = served('2022-01-03', '2022-07-01', 40, events);
-    const known = events.map((e) => e.day);
-    const r = servedFactor(days, EX, known, 2);
-    expect(r).toMatchObject({ days: 10 });
-    expect(Math.abs((r.factor ?? 0) / 0.8 - 1)).toBeLessThan(1e-4);
-    // Events the store does not know are seen in the bars and left out all the same.
-    expect(servedFactor(days, EX, [EX], 2)).toEqual(r);
+    const r = read(m, actions);
+    expect(r).toMatchObject({ corrected: false, after: r.prices });
+    expect(r.rows).toEqual(
+      computeFactors(m.closes, actions, LAST).map((x) => ({ ...x, status: 'ok' })),
+    );
   });
 
-  it('says one when Alpaca changed no price for the event', () => {
-    const days = served('2022-01-03', '2022-07-01', 23, [{ day: '2022-06-01', rest: 0.99 }]);
-    const r = servedFactor(days, EX, [EX, '2022-06-01'], 1);
-    expect(r.factor).not.toBeNull();
-    if (r.factor !== null) expect(Math.abs(r.factor - 1)).toBeLessThanOrEqual(r.tolerance);
+  it('finds the events no list names, a split as its plain ratio', () => {
+    const m = market(61, [
+      { day: A, rest: paid('0.41') },
+      { day: B, split: new Decimal(2).div(3) },
+      { day: C, rest: paid('0.35') },
+    ]);
+    const r = read(m, [dividend(A, '0.41')]);
+    expect(r.rows.map((x) => [x.exDate, x.status, x.actionIds.length])).toEqual([
+      [A, 'ok', 1],
+      [B, 'vendor_adjusted', 0],
+      [C, 'vendor_adjusted', 0],
+    ]);
+    expect(Number(r.rows[1]!.splitRatio)).toBe(2 / 3);
+    expect(r.after).toBe(r.prices);
+    expect(error(m, r.rows)).toBeLessThan(1e-6);
   });
 
-  it('says nothing without bars on both sides, on another split ratio, or for a price of cents', () => {
-    const days = served('2022-01-03', '2022-07-01', 40, [{ day: EX, split: 0.5, rest: 0.9 }]);
-    expect(
-      servedFactor(
-        days.filter((d) => d.day >= EX),
-        EX,
-        [EX],
-        0.5,
-      ),
-    ).toMatchObject({
-      factor: null,
-      reason: expect.stringMatching(/both sides/),
+  it('reads a stock dividend given as the shares held afterwards, and one listed twice', () => {
+    const m = market(48, [
+      { day: A, split: new Decimal(1).div('1.05') },
+      { day: B, split: new Decimal(1).div('1.05') },
+    ]);
+    const r = read(m, [
+      act('stock_dividend', A, { newRate: '1.05' }),
+      act('stock_dividend', B, { newRate: '0.05' }),
+      act('forward_split', B, { oldRate: '1', newRate: '1.05' }),
+    ]);
+    for (const x of r.rows) expect(Number(x.splitRatio)).toBeCloseTo(1 / 1.05, 14);
+    expect(r.after).toBe(r.prices);
+  });
+
+  it('takes the close Alpaca priced a dividend at, to the last digit', () => {
+    const other = new Decimal('246.18');
+    const m = market(251.3, [
+      { day: B, rest: () => new Decimal(1).minus(new Decimal(2).div(other)) },
+    ]);
+    const [row] = read(m, [dividend(B, '2')]).rows;
+    expect(row!.status).toBe('vendor_adjusted');
+    expect(Math.abs(Number(row!.dividendFactor) / (1 - 2 / 246.18) - 1)).toBeLessThan(1e-14);
+  });
+
+  it('gives an event Alpaca never applied no weight', () => {
+    const m = market(33, [{ day: A, rest: paid('0.2') }]);
+    const r = read(m, [dividend(A, '0.2'), dividend(B, '0.3')]);
+    expect(r.rows.map((x) => [x.exDate, rest(x).eq(1), x.status])).toEqual([
+      [A, false, 'ok'],
+      [B, true, 'vendor_adjusted'],
+    ]);
+  });
+
+  it('gives a spin-off without a price its factor beside the day’s dividend', () => {
+    const child = new Decimal('41.27');
+    const m = market(180, [
+      {
+        day: C,
+        rest: (close) => paid('1.1')(close).times(new Decimal(1).minus(child.div(5).div(close))),
+      },
+    ]);
+    const spin = act('spin_off', C, { oldRate: '5', newRate: '1' });
+    const [row] = read(m, [spin, dividend(C, '1.1')]).rows;
+    expect(row).toMatchObject({ status: 'vendor_adjusted' });
+    // The spun-off company's price is a price in cents, so the factor is exact.
+    const close = new Decimal(row!.prevClose!);
+    expect(Number(row!.dividendFactor)).toBeCloseTo(1 - 1.1 / close.toNumber(), 14);
+    expect(Number(row!.spinoffFactor)).toBeCloseTo(1 - 41.27 / 5 / close.toNumber(), 14);
+  });
+
+  it('confirms that Alpaca changed no price for an event without one', () => {
+    const m = market(23, []);
+    const warrants = act('spin_off', B, { oldRate: '10', newRate: '1' });
+    expect(read(m, [warrants]).rows).toMatchObject([
+      { spinoffFactor: '1', status: 'vendor_adjusted' },
+    ]);
+    // Without a served bar it stays open.
+    expect(read({ ...m, days: [] }, [warrants]).rows).toMatchObject([{ status: 'unpriced' }]);
+  });
+
+  it('moves nothing for single days that fit nothing around them', () => {
+    const m = market(90, [{ day: B, rest: paid('0.5') }]);
+    for (const at of [40, 41, 300, 700]) {
+      const d = m.days[at]!;
+      m.days[at] = { ...d, all: d.all.map((x) => cents(x * 1.02)) };
+    }
+    const actions = [dividend(B, '0.5')];
+    expect(read(m, actions).rows).toEqual(computeFactors(m.closes, actions, LAST));
+  });
+
+  it('gives the same rows the next night, also once every bar is rounded again', () => {
+    const applied: Applied[] = [
+      { day: A, rest: () => new Decimal('0.93421337') },
+      { day: B, rest: paid('0.35') },
+    ];
+    const first = read(market(61, applied), []);
+    expect(first.rows).toHaveLength(2);
+    const again = read(market(61, applied), [], first.rows);
+    expect(again.rows).toEqual(first.rows);
+    const later = read(
+      market(61, [...applied, { day: C, rest: paid('0.4') }]),
+      [dividend(C, '0.4')],
+      first.rows,
+    );
+    expect(later.rows.slice(0, 2).map((r) => r.dividendFactor)).toEqual(
+      first.rows.map((r) => r.dividendFactor),
+    );
+    expect(later.rows[2]).toMatchObject({ exDate: C, status: 'ok' });
+  });
+
+  it('gives way to the listed event when the list catches up', () => {
+    const m = market(61, [{ day: B, rest: paid('0.35') }]);
+    const found = read(m, []).rows;
+    expect(found).toMatchObject([{ exDate: B, status: 'vendor_adjusted', actionIds: [] }]);
+    const rows = read(m, [dividend(B, '0.35')], found).rows;
+    expect(rows).toMatchObject([{ exDate: B, status: 'ok', cashAmount: '0.35' }]);
+  });
+
+  it('does not hold an event of today against bars read before Alpaca applied it', () => {
+    const m = market(61, [{ day: B, rest: paid('0.35') }]);
+    const actions = [dividend(B, '0.35'), dividend('2024-07-01', '0.36')];
+    const rows = read(m, actions, [], '2024-07-01').rows;
+    expect(rows.map((r) => r.status)).toEqual(['ok', 'ok']);
+    expect(Number(rows[1]!.dividendFactor)).toBeLessThan(1);
+  });
+
+  it('starts from what a ticker’s later company is multiplied by', () => {
+    const m = market(61, [{ day: B, rest: paid('0.35') }]);
+    const days = m.days.map((d, i) => {
+      const { split, all } = m.by[i]!;
+      const px = (x: Decimal) => d.raw.map((p) => alpacaPrice(p, split.div(10), x.div(10)));
+      return { ...d, split: px(split), all: px(all) };
     });
-    expect(servedFactor(days, EX, [EX], 1)).toMatchObject({
-      factor: null,
-      reason: expect.stringMatching(/another split ratio/),
+    const actions = [dividend(B, '0.35')];
+    const r = rowsAsServed({
+      days,
+      rowsWith: (moves) => computeFactors(m.closes, actions, LAST, moves),
+      actions,
+      current: [],
+      asOf: LAST,
+      base: { split: 0.1, all: 0.1 },
     });
-    const small = served('2022-01-03', '2022-07-01', 0.09, [{ day: EX, rest: 0.9 }]);
-    expect(servedFactor(small, EX, [EX], 1)).toMatchObject({
-      factor: null,
-      reason: expect.stringMatching(/too small/),
-    });
+    expect(r).toMatchObject({ corrected: false, after: r.prices });
   });
 });
 
-describe('computeFactors with served factors (N838)', () => {
-  const closes = [
-    { day: '2022-03-31', c: '100' },
-    { day: EX, c: '90' },
-  ];
-  const act = (kind: FactorAction['kind'], rest: Partial<FactorAction> = {}): FactorAction => ({
-    id: kind,
-    kind,
-    exDate: EX,
-    oldRate: null,
-    newRate: null,
-    cashRate: null,
-    ...rest,
-  });
-  const spin = act('spin_off', { oldRate: '5', newRate: '1' });
-  const moves = (factor: number) => new Map([[EX, { factor, tolerance: 1e-5 }]]);
-
-  it('gives the spin-off what the dividend of the same day leaves', () => {
-    const dividend = act('cash_dividend', { cashRate: '1' });
-    const [row] = computeFactors(closes, [spin, dividend], EX, moves(0.891));
-    expect(row).toMatchObject({
-      dividendFactor: '0.99',
-      spinoffFactor: '0.9',
-      status: 'vendor_adjusted',
-    });
-    expect(Number(row!.cumAll)).toBeCloseTo(0.891, 12);
-  });
-
-  it('gives a dividend not below the close before Alpaca’s factor', () => {
-    const dividend = act('cash_dividend', { cashRate: '120' });
-    const [row] = computeFactors(closes, [dividend], EX, moves(0.999995));
-    expect(row).toMatchObject({
-      dividendFactor: '1',
-      spinoffFactor: '1',
-      status: 'vendor_adjusted',
-    });
-  });
-
-  it('leaves a priced event alone, and one the bars make no sense of unpriced', () => {
-    const priced = act('spin_off', { oldRate: '5', newRate: '1', childClose: '50' });
-    expect(computeFactors(closes, [priced], EX, moves(0.5))[0]).toMatchObject({
-      spinoffFactor: '0.9',
-      status: 'ok',
-    });
-    expect(computeFactors(closes, [spin], EX, moves(1.2))[0]).toMatchObject({
-      spinoffFactor: '1',
-      status: 'unpriced',
-    });
+describe('simplestFraction', () => {
+  it('finds the ratio with the smallest terms', () => {
+    expect(simplestFraction(0.6666, 0.6667, 1_000)).toEqual([2, 3]);
+    expect(simplestFraction(0.95238, 0.95239, 1_000)).toEqual([20, 21]);
+    expect(simplestFraction(9.999, 10.001, 1_000)).toEqual([10, 1]);
+    expect(simplestFraction(0.314159, 0.31416, 100)).toBeNull();
   });
 });
