@@ -7,8 +7,10 @@ import {
   factorDigest,
   type ActionKind,
   type FactorRow,
+  type ServedMove,
 } from './factors';
 import { holderIndex, ownerOn, tickerOwners, withFormers, type TickerOwners } from './owners';
+import { SERVED_SESSIONS, servedFactor, type ServedDay } from './served';
 import type { ScopeInstrument } from './universe';
 import type { MarketDataVendor, VendorAction } from './vendor';
 
@@ -467,6 +469,53 @@ export interface RecomputeResult {
   instruments: number;
   readjusted: number;
   unpriced: number;
+  /** Events that took the factor Alpaca itself applied (N838). */
+  served: number;
+}
+
+/**
+ * What Alpaca's own adjusted bars say about the events of `rows` that have no price (N838), by
+ * ex-date. A factor the current set already took from them is kept while the bars still agree
+ * with it: every later dividend re-rounds the whole served series, and that is no re-adjustment.
+ */
+async function servedMoves(
+  sql: Sql,
+  id: number,
+  rows: readonly FactorRow[],
+  current: readonly FactorRow[],
+  log: (line: string) => void,
+): Promise<Map<string, ServedMove>> {
+  const moves = new Map<string, ServedMove>();
+  const open = rows.filter((r) => r.status === 'unpriced' && r.prevClose !== null);
+  if (!open.length) return moves;
+  const exDates = rows.filter((r) => r.status !== 'pending').map((r) => r.exDate);
+  for (const r of open) {
+    const days = await sql<ServedDay[]>`
+      SELECT b.day::text AS day, ARRAY[b.o, b.h, b.l, b.c]::float8[] AS raw,
+             ARRAY[s.o, s.h, s.l, s.c]::float8[] AS split,
+             ARRAY[a.o, a.h, a.l, a.c]::float8[] AS "all"
+        FROM ((SELECT * FROM store.bar_1d_raw WHERE instrument_id = ${id} AND day < ${r.exDate}
+                ORDER BY day DESC LIMIT ${SERVED_SESSIONS})
+              UNION ALL
+              (SELECT * FROM store.bar_1d_raw WHERE instrument_id = ${id} AND day >= ${r.exDate}
+                ORDER BY day LIMIT ${SERVED_SESSIONS})) b
+        JOIN store.bar_1d_adj s
+          ON s.instrument_id = b.instrument_id AND s.day = b.day AND s.adjustment = 'split'
+        JOIN store.bar_1d_adj a
+          ON a.instrument_id = b.instrument_id AND a.day = b.day AND a.adjustment = 'all'
+       ORDER BY b.day`;
+    const read = servedFactor(days, r.exDate, exDates, Number(r.splitRatio));
+    if (read.factor === null) {
+      log(`Factor of instrument ${id} on ${r.exDate} not known: ${read.reason}.`);
+      continue;
+    }
+    const { factor, tolerance } = read;
+    const kept = current.find((c) => c.exDate === r.exDate && c.status === 'served');
+    const held = kept ? Number(kept.dividendFactor) * Number(kept.spinoffFactor) : null;
+    const same = held !== null && Math.abs(held / factor - 1) <= 2 * tolerance;
+    moves.set(r.exDate, { factor: same ? held : factor, tolerance });
+  }
+  return moves;
 }
 
 /**
@@ -492,6 +541,7 @@ export async function recomputeFactors(
   });
   let readjusted = 0;
   let unpriced = 0;
+  let served = 0;
   for (const id of ids) {
     const closes = await sql<{ day: string; c: string }[]>`
       SELECT day::text AS day, c::text AS c FROM store.bar_1d_raw
@@ -519,25 +569,25 @@ export async function recomputeFactors(
           OR a.symbol IN (SELECT h.symbol FROM store.symbol_history h
                             JOIN store.instrument i ON i.instrument_id = h.instrument_id
                            WHERE h.instrument_id = ${id} AND ${lineageRow(sql)}))`;
-    const rows = computeFactors(
-      closes,
-      actions.map((a) => ({
-        id: a.id,
-        kind: a.kind,
-        exDate: a.ex_date,
-        oldRate: a.old_rate,
-        newRate: a.new_rate,
-        cashRate: a.cash_rate,
-        childClose: a.child_close,
-      })),
-      input.asOf,
-    );
-    unpriced += rows.filter((r) => r.status === 'unpriced').length;
-    const digest = factorDigest(rows);
+    const events = actions.map((a) => ({
+      id: a.id,
+      kind: a.kind,
+      exDate: a.ex_date,
+      oldRate: a.old_rate,
+      newRate: a.new_rate,
+      cashRate: a.cash_rate,
+      childClose: a.child_close,
+    }));
     const [current] = await sql<{ set_no: number; digest: string }[]>`
       SELECT set_no, digest FROM store.factor_set WHERE instrument_id = ${id} AND is_current`;
-    if (current?.digest === digest) continue;
     const before = current ? await loadFactorRows(sql, id, current.set_no) : [];
+    let rows = computeFactors(closes, events, input.asOf);
+    const moves = await servedMoves(sql, id, rows, before, log);
+    if (moves.size) rows = computeFactors(closes, events, input.asOf, moves);
+    unpriced += rows.filter((r) => r.status === 'unpriced').length;
+    served += rows.filter((r) => r.status === 'served').length;
+    const digest = factorDigest(rows);
+    if (current?.digest === digest) continue;
     const setNo = (current?.set_no ?? 0) + 1;
     const changes = factorChanges(before, rows);
     await sql.begin(async (tx) => {
@@ -593,9 +643,10 @@ export async function recomputeFactors(
   }
   await closeBatch(sql, batch, { status: 'done', requests: 0, rows: ids.length });
   log(
-    `Factors: ${ids.length} instruments checked, ${readjusted} re-adjusted, ${unpriced} events unpriced.`,
+    `Factors: ${ids.length} instruments checked, ${readjusted} re-adjusted, ${unpriced} events unpriced, ` +
+      `${served} with Alpaca's own factor.`,
   );
-  return { instruments: ids.length, readjusted, unpriced };
+  return { instruments: ids.length, readjusted, unpriced, served };
 }
 
 export async function loadFactorRows(sql: Sql, id: number, setNo: number): Promise<FactorRow[]> {

@@ -38,7 +38,7 @@ class EventFactors:
     split_ratio: str
     dividend_factor: str
     spinoff_factor: str
-    status: str  # ok | unpriced | pending
+    status: str  # ok | served (Alpaca's own factor, N838) | unpriced | pending
 
 
 @dataclass(frozen=True)

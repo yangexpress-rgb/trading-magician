@@ -60,7 +60,14 @@ import {
   publishCoverage,
   updateNightly,
 } from './run';
-import { checkGaps, gapList, unpricedEvents, type GapCheck, type GapRow } from './report';
+import {
+  checkGaps,
+  gapList,
+  servedEvents,
+  unpricedEvents,
+  type GapCheck,
+  type GapRow,
+} from './report';
 import { must } from './util';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
 import type { IntradaySeries } from './intraday';
@@ -98,7 +105,8 @@ import { scopeInstruments } from './universe';
  *   nightly                        the LaunchAgent's tick: runs `update` once a night from 22:00 New York
  *   coverage [--json]              coverage summary (and misses)
  *   coverage --gaps [--check]      each instrument's missing days; --check asks Alpaca for them again
- *   coverage --unpriced            the events the store's own factors could not price
+ *   coverage --unpriced            the events the store's own factors could not price, and those
+ *                                  that took Alpaca's own factor (N838)
  *   coverage --send                sends the summary to the app's page Admin › Market data store
  *   tickers [--check] [--split] [--symbols A,B]
  *                                  tickers two companies had: --check asks Alpaca's asset records
@@ -528,6 +536,13 @@ async function main(argv: string[]): Promise<number> {
               `${events.filter((x) => x.affectsBars).length} of them before bars the store holds.`,
           );
           for (const x of events) out(`  ${x.symbol} ${x.day} ${x.event}: ${x.reason}`);
+          const served = await servedEvents(sql);
+          out(`${served.length} events take the factor in Alpaca's own adjusted bars.`);
+          for (const x of served)
+            out(
+              `  ${x.symbol} ${x.day} ${x.event}: ` +
+                (x.factor === 1 ? 'Alpaca changed no price for it' : `factor ${x.factor}`),
+            );
           return 0;
         }
         if (f.has('send')) {
