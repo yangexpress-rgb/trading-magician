@@ -104,7 +104,10 @@ export interface BacktestRunSummaryDto {
    * worker will take it, as it does a run that reads data the Studio does not serve (N836).
    */
   waitingFor: 'studio' | 'studio_offline' | null;
-  /** N836: a correction to what the run recorded, shown beside it; null for nearly every run. */
+  /**
+   * N836: a correction to what the run recorded, or (N851) why a run the Mac Studio had taken went
+   * to Railway; shown beside it, null for nearly every run.
+   */
   runNote: string | null;
   /** N785: a failed run's cause (stopped responding, data or engine) and whether it was retried. */
   failure: RunFailure | null;

@@ -20,7 +20,7 @@ import { syncUniverse } from './universe';
  */
 
 /** How long a fetch waits for a backfill or nightly update that is writing. */
-export const FETCH_LOCK_WAIT_MS = 10 * 60_000;
+export const FETCH_LOCK_WAIT_MS = 60_000;
 
 interface Lacking extends LackingBars {
   indices: string[];

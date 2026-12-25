@@ -1429,7 +1429,8 @@ export const backtestRuns = pgTable(
     runnerCommit: text('runner_commit'),
     /**
      * N836: a correction shown beside what a finished run recorded (such as a wrong commit),
-     * so the record itself is never rewritten. Null for nearly every run.
+     * so the record itself is never rewritten. N851: also why a run the Studio had taken was
+     * sent to Railway. Null for nearly every run.
      */
     runNote: text('run_note'),
     /**

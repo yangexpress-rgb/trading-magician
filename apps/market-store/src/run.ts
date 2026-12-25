@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { addDays, nyDate } from '@tm/domain';
+import { addDays, nyDate, STORE_BUSY_TEXT } from '@tm/domain';
 import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
@@ -96,8 +96,7 @@ export async function withRunLock<T>(sql: Sql, fn: () => Promise<T>, waitMs = 0)
       const [r] = await reserved<{ ok: boolean }[]>`
         SELECT pg_try_advisory_lock(${RUN_LOCK}) AS ok`;
       if (r?.ok) break;
-      if (Date.now() >= giveUp)
-        throw new Error('Another backfill or update is running on this store.');
+      if (Date.now() >= giveUp) throw new Error(`${STORE_BUSY_TEXT}.`);
       await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, waitMs)));
     }
     try {

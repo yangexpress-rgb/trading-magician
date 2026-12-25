@@ -10,6 +10,7 @@ import {
   provisionWorkspace,
   schema,
   setBacktestRunsOn,
+  STORE_BUSY_NOTE,
   startBacktest,
   withTenant,
   type Transaction,
@@ -306,6 +307,35 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     expect(r.status).toBe(200);
     const run = await as(member, (tx) => getBacktest(tx, runId));
     expect(run).toMatchObject({ status: 'failed', error: 'No bars for DEMO-A in the store' });
+  });
+
+  it('sends a run to Railway when only the store was busy, and says why (N851)', async () => {
+    // The sentence the installed Studio sends, word for word.
+    const busy =
+      "The Mac Studio's market store lacks data for this run and could not fetch it: Another backfill or update is running on this store.";
+    const runId = await held();
+    await t.ownerSql`update backtest_run set pinned_runner = 'studio' where id = ${runId}`;
+    const r = await act(runId, 'fail', studioToken, { message: busy });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ status: 'queued' });
+    const run = await as(member, (tx) => getBacktest(tx, runId));
+    expect(run).toMatchObject({
+      status: 'queued',
+      waitingFor: null,
+      error: null,
+      runNote: STORE_BUSY_NOTE,
+      ranOn: null,
+    });
+    expect(await claimStudioBacktestRun(t.app.db, studioId)).toBeNull();
+    const queue = { leaseSeconds: 60, maxAttempts: 3 };
+    expect((await claimBacktestRun(t.app.db, 'railway-1', queue))?.runId).toBe(runId);
+    // The Studio no longer holds it, so a late word from it changes nothing.
+    expect((await act(runId, 'fail', studioToken, { message: busy })).status).toBe(409);
+
+    const canceled = await held();
+    await as(member, (tx) => cancelBacktest(tx, member, canceled));
+    const c = await act(canceled, 'fail', studioToken, { message: busy });
+    expect(await c.json()).toEqual({ status: 'canceled' });
   });
 
   it('hands a run back to the queue before an outlook window', async () => {
