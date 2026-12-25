@@ -97,6 +97,8 @@ import { scopeInstruments } from './universe';
  *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
  *   mirror-indices                 the indices' daily histories (VIX, SPX, NDX, FNG) from Railway
  *   plan [--to D]                  request counts, run times and sizes of every backfill (no request)
+ *   compare-1h [--symbols A,B] [--from D] [--to D]
+ *                                  Alpaca's hourly bars against those built from 1-minute bars
  *   compare-5m [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's 5Min bars against those built from 1-minute bars
  *   update                         the nightly incremental (daily bars, auctions, actions, factors,
@@ -429,25 +431,34 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       });
     }
+    case 'compare-1h':
     case 'compare-5m': {
+      const hourly = command === 'compare-1h';
       const e = await env();
       const symbols = list(f.str('symbols')) ?? FIVE_MIN_SAMPLE;
       return withStore(e, async (sql) => {
         const vendor = await vendorFor(e, true);
         const to = date(f.str('to'), 'to') ?? lastFinalDay(new Date());
         const from = date(f.str('from'), 'from') ?? to;
-        const r = await runCompareFive(sql, vendor, await scopeInstruments(sql, symbols), {
-          from,
-          to,
-        });
+        const r = await runCompareFive(
+          sql,
+          vendor,
+          await scopeInstruments(sql, symbols),
+          { from, to },
+          hourly ? '1Hour' : '5Min',
+        );
         const file = join(
           logDir(e.home),
-          `compare-5m-${new Date().toISOString().replace(/[:.]/g, '')}.json`,
+          `${command}-${new Date().toISOString().replace(/[:.]/g, '')}.json`,
         );
         await writeFile(file, `${JSON.stringify(r, null, 2)}\n`, { mode: 0o600 });
         out(
-          `5-minute bars: ${r.identical}/${r.compared} identical to Alpaca's (${r.onlyAlpaca} only at Alpaca, ${r.onlyStore} only built); fields differing: ${JSON.stringify(r.differing)}.`,
+          `${hourly ? 'Hourly' : '5-minute'} bars: ${r.identical}/${r.compared} identical to Alpaca's (${r.onlyAlpaca} only at Alpaca, ${r.onlyStore} only built); fields differing: ${JSON.stringify(r.differing)}.`,
         );
+        if (hourly) {
+          out(`Report: ${file}`);
+          return r.recommended === 'aggregate' ? 0 : 2;
+        }
         out(`5-minute source that matches Alpaca: ${r.recommended}. Report: ${file}`);
         if (f.has('apply')) {
           await writeStoreSettings(e.home, { ...e.settings, fiveMinuteSource: r.recommended });
@@ -860,7 +871,7 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       out(
-        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, mirror-chains, plan, update, nightly, coverage, compare, compare-5m, drill, export, import-copy',
+        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
       );
       return command ? 1 : 0;
   }
