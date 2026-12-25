@@ -19,6 +19,7 @@ import {
   labColumns,
   marketColumn,
   nextTradingDay,
+  nyClock,
   nyDate,
   regularSession,
   rowDifferences,
@@ -36,6 +37,7 @@ import {
 import Decimal from 'decimal.js';
 import type postgres from 'postgres';
 import { CompanionApiError, type CompanionClient } from './api';
+import { windowAt } from './backtest-windows';
 import {
   ensureContextSymbols,
   LAB_FORMER_SCHEMA,
@@ -151,6 +153,8 @@ export const LAB_SCHEMA = [
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS features_from date`,
   // The same for the ML feature store's rows (N856), which keep the row they replace.
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS ml_from date`,
+  // The last session whose bars were read once its volume was final (N857, barsFinalAt).
+  `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS settled_for date`,
   // What made a stored history be downloaded again, kept before the download replaces it (owner,
   // 2026-12-21): each overlap day's stored and fetched closes, adjusted and as traded. Only added
   // to, never changed; it holds vendor prices, so it stays on this computer.
@@ -170,6 +174,20 @@ export const LAB_SCHEMA = [
      fetched_raw double precision
    )`,
   `CREATE INDEX IF NOT EXISTS lab_bar_rebase_idx ON lab.bar_rebase (instrument_id, bar_size, found_at)`,
+  // Each held bar a later read changed, before and after, and whether the held one had been read
+  // once its day was final (N857): how early a day settles is read off here. Only added to; vendor
+  // prices, so it stays on this computer.
+  `CREATE TABLE IF NOT EXISTS lab.bar_correction (
+     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     found_at timestamptz NOT NULL DEFAULT now(),
+     instrument_id uuid NOT NULL,
+     bar_size text NOT NULL,
+     day date NOT NULL,
+     was_final boolean NOT NULL,
+     before double precision[] NOT NULL,
+     after double precision[] NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS lab_bar_correction_idx ON lab.bar_correction (bar_size, day)`,
   `CREATE TABLE IF NOT EXISTS lab.feature (
      instrument_id uuid NOT NULL,
      bar_size text NOT NULL,
@@ -297,6 +315,21 @@ export function expectedLastDay(now: Date): string {
   return d;
 }
 
+/**
+ * When a session's daily bars are read a second time (N857): 20:15 New York. After-hours trades
+ * count in a daily bar's volume and Alpaca's extended session ends at 20:00, so an earlier read
+ * holds part of the day. Corrections can still come overnight; the next evenings' reads, which ask
+ * for the last ten days again, pick those up.
+ */
+export const BARS_FINAL_CLOCK = '20:15';
+
+export function barsFinalAt(day: string): number {
+  const close = regularSession(day)?.close;
+  if (!close) return Number.POSITIVE_INFINITY;
+  const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+  return Date.parse(close) + (minutes(BARS_FINAL_CLOCK) - minutes(nyClock(close))) * 60_000;
+}
+
 export function sessionsBetween(from: string, to: string): string[] {
   const out: string[] = [];
   let d = isTradingDay(from) ? from : nextTradingDay(from);
@@ -375,6 +408,7 @@ interface BarStateRow {
   last_day: string | null;
   tried_for: string | null;
   adjustment: 'split_and_dividend' | 'split_only';
+  settled_for: string | null;
   /** A first download that came back empty, an hour or more ago: asked again (DOW, Dec 17). */
   retry: boolean;
 }
@@ -393,6 +427,7 @@ async function fetchBars(
   bars: LabBars,
   all: readonly Target[],
   expected: string,
+  now: Date,
   options: LabPassOptions,
 ): Promise<{ fetched: number; rebased: number; pending: number }> {
   // A stored dividend-adjusted history with a price at or below zero is
@@ -410,11 +445,16 @@ async function fetchBars(
     (
       await sql<BarStateRow[]>`
         select instrument_id::text, status, last_day::text, tried_for::text, adjustment,
+               settled_for::text,
                (status = 'no_data' and last_day is null
                 and updated_at < now() - interval '1 hour') as retry
           from lab.bar_state where bar_size = ${BAR}`
     ).map((r) => [r.instrument_id, r]),
   );
+  // The day's volume is final: a read from now on settles it, and what was read before is read
+  // again, clear of the outlook's windows, whose runs read these bars (N857).
+  const final = now.getTime() >= barsFinalAt(expected);
+  const again = final && !windowAt(now);
   const need = all
     .map((t) => ({ t, s: states.get(t.id) }))
     .filter(
@@ -422,7 +462,8 @@ async function fetchBars(
         !s ||
         s.status === 'rebase' ||
         s.retry ||
-        ((s.last_day ?? '') < expected && s.tried_for !== expected),
+        ((s.last_day ?? '') < expected && s.tried_for !== expected) ||
+        (again && s.tried_for === expected && s.settled_for !== expected),
     )
     // First downloads first, then the ones that only need new days.
     .sort((a, b) => Number(!!a.s?.last_day) - Number(!!b.s?.last_day));
@@ -459,10 +500,17 @@ async function fetchBars(
       const adjusted = answers[2 * k];
       const raw = answers[2 * k + 1];
       const out = await storeBars(sql, plan, adjusted, raw, expected, options.log);
+      if (final && out !== 'rebase')
+        await sql`
+          update lab.bar_state set settled_for = ${expected}::date
+           where instrument_id = ${plan.t.id}::uuid and bar_size = ${BAR}`;
       if (out === 'rebase') rebased++;
       else fetched += out;
     }
-    options.log?.(`lab bars: batch ${batches}, ${batch.length} instruments`);
+    const second = batch.every(({ s }) => s?.tried_for === expected);
+    options.log?.(
+      `lab bars: batch ${batches}, ${batch.length} instruments${second ? `, ${expected} read again` : ''}`,
+    );
   }
   // First downloads left for a later pass (the list is in order: first downloads come first).
   const pending = need.slice(batches * BAR_BATCH).filter(({ s }) => !s).length;
@@ -736,8 +784,7 @@ async function markCorrected(
          where instrument_id = ${t.id}::uuid and bar_size = ${BAR} and day >= ${first}`
     ).map((r) => [r.day, r]),
   );
-  // Rows are in day order, so the first one that differs is the earliest.
-  const from = rows.find((r) => {
+  const changed = rows.filter((r) => {
     const h = held.get(r.day);
     return (
       !h ||
@@ -747,8 +794,21 @@ async function markCorrected(
       h.close !== r.close ||
       h.volume !== r.volume
     );
-  })?.day;
+  });
+  // Rows are in day order, so the first one that differs is the earliest.
+  const from = changed[0]?.day;
   if (!from) return;
+  for (const r of changed) {
+    const h = held.get(r.day);
+    if (!h) continue;
+    // Open, high, low, close, volume.
+    await tx`
+      insert into lab.bar_correction (instrument_id, bar_size, day, was_final, before, after)
+      select ${t.id}::uuid, ${BAR}, ${r.day}::date, coalesce(s.settled_for >= ${r.day}::date, false),
+             ${[h.open, h.high, h.low, h.close, h.volume]}::float8[],
+             ${[r.open, r.high, r.low, r.close, r.volume]}::float8[]
+        from lab.bar_state s where s.instrument_id = ${t.id}::uuid and s.bar_size = ${BAR}`;
+  }
   await markMlFrom(tx, t.id, from);
   if (t.symbol === 'SPY') {
     // Every ml_v1 row reads SPY's closes (beta, idiosyncratic volatility).
@@ -1727,7 +1787,7 @@ export async function runLabPass(
       `lab listings: ${before.cleaned.length} histories cleaned, ${before.changed} periods re-judged`,
     );
   const all = await targets(sql);
-  const fetched = await fetchBars(sql, bars, all, expected, options);
+  const fetched = await fetchBars(sql, bars, all, expected, now, options);
   // New first downloads are judged in the same pass.
   if (fetched.fetched) await vetListings(sql, LAB_LAKE_GROUPS, LAB_FROM, expected, marketIds, BAR);
   const features = await computeFeatures(sql, options);
@@ -1740,11 +1800,13 @@ export async function runLabPass(
     BAR,
     options.maxFeatureInstruments ?? 200,
   );
+  // Label rows never change, so one that would end on a bar still to be settled waits (N857).
   const mlLabels = await computeMlLabelRows(
     sql,
     (id) => loadSeries(sql, id),
     BAR,
     options.maxFeatureInstruments ?? 200,
+    { day: expected, before: sessionsBetween(addDays(expected, -10), expected).at(-2) as string },
   );
   if (ml.rows || ml.replaced || mlLabels.rows)
     options.log?.(

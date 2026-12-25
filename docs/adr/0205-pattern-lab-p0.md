@@ -63,6 +63,19 @@ reuses all of that instead of a second agent.
    market context from the same day (`lab.rank_state.redo_from`). The newest day stays provisional
    until the next evening. `ml_v1` rows are replaced for such days too, and the rows before kept,
    since N856 (ADR 0210, item 11).
+   _Amended 2026-12-25 (N857):_ the newest day no longer stays provisional overnight (owner,
+   2026-12-25). After-hours trades count in a daily bar's volume and Alpaca's extended session ends
+   at 20:00 New York, so the first read soon after the close, which the outlook's 16:31 outcome
+   needs, holds part of the day. From 20:15 the first pass asks for every instrument's last ten days
+   again (`lab.bar_state.settled_for` keeps that it was done), and what it corrects is worked out
+   again as above, the Parquet files and the daily summary with it. It never starts inside the
+   outlook's windows, whose runs read these bars. A computer that was off at 20:15 does it on its
+   first pass after, before the next close; otherwise the next evening's read brings the day in.
+   Alpaca publishes no time at which a daily bar is final, and its staff write of corrections around
+   3:00 for some days, so later reads can still change a bar. Each held bar a read changes is kept
+   in `lab.bar_correction`, before and after, with whether it had been read as final: that measures
+   whether 20:15 is late enough. `ml_v1` label rows never change, so a row that would end on the
+   newest day waits for its second read.
 3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
    volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored
