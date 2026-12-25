@@ -107,9 +107,23 @@ function stockDefinition(accountId = account): StrategyDefinition {
   return def;
 }
 
-async function queueRun(definition: StrategyDefinition = stockDefinition()) {
+/** A range every bar size allows. */
+const SHORT = { from: '2024-06-03', to: '2024-06-28' };
+
+/** The same strategy, its Entry reading another bar size. */
+function readingBars(interval: '1h' | '5m', accountId = account): StrategyDefinition {
+  const def = stockDefinition(accountId);
+  const [entry] = def.entry.condition.children;
+  if (entry?.kind === 'comparison' && entry.left.kind === 'market') entry.left.interval = interval;
+  return def;
+}
+
+async function queueRun(
+  definition: StrategyDefinition = stockDefinition(),
+  patch: Partial<typeof inputs> = {},
+) {
   const s = await as(member, (tx) => createStrategy(tx, member, { name: 'Studio', definition }));
-  return as(member, (tx) => startBacktest(tx, member, s.id, inputs));
+  return as(member, (tx) => startBacktest(tx, member, s.id, { ...inputs, ...patch }));
 }
 
 const setRunsOn = (runsOn: 'railway' | 'studio') =>
@@ -232,26 +246,85 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
     ).toEqual({ cancelRequested: false });
     expect(
       await as(member, (tx) =>
-        recordStudioStore(tx, run.id, worker, { version: '12', dataThrough: '2026-12-23' }),
+        recordStudioStore(tx, run.id, worker, {
+          version: '12',
+          dataThrough: '2026-12-23',
+          fetched: 'daily bars for 2026-12-23 (KO)',
+        }),
       ),
     ).toBe(true);
     const shown = await as(member, (tx) => getBacktest(tx, run.id));
-    expect(shown).toMatchObject({ storeVersion: '12', dataThrough: '2026-12-23' });
+    expect(shown).toMatchObject({
+      storeVersion: '12',
+      dataThrough: '2026-12-23',
+      storeFetched: 'daily bars for 2026-12-23 (KO)',
+    });
   });
 
-  it('never hands the Studio a run with option legs; it waits with the reason', async () => {
+  it('sends a run with option legs to Railway, whatever the setting (N836)', async () => {
     process.env.OPTIONS_TRADING_ENABLED = 'true';
     onTestFinished(() => {
       delete process.env.OPTIONS_TRADING_ENABLED;
     });
     await setRunsOn('studio');
     const wheel = await queueRun(newWheelDefinition({ underlyingId: demoA, accountId: account }));
-    expect(wheel.waitingFor).toBe('studio_options');
+    expect(wheel.waitingFor).toBeNull();
     const stock = await queueRun();
+    expect(stock.waitingFor).toBe('studio');
     expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(stock.id);
     expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
-    await setRunsOn('railway');
     expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(wheel.id);
+    expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+    // The setting stays named beside the runner, so the run shows why it is on Railway.
+    expect((await as(member, (tx) => getBacktest(tx, wheel.id))).claimedUnder).toBe('studio');
+  });
+
+  it('sends hourly and 5-minute runs to Railway while the setting is the Studio (N836)', async () => {
+    await setRunsOn('studio');
+    for (const interval of ['1h', '5m'] as const) {
+      const run = await queueRun(readingBars(interval), SHORT);
+      expect(run.inputs.interval).toBe(interval);
+      expect(run.waitingFor).toBeNull();
+      expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
+      expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(run.id);
+    }
+  });
+
+  it('pins a 5-minute run to the Studio, never an hourly one (N836)', async () => {
+    const pin = async (interval: '1h' | '5m') => {
+      const s = await as(admin, (tx) =>
+        createStrategy(tx, admin, {
+          name: interval,
+          definition: readingBars(interval, adminAccount),
+        }),
+      );
+      return as(admin, (tx) =>
+        startBacktest(tx, admin, s.id, { ...inputs, ...SHORT }, { pinnedRunner: 'studio' }),
+      );
+    };
+    await expect(pin('1h')).rejects.toThrow(/no hourly bars/);
+    const five = await pin('5m');
+    expect(five.waitingFor).toBe('studio');
+    expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+    expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(five.id);
+  });
+
+  it('sends a run the Studio finds it cannot serve to Railway (N836)', async () => {
+    await setRunsOn('studio');
+    const run = await queueRun();
+    await claimStudioBacktestRun(t.app.db, studio);
+    const worker = studioWorkerId(studio);
+    await as(member, (tx) => releaseRun(tx, run.id, worker, { optionsLegs: true }));
+    expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
+    expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(run.id);
+  });
+
+  it('shows a correction beside what a run recorded (N836)', async () => {
+    const run = await queueRun();
+    expect(run.runNote).toBeNull();
+    await t.ownerSql`update backtest_run set run_note = 'The commit shown is wrong.' where id = ${run.id}`;
+    const [listed] = await as(member, (tx) => listBacktests(tx, run.strategyId, 5));
+    expect(listed?.runNote).toBe('The commit shown is wrong.');
   });
 
   it('hands a run back to the queue without counting the attempt', async () => {

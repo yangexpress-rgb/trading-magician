@@ -10,7 +10,8 @@ import { studioContactText } from './backtest-runner-text';
 /**
  * N817 (ADR 0223, decision 9): where back tests run, Railway or the Mac Studio. The owner
  * changes it here; everyone else sees it. Nothing switches it by itself, and while it is the
- * Mac Studio, back tests wait for it rather than run on Railway.
+ * Mac Studio, back tests wait for it rather than run on Railway, except the kinds its store has
+ * no data for (N836).
  */
 export function BacktestRunnerPanel({
   status,
@@ -32,8 +33,10 @@ export function BacktestRunnerPanel({
       </h3>
       <p className="mt-1 mb-3 text-sm text-ink-muted">
         Railway is the app&apos;s server. The Mac Studio is the computer that is the ML host; it
-        reads prices only from its own market store. While this is the Mac Studio, back tests wait
-        for it and never move to Railway by themselves.
+        reads prices only from its own market store. While this is the Mac Studio, daily back tests
+        wait for it and never move to Railway by themselves. Options, hourly and 5-minute back tests
+        still run on Railway, because the Mac Studio&apos;s store doesn&apos;t have all their data
+        yet; each run shows where it ran.
       </p>
       <fieldset className="space-y-2 text-sm" disabled={!canChange || busy}>
         <legend className="sr-only">Where back tests run</legend>

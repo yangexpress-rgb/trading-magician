@@ -90,13 +90,14 @@ function makeMinutes(symbol: string): VendorBar[] {
     MINUTES.forEach((hhmm, k) => {
       const preSplit = symbol === 'NVDA' && day < '2024-06-10';
       const base = symbol === 'NVDA' ? (preSplit ? 1200 : 120) : 530;
-      const p = Number((base + d * 0.5 + k * 0.25).toFixed(2));
+      // One minute trades at a fraction of a cent, as some do.
+      const p = Number((base + d * 0.5 + k * 0.25 + (hhmm === '13:33' ? 0.0049 : 0)).toFixed(4));
       out.push({
         t: `${day}T${hhmm}:00Z`,
         o: p,
-        h: Number((p + 0.5).toFixed(2)),
-        l: Number((p - 0.25).toFixed(2)),
-        c: Number((p + 0.25).toFixed(2)),
+        h: Number((p + 0.5).toFixed(4)),
+        l: Number((p - 0.25).toFixed(4)),
+        c: Number((p + 0.25).toFixed(4)),
         v: 1000 + k * 10 + d,
         n: 10 + k,
         vw: Number((p + 0.1).toFixed(2)),
@@ -139,12 +140,13 @@ const barsOf = (symbol: string, timeframe: IntradayTimeframe) =>
   timeframe === '1Min' ? (minuteBars[symbol] ?? []) : fiveOf(minuteBars[symbol] ?? [], fiveMode);
 
 /**
- * Alpaca's split adjustment of NVDA before 2024-06-10, every adjusted price at 4 decimals (the
- * store's default rounding, which `compare` checks against the real API), as its API answers.
+ * Alpaca's split adjustment of NVDA before 2024-06-10, every adjusted intraday price in whole
+ * cents and every later one untouched (N836), as its API answers.
  */
 const adjusted = (symbol: string, b: VendorBar): VendorBar => {
   const m = symbol === 'NVDA' && b.t < '2024-06-10' ? 10 : 1;
-  const p = (x: number) => Number((x / m).toFixed(4));
+  // In decimals, half up: toFixed on the binary quotient sends some half cents down.
+  const p = (x: number) => (m === 1 ? x : new Decimal(x).div(m).toDecimalPlaces(2).toNumber());
   return { t: b.t, o: p(b.o), h: p(b.h), l: p(b.l), c: p(b.c), v: b.v * m, n: b.n, vw: p(b.vw!) };
 };
 

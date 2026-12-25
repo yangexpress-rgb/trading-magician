@@ -1025,6 +1025,12 @@ export function BacktestResults({
             {ranOnText(run)}
           </p>
         )}
+        {/* N836: a correction to what the run recorded; the record itself is never rewritten. */}
+        {run.runNote && (
+          <p className="text-xs text-ink-muted" data-testid="bt-run-note">
+            Note: {run.runNote}
+          </p>
+        )}
         {run.result?.dataQuality && (
           <details className="mt-1 text-xs text-ink-muted" data-testid="bt-data-quality">
             <summary className="cursor-pointer">Data quality</summary>

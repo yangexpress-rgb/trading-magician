@@ -491,16 +491,34 @@ describe('back tests on the Mac Studio (N817)', () => {
     expect(activeRunText({ ...queued, waitingFor: 'studio_offline' })).toBe(
       'The Mac Studio is offline; this run waits until it is back',
     );
-    expect(activeRunText({ ...queued, waitingFor: 'studio_options' })).toBe(
-      'Options back tests are not yet supported on the Mac Studio',
-    );
-    // On Railway the queue words are unchanged.
+    // On Railway, and for a run the Studio cannot serve (N836), the queue words are unchanged.
     expect(activeRunText({ ...queued, waitingFor: null })).toBe(
       'Waiting for a worker — next in line',
     );
   });
   it('uses the same words agents read', () => {
     expect(WAITING_TEXT).toEqual(BACKTEST_WAITING_TEXT);
+  });
+  it('says why a run went to Railway while the setting is the Studio (N836)', () => {
+    const run = { ranOn: 'Railway staging worker', ranCommit: '4151f0309c98' };
+    expect(ranOnText({ ...run, claimedUnder: 'studio' })).toBe(
+      "Ran on: Railway staging worker, commit 4151f030 · sent there because the Mac Studio's store doesn't have the data this run reads",
+    );
+    expect(ranOnText({ ...run, claimedUnder: 'railway' })).toBe(
+      'Ran on: Railway staging worker, commit 4151f030',
+    );
+  });
+  it('says what the store read for the run before it started (N836)', () => {
+    expect(
+      ranOnText({
+        ranOn: 'Mac Studio',
+        ranCommit: '4151f0309c98',
+        claimedUnder: 'studio',
+        storeVersion: '8',
+        dataThrough: '2026-12-24',
+        storeFetched: 'daily bars for 2026-12-24 (KO)',
+      }),
+    ).toMatch(/ · read for this run before it started: daily bars for 2026-12-24 \(KO\)$/);
   });
   it('names the market store a Studio run read', () => {
     expect(

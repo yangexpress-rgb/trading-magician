@@ -69,7 +69,12 @@ row), is refused, never answered empty.
 prices to 4 decimals (half-up) and volume to whole shares by default. `compare` measures which
 rounding reproduces Alpaca's numbers exactly and `compare --apply` saves it. Until `compare` has
 run against the real API, exact parity with Railway's adjusted bars is **unverified**. Raw bars
-(`adjustment: none`) are byte-identical by construction.
+(`adjustment: none`) are byte-identical by construction. Adjusted **intraday** bars have a rule of
+their own (N836): a price an event changes is in whole cents, one no event changes keeps its own
+decimals. Measured on Alpaca's own SPY 5-minute bars (June to December 2026, read 2026-12-24): all
+12,336 changed prices were raw × one factor rounded to the cent, and the 312 bars after the last
+dividend were the raw bars. `intradayBarAsServed` (`@tm/alpaca`) holds the rule; every back test
+reads its 5-minute bars through it, on Railway and on the Studio, and no stored row is rewritten.
 
 ## On the Mac Studio
 
@@ -235,7 +240,8 @@ pnpm --filter @tm/market-store cli drill
   `store.bar_1m_raw` (partitioned by the bar's UTC month; partitions 2020–2027 are made by the
   migration, later ones as needed). Alpaca's time text is kept only when it is not the usual
   `2024-06-10T13:30:00Z` form. Adjusted 1-minute and 5-minute bars are computed like daily ones:
-  raw × the current factors of the bar's New York day, rounded per the store's settings.
+  raw × the current factors of the bar's New York day, rounded to whole cents where an event
+  changes the price (N836).
 - **5-minute bars for back tests** are built from the 1-minute bars as Alpaca builds its own:
   buckets on the clock (:00, :05 …), every minute that traded (extended hours too, nothing special
   on half days: the session filter is the app's), open of the first minute, high and low over all,
@@ -262,7 +268,7 @@ pnpm --filter @tm/market-store cli drill
   answers hold only each session's opening bar, which is all the app's `fetchOptionOpeningVwap`
   reads), so `createStoreOptionsHistory(sql)` (and `optionsHistory` from `bar-store.ts`) is the
   app's own `fetchOptionContracts`, `fetchOptionBars` and `fetchOptionOpeningVwap` over the store.
-  The companion does **not** use it yet: options back tests still wait for Railway until that is
+  The companion does **not** use it yet: options back tests run on Railway (N836) until that is
   turned on in the companion by its own change.
 - **Railway's recorded option chains** (the evening CBOE or Alpaca chains Railway stores because
   they cannot be fetched again, `option_chain_snapshot` in the Research Store) are mirrored nightly
@@ -349,6 +355,24 @@ minute bars of the run's months, or the index histories; a symbol it does not kn
 app's list read again. It waits up to 10 minutes for an update or backfill that is writing. If
 something can't be had, the run does not start, and its message says what and why. Minute bars
 fetched for one run do not start the nightly minute update; only `backfill-minute` does.
+
+**Days after the last update are read first (N836).** A run may end after the last day the store
+read. Its bars would then stop early, and the run would complete as if the later days had not
+happened. So the store first reads the missing days for that run's stocks, and copies an index
+history that ends too early again, or the run does not start and says why. What counts is the day an
+instrument was read through, not its last bar: a delisted stock has no more to come. If the new copy
+of an index ends as early as the old one, the run goes on and says where the index ends. The run's
+data-through day is the day its own stocks were read through. What was read for a run, with the days,
+is recorded on it (`store_fetched`) and shown beside where it ran; a failure names the missing days.
+
+**What goes to Railway while the setting is the Mac Studio (N836).** A run with option legs, or one
+that reads hourly or 5-minute bars, is marked `railway_only` when it is queued, and only Railway
+claims it. It shows "Ran on: Railway staging worker" and why it went there. Every other run still
+waits for the Studio, with no fallback. 5-minute runs join the Studio once a 5-minute pair matches
+and the minute bars are filled; until then an admin can pin one to the Studio for a pair.
+
+**The engine commit is read at each claim (N836)**, from the checkout the child process runs, so a
+store checkout moved without a companion restart is named correctly.
 
 ## Looking at the companion's store (N831)
 

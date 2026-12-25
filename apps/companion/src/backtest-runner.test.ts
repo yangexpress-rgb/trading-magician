@@ -56,6 +56,7 @@ function harness(over: Partial<StudioBacktestsOptions> = {}) {
     cloud: cloud as unknown as StudioBacktestsOptions['cloud'],
     openStore,
     execute,
+    engineCommit: () => '41fcca70deadbeef',
     commit: '41fcca70deadbeef',
     now: () => now,
     every: () => () => undefined,
@@ -121,6 +122,26 @@ describe('back tests on the Mac Studio (N817)', () => {
     await h.runner.settle();
     expect(h.runner.running).toBeUndefined();
     expect(await h.runner.pass()).toEqual({ claimed: 'run-2' });
+  });
+
+  it('names the engine commit as it is at each claim, and its own beside it (N836)', async () => {
+    let checkout = '450bceb6c81cfd0e';
+    const h = harness({ engineCommit: () => checkout, commit: '450bceb6c81cfd0e' });
+    await h.runner.pass();
+    expect(h.cloud.ask).toHaveBeenLastCalledWith('backtest_claim', {
+      commit: '450bceb6c81cfd0e',
+      store: expect.anything(),
+    });
+    h.run.resolve({ ok: false, message: 'x' });
+    await h.runner.settle();
+    // The checkout moves while the companion keeps running.
+    checkout = 'ed4f55e92c0eca27';
+    await h.runner.pass();
+    expect(h.cloud.ask).toHaveBeenLastCalledWith('backtest_claim', {
+      commit: 'ed4f55e92c0eca27',
+      runnerCommit: '450bceb6c81cfd0e',
+      store: expect.anything(),
+    });
   });
 
   it('renews the lease with the progress, and pushes the result', async () => {

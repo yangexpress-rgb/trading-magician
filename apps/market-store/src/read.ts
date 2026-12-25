@@ -5,6 +5,7 @@ import {
   fetchOptionBars,
   fetchOptionContracts,
   fetchOptionOpeningVwap,
+  intradayBarAsServed,
   type AlpacaClient,
 } from '@tm/alpaca';
 import {
@@ -16,8 +17,15 @@ import {
   type HistoricalDataProvider,
   type PriceAdjustment,
 } from '@tm/domain';
-import { adjustBars, rawToVendor, type Adjustment, type Rounding, type StoredBar } from './adjust';
-import { lastFinalDay } from './coverage';
+import {
+  adjustBars,
+  rawToVendor,
+  type Adjustment,
+  type Rounding,
+  type StoredBar,
+  type VendorBar,
+} from './adjust';
+import { lastFinalDay, lastTradingDayOnOrBefore } from './coverage';
 import { currentStoreVersion, type Sql } from './db';
 import type { EventFactors } from './factors';
 import {
@@ -147,8 +155,72 @@ export interface LackingBars {
   unknown: string[];
   /** Instruments whose daily history (raw or adjusted) is not held. */
   daily: Resolved[];
+  /**
+   * N836: instruments whose daily bars were last read before the last session asked for, with
+   * the earliest day any of them was read through; null when none is behind.
+   */
+  behind: { readThrough: string; instruments: Resolved[] } | null;
   /** Instruments with a month of minute bars not held, over the days asked. */
   intraday: { series: IntradaySeries; from: string; to: string; instruments: Resolved[] }[];
+}
+
+/** The last session of a run's days whose bars are final: what the store must have read through. */
+const lastSessionOf = (to: string, final: string) =>
+  lastTradingDayOnOrBefore(to < final ? to : final);
+
+/**
+ * Instruments held, but read only up to a day before the last session a run asks for (N836).
+ * Their bars would end early and the run would complete as if the days after had not happened.
+ * The day read through is what counts, not the last bar: a delisted stock has none to come.
+ */
+async function behindDaily(
+  sql: Sql,
+  requests: readonly BarRequest[],
+  known: ReadonlyMap<string, Resolved>,
+  unread: ReadonlySet<number>,
+  final: string,
+): Promise<LackingBars['behind']> {
+  const wanted = new Map<number, string>();
+  for (const r of requests) {
+    const id = known.get(r.symbol)?.instrumentId;
+    if (id === undefined || unread.has(id)) continue;
+    const day = lastSessionOf(r.to, final);
+    if (day > (wanted.get(id) ?? '')) wanted.set(id, day);
+  }
+  if (wanted.size === 0) return null;
+  const done = (await currentStoreVersion(sql))?.version ?? 0;
+  const rows = await sql<{ id: string; through: string; version: string | null }[]>`
+    SELECT instrument_id AS id, wanted_to::text AS through, store_version AS version
+      FROM store.coverage
+     WHERE series = 'bar_1d' AND instrument_id IN ${sql([...wanted.keys()])}`;
+  // Read by a version that never finished: its adjusted bars are not served, so read again.
+  const late = rows.filter(
+    (r) => r.through < (wanted.get(Number(r.id)) ?? '') || Number(r.version ?? 0) > done,
+  );
+  if (late.length === 0) return null;
+  const ids = new Set(late.map((r) => Number(r.id)));
+  return {
+    readThrough: late.map((r) => r.through).sort()[0] as string,
+    instruments: [...known.values()].filter((r) => ids.has(r.instrumentId)),
+  };
+}
+
+/**
+ * The last day every one of a run's stocks was read through (N836), for its "data through": a
+ * run can bring only its own stocks up to date, and the store's own day then stays behind.
+ */
+export async function readThroughOf(
+  sql: Sql,
+  symbols: readonly string[],
+  day: string,
+): Promise<string | null> {
+  if (symbols.length === 0) return null;
+  const ids = [...(await findSymbols(sql, symbols, day)).values()].map((r) => r.instrumentId);
+  if (ids.length === 0) return null;
+  const [row] = await sql<{ through: string | null }[]>`
+    SELECT min(wanted_to)::text AS through FROM store.coverage
+     WHERE series = 'bar_1d' AND instrument_id IN ${sql(ids)}`;
+  return row?.through ?? null;
 }
 
 export async function lackingBars(
@@ -188,6 +260,7 @@ export async function lackingBars(
   }
   const intraday = new Map<string, LackingBars['intraday'][number]>();
   const final = lastFinalDay(at);
+  const behind = await behindDaily(sql, requests, known, unread, final);
   const series: IntradaySeries = options.fiveMinute === 'stored' ? 'bar_5m' : 'bar_1m';
   for (const r of requests) {
     if (r.interval !== '5m') continue;
@@ -222,6 +295,7 @@ export async function lackingBars(
   return {
     unknown,
     daily: [...known.values()].filter((r) => unread.has(r.instrumentId)),
+    behind,
     intraday: lacking,
   };
 }
@@ -380,13 +454,13 @@ export function storeTransport(
         rows = got.slice(0, remaining);
       }
       if (rows.length) {
-        out[symbol] = adjustBars(
-          rows.map(toStoredBar),
-          events.get(r.instrumentId) ?? [],
-          adjustment,
-          asOf,
-          options.rounding,
-        );
+        const stored = rows.map(toStoredBar);
+        const unadjusted = stored.map(rawToVendor);
+        // N836: at full precision, then to Alpaca's cents by the function Railway reads with too.
+        out[symbol] = adjustBars(stored, events.get(r.instrumentId) ?? [], adjustment, asOf, {
+          ...options.rounding,
+          priceDecimals: null,
+        }).map((b, k) => intradayBarAsServed(b, unadjusted[k] as VendorBar));
         count += rows.length;
       }
       if (more) {

@@ -358,6 +358,8 @@ const StoreBody = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable(),
+  /** N836: what the store read for this run before it started; a companion from before has none. */
+  fetched: z.string().max(500).nullable().optional(),
 });
 const STUDIO_BODIES = {
   heartbeat: StudioBacktestProgress,

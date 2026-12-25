@@ -61,6 +61,8 @@ may be kept.
    _Amended 2026-12-24 (N834):_ before a run starts, the store fetches once what the run needs and
    it lacks, by day as well, within decision 6's cap and outside the outlook windows. The run still
    reads only the store, and does not start when something can't be fetched.
+   _Amended 2026-12-24 (N836):_ the days after the store's last update count as lacking. Without
+   them a run would complete on fewer days than it asked for.
 6. **Updater limits.** At night, capped at about 10% of the shared Alpaca request budget, off the
    outlook windows (09:05–09:20, 15:50 or 12:50 on half days, 16:25–16:50, 21:25–21:50 New York).
    _Amended 2026-12-24 (N835):_ the copies from Railway keep off the outlook windows too.
@@ -71,6 +73,9 @@ may be kept.
 9. **No silent fallback.** A back test set to run on the Studio waits and says the Studio is
    offline; moving back to Railway is the owner's switch. A parity gate (summary, every trade and
    data versions identical) comes before any switch.
+   _Amended 2026-12-24 (N836):_ a run the Studio's store can't serve yet (option legs, hourly or
+   5-minute bars) goes to Railway when it is queued, whatever the setting, and says so. That is
+   decided by what the run reads, never by the Studio being offline: any other run still waits.
 10. **Order and stops:** this ADR, then P1 (store and daily updater), P3a (daily back tests from the
     store), P2 (1-minute and options daily, chain mirror), P3b (5-minute and options back tests),
     P4 (ML). The owner and the reviewer stop the work at the end of each phase. Work on the Studio
