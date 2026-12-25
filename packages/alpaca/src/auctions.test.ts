@@ -38,6 +38,8 @@ const DAILY = {
   ],
 };
 const FIVE = {
+  // Under $10 Alpaca's adjusted prices have three decimals (N843).
+  all: [bar('2026-12-07T14:35:00Z', 6.061, 6.123, 5.951, 6.289)],
   raw: [
     bar('2026-12-07T14:30:00Z', 100, 101, 99, 100.5),
     bar('2026-12-07T14:35:00Z', 100.5, 102, 100, 101),
@@ -70,7 +72,7 @@ function setup(opts: { auctions?: 'ok' | 'refused' } = {}) {
     }
     const adj = u.searchParams.get('adjustment') ?? 'raw';
     const tf = u.searchParams.get('timeframe');
-    const list = tf === '1Day' ? DAILY[adj as 'all' | 'raw'] : FIVE.raw;
+    const list = tf === '1Day' ? DAILY[adj as 'all' | 'raw'] : FIVE[adj as 'all' | 'raw'];
     return Response.json({ bars: { SYM: list }, next_page_token: null });
   };
   const client = new AlpacaClient({
@@ -170,6 +172,15 @@ describe('back test bars open at the auction', () => {
     expect(s).not.toBeInstanceOf(Error);
     const bars = (s as Exclude<typeof s, Error | undefined>).bars;
     expect(bars.map((b) => b.open.toNumber())).toEqual([106, 100.5]);
+  });
+
+  it('takes adjusted 5-minute prices exactly as Alpaca gives them (N843)', async () => {
+    const { history } = setup();
+    const s = await history.getBars(req({ interval: '5m', to: '2026-12-07' }));
+    const [b] = s.bars;
+    expect([b!.open, b!.high, b!.low, b!.close].map((p) => p.toNumber())).toEqual([
+      6.061, 6.123, 5.951, 6.289,
+    ]);
   });
 
   it('keeps first-trade opens and says so when auctions are refused', async () => {

@@ -80,12 +80,16 @@ needs no request and runs with every factor recompute, so with each nightly upda
 prices to 4 decimals (half-up) and volume to whole shares by default. `compare` measures which
 rounding reproduces Alpaca's numbers exactly and `compare --apply` saves it. Until `compare` has
 run against the real API, exact parity with Railway's adjusted bars is **unverified**. Raw bars
-(`adjustment: none`) are byte-identical by construction. Adjusted **intraday** bars have a rule of
-their own (N836): a price an event changes is in whole cents, one no event changes keeps its own
-decimals. Measured on Alpaca's own SPY 5-minute bars (June to December 2026, read 2026-12-24): all
-12,336 changed prices were raw × one factor rounded to the cent, and the 312 bars after the last
-dividend were the raw bars. `intradayBarAsServed` (`@tm/alpaca`) holds the rule; every back test
-reads its 5-minute bars through it, on Railway and on the Studio, and no stored row is rewritten.
+(`adjustment: none`) are byte-identical by construction. Adjusted **intraday** bars, which the
+store computes, are rounded as Alpaca rounds its own (N843; `alpacaPrice` in `adjust.ts`): two
+decimals from $10, three from $1, four below; a price no event changes keeps its own decimals. A
+split leaves many exact half cents, and Alpaca works them out in binary floating point (raw ÷ the
+split, × 100, rounded, ÷ 100), so a few go down: 1208.55 / 10 is 120.85. Measured on Alpaca's own
+bars: SPY's 5-minute bars (12,336 changed prices, read 2026-12-24) and the daily bars of SNDK, NFLX
+and GME before their splits (read 2026-12-25). `compare` prints how many bars the rule reproduces
+("rounded as Alpaca does"), and its report lists the ones it doesn't. Railway changes nothing in
+Alpaca's bars; from N836 to N843 it rounded adjusted 5-minute prices to the cent, which cut the
+third decimal of prices under $10.
 
 ## On the Mac Studio
 
@@ -279,8 +283,8 @@ pnpm --filter @tm/market-store cli drill
   `store.bar_1m_raw` (partitioned by the bar's UTC month; partitions 2020–2027 are made by the
   migration, later ones as needed). Alpaca's time text is kept only when it is not the usual
   `2024-06-10T13:30:00Z` form. Adjusted 1-minute and 5-minute bars are computed like daily ones:
-  raw × the current factors of the bar's New York day, rounded to whole cents where an event
-  changes the price (N836).
+  raw × the current factors of the bar's New York day, rounded as Alpaca rounds where an event
+  changes the price (N843).
 - **5-minute bars for back tests** are built from the 1-minute bars as Alpaca builds its own:
   buckets on the clock (:00, :05 …), every minute that traded (extended hours too, nothing special
   on half days: the session filter is the app's), open of the first minute, high and low over all,

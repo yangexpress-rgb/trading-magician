@@ -43,6 +43,26 @@ export interface Rounding {
   roundVolume: boolean;
   /** Decimal.js rounding mode; half-up unless `compare` shows otherwise. */
   mode?: Decimal.Rounding;
+  /** Prices as Alpaca itself rounds them (`alpacaPrice`); `priceDecimals` and `mode` are not used. */
+  asAlpaca?: boolean;
+}
+
+/**
+ * An adjusted price as Alpaca serves it (N843). Its rule is not published; this one was measured on
+ * its own adjusted bars on 2026-12-25 (SNDK, NFLX and GME before their splits, SPY before its
+ * dividends). A price from $10 up has two decimals, one from $1 three and one below $1 four.
+ *
+ * A split often leaves an exact half cent, and Alpaca works those out in binary floating point:
+ * raw ÷ the shares one became, × 100, rounded, ÷ 100. Most go up; some fall just short and go down
+ * (1208.55 / 10 is 120.85, not 120.86). So this is plain arithmetic on purpose: decimal arithmetic
+ * gives the other cent.
+ */
+export function alpacaPrice(raw: number, split: Decimal, all: Decimal): number {
+  const x = all.eq(split)
+    ? raw / new FactorDecimal(1).div(split).toNumber()
+    : new FactorDecimal(raw).times(all).toNumber();
+  const unit = x >= 10 ? 100 : x >= 1 ? 1_000 : 10_000;
+  return Math.round(x * unit) / unit;
 }
 
 const num = (s: string) => Number(s);
@@ -67,7 +87,8 @@ export function rawToVendor(b: StoredBar): VendorBar {
 
 /**
  * Bars on the given adjustment. Raw bars are returned with the vendor's own
- * numbers untouched; adjusted ones are raw × multiplier, rounded per `rounding`.
+ * numbers untouched; adjusted ones are raw × multiplier, rounded per `rounding`. As Alpaca
+ * rounds (`asAlpaca`), a bar that no event changes keeps the vendor's own decimals.
  */
 export function adjustBars(
   bars: readonly StoredBar[],
@@ -83,7 +104,8 @@ export function adjustBars(
     asOf,
   );
   const mode = rounding.mode ?? Decimal.ROUND_HALF_UP;
-  const price = (s: string, m: Decimal) => {
+  const price = (s: string, m: Decimal, split: Decimal) => {
+    if (rounding.asAlpaca) return m.eq(1) ? num(s) : alpacaPrice(num(s), split, m);
     const v = new FactorDecimal(s).times(m);
     return rounding.priceDecimals === null
       ? v.toNumber()
@@ -95,14 +117,14 @@ export function adjustBars(
     // Volume follows share counts: splits only, whatever the price adjustment.
     const vol = new FactorDecimal(b.v).div(split);
     return {
-      c: price(b.c, m),
-      h: price(b.h, m),
-      l: price(b.l, m),
+      c: price(b.c, m, split),
+      h: price(b.h, m, split),
+      l: price(b.l, m, split),
       n: b.n === null ? undefined : num(b.n),
-      o: price(b.o, m),
+      o: price(b.o, m, split),
       t: b.t,
       v: rounding.roundVolume ? vol.toDecimalPlaces(0, mode).toNumber() : vol.toNumber(),
-      vw: b.vw === null ? undefined : price(b.vw, m),
+      vw: b.vw === null ? undefined : price(b.vw, m, split),
     };
   });
 }

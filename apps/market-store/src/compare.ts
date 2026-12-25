@@ -77,6 +77,8 @@ export interface FieldStudy {
   maxRelDiff: number;
   /** First differing days under the best candidate. */
   samples: { t: string; field: string; vendor: number; store: number }[];
+  /** The rule 5-minute bars are served with (`alpacaPrice`, N843): bars equal, first differences. */
+  asAlpaca: { exact: number; samples: FieldStudy['samples'] };
 }
 
 /** One symbol and adjustment: vendor bars against the store's under every candidate (pure). */
@@ -123,16 +125,29 @@ export function studyRounding(
   }
   const ranked = Object.entries(exact).sort((a, b) => b[1] - a[1]);
   const best = ranked[0] && ranked[0][1] > 0 ? ranked[0][0] : null;
-  const samples: FieldStudy['samples'] = [];
-  if (best) {
+  const differences = (mine: ReadonlyMap<string, VendorBar> | undefined, max: number) => {
+    const found: FieldStudy['samples'] = [];
     for (const [t, v] of byT) {
-      const s = computed.get(best)?.get(t);
-      if (!s || samples.length >= 5) continue;
-      for (const k of [...PRICE_KEYS, 'v' as const]) {
-        if (v[k] !== s[k] && samples.length < 5)
-          samples.push({ t, field: k, vendor: v[k] ?? NaN, store: s[k] ?? NaN });
-      }
+      const s = mine?.get(t);
+      if (!s) continue;
+      for (const k of [...PRICE_KEYS, 'v' as const])
+        if (v[k] !== s[k] && found.length < max)
+          found.push({ t, field: k, vendor: v[k] ?? NaN, store: s[k] ?? NaN });
     }
+    return found;
+  };
+  const samples = best ? differences(computed.get(best), 5) : [];
+  const served = new Map(
+    adjustBars(stored, events, adjustment, asOf, {
+      priceDecimals: null,
+      roundVolume: true,
+      asAlpaca: true,
+    }).map((b) => [b.t, b]),
+  );
+  let servedExact = 0;
+  for (const [t, v] of byT) {
+    const s = served.get(t);
+    if (s && PRICE_KEYS.every((k) => v[k] === s[k]) && v.v === s.v && v.n === s.n) servedExact += 1;
   }
   return {
     symbol,
@@ -144,6 +159,7 @@ export function studyRounding(
     maxAbsDiff: maxAbs,
     maxRelDiff: maxRel,
     samples,
+    asAlpaca: { exact: servedExact, samples: differences(served, 20) },
     best,
   };
 }
@@ -269,7 +285,8 @@ export async function runCompare(
         totals.set(label, (totals.get(label) ?? 0) + n);
       log(
         `${symbol} ${adjustment}: ${s.compared} bars, best "${s.best ?? 'none'}" ` +
-          `${s.best ? s.exact[s.best] : 0}/${s.compared} exact, max diff ${s.maxAbsDiff.toPrecision(3)}`,
+          `${s.best ? s.exact[s.best] : 0}/${s.compared} exact, max diff ${s.maxAbsDiff.toPrecision(3)}; ` +
+          `rounded as Alpaca does ${s.asAlpaca.exact}/${s.compared}`,
       );
     }
   }

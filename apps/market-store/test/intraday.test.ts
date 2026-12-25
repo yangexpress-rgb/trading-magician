@@ -140,13 +140,12 @@ const barsOf = (symbol: string, timeframe: IntradayTimeframe) =>
   timeframe === '1Min' ? (minuteBars[symbol] ?? []) : fiveOf(minuteBars[symbol] ?? [], fiveMode);
 
 /**
- * Alpaca's split adjustment of NVDA before 2024-06-10, every adjusted intraday price in whole
- * cents and every later one untouched (N836), as its API answers.
+ * Alpaca's split adjustment of NVDA before 2024-06-10, every adjusted intraday price rounded as
+ * its API answers (N843) and every later one untouched.
  */
 const adjusted = (symbol: string, b: VendorBar): VendorBar => {
   const m = symbol === 'NVDA' && b.t < '2024-06-10' ? 10 : 1;
-  // In decimals, half up: toFixed on the binary quotient sends some half cents down.
-  const p = (x: number) => (m === 1 ? x : new Decimal(x).div(m).toDecimalPlaces(2).toNumber());
+  const p = (x: number) => (m === 1 ? x : Math.round((x / m) * 100) / 100);
   return { t: b.t, o: p(b.o), h: p(b.h), l: p(b.l), c: p(b.c), v: b.v * m, n: b.n, vw: p(b.vw!) };
 };
 
