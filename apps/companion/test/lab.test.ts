@@ -25,6 +25,7 @@ import {
 } from '../src/lab';
 import { localDatabase } from '../src/features';
 import { formerInstrumentId } from '../src/lab-former';
+import { barCorrections, correctionLines } from '../src/lab-corrections';
 import { labNotReady } from '../src/lab-ready';
 import {
   hasMark,
@@ -1054,6 +1055,17 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(kept[0]).toMatchObject({ id, final: false });
     expect(kept[0]!.before.slice(0, 4)).toEqual(kept[0]!.after.slice(0, 4));
     expect(kept[0]!.before[4]! / kept[0]!.after[4]!).toBeCloseTo(0.34, 3);
+
+    const report = await barCorrections(sql, '2026-12-24');
+    expect(report.newest!.day).toBe('2026-12-24');
+    expect(report.newest!.settled).toBe(report.newest!.read);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({ day: '2026-12-24', wasFinal: false, instruments: 1 });
+    expect(report.groups[0]!.figures.close.changed).toBe(0);
+    expect(report.groups[0]!.figures.volume).toMatchObject({ changed: 1, symbol: 'S05' });
+    expect(correctionLines(report)[2]).toMatch(
+      /^ {2}2026-12-24, before its final read: 1 instruments; volume 1 \(largest \+194%, S05\)$/,
+    );
 
     // Once is enough.
     const done = calls;
