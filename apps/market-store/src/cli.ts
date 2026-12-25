@@ -71,7 +71,14 @@ import {
 } from './report';
 import { must } from './util';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
-import { mismatchCsv, mismatchText, runWide, summarise, type SeriesResult } from './compare-wide';
+import {
+  mismatchCsv,
+  mismatchText,
+  offCsv,
+  offText,
+  runWide,
+  type SeriesResult,
+} from './compare-wide';
 import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
 import { findGaps, type TickerGap } from './ticker-gaps';
@@ -266,7 +273,12 @@ async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> 
   const parts = [report.daily, ...(report.fiveMinute ? [report.fiveMinute] : [])];
   const mismatches = parts.flatMap((p) => p.mismatches);
   const name = join(logDir(e.home), `compare-wide-${now.toISOString().replace(/[:.]/g, '')}`);
-  const short = ({ mismatches: list, ...rest }: SeriesResult) => ({ ...rest, listed: list.length });
+  const off = parts.flatMap((p) => p.off);
+  const short = ({ mismatches: list, off: stocks, ...rest }: SeriesResult) => ({
+    ...rest,
+    listed: list.length,
+    stocksOff: stocks.length,
+  });
   await writeFile(
     `${name}.json`,
     `${JSON.stringify(
@@ -281,17 +293,24 @@ async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> 
     { mode: 0o600 },
   );
   await writeFile(`${name}.csv`, mismatchCsv(mismatches), { mode: 0o600 });
+  await writeFile(`${name}-stocks.csv`, offCsv(off), { mode: 0o600 });
   if (report.fiveMinute)
     out(
       `5-minute sample: ${new Set(report.samples.map((s) => s.symbol)).size} stocks, ` +
         `with all ${report.splits} splits since ${report.splitsSince}; ${report.fiveMinute.requests} requests.`,
     );
-  for (const d of summarise(mismatches).slice(0, 40))
-    out(`  ${d.symbol} ${d.series} ${d.adjustment}: ${d.bars} bars differ, the first ${d.first}`);
+  for (const p of parts) out(offText(p === report.daily ? 'Daily bars' : '5-minute bars', p.off));
+  for (const o of off.filter((x) => x.worst > 0.001).slice(0, 60))
+    out(
+      `  ${o.symbol} ${o.series}: ${(o.worst * 100).toFixed(2)}% off at worst (${o.at}), ` +
+        `${o.priceBars} of ${o.bars} bars`,
+    );
   for (const m of mismatches.slice(0, 20)) out(`  ${mismatchText(m)}`);
   const unlisted = parts.reduce((a, p) => a + p.unlisted, 0);
   if (unlisted) out(`${unlisted} more differing figures are counted, not listed.`);
-  out(`Report: ${name}.json; every differing figure: ${name}.csv`);
+  out(
+    `Report: ${name}.json; every stock that differs: ${name}-stocks.csv; the figures: ${name}.csv`,
+  );
   return mismatches.length || report.fiveMinute?.notHeld.length ? 2 : 0;
 }
 

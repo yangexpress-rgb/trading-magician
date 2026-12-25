@@ -412,7 +412,10 @@ pnpm --filter @tm/market-store cli compare --wide --offline  # the daily one onl
   them, and others. It needs the 1-minute bars, and holds the writer lock while it asks.
 
 It prints the counts per price range and writes every differing figure to
-`compare-wide-<time>.csv` in the log folder. Exit code 0 means all equal, 2 means a difference or a
+`compare-wide-<time>.csv` in the log folder (the daily list ends at 500,000 figures).
+`compare-wide-<time>-stocks.csv` names every stock that differs, however long that list is: how many
+of its bars, the largest price difference in percent and when. A missing factor shows there as
+percents, a rounding difference as hundredths of one (N855). Exit code 0 means all equal, 2 means a difference or a
 sampled stock the store does not hold. It changes nothing in the store.
 
 **Every night** the update runs both checks on a sample that moves: 200 stocks on daily bars and 20 of
