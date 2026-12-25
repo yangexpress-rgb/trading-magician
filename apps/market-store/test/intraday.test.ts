@@ -110,7 +110,7 @@ const minuteBars: Record<string, VendorBar[]> = Object.fromEntries(
   SYMBOLS.map((s) => [s, makeMinutes(s)]),
 );
 
-/** Alpaca's 5Min (or 1Hour) bars as the stand-in builds them: `exact` VWAP, or `trades` (off in the last digits). */
+/** Alpaca's 5Min (or 30Min) bars as the stand-in builds them: `exact` VWAP, or `trades` (off in the last digits). */
 function fiveOf(list: readonly VendorBar[], mode: 'exact' | 'trades', size = 300_000): VendorBar[] {
   const buckets = new Map<number, VendorBar[]>();
   for (const b of list) {
@@ -138,7 +138,7 @@ let fiveMode: 'exact' | 'trades' = 'exact';
 const barsOf = (symbol: string, timeframe: IntradayTimeframe) =>
   timeframe === '1Min'
     ? (minuteBars[symbol] ?? [])
-    : fiveOf(minuteBars[symbol] ?? [], fiveMode, timeframe === '1Hour' ? 3_600_000 : 300_000);
+    : fiveOf(minuteBars[symbol] ?? [], fiveMode, timeframe === '30Min' ? 1_800_000 : 300_000);
 
 /**
  * Alpaca's split adjustment of NVDA before 2024-06-10, every adjusted intraday price rounded as
@@ -625,7 +625,7 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     expect(b.pages).toBeGreaterThanOrEqual(a.pages);
     // N844: hourly bars, built from the minutes, over the same small pages.
     fiveMode = 'exact';
-    q.timeframe = '1Hour';
+    q.timeframe = '30Min';
     const hours = await walk(store);
     expect(JSON.stringify(hours.out)).toBe(JSON.stringify((await walk(railwayAlpaca)).out));
     expect(hours.pages).toBeGreaterThan(1);
@@ -704,7 +704,7 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
       intradayVendor,
       sample,
       { from: '2024-06-03', to: '2024-06-11' },
-      '1Hour',
+      '30Min',
     );
     expect(hourly.compared).toBeGreaterThan(0);
     expect(hourly.compared).toBeLessThan(study.compared);

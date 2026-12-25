@@ -46,7 +46,16 @@ const FIVE = {
   ],
 };
 
-function setup(opts: { auctions?: 'ok' | 'refused' } = {}) {
+/** Half hours of Dec 7 (New York is UTC-5): 9:00 pre-market, 9:30, 10:00, 10:30, 16:00 after hours. */
+const HALVES = [
+  { ...bar('2026-12-07T14:00:00Z', 90, 120, 80, 95), v: 7_000 },
+  { ...bar('2026-12-07T14:30:00Z', 100, 104, 98, 101), v: 3_000 },
+  { ...bar('2026-12-07T15:00:00Z', 101, 103, 99, 102), v: 2_000 },
+  { ...bar('2026-12-07T15:30:00Z', 102, 107, 101, 105), v: 1_500 },
+  { ...bar('2026-12-07T21:00:00Z', 105, 130, 70, 110), v: 9_000 },
+];
+
+function setup(opts: { auctions?: 'ok' | 'refused'; halves?: typeof HALVES } = {}) {
   const asked: { path: string; q: URLSearchParams }[] = [];
   const fetch = async (url: string) => {
     const u = new URL(url);
@@ -72,6 +81,8 @@ function setup(opts: { auctions?: 'ok' | 'refused' } = {}) {
     }
     const adj = u.searchParams.get('adjustment') ?? 'raw';
     const tf = u.searchParams.get('timeframe');
+    if (tf === '30Min')
+      return Response.json({ bars: { SYM: opts.halves ?? HALVES }, next_page_token: null });
     const list = tf === '1Day' ? DAILY[adj as 'all' | 'raw'] : FIVE[adj as 'all' | 'raw'];
     return Response.json({ bars: { SYM: list }, next_page_token: null });
   };
@@ -188,5 +199,50 @@ describe('back test bars open at the auction', () => {
     const s = await history.getBars(req());
     expect(s.bars[0]!.open.toNumber()).toBe(50);
     expect(s.warnings).toContain(AUCTION_OPENS_MISSING_WARNING);
+  });
+
+  it('joins hourly bars from half hours, with nothing traded before 9:30 (N847)', async () => {
+    const { history, asked } = setup();
+    const s = await history.getBars(req({ interval: '1h', adjustment: 'none', to: '2026-12-07' }));
+    expect(asked[0]!.q.get('timeframe')).toBe('30Min');
+    expect(
+      s.bars.map((b) => [
+        b.start.slice(11, 16),
+        b.end.slice(11, 16),
+        ...[b.open, b.high, b.low, b.close, b.volume].map((x) => x.toNumber()),
+      ]),
+    ).toEqual([
+      // The official open (106) replaces the 9:30 trade; the pre-market 120 and 80 are not in it.
+      ['14:30', '15:00', 106, 106, 98, 101, 3_000],
+      ['15:00', '16:00', 101, 107, 99, 105, 3_500],
+    ]);
+  });
+
+  it('opens an hourly day without an auction price at the first trade from 9:30 (N847)', async () => {
+    const { history } = setup({ auctions: 'refused' });
+    const [s] = await history.getBarsMany!([
+      req({ interval: '1h', adjustment: 'none', to: '2026-12-07' }),
+    ]);
+    const [first] = (s as Exclude<typeof s, Error | undefined>).bars;
+    expect([first!.open, first!.high, first!.low].map((x) => x.toNumber())).toEqual([100, 104, 98]);
+  });
+
+  it('gives no first hourly bar when nothing traded from 9:30 to 10:00 (N847)', async () => {
+    const { history } = setup({ halves: HALVES.filter((_, i) => i !== 1) });
+    const s = await history.getBars(req({ interval: '1h', adjustment: 'none', to: '2026-12-07' }));
+    expect(s.bars.map((b) => b.start.slice(11, 16))).toEqual(['15:00']);
+    expect(s.bars[0]!.open.toNumber()).toBe(101);
+  });
+
+  it('refuses a request whose pages never end instead of leaving bars out (N847)', async () => {
+    let pages = 0;
+    const history = createAlpacaHistory({
+      data: async () => {
+        pages += 1;
+        return { bars: { SYM: [] }, next_page_token: 'more' };
+      },
+    } as unknown as AlpacaClient);
+    await expect(history.getBars(req())).rejects.toThrow(/more bars than one request may read/);
+    expect(pages).toBe(1000);
   });
 });

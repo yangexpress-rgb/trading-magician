@@ -359,7 +359,7 @@ export interface StoreReadOptions {
 }
 
 /** The bar sizes built from the stored 1-minute bars, in minutes. */
-const BUILT_MINUTES = { '5Min': 5, '1Hour': 60 } as const;
+const BUILT_MINUTES = { '5Min': 5, '30Min': 30 } as const;
 
 /** The store as the slice of Alpaca's API that the app's history and options code calls. */
 export function storeTransport(
@@ -369,17 +369,17 @@ export function storeTransport(
   const now = options.now ?? (() => new Date());
 
   /**
-   * 1-minute, 5-minute and hourly (N844) bars in Alpaca's shape and paging (N818): symbols in
+   * 1-minute, 5-minute and 30-minute (joined to hours by the app's Alpaca code, N844, N847) bars in Alpaca's shape and paging (N818): symbols in
    * name order, each one's bars oldest first, at most `limit` a page, a page
    * token while more may follow. Adjusted like the daily bars (raw × the
    * current factors of each bar's New York day).
    */
-  async function intraday(query: Query, timeframe: '1Min' | '5Min' | '1Hour') {
+  async function intraday(query: Query, timeframe: '1Min' | '5Min' | '30Min') {
     const adjustment = String(query.adjustment ?? 'raw') as Adjustment;
     if (!ADJUSTMENTS.has(adjustment)) {
       throw new AlpacaRequestError(422, undefined, `Adjustment ${adjustment} is not served`);
     }
-    // Hourly bars are always built: the store keeps none of Alpaca's own (N844).
+    // 30-minute bars are always built: the store keeps none of Alpaca's own (N844).
     const minutes =
       timeframe === '1Min' ||
       (timeframe === '5Min' && (options.fiveMinute ?? 'aggregate') === 'stored')
@@ -433,8 +433,8 @@ export function storeTransport(
       let rows: IntradayRow[];
       let more: boolean;
       if (minutes) {
-        // Whole buckets only: Alpaca's 5Min bar at t holds minutes [t, t + 5), its 1Hour bar
-        // [t, t + 60).
+        // Whole buckets only: Alpaca's 5Min bar at t holds minutes [t, t + 5), its 30Min bar
+        // [t, t + 30).
         const size = minutes * 60_000;
         const first =
           i === cursor.i && cursor.ts !== undefined
@@ -482,7 +482,7 @@ export function storeTransport(
   }
 
   async function bars(query: Query) {
-    if (query.timeframe === '1Min' || query.timeframe === '5Min' || query.timeframe === '1Hour') {
+    if (query.timeframe === '1Min' || query.timeframe === '5Min' || query.timeframe === '30Min') {
       return intraday(query, query.timeframe);
     }
     if (query.timeframe !== '1Day') {

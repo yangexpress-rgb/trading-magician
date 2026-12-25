@@ -1348,7 +1348,7 @@ export class FakeAlpaca {
 
   private async barsFor(
     symbol: string,
-    timeframe: '1Day' | '1Hour' | '5Min',
+    timeframe: '1Day' | '30Min' | '5Min',
     start: string,
     end: string,
     adjustment: string,
@@ -1371,6 +1371,31 @@ export class FakeAlpaca {
             : 'none',
       session: 'regular',
     });
+    if (timeframe === '30Min') {
+      // The demo's hours in halves that join to the same hour; the first one is 9:30 to 10:00.
+      return series.bars.flatMap((b) => {
+        const c = b.close.toNumber();
+        const v = Math.floor(b.volume.toNumber() / 2);
+        const start = Date.parse(b.start);
+        const whole = Date.parse(b.end) - start <= 30 * 60_000;
+        const half = (t: number, o: number, h: number, l: number, volume: number) => ({
+          t: new Date(t).toISOString(),
+          o,
+          h,
+          l,
+          c,
+          v: volume,
+          n: 100,
+          vw: c,
+        });
+        const [o, h, l] = [b.open.toNumber(), b.high.toNumber(), b.low.toNumber()];
+        if (whole) return [half(start, o, h, l, b.volume.toNumber())];
+        return [
+          half(start, o, h, l, v),
+          half(start + 30 * 60_000, c, c, c, b.volume.toNumber() - v),
+        ];
+      });
+    }
     return series.bars.map((b) => ({
       t:
         timeframe === '1Day'
@@ -1388,7 +1413,7 @@ export class FakeAlpaca {
 
   private async bars(q: URLSearchParams): Promise<Response> {
     const timeframe = q.get('timeframe');
-    if (timeframe !== '1Day' && timeframe !== '1Hour' && timeframe !== '5Min') {
+    if (timeframe !== '1Day' && timeframe !== '30Min' && timeframe !== '5Min') {
       return json(422, { code: 42210000, message: 'invalid timeframe' });
     }
     const start = (q.get('start') ?? '').slice(0, 10);

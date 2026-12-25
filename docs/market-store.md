@@ -298,9 +298,10 @@ pnpm --filter @tm/market-store cli drill
   **unverified** (the prices themselves are built exactly).
 - **Hourly bars for back tests (N844)** are always built from the 1-minute bars the same way, on
   clock hours; none of Alpaca's own are stored. `compare-1h` measures them against Alpaca's field by
-  field and changes no setting. The bar the app shows for 9:30 to 10:00 is the 9:00 clock-hour bar,
-  here as at Alpaca, so its high, low and volume include trades from 9:00 to 9:30.
-- The store answers `/v2/stocks/bars` with `timeframe=1Min`, `5Min` and `1Hour` in Alpaca's shape and paging
+  field and changes no setting. The store serves them as 30-minute bars, as Alpaca does, and the
+  app's Alpaca code joins them by clock hour, so the bar for 9:30 to 10:00 holds nothing traded
+  before the open (N847).
+- The store answers `/v2/stocks/bars` with `timeframe=1Min`, `5Min` and `30Min` in Alpaca's shape and paging
   (symbols in name order, each one's bars oldest first, `limit` per page, a page token while more
   may follow), so the app's own `createAlpacaHistory` reads 5-minute bars from it exactly as on
   Railway (it does not take 1-minute requests; the transport serves them to code that asks

@@ -77,7 +77,7 @@ export interface MarketDataVendor {
 }
 
 /** Alpaca's bar sizes the store keeps beside daily (N818). */
-export type IntradayTimeframe = '1Min' | '5Min' | '1Hour';
+export type IntradayTimeframe = '1Min' | '5Min' | '30Min';
 
 /**
  * Intraday stock bars (N818): raw, every page handed to `onPage` as it comes,
