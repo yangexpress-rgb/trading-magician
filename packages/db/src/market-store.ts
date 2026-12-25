@@ -1,9 +1,12 @@
 import {
   MARKET_STORE_COVERAGE_KEEP,
   MarketStoreCoveragePush,
+  type MarketStoreActivity,
   type MarketStoreDatasetCoverage,
+  type MarketStorePriceCheck,
 } from '@tm/domain';
-import { and, desc, eq, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, notInArray, sql } from 'drizzle-orm';
+import { evaluateRules } from './alert-rules';
 import type { Transaction } from './client';
 import { marketStoreCoverage, researchCompanions } from './schema';
 
@@ -17,7 +20,14 @@ import { marketStoreCoverage, researchCompanions } from './schema';
 /** Stores one summary as it arrived and trims the pairing's history. */
 export async function applyMarketStoreCoverage(
   tx: Transaction,
-  input: { connectionId: string; source: string; payload: unknown; receivedAt: Date },
+  input: {
+    connectionId: string;
+    source: string;
+    payload: unknown;
+    receivedAt: Date;
+    /** The producer, whose rule on the price check is judged (N849). */
+    userId?: string;
+  },
 ): Promise<Record<string, unknown>> {
   const summary = MarketStoreCoveragePush.parse(input.payload);
   const [row] = await tx
@@ -32,6 +42,18 @@ export async function applyMarketStoreCoverage(
       payload: summary,
     })
     .returning({ id: marketStoreCoverage.id });
+  // A running download reports every 15 minutes (N850): its newest report replaces the one before,
+  // so a long one doesn't push the nightly summaries out of the history.
+  if (summary.activity && row)
+    await tx
+      .delete(marketStoreCoverage)
+      .where(
+        and(
+          eq(marketStoreCoverage.connectionId, input.connectionId),
+          ne(marketStoreCoverage.id, row.id),
+          sql`${marketStoreCoverage.payload}->'activity'->>'startedAt' = ${summary.activity.startedAt}`,
+        ),
+      );
   const keep = await tx
     .select({ id: marketStoreCoverage.id })
     .from(marketStoreCoverage)
@@ -50,13 +72,51 @@ export async function applyMarketStoreCoverage(
       ),
     )
     .returning({ id: marketStoreCoverage.id });
+  const pricesRule = input.userId ? await judgePrices(tx, input.userId, summary) : undefined;
   return {
     coverage: row?.id,
     storeVersion: summary.storeVersion,
     datasets: summary.datasets.length,
     dataThrough: summary.dataThrough,
     ...(trimmed.length > 0 ? { trimmed: trimmed.length } : {}),
+    ...(pricesRule ? { pricesRule } : {}),
   };
+}
+
+/** The store's fixed subject for its price rule: the role, not the computer. */
+export const MARKET_STORE_SUBJECT = '00000000-0000-4000-8000-00000000c0a3';
+
+/**
+ * The admin's rule on the store's nightly price check (N849): one incident while any bar differs
+ * from Alpaca's, one notice when all match again. A check that could not be made and knows of no
+ * difference says nothing either way.
+ */
+async function judgePrices(
+  tx: Transaction,
+  userId: string,
+  summary: MarketStoreCoveragePush,
+): Promise<string | undefined> {
+  const { prices } = summary;
+  if (!prices || (prices.failed !== null && prices.differing === 0)) return undefined;
+  const names = [...new Set(prices.differences.map((d) => d.symbol))];
+  const judged = await evaluateRules(
+    tx,
+    {
+      userId,
+      scope: 'system',
+      subjectId: MARKET_STORE_SUBJECT,
+      label: 'The market data store',
+      link: '/admin/market-data-store',
+      readings: { store_bars_differing: String(prices.differing) },
+      detail: names.length
+        ? `Stocks: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}.`
+        : `${(prices.daily.bars + (prices.fiveMinute?.bars ?? 0)).toLocaleString('en-US')} bars compared, all the same as Alpaca’s.`,
+    },
+    'market_store',
+    new Date(),
+    { onlySupplied: true },
+  );
+  return judged.map((j) => j.band).join(',') || undefined;
 }
 
 export interface MarketStoreDatasetView extends MarketStoreDatasetCoverage {
@@ -76,6 +136,10 @@ export interface MarketStoreCoverageView {
     storeVersion: string;
     storeCommit: string | null;
     dataThrough: string | null;
+    /** The last nightly price check, once there is one (N849). */
+    prices: MarketStorePriceCheck | null;
+    /** The download that was running as this arrived (N850). */
+    activity: MarketStoreActivity | null;
   };
   /** The latest line per dataset, from the latest summary or, if it left one out, an older one. */
   datasets: MarketStoreDatasetView[];
@@ -139,6 +203,8 @@ export async function marketStoreCoverageView(
       storeVersion: newest.storeVersion,
       storeCommit: latestPayload.success ? (latestPayload.data.storeCommit ?? null) : null,
       dataThrough: newest.dataThrough,
+      prices: latestPayload.success ? (latestPayload.data.prices ?? null) : null,
+      activity: latestPayload.success ? (latestPayload.data.activity ?? null) : null,
     },
     datasets,
     history: mine.slice(1, historyLimit + 1).map((r) => ({

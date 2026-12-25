@@ -76,6 +76,8 @@ const WHEN_TEXT: Record<ReadingSource, string> = {
     'Judged every minute on trading days, from 30 minutes before each scheduled index-outlook run (9:10 AM, 10 minutes before the close, and 31 minutes after it) to 20 minutes after it, and until the host is back once it was reported silent.',
   alpaca_traffic:
     'Judged every minute from the worker’s count of each Alpaca key’s requests, and once more the minute after a refused key is no longer used.',
+  market_store:
+    'Judged each time the Mac Studio’s market store reports, after its update each night (from 10:00 PM New York), on its last check against Alpaca’s prices.',
   run_options: 'Judged on each options decision day of the run.',
   run_machine: 'Judged each time a state-machine move finishes, gets stuck or is superseded.',
   run_broker:
@@ -92,6 +94,7 @@ const UNIT_LABEL = {
   usd: 'Dollars',
   days: 'Days',
   minutes: 'Minutes',
+  bars: 'Bars',
   flag: '',
 } as const;
 const UNIT_SUFFIX = {
@@ -99,6 +102,7 @@ const UNIT_SUFFIX = {
   usd: ' ($)',
   days: ' (days)',
   minutes: ' (minutes)',
+  bars: ' (bars)',
   flag: '',
 } as const;
 
@@ -108,6 +112,7 @@ function conditionOn(reading: RuleReading): RuleConditionDto {
     case 'flag':
       return { reading, op: 'gte', value: '1' };
     case 'usd':
+    case 'bars':
       return { reading, op: 'gt', value: '0' };
     case 'days':
       return { reading, op: 'gte', value: '3' };

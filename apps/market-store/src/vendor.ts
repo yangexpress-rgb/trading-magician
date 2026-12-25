@@ -93,6 +93,8 @@ export interface IntradayVendor {
     start: string,
     end: string,
     onPage: (bars: Map<string, VendorBar[]>) => Promise<void>,
+    /** Raw unless asked otherwise: only raw bars are stored, adjusted ones are compared (N849). */
+    adjustment?: Adjustment,
   ): Promise<{ requests: number }>;
 }
 

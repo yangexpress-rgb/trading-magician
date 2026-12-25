@@ -247,4 +247,91 @@ describe('Market data store coverage (N816)', () => {
     expect(view?.latest.storeVersion).toBe(`bulk-${MARKET_STORE_COVERAGE_KEEP + 2}`);
     expect(view?.history).toHaveLength(14);
   });
+
+  it('alerts the admin once while a price differs, and says when all match again (N849)', async () => {
+    const count = { stocks: 200, bars: 5_560, reproduced: 5_560, adjustedBars: 40 };
+    const good = {
+      checkedAt: '2026-12-29T03:15:00Z',
+      daily: count,
+      fiveMinute: { ...count, stocks: 20, reproduced: 5_557 },
+      differing: 0,
+      differences: [],
+      failed: null,
+    };
+    const bad = {
+      ...good,
+      differing: 3,
+      differences: [
+        {
+          symbol: 'SNDK',
+          series: '5m' as const,
+          adjustment: 'split' as const,
+          bars: 3,
+          first: '2026-11-19T14:30:00Z',
+        },
+      ],
+    };
+    let n = 0;
+    const night = async (prices: MarketStoreCoveragePush['prices']) => {
+      n += 1;
+      await asUser(admin, (tx) =>
+        queueCompanionPush(
+          tx,
+          { connectionId: adminConn, userId: admin },
+          { kind: 'market_store_coverage', clientKey: `prices:${n}`, payload: summary({ prices }) },
+        ),
+      );
+      const [done] = await apply();
+      expect(done?.error).toBeUndefined();
+      const rows = await t.owner.db.execute<{ title: string; body: string }>(
+        sql`select title, body from notification where user_id = ${admin} order by created_at, id`,
+      );
+      return rows.map((r) => `${r.title} ${r.body}`);
+    };
+    expect(await night(good)).toEqual([]);
+    const opened = await night(bad);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toContain('3 bars');
+    expect(opened[0]).toContain('SNDK');
+    expect(await night(bad)).toHaveLength(1);
+    // The night after, Alpaca could not be asked: the difference still counts.
+    expect(await night({ ...bad, fiveMinute: null, failed: 'Alpaca went away' })).toHaveLength(1);
+    expect(await night(good)).toHaveLength(2);
+    // A check that failed and knows of no difference opens nothing.
+    expect(await night({ ...good, fiveMinute: null, failed: 'Alpaca went away' })).toHaveLength(2);
+  });
+
+  it('keeps only the newest report of a running download (N850)', async () => {
+    const activity = {
+      what: '1-minute bars from 2020-01-02 to 2026-12-24',
+      startedAt: '2026-12-31T18:00:00Z',
+      done: 0,
+      total: 100,
+    };
+    const count = { stocks: 200, bars: 5_560, reproduced: 5_560, adjustedBars: 40 };
+    const prices = {
+      checkedAt: '2026-12-31T03:15:00Z',
+      daily: count,
+      fiveMinute: null,
+      differing: 0,
+      differences: [],
+      failed: 'Alpaca went away',
+    };
+    const report = (done: number, minute: number) =>
+      t.worker.db.transaction((tx) =>
+        applyMarketStoreCoverage(tx, {
+          connectionId: adminConn,
+          source: 'Local companion',
+          payload: summary({ activity: { ...activity, done }, prices, storeVersion: `at-${done}` }),
+          receivedAt: new Date(Date.parse('2026-12-31T18:00:00Z') + minute * 60_000),
+        }),
+      );
+    await report(0, 0);
+    await report(40, 15);
+    await report(80, 30);
+    const view = await asUser(admin, (tx) => marketStoreCoverageView(tx));
+    expect(view?.latest.activity).toMatchObject({ what: activity.what, done: 80, total: 100 });
+    expect(view?.latest.prices).toMatchObject({ failed: 'Alpaca went away', differing: 0 });
+    expect(view?.history.filter((h) => h.storeVersion.startsWith('at-'))).toEqual([]);
+  });
 });

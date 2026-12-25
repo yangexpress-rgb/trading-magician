@@ -906,6 +906,7 @@ export async function applyCompanionPushes(options: {
             // The arrival time is the push row's own, as with the outlook snapshots.
             applied = await applyMarketStoreCoverage(sp, {
               connectionId: push.connectionId,
+              userId: push.userId,
               source: await companionLabel(sp, push.connectionId),
               payload: push.payload,
               receivedAt: push.receivedAt,

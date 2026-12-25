@@ -1,6 +1,13 @@
 import { execFile } from 'node:child_process';
-import { addDays, nyDate, STORE_BUSY_TEXT } from '@tm/domain';
+import {
+  addDays,
+  nyDate,
+  STORE_BUSY_TEXT,
+  type MarketStoreActivity,
+  type MarketStorePriceCount,
+} from '@tm/domain';
 import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
+import { mismatchText, nightlyPriceCheck } from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
 import {
@@ -20,7 +27,8 @@ import {
 } from './intraday';
 import { indicesBehind, pullIndexHistories } from './index-history';
 import { pullChainMirror } from './mirror';
-import { coveragePush } from './report';
+import type { StoreReadOptions } from './read';
+import { coveragePush, lastPriceCheck, type StoredPriceCheck } from './report';
 import {
   ingestOptionBars,
   listAll,
@@ -69,6 +77,8 @@ export interface RunContext {
   quiet?: () => Promise<void>;
   /** N835: where the coverage summary goes after an update or a daily backfill. */
   coverage?: CoverageSink | null;
+  /** N849: how the store's bars are served, so the price check reads what a back test reads. */
+  read?: StoreReadOptions;
   /** First day of 1-minute bars (default 2020-01-02). */
   minuteFrom?: string;
   /** Units fetched side by side in the intraday and options passes (default 1). */
@@ -96,7 +106,8 @@ export async function withRunLock<T>(sql: Sql, fn: () => Promise<T>, waitMs = 0)
       const [r] = await reserved<{ ok: boolean }[]>`
         SELECT pg_try_advisory_lock(${RUN_LOCK}) AS ok`;
       if (r?.ok) break;
-      if (Date.now() >= giveUp) throw new Error(`${STORE_BUSY_TEXT}.`);
+      if (Date.now() >= giveUp)
+        throw new Error(`${STORE_BUSY_TEXT}. Start it again when that has ended.`);
       await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, waitMs)));
     }
     try {
@@ -336,16 +347,52 @@ async function symbolsWithHistory(sql: Sql, ids: readonly number[]): Promise<str
  * Sends the coverage summary to the app's page (N835). A summary that cannot
  * be sent fails nothing: the reason is logged and returned.
  */
-export async function publishCoverage(ctx: RunContext): Promise<string | null> {
+export async function publishCoverage(
+  ctx: RunContext,
+  activity: MarketStoreActivity | null = null,
+): Promise<string | null> {
   if (!ctx.coverage) return null;
   try {
-    await ctx.coverage.publish(await coveragePush(ctx.sql, { now: ctx.now(), commit: ctx.commit }));
-    ctx.log('Coverage summary sent to the app.');
+    await ctx.coverage.publish(
+      await coveragePush(ctx.sql, { now: ctx.now(), commit: ctx.commit, activity }),
+    );
+    ctx.log(
+      activity
+        ? `Told the app how far the download is (${activity.done}/${activity.total}).`
+        : 'Coverage summary sent to the app.',
+    );
     return null;
   } catch (e) {
     ctx.log(`The coverage summary was not sent (${message(e)}).`);
     return `coverage summary: ${message(e)}`;
   }
+}
+
+/** How often a long download tells the app how far it is (N850). */
+export const ACTIVITY_EVERY_MS = 15 * 60_000;
+
+/**
+ * Tells the app that a long download is running (N850): as it starts, every 15 minutes, and that
+ * it ended. A message that cannot be sent never holds or stops the download.
+ */
+function activityReports(ctx: RunContext, what: string) {
+  const startedAt = ctx.now().toISOString();
+  let last: number | null = null;
+  let sending: Promise<unknown> | null = null;
+  return {
+    progress(done: number, total: number): void {
+      const now = ctx.now().getTime();
+      if (sending || (last !== null && now - last < ACTIVITY_EVERY_MS)) return;
+      last = now;
+      sending = publishCoverage(ctx, { what, startedAt, done, total }).finally(() => {
+        sending = null;
+      });
+    },
+    async ended(): Promise<void> {
+      await sending;
+      await publishCoverage(ctx);
+    },
+  };
 }
 
 export async function updateNightly(ctx: RunContext) {
@@ -450,6 +497,8 @@ export async function updateNightly(ctx: RunContext) {
         );
       const extras = await nightlyExtras(ctx, version, { today, to });
       errors.push(...extras.errors);
+      const prices = await nightlyPrices(ctx, { today, to });
+      if (prices.check.failed) errors.push(`price check: ${prices.check.failed}`);
       const detail = {
         fresh: fresh.length,
         bars,
@@ -459,6 +508,7 @@ export async function updateNightly(ctx: RunContext) {
         factors,
         coverage,
         ...extras.detail,
+        prices,
         ...(errors.length ? { errors } : {}),
       };
       await closeVersion(ctx.sql, version, 'done', detail);
@@ -508,6 +558,10 @@ export async function backfillMinute(ctx: RunContext, input: MinuteBackfillInput
       ctx.commit,
     );
     ctx.log(`Minute backfill ${series.join(', ')} ${from} to ${to}, store version ${version}.`);
+    const reports = activityReports(
+      ctx,
+      `${series.map((s) => (s === 'bar_5m' ? '5-minute bars' : '1-minute bars')).join(' and ')} from ${from} to ${to}`,
+    );
     try {
       const instruments = await scopeInstruments(ctx.sql, input.symbols);
       if (instruments.length === 0)
@@ -521,7 +575,7 @@ export async function backfillMinute(ctx: RunContext, input: MinuteBackfillInput
           instruments,
           { from, to },
           version,
-          { concurrency: ctx.concurrency ?? 1 },
+          { concurrency: ctx.concurrency ?? 1, onProgress: reports.progress },
           ctx.log,
         );
         detail[`${s}_coverage`] = await refreshIntradayCoverage(ctx.sql, {
@@ -538,6 +592,8 @@ export async function backfillMinute(ctx: RunContext, input: MinuteBackfillInput
     } catch (e) {
       await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
       throw e;
+    } finally {
+      await reports.ended();
     }
   });
 }
@@ -744,6 +800,61 @@ async function nightlyExtras(
     }
   }
   return { detail, errors };
+}
+
+/** Differing figures a night writes to the store's log, prices included; the rest are counted. */
+const PRICE_LINES_MAX = 100;
+const NO_BARS: MarketStorePriceCount = { stocks: 0, bars: 0, reproduced: 0, adjustedBars: 0 };
+
+/**
+ * The night's price check (N849), on the update's own bars. A check that fails keeps what the last
+ * one found, so a difference is not forgotten, and says why.
+ */
+async function nightlyPrices(
+  ctx: RunContext,
+  days: { today: string; to: string },
+): Promise<StoredPriceCheck> {
+  const previous = await lastPriceCheck(ctx.sql);
+  try {
+    const series = ctx.read?.fiveMinute === 'stored' ? 'bar_5m' : 'bar_1m';
+    const vendor =
+      ctx.intraday && (await minuteBackfillStarted(ctx.sql, series)) ? ctx.intraday : null;
+    const r = await nightlyPriceCheck(ctx.sql, vendor, await scopeInstruments(ctx.sql), {
+      now: ctx.now(),
+      asOf: days.today,
+      to: days.to,
+      ...(ctx.minuteFrom ? { minuteFrom: ctx.minuteFrom } : {}),
+      read: ctx.read ?? { rounding: { priceDecimals: null, roundVolume: true } },
+      previous,
+    });
+    const { daily, fiveMinute, differing, failed } = r.check;
+    ctx.log(
+      `Price check: daily bars ${daily.reproduced}/${daily.bars} as Alpaca's over ${daily.stocks} stocks; ` +
+        (fiveMinute
+          ? `5-minute bars ${fiveMinute.reproduced}/${fiveMinute.bars} over ${fiveMinute.stocks} stocks.`
+          : `no 5-minute bars compared${failed ? ` (${failed})` : ''}.`),
+    );
+    for (const m of r.mismatches.slice(0, PRICE_LINES_MAX)) ctx.log(`  DIFFERS ${mismatchText(m)}`);
+    if (differing && r.mismatches.length > PRICE_LINES_MAX)
+      ctx.log(`  and ${r.mismatches.length - PRICE_LINES_MAX} more figures.`);
+    return { check: r.check, again: r.again };
+  } catch (e) {
+    const failed = message(e).slice(0, 300);
+    ctx.log(`The price check was not made (${failed}).`);
+    return {
+      check: {
+        ...(previous?.check ?? {
+          checkedAt: ctx.now().toISOString(),
+          daily: NO_BARS,
+          fiveMinute: null,
+          differing: 0,
+          differences: [],
+        }),
+        failed,
+      },
+      again: previous?.again ?? [],
+    };
+  }
 }
 
 /** `mirror-chains`: one pull of Railway's recorded option chains, outside the nightly run. */

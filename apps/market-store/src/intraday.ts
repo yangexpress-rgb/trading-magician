@@ -472,19 +472,27 @@ export async function ingestIntraday(
   instruments: readonly ScopeInstrument[],
   range: { from: string; to: string },
   version: number,
-  options: { refetchFrom?: string; knownOnlyRecent?: boolean; concurrency?: number } = {},
+  options: {
+    refetchFrom?: string;
+    knownOnlyRecent?: boolean;
+    concurrency?: number;
+    /** Told how many units are done of all, at the start and after each (N850). */
+    onProgress?: (done: number, total: number) => void;
+  } = {},
   log: (line: string) => void = () => {},
 ): Promise<IntradayCounts> {
   const ledger = await loadLedger(sql, series);
   const units = planUnits(instruments, ledger, range, options);
   const total: IntradayCounts = { requests: 0, inserted: 0, changed: 0, units: 0 };
   log(`${series}: ${units.length} units of work (symbol batches × months) to fetch.`);
+  options.onProgress?.(0, units.length);
   await pool(units, options.concurrency ?? 1, async (unit, i) => {
     const c = await ingestIntradayUnit(sql, vendor, series, unit, version);
     total.requests += c.requests;
     total.inserted += c.inserted;
     total.changed += c.changed;
     total.units += 1;
+    options.onProgress?.(total.units, units.length);
     log(
       `${series} ${i + 1}/${units.length} (${unit.from} to ${unit.to}, ${unit.instruments.length} symbols): ` +
         `${c.inserted} new, ${c.changed} changed, ${c.requests} requests.`,

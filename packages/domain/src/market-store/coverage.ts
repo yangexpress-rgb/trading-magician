@@ -17,6 +17,8 @@ export const MARKET_STORE_MAX_DATASETS = 60;
 export const MARKET_STORE_GAP_SAMPLE_MAX = 200;
 /** Known events listed per dataset (N835); the count says how many there are in all. */
 export const MARKET_STORE_KNOWN_MAX = 1_000;
+/** Differences listed in one price check (N849); the count says how many bars differ in all. */
+export const MARKET_STORE_DIFFERENCES_MAX = 200;
 /** Summaries kept per pairing: the latest and a short history. */
 export const MARKET_STORE_COVERAGE_KEEP = 60;
 
@@ -73,6 +75,55 @@ export const MarketStoreDatasetCoverage = z.object({
 });
 export type MarketStoreDatasetCoverage = z.infer<typeof MarketStoreDatasetCoverage>;
 
+/** How many bars of one size a price check compared, and how many the store reproduced (N849). */
+export const MarketStorePriceCount = z.object({
+  stocks: z.number().int().min(0),
+  bars: z.number().int().min(0),
+  reproduced: z.number().int().min(0),
+  /** Of the bars compared, those a split or dividend changes: only they test the rounding rule. */
+  adjustedBars: z.number().int().min(0),
+});
+export type MarketStorePriceCount = z.infer<typeof MarketStorePriceCount>;
+
+/** One stock whose bars differ from Alpaca's, without the prices (N849). */
+export const MarketStorePriceDifference = z.object({
+  symbol: text(40).min(1),
+  series: z.enum(['1d', '5m']),
+  adjustment: z.enum(['split', 'all']),
+  bars: z.number().int().min(1),
+  /** The first bar that differs. */
+  first: z.iso.datetime({ offset: true }),
+});
+export type MarketStorePriceDifference = z.infer<typeof MarketStorePriceDifference>;
+
+/**
+ * The nightly check that the store's adjusted prices are Alpaca's (N849), on a sample that moves
+ * every night: how many bars it compared, how many differ and which stocks they belong to.
+ */
+export const MarketStorePriceCheck = z.object({
+  checkedAt: z.iso.datetime({ offset: true }),
+  daily: MarketStorePriceCount,
+  /** Null while the store holds no 1-minute history, or when Alpaca could not be asked. */
+  fiveMinute: MarketStorePriceCount.nullable(),
+  /** Bars that differ, in both sizes together. */
+  differing: z.number().int().min(0),
+  differences: z.array(MarketStorePriceDifference).max(MARKET_STORE_DIFFERENCES_MAX),
+  /** Why the check, or its 5-minute part, could not be made. */
+  failed: text(300).nullable(),
+});
+export type MarketStorePriceCheck = z.infer<typeof MarketStorePriceCheck>;
+
+/** A long download the store is running now (N850): nothing else writes to it meanwhile. */
+export const MarketStoreActivity = z.object({
+  /** What it fetches, e.g. "1-minute bars from 2020-01-02 to 2026-12-24". */
+  what: text(200).min(1),
+  startedAt: z.iso.datetime({ offset: true }),
+  /** Parts done of those this download had to fetch. */
+  done: z.number().int().min(0),
+  total: z.number().int().min(0),
+});
+export type MarketStoreActivity = z.infer<typeof MarketStoreActivity>;
+
 export const MarketStoreCoveragePush = z.object({
   /** When the store made the summary (its clock); the app also keeps its own arrival time. */
   madeAt: z.iso.datetime({ offset: true }),
@@ -83,5 +134,9 @@ export const MarketStoreCoveragePush = z.object({
   /** The last day every dataset that back tests read is complete through. */
   dataThrough: day.nullable(),
   datasets: z.array(MarketStoreDatasetCoverage).max(MARKET_STORE_MAX_DATASETS),
+  /** The last price check, once the store has made one (N849). */
+  prices: MarketStorePriceCheck.nullable().optional(),
+  /** The download running as this was sent (N850); absent or null when none is. */
+  activity: MarketStoreActivity.nullable().optional(),
 });
 export type MarketStoreCoveragePush = z.infer<typeof MarketStoreCoveragePush>;

@@ -331,7 +331,7 @@ async function currentEvents(sql: Sql, ids: readonly number[]) {
  * The events of a ticker's holder and its former owners together (N837): Alpaca adjusts a
  * ticker's whole series for every event under it, so the bars served by ticker are too.
  */
-async function tickerEvents(sql: Sql, owners: TickerOwners, holders: readonly number[]) {
+export async function tickerEvents(sql: Sql, owners: TickerOwners, holders: readonly number[]) {
   const holderOf = holderIndex(owners, holders);
   const out = new Map<number, EventFactors[]>();
   for (const [id, events] of await currentEvents(sql, [...holderOf.keys()])) {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activityText,
+  differenceText,
+  fiveMinuteCheckText,
   gapText,
   gapsText,
   isBehind,
@@ -55,5 +58,47 @@ describe('Market data store words (N816)', () => {
     expect(isBehind(null, '2026-12-23')).toBe(true);
     expect(isBehind('2026-12-23', '2026-12-23')).toBe(false);
     expect(isBehind(null, null)).toBe(false);
+  });
+
+  it('says how far a download is, and when it has gone silent (N850)', () => {
+    const activity = {
+      what: '1-minute bars from 2020-01-02 to 2026-12-24',
+      startedAt: '2026-12-24T09:00:00Z',
+      done: 46_569,
+      total: 116_424,
+    };
+    expect(activityText(activity, '2026-12-24T11:50:00Z', now)).toEqual({
+      running: true,
+      text: 'Downloading 1-minute bars from 2020-01-02 to 2026-12-24: 39% done (46,569 of 116,424 parts). Back tests on the Studio run as usual when the store holds their data; one that needs more goes to Railway, and its page says so.',
+    });
+    const silent = activityText(activity, '2026-12-24T11:14:00Z', now);
+    expect(silent.running).toBe(false);
+    expect(silent.text).toContain('it may have stopped');
+  });
+
+  it('gives the nightly price check in counts, never prices (N849)', () => {
+    const daily = { stocks: 200, bars: 5_560, reproduced: 5_560, adjustedBars: 40 };
+    const check = {
+      checkedAt: '2026-12-24T03:15:00Z',
+      daily,
+      fiveMinute: null,
+      differing: 0,
+      differences: [],
+      failed: null,
+    };
+    expect(fiveMinuteCheckText(check)).toBe('Not compared: the store has no 1-minute history yet');
+    expect(fiveMinuteCheckText({ ...check, failed: 'Alpaca went away' })).toBe('Not compared');
+    expect(fiveMinuteCheckText({ ...check, fiveMinute: daily })).toBe(
+      '5,560 of 5,560 bars the same, 200 stocks (40 bars changed by a split or dividend)',
+    );
+    expect(
+      differenceText({
+        symbol: 'NVDA',
+        series: '5m',
+        adjustment: 'split',
+        bars: 1,
+        first: '2026-11-19T14:30:00Z',
+      }),
+    ).toBe('NVDA · 5-minute bars, split-adjusted: 1 bar, the first on 2026-11-19');
   });
 });

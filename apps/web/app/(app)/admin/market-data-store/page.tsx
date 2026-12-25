@@ -4,12 +4,16 @@ import { Badge, Card, EmptyState, Table, Td, Th } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import {
+  activityText,
   CONTACT_LABEL,
   count,
+  differenceText,
+  fiveMinuteCheckText,
   gapText,
   gapsText,
   isBehind,
   knownText,
+  priceCountText,
   sourceText,
   studioContact,
 } from '@/lib/market-store-text';
@@ -47,8 +51,11 @@ export default async function MarketDataStorePage() {
     );
   }
 
-  const contact = studioContact(view.companion.seenAt, new Date());
+  const now = new Date();
+  const contact = studioContact(view.companion.seenAt, now);
   const { latest } = view;
+  const { prices } = latest;
+  const download = latest.activity && activityText(latest.activity, latest.receivedAt, now);
   const withKnown = view.datasets.filter((d) => d.known && d.known.length > 0);
   return (
     <div className="space-y-6">
@@ -87,8 +94,57 @@ export default async function MarketDataStorePage() {
           <dd className="text-content">
             made {when(latest.madeAt)}, received {when(latest.receivedAt)}
           </dd>
+          {download && (
+            <>
+              <dt className="text-ink-muted">Download</dt>
+              <dd className="text-content" data-testid="store-download">
+                <Badge tone={download.running ? 'ok' : 'warn'}>
+                  {download.running ? 'Running' : 'No word'}
+                </Badge>{' '}
+                {download.text}
+              </dd>
+            </>
+          )}
         </dl>
       </Card>
+
+      {prices && (
+        <Card aria-labelledby="prices-heading">
+          <h2 id="prices-heading" className="section-title">
+            Price check
+          </h2>
+          <p className="mt-1 mb-4 text-sm text-ink-muted">
+            Each night the store&apos;s adjusted prices and volumes are compared with Alpaca&apos;s
+            for the next stocks in turn, with every stock that split in the last week and any that
+            differed the last time. You are notified when a bar differs.
+          </p>
+          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[12rem_1fr]">
+            <dt className="text-ink-muted">Result</dt>
+            <dd className="text-content">
+              <Badge tone={prices.differing > 0 || prices.failed ? 'warn' : 'ok'}>
+                {prices.differing > 0
+                  ? `${count(prices.differing)} ${prices.differing === 1 ? 'bar differs' : 'bars differ'}`
+                  : prices.failed
+                    ? 'Not finished'
+                    : 'All the same'}
+              </Badge>{' '}
+              checked {when(prices.checkedAt)}
+              {prices.failed && <span className="block text-ink-muted">{prices.failed}</span>}
+            </dd>
+            <dt className="text-ink-muted">Daily bars</dt>
+            <dd className="text-content">{priceCountText(prices.daily)}</dd>
+            <dt className="text-ink-muted">5-minute bars</dt>
+            <dd className="text-content">{fiveMinuteCheckText(prices)}</dd>
+          </dl>
+          {prices.differences.length > 0 && (
+            <ul className="mt-3 text-sm text-content">
+              {prices.differences.map((d) => (
+                <li key={`${d.symbol}-${d.series}-${d.adjustment}`}>{differenceText(d)}</li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
 
       <Card aria-labelledby="datasets-heading">
         <h2 id="datasets-heading" className="mb-3 section-title">

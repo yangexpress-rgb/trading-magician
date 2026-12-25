@@ -1,8 +1,12 @@
 import {
   labHostState,
   type LabHostState,
+  type MarketStoreActivity,
   type MarketStoreDatasetCoverage,
   type MarketStoreGap,
+  type MarketStorePriceCheck,
+  type MarketStorePriceCount,
+  type MarketStorePriceDifference,
 } from '@tm/domain';
 
 /**
@@ -60,4 +64,44 @@ export function sourceText(vendor: string, feed: string | null): string {
 export function isBehind(dataThrough: string | null, storeThrough: string | null): boolean {
   if (!storeThrough) return false;
   return dataThrough === null || dataThrough < storeThrough;
+}
+
+/** A running download reports every 15 minutes; 45 minutes without a word and it may have stopped. */
+const ACTIVITY_SILENT_MS = 45 * 60_000;
+
+/** How far a download on the store is, and what it means for back tests meanwhile (N850). */
+export function activityText(
+  a: MarketStoreActivity,
+  receivedAt: string,
+  now: Date,
+): { running: boolean; text: string } {
+  const share = a.total > 0 ? Math.floor((a.done / a.total) * 100) : 100;
+  const far = `${share}% done (${count(a.done)} of ${count(a.total)} parts)`;
+  if (now.getTime() - new Date(receivedAt).getTime() > ACTIVITY_SILENT_MS)
+    return {
+      running: false,
+      text: `Downloading ${a.what} was ${far} at the last report, and nothing has been heard for more than 45 minutes: it may have stopped. What it stored is kept, and it carries on from there when it is started again.`,
+    };
+  return {
+    running: true,
+    text: `Downloading ${a.what}: ${far}. Back tests on the Studio run as usual when the store holds their data; one that needs more goes to Railway, and its page says so.`,
+  };
+}
+
+/** "5,560 of 5,560 bars the same, 200 stocks" */
+export function priceCountText(c: MarketStorePriceCount): string {
+  return `${count(c.reproduced)} of ${count(c.bars)} bars the same, ${count(c.stocks)} ${c.stocks === 1 ? 'stock' : 'stocks'} (${count(c.adjustedBars)} bars changed by a split or dividend)`;
+}
+
+/** What the 5-minute half of the check did, or why it did nothing (N849). */
+export function fiveMinuteCheckText(p: MarketStorePriceCheck): string {
+  if (p.fiveMinute) return priceCountText(p.fiveMinute);
+  return p.failed ? 'Not compared' : 'Not compared: the store has no 1-minute history yet';
+}
+
+/** "NVDA · 5-minute bars, split-adjusted: 12 bars, the first on 2026-11-19" */
+export function differenceText(d: MarketStorePriceDifference): string {
+  const size = d.series === '5m' ? '5-minute bars' : 'daily bars';
+  const how = d.adjustment === 'all' ? 'split and dividend adjusted' : 'split-adjusted';
+  return `${d.symbol} · ${size}, ${how}: ${count(d.bars)} ${d.bars === 1 ? 'bar' : 'bars'}, the first on ${d.first.slice(0, 10)}`;
 }
