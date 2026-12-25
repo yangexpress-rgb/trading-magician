@@ -2,16 +2,26 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  computeOwnFeatures,
+  labColumns,
   labDataLine,
   LabCheckResult,
   LabStatusPush,
+  rowDifferences,
   type BarRequest,
   type BarSeries,
   type Bar,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { expectedLastDay, real, runLabPass, sessionsBetween, LAB_FROM } from '../src/lab';
+import {
+  expectedLastDay,
+  loadSeries,
+  real,
+  runLabPass,
+  sessionsBetween,
+  LAB_FROM,
+} from '../src/lab';
 import { localDatabase } from '../src/features';
 import { formerInstrumentId } from '../src/lab-former';
 import { startLocalStore, type LocalStore } from '../src/store';
@@ -45,6 +55,8 @@ let dir: string;
 let store: LocalStore;
 /** Per symbol, a factor applied to every adjusted price before this day (a dividend's re-basing). */
 const rebase = new Map<string, { before: string; factor: number }>();
+/** Symbols whose adjusted prices the feed rounds to the cent, as Alpaca does. */
+const cents = new Set<string>();
 /** Per symbol, the last day the feed has (a halted listing the membership file still names). */
 const stopAfter = new Map<string, string>();
 let calls = 0;
@@ -73,13 +85,17 @@ function series(symbol: string, req: BarRequest): BarSeries {
     if (d < req.from) continue;
     if (stopAfter.has(symbol) && d > (stopAfter.get(symbol) as string)) break;
     const k = req.adjustment !== 'none' && r && d < r.before ? r.factor : 1;
+    const price$ = (x: number) =>
+      req.adjustment !== 'none' && cents.has(symbol)
+        ? new Decimal(x * k).toDecimalPlaces(2)
+        : new Decimal(x * k);
     bars.push({
       start: `${d}T14:30:00.000Z`,
       end: `${d}T21:00:00.000Z`,
-      open: new Decimal(open * k),
-      high: new Decimal(high * k),
-      low: new Decimal(low * k),
-      close: new Decimal(close * k),
+      open: price$(open),
+      high: price$(high),
+      low: price$(low),
+      close: price$(close),
       volume: new Decimal(volume),
     });
   }
@@ -104,14 +120,19 @@ const bars = async (requests: readonly BarRequest[]) => {
   );
 };
 
-const pass = (now = NOW, log?: (line: string) => void, maxBarBatches = 10) =>
+const pass = (
+  now = NOW,
+  log?: (line: string) => void,
+  maxBarBatches = 10,
+  maxFeatureInstruments = 100,
+) =>
   runLabPass(store.sql, bars, undefined, {
     now: () => now,
     ...(log ? { log } : {}),
     version: '0.4.0',
     platform: 'test',
     maxBarBatches,
-    maxFeatureInstruments: 100,
+    maxFeatureInstruments,
     random: (() => {
       let s = 1;
       return () => (s = (s * 48_271) % 2_147_483_647) / 2_147_483_647;
@@ -389,6 +410,104 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [kept] = await store.sql<{ n: number }[]>`
       select count(*)::int as n from lab.bar_rebase where symbol = 'S06'`;
     expect(kept!.n).toBe(0);
+  });
+
+  it('works a re-based stock’s features out again, and every day’s ranks (N839)', async () => {
+    const sql = store.sql;
+    const id = MEMBERS[6]!.id;
+    const now = new Date('2026-12-19T01:00:00Z');
+    const own = labColumns().filter((c) => c.kind === 'own');
+    /** The stock's stored rows that differ from the same rows worked out from its stored bars. */
+    const stale = async () => {
+      const series = await loadSeries(sql, id);
+      const cols = computeOwnFeatures(series, own);
+      const at = new Map(series.days.map((d, i) => [d, i]));
+      const rows = await sql<{ day: string; v: (number | null)[] }[]>`
+        select day::text, v from lab.feature where instrument_id = ${id} order by day`;
+      expect(rows.length).toBe(series.days.length);
+      return rows.filter(
+        (r) =>
+          rowDifferences(
+            r.v.map((x) => x ?? NaN),
+            cols.map((c) => c[at.get(r.day) as number] as number),
+            1e-5,
+          ).length > 0,
+      ).length;
+    };
+    /** Rank rows as the day's stored features give them, against the stored ones. */
+    const rankOf = own.findIndex(
+      (c) =>
+        c.key ===
+        labColumns()
+          .find((x) => x.kind === 'rank')!
+          .key.slice(6),
+    );
+    const wrongRanks = async () => {
+      const [r] = await sql<{ n: number; wrong: number }[]>`
+        with x as (
+          select f.day, f.instrument_id, k.v[1] as stored, f.v[${rankOf + 1}] as own,
+                 percent_rank() over (partition by f.day order by f.v[${rankOf + 1}]) as p,
+                 percent_rank() over (partition by f.day order by k.v[1]) as q
+            from lab.feature f join lab.feature_rank k using (instrument_id, bar_size, version, day)
+           where f.v[${rankOf + 1}] is not null)
+        select count(*)::int as n, count(*) filter (where abs(p - q) > 1e-9)::int as wrong from x`;
+      expect(r!.n).toBeGreaterThan(10_000);
+      return r!.wrong;
+    };
+    const written = async (other: string, table: 'feature' | 'ml_feature') => {
+      const [r] = await sql<{ x: string }[]>`
+        select max(xmin::text::bigint)::text as x from ${sql(`lab.${table}`)}
+         where instrument_id = ${other}`;
+      return r!.x;
+    };
+    expect(await stale()).toBe(0);
+    expect(await wrongRanks()).toBe(0);
+    const neighbour = await written(MEMBERS[7]!.id, 'feature');
+    const mlRows = await written(id, 'ml_feature');
+
+    // A dividend: every earlier price on a new factor, rounded to the cent by the feed.
+    await sql`delete from lab.bar where instrument_id = ${id} and day > '2026-12-17'`;
+    await sql`
+      update lab.bar_state set last_day = '2026-12-17', tried_for = null where instrument_id = ${id}`;
+    rebase.set('S07', { before: '2026-12-17', factor: 0.9871 });
+    cents.add('S07');
+    expect((await pass(now)).rebased).toBe(1);
+
+    // The new history is in, and no features may be worked out this pass: the old rows and ranks
+    // stay for readers, marked, and nothing is ranked from a mix.
+    const [ranksBefore] = await sql<
+      { n: number }[]
+    >`select count(*)::int as n from lab.feature_rank`;
+    const waiting = await pass(now, undefined, 10, 0);
+    expect(waiting.rankedDays).toBe(0);
+    expect(await stale()).toBeGreaterThan(1_000);
+    const flag = async () => {
+      const [s] = await sql<{ stale: boolean }[]>`
+        select features_stale as stale from lab.bar_state where instrument_id = ${id}`;
+      return s!.stale;
+    };
+    expect(await flag()).toBe(true);
+
+    const logged: string[] = [];
+    const again = await pass(now, (line) => logged.push(line));
+    expect(await stale()).toBe(0);
+    expect(await flag()).toBe(false);
+    expect(again.featureRows).toBeGreaterThan(2_000);
+    expect(again.rankedDays).toBeGreaterThan(2_000);
+    expect(logged).toContain('lab ranks: every day ranked again');
+    expect(again.checksFailed).toBe(0);
+    expect(await wrongRanks()).toBe(0);
+    const [ranksAfter] = await sql<
+      { n: number }[]
+    >`select count(*)::int as n from lab.feature_rank`;
+    expect(ranksAfter!.n).toBe(ranksBefore!.n);
+    // Only that stock's library features were written again; ml_v1 keeps its rows.
+    expect(await written(MEMBERS[7]!.id, 'feature')).toBe(neighbour);
+    expect(await written(id, 'ml_feature')).toBe(mlRows);
+
+    // Once: the next pass has nothing to do.
+    const next = await pass(now);
+    expect([next.featureRows, next.rankedDays, next.rebased]).toEqual([0, 0, 0]);
   });
 
   it('ranks the universe without a member whose bars stopped, and names it', async () => {

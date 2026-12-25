@@ -1772,6 +1772,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N836                                               | Runs the Studio's store can't serve go to Railway; missing days are read before a run; commit read at each claim            | §16.10              |
 | N837                                               | A reused ticker is two instruments in the Studio's store, decided by Alpaca's records; back tests by ticker are unchanged   | §16.10              |
 | N838                                               | An event the store has no price for takes the factor in Alpaca's own adjusted bars, for the ML and research readers         | §16.10              |
+| N839                                               | Pattern Lab's features and ranks are worked out again when a dividend re-bases a stock's history                            | §17.4               |
 | N770                                               | Delisted former index members registered for back tests                                                                     | §16.9               |
 | N771                                               | Start: a reason with each acknowledged warning, kept in run history                                                         | §11.4               |
 | N772                                               | Runs that stop themselves: run-until date, stop after first cycle, Test badge                                               | §11.4               |
