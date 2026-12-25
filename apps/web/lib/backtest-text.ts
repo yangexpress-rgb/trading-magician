@@ -261,6 +261,26 @@ export function ranOnText(
 }
 
 /**
+ * N848: when the back tests began to read hourly bars that hold nothing traded before 9:30 (N847,
+ * PR 816 on staging). Hourly runs made before it keep their results, and their page says this.
+ */
+export const HOURLY_BARS_FIXED_AT = new Date('2026-12-25T15:20:00Z');
+
+export const EARLY_HOURLY_BARS_TEXT =
+  "Run before Dec 25, 2026, when hourly bars were corrected: each day's first bar also held trades from 9:00 to 9:30, before the open, so some orders may have filled at a price from before the open. The result is kept as it was. Run it again to compare.";
+
+/** The note on a finished hourly run from before the correction, else null. */
+export function earlyHourlyBarsNote(
+  run: Pick<BacktestRunSummaryDto, 'createdAt' | 'status'> & { inputs: { interval: string } },
+): string | null {
+  return run.status === 'completed' &&
+    run.inputs.interval === '1h' &&
+    new Date(run.createdAt).getTime() < HOURLY_BARS_FIXED_AT.getTime()
+    ? EARLY_HOURLY_BARS_TEXT
+    : null;
+}
+
+/**
  * N817: why a queued run waits while back tests run on the Mac Studio. The same words as
  * BACKTEST_WAITING_TEXT in @tm/db, which agents read.
  */

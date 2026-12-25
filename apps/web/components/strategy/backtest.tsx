@@ -73,6 +73,8 @@ import {
   metricTiles,
   orderedWarnings,
   PER_TRADE_LABELS,
+  EARLY_HOURLY_BARS_TEXT,
+  earlyHourlyBarsNote,
   ranOnText,
   WAITING_TEXT,
   RUN_STATUS,
@@ -741,6 +743,11 @@ export function RunHistory({ state }: { state: BacktestsState }) {
                 <DataEraBadge era={r.dataEra} />
               </div>
             )}
+            {earlyHourlyBarsNote(r) && (
+              <div className="mt-1" title={EARLY_HOURLY_BARS_TEXT} data-testid="bt-early-hourly">
+                <Badge tone="neutral">Before the hourly bar fix</Badge>
+              </div>
+            )}
             {r.supersededBy && (
               <div className="mt-1" data-testid="bt-superseded">
                 <Badge tone="neutral">Superseded</Badge>{' '}
@@ -1029,6 +1036,12 @@ export function BacktestResults({
         {run.runNote && (
           <p className="text-xs text-ink-muted" data-testid="bt-run-note">
             Note: {run.runNote}
+          </p>
+        )}
+        {/* N848: an hourly run from before the first bar was corrected keeps its result. */}
+        {earlyHourlyBarsNote(run) && (
+          <p className="text-xs text-ink-muted" data-testid="bt-hourly-note">
+            Note: {earlyHourlyBarsNote(run)}
           </p>
         )}
         {run.result?.dataQuality && (
