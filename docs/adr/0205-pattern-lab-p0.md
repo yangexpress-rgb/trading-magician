@@ -74,7 +74,7 @@ reuses all of that instead of a second agent.
    Alpaca publishes no time at which a daily bar is final, and its staff write of corrections around
    3:00 for some days, so later reads can still change a bar. Each held bar a read changes is kept
    in `lab.bar_correction`, before and after, with whether it had been read as final: that measures
-   whether 20:15 is late enough. `ml_v1` label rows never change, so a row that would end on the
+   whether 20:15 is late enough. `tm-companion lab-corrections` prints it, per day (N860). `ml_v1` label rows never change, so a row that would end on the
    newest day waits for its second read.
 3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
