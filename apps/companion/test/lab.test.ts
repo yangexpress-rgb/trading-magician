@@ -68,6 +68,8 @@ const rebase = new Map<string, { before: string; factor: number }>();
 const cents = new Set<string>();
 /** Per symbol, the last day the feed has (a halted listing the membership file still names). */
 const stopAfter = new Map<string, string>();
+/** Per symbol, a day the feed first reports with part of its volume, as soon after the close. */
+const partVolume = new Map<string, string>();
 let calls = 0;
 /** Per symbol, the days the feed reports with zero volume (a dead or reused ticker). */
 const zeroVolume = new Map<string, (day: string) => boolean>();
@@ -89,7 +91,8 @@ function series(symbol: string, req: BarRequest): BarSeries {
     const close = open * (1 + (rand() - 0.5) * 0.04);
     const high = Math.max(open, close) * (1 + rand() * 0.01);
     const low = Math.min(open, close) * (1 - rand() * 0.01);
-    const volume = zeroVolume.get(symbol)?.(d) ? 0 : Math.round(1e6 * (1 + rand()));
+    const share = partVolume.get(symbol) === d ? 0.34 : 1;
+    const volume = zeroVolume.get(symbol)?.(d) ? 0 : Math.round(1e6 * (1 + rand()) * share);
     price = close;
     if (d < req.from) continue;
     if (stopAfter.has(symbol) && d > (stopAfter.get(symbol) as string)) break;
@@ -854,5 +857,59 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [check] = await sql<{ passed: boolean; detail: string }[]>`
       select passed, detail from lab.check_run where id = 'listings_match'`;
     expect(check!.detail).toContain('WRONG');
+  });
+
+  it('works the last days out again when their bars were corrected or came late (N854)', async () => {
+    const sql = store.sql;
+    const id = MEMBERS.find((m) => m.symbol === 'S05')!.id;
+    const check = () => staleFeatures(sql, (i) => loadSeries(sql, i));
+    const market = async (day: string) => {
+      const [r] = await sql<{ level: number | null; vix: number | null }[]>`
+        select m.v[8] as level, (select close from lab.bar where instrument_id = ${VIX} and day = m.day) as vix
+          from lab.market m where m.day = ${day}`;
+      return r!;
+    };
+    expect((await check()).stale).toEqual([]);
+    // Tuesday evening: S05's bar holds a third of the day's volume, and VIX has not posted yet.
+    partVolume.set('S05', '2026-12-22');
+    stopAfter.set('VIX', '2026-12-21');
+    const tuesday = await pass(new Date('2026-12-22T22:00:00Z'));
+    expect(tuesday.rankedDays).toBe(1);
+    const provisional = await market('2026-12-22');
+    expect(provisional.vix).toBeNull();
+    const rowsOf = async (where: string) => {
+      const [r] = await sql<{ n: number; x: string }[]>`
+        select count(*)::int as n, max(xmin::text::bigint)::text as x from lab.feature
+         where instrument_id = ${id} and day < ${where}`;
+      return r!;
+    };
+    const older = await rowsOf('2026-12-22');
+
+    // Wednesday evening: the whole volume, and VIX for both days. No features this pass: the days
+    // are marked, a discovery run waits, and nothing is ranked from a mix.
+    partVolume.clear();
+    stopAfter.delete('VIX');
+    const wednesday = new Date('2026-12-23T22:00:00Z');
+    await pass(wednesday, undefined, 10, 0);
+    const marked = await sql<{ id: string; from: string }[]>`
+      select instrument_id::text as id, features_from::text as from from lab.bar_state
+       where features_from is not null`;
+    // Only the stock whose bar changed; the others' bars came back as they were.
+    expect([...marked]).toEqual([{ id, from: '2026-12-22' }]);
+    expect(await labNotReady(sql)).toMatch(/^Waiting: the features of 1 stock are being/);
+
+    const out = await pass(wednesday);
+    expect(out.rankedDays).toBe(2);
+    expect(out.checksFailed).toBe(0);
+    expect((await check()).stale).toEqual([]);
+    expect(await rowsOf('2026-12-22')).toEqual(older);
+    for (const day of ['2026-12-22', '2026-12-23']) {
+      const m = await market(day);
+      expect(m.level).toBeCloseTo(m.vix!, 3);
+    }
+    expect((await market('2026-12-22')).level).not.toBeCloseTo(provisional.level!, 3);
+    expect(await labNotReady(sql)).toBeNull();
+    const next = await pass(wednesday);
+    expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
   });
 });

@@ -55,6 +55,13 @@ reuses all of that instead of a second agent.
    `tm-companion lab-features repair` compares every stored row with its bars at the check's 1e-5 and
    marks the stocks that differ; the next lab passes replace their features and rank every day again.
    It runs only when someone types it. `lab-features check` does the same comparison and only reads.
+   _Amended 2026-12-25 (N854):_ an ordinary evening's read also corrects the last days' bars. A bar
+   read soon after the close can hold part of the day's volume, and VIX can post after its day was
+   ranked, so that day's market row held the close before. On the ML host 619 of the 666 stocks the
+   check named differed only on such days, from 2026-12-16. The first corrected day is now kept in
+   `lab.bar_state.features_from`; that day and every later one are worked out again, and ranks and
+   market context from the same day (`lab.rank_state.redo_from`). The newest day stays provisional
+   until the next evening. `ml_v1` keeps its rows here too.
 3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
    volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored

@@ -175,8 +175,16 @@ def test_an_unfinished_store_is_not_read(store_url: str, tmp_path: Path):
         c.execute("delete from lab.rank_state")
         unranked = run()
         assert unranked.returncode == 75 and "ranks are being worked out again" in unranked.stdout
-        # Finished: it reads on, and stops only because this store has no labels.
+        # Corrected last days (N854), in a store whose schema has those marks.
         c.execute("insert into lab.rank_state values ('1d', 1, 'm')")
+        c.execute("alter table lab.bar_state add column features_from date")
+        c.execute("alter table lab.rank_state add column redo_from date")
+        for table, column in (("bar_state", "features_from"), ("rank_state", "redo_from")):
+            c.execute(f"update lab.{table} set {column} = '2026-12-22'")
+            corrected = run()
+            assert corrected.returncode == 75 and "being worked out again" in corrected.stdout
+            c.execute(f"update lab.{table} set {column} = null")
+        # Finished: it reads on, and stops only because this store has no labels.
         finished = run()
         assert finished.returncode == 1 and "No labelled member rows" in finished.stderr
 
