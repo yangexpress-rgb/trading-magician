@@ -48,6 +48,9 @@ may be kept.
    and dividends under former tickers were missing, and Alpaca's list and its own bars disagree for
    some events. The arithmetic stands wherever it gives Alpaca's prices; elsewhere the factor is read
    from the served bars. Former tickers' actions are fetched and counted.
+   _Amended 2026-12-25 (N859):_ that includes events dated after the last bar of a stock that stopped
+   trading. The store applied them unchecked, which put 14 ended stocks off by their last dividend
+   or by a later company's split.
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
    _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside

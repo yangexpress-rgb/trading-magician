@@ -222,23 +222,30 @@ export function readMoves(
   const list = [...days].reverse();
   const last = list[0]?.day;
   if (!last) return out;
+  const byNewest = [...known].sort((a, b) => (a.exDate < b.exDate ? 1 : -1));
   // Events after the newest bar: Alpaca applied them to the bars held, or had not yet when they
-  // were read. Either way the bars say nothing against their factor.
-  const later = known.filter((k) => k.exDate > last);
-  const events = known
-    .filter((k) => k.exDate <= last)
-    .sort((a, b) => (a.exDate < b.exDate ? 1 : -1));
-  const applied = later.reduce((p, k) => p * k.factor.toNumber(), base);
-  const newestDays = list.filter((d) => d.day >= (events[0]?.exDate ?? ''));
+  // were read. Either way the bars say nothing against their factor, unless the stock has ended.
+  const after = byNewest.filter((k) => k.exDate > last);
+  const within = byNewest.filter((k) => k.exDate <= last);
+  const applied = after.reduce((p, k) => p * k.factor.toNumber(), base);
+  const newestDays = list.filter((d) => d.day >= (within[0]?.exDate ?? ''));
   const newest = (newestDays.length ? newestDays : list.slice(0, 1)).flatMap((d) => priceRanges(d));
-  const start = holds(newest, applied) >= holds(newest, base) ? applied : base;
+  const asApplied = holds(newest, applied) >= holds(newest, base);
+  // N859: an ended stock's bars are final, so they decide those events too. One that Alpaca left
+  // out (a last dividend, a split of the company that took the ticker over) counts for nothing.
+  const ended = addDays(last, ENDED_DAYS) < input.asOf;
+  const tail = asApplied ? after : after.map((k) => ({ ...k, factor: ONE }));
+  if (ended && !asApplied) for (const k of after) if (!k.factor.eq(1)) out.moves.set(k.exDate, ONE);
+  const events = ended ? [...tail, ...within] : within;
+  const later = ended ? [] : after;
+  const start = !ended && asApplied ? applied : base;
 
   const scored = events.map((k) => ({ exDate: k.exDate, factor: k.factor.toNumber() }));
   const first = score(days, scored, start);
   out.prices = first.prices;
   out.before = out.after = first.reproduced;
   for (const k of events) if ((list.at(-1)?.day ?? last) < k.exDate) out.checked.add(k.exDate);
-  if (start === applied) for (const k of later) out.checked.add(k.exDate);
+  if (asApplied) for (const k of later) out.checked.add(k.exDate);
   if (first.reproduced === first.prices) return out;
 
   // 1. Where the constant is not what the known events say.
@@ -270,7 +277,6 @@ export function readMoves(
         anchors.push({ from: i, exDate: event.exDate, known: event });
         region = best;
       } else if (size >= UNLISTED_DAYS) {
-        const ended = addDays(last, ENDED_DAYS) < input.asOf;
         anchors.push({
           from: i,
           exDate: i > 0 ? (list[i - 1] as PriceDay).day : ended ? nextTradingDay(last) : null,

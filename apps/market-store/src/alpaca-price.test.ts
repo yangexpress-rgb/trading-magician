@@ -54,6 +54,40 @@ describe('adjusted prices as Alpaca rounds them (N843)', () => {
     expect(alpacaPrice(3.39, quarter, quarter)).toBe(0.8475);
   });
 
+  // The wide check of 2026-12-25: exact half cents after two or more reverse splits (N859).
+  it.each([
+    ['SQQQ, 1:5 twice', ['5', '5'], '34.375', 859.37],
+    ['SQQQ, 1:5 twice', ['5', '5'], '6.915', 172.87],
+    ['SQQQ, 1:5 four times', ['5', '5', '5', '5'], '40.235', 25146.87],
+    ['SDS, 1:5 twice', ['5', '5'], '48.475', 1211.87],
+    ['GP, 1:5 and 1:10', ['5', '10'], '14.6999', 734.99],
+  ])('%s: the ratios are multiplied before the price is divided', (_, ratios, raw, alpaca) => {
+    const events = ratios.map((r, k) => event(`2026-0${k + 1}-05`, r));
+    const [bar] = adjustBars(
+      [stored('2025-06-02', raw, raw, raw, raw)],
+      events,
+      'split',
+      '2026-12-25',
+      served,
+    );
+    expect(bar).toMatchObject({ o: alpaca, h: alpaca, l: alpaca, c: alpaca });
+  });
+
+  it('rounds a bar whose later splits cancel each other out', () => {
+    // SVXY on 2016-01-04: 2:1, 1:4 and 2:1 follow it, and Alpaca serves 47.26 for 47.264.
+    const events = [
+      event('2017-07-17', '0.5'),
+      event('2018-09-18', '4'),
+      event('2024-04-11', '0.5'),
+    ];
+    const bars = [
+      stored('2016-01-04', '47.264', '47.264', '47.264', '47.264'),
+      stored('2025-01-03', '47.264', '47.264', '47.264', '47.264'),
+    ];
+    const got = adjustBars(bars, events, 'split', '2026-12-25', served);
+    expect(got.map((b) => b.c)).toEqual([47.26, 47.264]);
+  });
+
   it('gives every cent of a 2:1, 3:2, 4:1, 10:1 and 1:8 split within half a unit', () => {
     for (const ratio of ['0.5', '0.66666666666666666667', '0.25', '0.1', '8']) {
       const split = new FactorDecimal(ratio);
