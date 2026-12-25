@@ -109,7 +109,7 @@ This is the ${last?.year ?? ''} fit, trained through ${last?.trainedThrough ?? '
 - Tickers cut at a gap of more than ${DEFINITIONS.data.maxGapDays} days, so two companies are never joined: ${m.cut.length ? m.cut.join('; ') : 'none'}.
 - Closes that moved more than threefold in a session: ${s.priceJumps.length ? s.priceJumps.map((j) => `${j.symbol} ${j.day} (${n2(j.ratio)}x)`).join('; ') : 'none'}. Entries within a year after one: ${s.entriesAfterJump.length}.
 ${s.coverage.map((w) => `- ${w}`).join('\n')}
-- Known weakness: v3b's own rules were chosen after seeing recent years, 2025 and 2026 included, so its record here is flattering in every arm. Nothing from 2025-01-02 on was read.
+- Known weakness: v3b's own rules were chosen after seeing recent years, 2025 and 2026 included, so its record here is flattering in every arm. No price from 2025-01-02 on was read.
 
 ${source(s, m)}
 `;
@@ -220,7 +220,7 @@ ${ARMS.map(
 ## Limits
 
 - v3b's own rules were chosen after seeing recent years, 2025 and 2026 included, so every arm's record is flattering.
-- Nothing from 2025-01-02 on was read.
+- No price from 2025-01-02 on was read.
 - This study counts as one trial.
 
 ${source(s, m)}

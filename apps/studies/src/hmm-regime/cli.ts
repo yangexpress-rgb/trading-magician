@@ -89,10 +89,16 @@ interface RegimeFile {
   series: RegimeSeries;
 }
 
-async function readRegime(): Promise<RegimeSeries> {
-  const r = await read<RegimeFile & { definitions: string }>('regime.json');
-  if (r.definitions !== definitionsHash())
-    throw new Error('regime.json was made with other definitions');
+/** Reads an earlier step's output, refused when it came from other definitions or other data. */
+async function readStep<T>(name: string, snapshot: string): Promise<T> {
+  const r = await read<T & { definitions: string; snapshot: string }>(name);
+  if (r.definitions !== definitionsHash() || r.snapshot !== snapshot)
+    throw new Error(`${name} was made with other definitions or other data`);
+  return r;
+}
+
+async function readRegime(snapshot: string): Promise<RegimeSeries> {
+  const r = await readStep<RegimeFile>('regime.json', snapshot);
   if (!r.passed) throw new Error('The look-ahead test did not pass: no result may be read');
   return r.series;
 }
@@ -146,7 +152,7 @@ async function check() {
 
 async function stage1() {
   const s = await readSnapshot(dir);
-  const series = await readRegime();
+  const series = await readRegime(s.manifest.sha256);
   const sessions = sampleSessions(s);
   const stress = decisionStress(series, sessions);
   const started = Date.now();
@@ -184,10 +190,10 @@ async function stage1() {
 
 async function stage2() {
   requireFreeze();
-  if (!(await read<{ counts: { passed: boolean } }>('stage1.json')).counts.passed)
-    throw new Error('Stage 1 did not pass: stage 2 may not run');
   const s = await readSnapshot(dir);
-  const series = await readRegime();
+  if (!(await readStep<Stage1File>('stage1.json', s.manifest.sha256)).counts.passed)
+    throw new Error('Stage 1 did not pass: stage 2 may not run');
+  const series = await readRegime(s.manifest.sha256);
   const sessions = sampleSessions(s);
   const stress = decisionStress(series, sessions);
   const arms: Partial<Record<Arm, unknown>> = {};
@@ -224,7 +230,7 @@ async function placeboRows(snapshot: string): Promise<PlaceboRow[]> {
 async function placebos() {
   requireFreeze();
   const manifest = await read<{ sha256: string }>('manifest.json');
-  const sessions = (await read<{ counts: { sessions: number } }>('stage1.json')).counts.sessions;
+  const sessions = (await readStep<Stage1File>('stage1.json', manifest.sha256)).counts.sessions;
   const done = new Set((await placeboRows(manifest.sha256)).map((r) => r.shift));
   const queue = placeboShifts(sessions, Number(options.runs)).filter((x) => !done.has(x));
   say(`${done.size} placebos done, ${queue.length} to run on ${options.workers} workers`);
@@ -264,7 +270,7 @@ async function placebos() {
 async function placeboWorker() {
   requireFreeze();
   const s = await readSnapshot(dir);
-  const series = await readRegime();
+  const series = await readRegime(s.manifest.sha256);
   const sessions = sampleSessions(s);
   const stress = decisionStress(series, sessions);
   process.on('message', (shift: number) => {
@@ -276,9 +282,10 @@ async function placeboWorker() {
 
 async function verdict() {
   requireFreeze();
-  const two = await read<{ snapshot: string; arms: Record<Arm, { all: Figures }> }>('stage2.json');
-  const rows = await placeboRows(two.snapshot);
-  const sessions = (await read<{ counts: { sessions: number } }>('stage1.json')).counts.sessions;
+  const { sha256 } = await read<Manifest>('manifest.json');
+  const two = await readStep<Stage2File>('stage2.json', sha256);
+  const rows = await placeboRows(sha256);
+  const sessions = (await readStep<Stage1File>('stage1.json', sha256)).counts.sessions;
   const wanted = placeboShifts(sessions, Number(options.runs));
   const byShift = new Map(rows.map((r) => [r.shift, r.figures]));
   const figures = wanted.map((shift) => {
@@ -287,26 +294,29 @@ async function verdict() {
     return f;
   });
   const v = judge(two.arms.C.all, two.arms.E.all, two.arms.F.all, figures, DEFINITIONS.passRule);
-  await save('verdict.json', { ...stamp(two.snapshot), placebos: figures.length, ...v });
+  await save('verdict.json', { ...stamp(sha256), placebos: figures.length, ...v });
   for (const c of v.checks) say(`${c.passed ? 'yes' : 'NO '} ${c.name}: ${c.value} (${c.needed})`);
   say(v.passed ? 'PASS' : 'FAIL');
 }
 
 async function report() {
   const m = await read<Manifest>('manifest.json');
-  const one = await read<Stage1File>('stage1.json');
+  const one = await readStep<Stage1File>('stage1.json', m.sha256);
   const write = async (name: string, text: string) => {
     await writeFile(file(name), text);
     say(`wrote ${file(name)}`);
   };
-  await write('stage1.md', stage1Report(one, await read<RegimeReport>('regime.json'), m));
+  await write(
+    'stage1.md',
+    stage1Report(one, await readStep<RegimeReport>('regime.json', m.sha256), m),
+  );
   if (!existsSync(file('verdict.json'))) return;
   await write(
     'stage2.md',
     stage2Report(
-      await read<Stage2File>('stage2.json'),
+      await readStep<Stage2File>('stage2.json', m.sha256),
       one,
-      await read<Verdict & { placebos: number }>('verdict.json'),
+      await readStep<Verdict & { placebos: number }>('verdict.json', m.sha256),
       m,
     ),
   );
