@@ -12,8 +12,9 @@ year under `<folder>/ml_v1/year=YYYY/`, with `manifest.json` beside them.
 A year whose file holds its last session already is never written again
 (spec §10: an old version a model was trained on is never overwritten), unless
 its members or some of its stored rows were corrected since; the current year
-is written again each day with the new day appended. Prints one JSON line with the rows written per day and the share of NaN per feature on
-the last day (the status row, spec §11).
+is written again each day with the new day appended. Prints one JSON line with
+the rows written per day and the share of NaN per feature on the last day (the
+status row, spec §11).
 """
 
 from __future__ import annotations
