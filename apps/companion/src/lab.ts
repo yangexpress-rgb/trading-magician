@@ -1395,9 +1395,9 @@ export async function labStatus(
      where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   const [fp] = await sql<{ n: number }[]>`
     select count(*)::int as n from lab.bar_state s
-     where s.bar_size = ${BAR} and s.last_day is not null and coalesce((select max(day) from lab.feature x
+     where s.bar_size = ${BAR} and s.last_day is not null and (s.features_stale or coalesce((select max(day) from lab.feature x
        where x.instrument_id = s.instrument_id and x.bar_size = ${BAR}
-         and x.version = ${LAB_LIBRARY_VERSION}), '1900-01-01') < s.last_day`;
+         and x.version = ${LAB_LIBRARY_VERSION}), '1900-01-01') < s.last_day)`;
   const [rk] = await sql<{ d: string | null }[]>`
     select max(day)::text as d from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   const market = await sql<{ symbol: string; last: string | null }[]>`
