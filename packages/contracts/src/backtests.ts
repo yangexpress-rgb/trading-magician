@@ -94,11 +94,18 @@ export interface BacktestRunSummaryDto {
   storeVersion: string | null;
   dataThrough: string | null;
   /**
-   * N817: why a queued run waits while back tests run on the Mac Studio: `studio` (waiting for
-   * it), `studio_offline` (it has not been in contact for 35 minutes) or `studio_options` (the
-   * Studio does not run options back tests yet); null when Railway's worker will take it.
+   * N836: what the Mac Studio's store read for this run before it started, with the days, such as
+   * "daily bars for 2026-12-24 (KO)"; null when it held everything.
    */
-  waitingFor: 'studio' | 'studio_offline' | 'studio_options' | null;
+  storeFetched: string | null;
+  /**
+   * N817: why a queued run waits while back tests run on the Mac Studio: `studio` (waiting for
+   * it) or `studio_offline` (it has not been in contact for 35 minutes); null when Railway's
+   * worker will take it, as it does a run that reads data the Studio does not serve (N836).
+   */
+  waitingFor: 'studio' | 'studio_offline' | null;
+  /** N836: a correction to what the run recorded, shown beside it; null for nearly every run. */
+  runNote: string | null;
   /** N785: a failed run's cause (stopped responding, data or engine) and whether it was retried. */
   failure: RunFailure | null;
   /** N788: where the run's data came from: vendor, feed, adjustment and dates, as one label. */

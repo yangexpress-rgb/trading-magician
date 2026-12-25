@@ -1,4 +1,4 @@
-import type { BarRequest } from '@tm/domain';
+import { isIndicatorOnlyClass, nyDate, type BarRequest } from '@tm/domain';
 import { companionHome, readStoreSettings, STORE_DB, storeHome } from './config';
 import { openRunContext } from './context';
 import { connect, currentStoreVersion } from './db';
@@ -6,7 +6,7 @@ import { createIndexStoreHistory, withIndexHistory } from './index-history';
 import { defaultDeps, instanceServer, resolveInstance, startInstance } from './instance';
 import { makeLog } from './log';
 import { fetchLacking } from './on-demand';
-import { createStoreHistory, createStoreOptionsHistory } from './read';
+import { createStoreHistory, createStoreOptionsHistory, readThroughOf } from './read';
 
 /**
  * The module the Local Companion loads for back tests on the Mac Studio (N817):
@@ -34,6 +34,8 @@ export async function openBarStore() {
   // the bars are then read as they stood in that version, so the run can be read again later
   // even after Alpaca re-adjusts a series, and a nightly update writing meanwhile is not seen.
   let pinned: number | null = null;
+  let asked: string[] = [];
+  let fetched: string[] = [];
   const stocks = createStoreHistory(sql, {
     rounding: { priceDecimals: settings.priceDecimals, roundVolume: settings.roundVolume },
     fiveMinute: settings.fiveMinuteSource,
@@ -48,15 +50,31 @@ export async function openBarStore() {
      * N834: fetches what a run will ask for and the store lacks (a symbol, a series), before the
      * run asks for the version and reads. Null when everything was held.
      */
-    ensure: (requests: readonly BarRequest[]) =>
-      fetchLacking(sql, () => openRunContext(settings, sql, log, true), requests, {
+    ensure: (requests: readonly BarRequest[]) => {
+      asked = [
+        ...new Set(
+          requests.filter((r) => !isIndicatorOnlyClass(r.assetClass)).map((r) => r.symbol),
+        ),
+      ];
+      fetched = [];
+      return fetchLacking(sql, () => openRunContext(settings, sql, log, true), requests, {
         fiveMinute: settings.fiveMinuteSource,
-      }),
+        onFetched: (what) => fetched.push(what),
+      });
+    },
     optionsHistory: () => createStoreOptionsHistory(sql),
     version: async () => {
       const v = await currentStoreVersion(sql);
       pinned = v?.version ?? null;
-      return v;
+      if (!v) return v;
+      // N836: the day the run's own stocks were read through, once `ensure` named them.
+      const own = await readThroughOf(sql, asked, nyDate(new Date()));
+      return {
+        ...v,
+        dataThrough: own ?? v.dataThrough,
+        // What this run's own fetch brought, with the days, recorded on the run.
+        ...(fetched.length ? { fetched: fetched.join('; ') } : {}),
+      };
     },
     close: async () => {
       await sql.end();

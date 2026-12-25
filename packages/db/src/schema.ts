@@ -1428,15 +1428,24 @@ export const backtestRuns = pgTable(
      */
     runnerCommit: text('runner_commit'),
     /**
-     * N817: where the "Back tests run on" setting sent the run when it was claimed
-     * (`railway` or `studio`); null while queued and for runs from before N817.
+     * N836: a correction shown beside what a finished run recorded (such as a wrong commit),
+     * so the record itself is never rewritten. Null for nearly every run.
+     */
+    runNote: text('run_note'),
+    /**
+     * N817: the "Back tests run on" setting the run was claimed under (`railway` or `studio`);
+     * null while queued and for runs from before N817. N836: a run Railway takes because the
+     * Studio cannot serve it keeps `studio` here, with ran_on naming Railway.
      */
     claimedUnder: text('claimed_under'),
-    /**
-     * N817: whether the run's legs trade options (ADR 0123), set when it is queued. The Mac
-     * Studio does not claim such runs yet: it has no options history.
-     */
+    /** N817: whether the run's legs trade options (ADR 0123), set when it is queued. */
     optionsLegs: boolean('options_legs').notNull().default(false),
+    /**
+     * N836: whether the run reads data the Mac Studio's store does not serve yet (options,
+     * hourly bars, 5-minute bars), set when it is queued. Railway's worker takes such a run
+     * whatever the "Back tests run on" setting says, and the Studio never does.
+     */
+    railwayOnly: boolean('railway_only').notNull().default(false),
     /**
      * N824: a run a platform admin sent to one runner whatever the "Back tests run on" setting
      * says (`studio`, for the parity runs before the setting is switched). Railway's worker never
@@ -1450,6 +1459,11 @@ export const backtestRuns = pgTable(
      */
     storeVersion: text('store_version'),
     dataThrough: date('data_through'),
+    /**
+     * N836: what the store read from Alpaca or Railway for this run before it started, with the
+     * days (a sentence); null when it held everything.
+     */
+    storeFetched: text('store_fetched'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdBy: uuid('created_by').notNull(),
@@ -1477,6 +1491,8 @@ export const backtestRuns = pgTable(
     check('backtest_run_ran_on_length', sql`char_length(${t.ranOn}) <= 100`),
     check('backtest_run_ran_commit_length', sql`char_length(${t.ranCommit}) <= 64`),
     check('backtest_run_runner_commit_length', sql`char_length(${t.runnerCommit}) <= 64`),
+    check('backtest_run_store_fetched_length', sql`char_length(${t.storeFetched}) <= 500`),
+    check('backtest_run_note_length', sql`char_length(${t.runNote}) <= 500`),
     check(
       'backtest_run_claimed_under',
       sql`${t.claimedUnder} is null or ${t.claimedUnder} in ('railway', 'studio')`,

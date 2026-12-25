@@ -37,7 +37,12 @@ export interface StudioBacktestsOptions {
   /** The market store; absent when none is set up on this computer, and nothing is claimed. */
   openStore?: OpenBarStore | undefined;
   execute: BacktestExecutor;
-  /** The code commit the companion runs (recorded as ran_commit). */
+  /**
+   * The engine's code commit now, recorded as ran_commit. Read at every claim (N836): each run
+   * is a new process from the checkout as it stands, which can move while the companion runs.
+   */
+  engineCommit: () => string | null;
+  /** The commit the companion itself started from; sent beside the engine's when they differ. */
   commit: string | null;
   now?: () => Date;
   log?: (line: string) => void;
@@ -98,8 +103,12 @@ export class StudioBacktests {
     if (!version) return { skipped: 'the market store has no finished version yet' };
     let answer: BacktestClaimAnswer;
     try {
+      const engine = this.options.engineCommit();
       answer = await this.options.cloud.ask<BacktestClaimAnswer>('backtest_claim', {
-        commit: this.options.commit,
+        commit: engine,
+        ...(this.options.commit && this.options.commit !== engine
+          ? { runnerCommit: this.options.commit }
+          : {}),
         store: version,
       });
     } catch (error) {

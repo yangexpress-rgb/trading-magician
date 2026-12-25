@@ -54,6 +54,8 @@ import {
   backtestWaitingFor,
   type BacktestRunsOn,
   type BacktestWaitingFor,
+  STUDIO_PINNED_BARS,
+  studioServes,
 } from './backtest-studio';
 import {
   backtestPositionPages,
@@ -149,11 +151,15 @@ export interface BacktestRunSummary {
    */
   storeVersion: string | null;
   dataThrough: string | null;
+  /** N836: what the store read for this run before it started, with the days; null for nothing. */
+  storeFetched: string | null;
   /**
-   * N817: why a queued run waits while back tests run on the Mac Studio (waiting for it, it is
-   * offline, or the run trades options, which the Studio does not run yet); null otherwise.
+   * N817: why a queued run waits while back tests run on the Mac Studio (waiting for it, or it
+   * is offline); null otherwise, also for a run Railway takes (N836).
    */
   waitingFor: BacktestWaitingFor | null;
+  /** N836: a correction to what the run recorded, shown beside it; null for nearly every run. */
+  runNote: string | null;
   /** N785 (spec Dec 18 P2-6): a failed run's cause and whether it was retried; else null. */
   failure: RunFailure | null;
   /** N788 (spec Dec 18 P2-9): where the run's data came from, as one label. */
@@ -239,7 +245,9 @@ const summaryColumns = {
   claimedUnder: backtestRuns.claimedUnder,
   storeVersion: backtestRuns.storeVersion,
   dataThrough: backtestRuns.dataThrough,
-  optionsLegs: backtestRuns.optionsLegs,
+  storeFetched: backtestRuns.storeFetched,
+  runNote: backtestRuns.runNote,
+  railwayOnly: backtestRuns.railwayOnly,
   pinnedRunner: backtestRuns.pinnedRunner,
   attempts: backtestRuns.attempts,
 };
@@ -262,7 +270,7 @@ type SummaryRow = Omit<
   progress: unknown;
   attempts: number;
   claimedUnder: string | null;
-  optionsLegs: boolean;
+  railwayOnly: boolean;
   pinnedRunner: string | null;
 };
 
@@ -271,11 +279,11 @@ type StoredSummary = BacktestMetrics & { outcome?: RunOutcome };
 
 const toSummary = ({
   attempts,
-  optionsLegs: _optionsLegs,
+  railwayOnly: _railwayOnly,
   pinnedRunner: _pinnedRunner,
   ...r
 }: SummaryRow): BacktestRunSummary => {
-  void _optionsLegs;
+  void _railwayOnly;
   void _pinnedRunner;
   const stored = r.metrics as StoredSummary | null;
   const { outcome, ...metrics } = stored ?? ({} as StoredSummary);
@@ -322,7 +330,7 @@ async function summarise(tx: Transaction, rows: SummaryRow[]): Promise<BacktestR
           waitingFor: backtestWaitingFor(
             {
               status: r.status,
-              optionsLegs: rows[i]?.optionsLegs ?? false,
+              railwayOnly: rows[i]?.railwayOnly ?? false,
               pinnedRunner: rows[i]?.pinnedRunner ?? null,
             },
             status,
@@ -412,27 +420,29 @@ export async function startBacktest(
     ? fitMachineInputs(atCapital)
     : await fitInputs(tx, rules as StrategyDefinition, atCapital);
   // Refuse a run too big for the worker before it is queued (ADR 0081).
-  const tooBig = workloadProblem(
-    machine
-      ? planMachineSeries(machine, runInputs)
-      : rules?.process
-        ? planProcessSeries(rules, runInputs)
-        : planSeries(
-            rules as StrategyDefinition,
-            runInputs,
-            plannedMembers(rules as StrategyDefinition, runInputs),
-          ),
-  );
+  const plans = machine
+    ? planMachineSeries(machine, runInputs)
+    : rules?.process
+      ? planProcessSeries(rules, runInputs)
+      : planSeries(
+          rules as StrategyDefinition,
+          runInputs,
+          plannedMembers(rules as StrategyDefinition, runInputs),
+        );
+  const tooBig = workloadProblem(plans);
   if (tooBig) throw new StrategyError('invalid_state', tooBig);
 
   const optionsLegs = needsOptionsHistory({
     definition: machine ? machineCarrier(machine) : (rules as StrategyDefinition),
     ...(machine ? { machine } : {}),
   });
-  if (options.pinnedRunner && optionsLegs) {
+  const reads = { optionsLegs, intervals: new Set(plans.map((p) => p.spec.interval)) };
+  if (options.pinnedRunner && !studioServes(reads, STUDIO_PINNED_BARS)) {
     throw new StrategyError(
       'invalid_state',
-      'Options back tests can’t run on the Mac Studio yet: it has no options history',
+      optionsLegs
+        ? 'Options back tests can’t run on the Mac Studio yet: it has no options history'
+        : 'Hourly back tests can’t run on the Mac Studio yet: its store has no hourly bars',
     );
   }
 
@@ -448,8 +458,9 @@ export async function startBacktest(
       definitionHash: pinned.row.draftHash,
       inputs: runInputs,
       dataSource: BACKTEST_DATA_SOURCE,
-      // N817: the Mac Studio has no options history yet, so it leaves these runs waiting.
       optionsLegs,
+      // N836: what the Mac Studio's store cannot serve goes to Railway, whatever the setting.
+      railwayOnly: !options.pinnedRunner && !studioServes(reads),
       pinnedRunner: options.pinnedRunner ?? null,
       createdBy: userId,
     })

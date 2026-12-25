@@ -3,8 +3,9 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * The code commit the companion runs (N817): recorded as a Studio back test's ran_commit and
- * sent with each hello, so Settings can show it. TM_COMPANION_COMMIT names it; otherwise the
+ * The code commit of the copy the companion runs from (N817): read when it starts, for its hello
+ * and so Settings can show it, and again at each back test's claim (N836), because each back test
+ * runs in a new process from the files as they are then: that is its ran_commit. TM_COMPANION_COMMIT names it; otherwise the
  * repository copy the companion runs from is asked. Null when neither says.
  */
 export const COMMIT_ENV = 'TM_COMPANION_COMMIT';

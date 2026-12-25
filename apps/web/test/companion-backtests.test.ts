@@ -128,7 +128,11 @@ const result = (trades: unknown[] = []) => ({
   warnings: [],
 });
 
-const STORE = { version: '7', dataThrough: '2026-12-23' };
+const STORE = {
+  version: '7',
+  dataThrough: '2026-12-23',
+  fetched: 'daily bars for 2026-12-23 (KO)',
+};
 
 beforeAll(async () => {
   t = await createTestDatabase();
@@ -262,6 +266,7 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
       status: 'completed',
       storeVersion: '7',
       dataThrough: '2026-12-23',
+      storeFetched: 'daily bars for 2026-12-23 (KO)',
       claimedUnder: 'studio',
       engineVersion: 'test-engine',
     });

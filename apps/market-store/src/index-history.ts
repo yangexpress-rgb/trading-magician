@@ -171,13 +171,17 @@ export async function heldIndices(sql: Sql): Promise<Set<string>> {
  * that could not be read. The Fear & Greed days are left out: the app no
  * longer collects them (N806).
  */
-export async function indicesBehind(sql: Sql, day: string): Promise<string[]> {
+export async function indicesBehind(
+  sql: Sql,
+  day: string,
+  only?: readonly string[],
+): Promise<string[]> {
   const rows = await sql<
     { symbol: string; last_day: string | null; source: string; fred_by_design: boolean }[]
   >`SELECT DISTINCT ON (symbol) symbol, last_day::text AS last_day, source, fred_by_design
       FROM store.index_history ORDER BY symbol, version DESC`;
   const held = new Map(rows.map((r) => [r.symbol, r]));
-  return INDEX_LISTINGS.filter((l) => !l.platform)
+  return INDEX_LISTINGS.filter((l) => !l.platform && (!only || only.includes(l.symbol)))
     .filter((l) => {
       const h = held.get(l.symbol);
       return !h || (h.last_day ?? '') < day || (h.source === 'fred' && !h.fred_by_design);

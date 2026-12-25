@@ -26,6 +26,7 @@ import {
 } from './client';
 import { fetchOpeningAuctions } from './auctions';
 import { ALPACA_DATA_FEED } from './endpoints';
+import { intradayBarAsServed } from './intraday-price';
 import type { AlpacaAccount, AlpacaBar, AlpacaBarsPage, AlpacaSnapshot } from './types';
 
 /**
@@ -253,17 +254,18 @@ export function createAlpacaHistory(
   /**
    * Each symbol's official open by date, on the request's adjustment: the
    * auction price times the day's adjustment factor, read as adjusted over
-   * unadjusted close of the same bar. Undefined when Alpaca gives no auctions.
+   * unadjusted close of the same bar. Undefined when Alpaca gives no auctions. The unadjusted
+   * bars read for it are kept: 5-minute prices are read against them (N836).
    */
   const auctionOpens = async (
     req: BarRequest,
     symbols: readonly string[],
     adjusted: Map<string, AlpacaBar[]>,
-  ): Promise<Map<string, Map<string, number>> | undefined> => {
+  ): Promise<Auctions | undefined> => {
     if (!options.openingAuctions) return undefined;
     try {
       const auctions = await fetchOpeningAuctions(client, symbols, req.from, req.to, call);
-      if (req.adjustment === 'none') return auctions;
+      if (req.adjustment === 'none') return { opens: auctions };
       const unadjusted = await fetchRaw({ ...req, adjustment: 'none' }, symbols);
       const out = new Map<string, Map<string, number>>();
       for (const [symbol, byDate] of auctions) {
@@ -282,15 +284,21 @@ export function createAlpacaHistory(
         }
         out.set(symbol, opens);
       }
-      return out;
+      return { opens: out, unadjusted };
     } catch (e) {
       if (e instanceof AlpacaRateLimitError) throw e;
       // Not on the plan (403) or not answered: the first trade stays the open, and the run says so.
       return undefined;
     }
   };
-  const opensFor = (opens: Map<string, Map<string, number>> | undefined, symbol: string) =>
-    options.openingAuctions ? { opens: opens?.get(symbol), asked: opens !== undefined } : undefined;
+  const opensFor = (auctions: Auctions | undefined, symbol: string) =>
+    options.openingAuctions
+      ? {
+          opens: auctions?.opens.get(symbol),
+          asked: auctions !== undefined,
+          unadjusted: auctions?.unadjusted?.get(symbol),
+        }
+      : undefined;
   const getBars = async (req: BarRequest): Promise<BarSeries> => {
     const problem = requestProblem(req);
     if (problem) throw problem;
@@ -376,7 +384,7 @@ export function createAlpacaHistory(
             }
             continue;
           }
-          let opens: Map<string, Map<string, number>> | undefined;
+          let opens: Auctions | undefined;
           try {
             opens = await auctionOpens(first, symbols, raw);
           } catch (e) {
@@ -393,6 +401,12 @@ export function createAlpacaHistory(
       return out;
     },
   };
+}
+
+/** Each symbol's official opens by date, and the unadjusted bars read to adjust them. */
+interface Auctions {
+  opens: Map<string, Map<string, number>>;
+  unadjusted?: Map<string, AlpacaBar[]>;
 }
 
 /** Why Alpaca can't answer a request, before asking. */
@@ -437,7 +451,11 @@ function toSeries(
   req: BarRequest,
   raw: readonly AlpacaBar[],
   cutoff: number,
-  auction?: { opens: Map<string, number> | undefined; asked: boolean },
+  auction?: {
+    opens: Map<string, number> | undefined;
+    asked: boolean;
+    unadjusted: readonly AlpacaBar[] | undefined;
+  },
 ): BarSeries {
   const warnings: string[] = [];
   if (auction) warnings.push(auction.asked ? AUCTION_OPENS_WARNING : AUCTION_OPENS_MISSING_WARNING);
@@ -449,7 +467,11 @@ function toSeries(
     warnings.push('Alpaca bars here cover the regular session only');
   }
   const bars: Bar[] = [];
-  for (const b of raw) {
+  const unadjusted =
+    req.interval === '5m' ? new Map(auction?.unadjusted?.map((b) => [b.t, b])) : undefined;
+  for (const served of raw) {
+    const base = unadjusted?.get(served.t);
+    const b = base ? intradayBarAsServed(served, base) : served;
     const start = Date.parse(b.t);
     const date = nyDate(new Date(req.interval === '1d' ? start + 12 * HOUR : start));
     if (date < req.from || date > req.to) continue;

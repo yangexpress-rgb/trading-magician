@@ -265,7 +265,8 @@ export const FETCH_REQUESTS = {
   core_mirror: CoreMirrorRequest,
   /**
    * N817: the Studio's commit and its market store, recorded on the run it is handed. `commit`
-   * is the engine's (ran_commit); N820: `runnerCommit`, the companion's own, when it differs
+   * is the engine's (ran_commit), read at this ask (N836); N820: `runnerCommit`, the companion's
+   * own, as it started, when it differs
    * (runner_commit). Optional, so companions from before N820 still ask.
    */
   backtest_claim: z.object({

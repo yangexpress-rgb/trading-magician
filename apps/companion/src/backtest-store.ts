@@ -18,6 +18,8 @@ export interface StudioStoreVersion {
   version: string;
   /** YYYY-MM-DD; null when the store does not say. */
   dataThrough: string | null;
+  /** N836: what `ensure` read for this run, with the days; absent when it held everything. */
+  fetched?: string | null;
 }
 
 export interface StudioBarStore {
@@ -66,11 +68,16 @@ export async function loadBarStore(path: string): Promise<OpenBarStore> {
       ...(store.ensure ? { ensure: store.ensure.bind(store) } : {}),
       // A store that numbers its versions gives a number; it is recorded as text.
       version: async () => {
-        const v = (await store.version()) as { version: unknown; dataThrough: unknown } | null;
+        const v = (await store.version()) as {
+          version: unknown;
+          dataThrough: unknown;
+          fetched?: unknown;
+        } | null;
         if (!v) return null;
         return {
           version: String(v.version),
           dataThrough: typeof v.dataThrough === 'string' ? v.dataThrough.slice(0, 10) : null,
+          ...(typeof v.fetched === 'string' ? { fetched: v.fetched.slice(0, 500) } : {}),
         };
       },
       close: () => store.close(),

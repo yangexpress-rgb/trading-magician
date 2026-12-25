@@ -235,6 +235,37 @@ export async function readWholeHistory(
 }
 
 /**
+ * The days since these held instruments were last read, up to `days.to` (N836): bars, adjusted
+ * bars (an instrument Alpaca re-adjusted meanwhile is read whole), auctions and actions, as the
+ * nightly update reads them, for only the instruments a back test needs now.
+ */
+export async function readRecentDays(
+  ctx: RunContext,
+  known: readonly ScopeInstrument[],
+  days: { readThrough: string; today: string; to: string },
+  version: number,
+): Promise<void> {
+  const range = { from: addDays(days.readThrough, -REFETCH_DAYS), to: days.to };
+  await ingestDailyBars(ctx.sql, ctx.vendor, known, range, version, ctx.log);
+  await ingestAdjusted(ctx, known, range, version, ctx.scopeFrom);
+  await ingestAuctions(ctx.sql, ctx.vendor, known, range, version, ctx.log);
+  await ingestCorporateActions(
+    ctx.sql,
+    ctx.vendor,
+    await symbolsWithHistory(
+      ctx.sql,
+      known.map((i) => i.instrumentId),
+    ),
+    {
+      from: addDays(days.readThrough, -ACTIONS_BACK_DAYS),
+      to: addDays(days.today, ACTIONS_AHEAD_DAYS),
+    },
+    version,
+    ctx.log,
+  );
+}
+
+/**
  * Alpaca's split-adjusted and split-and-dividend daily bars as served (N823), over `range`.
  * With `wholeFrom`, an instrument with a held day answered differently has been re-adjusted
  * by Alpaca since it was read: its whole adjusted history, from `wholeFrom`, is read again so

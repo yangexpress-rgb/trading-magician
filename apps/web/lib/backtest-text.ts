@@ -237,7 +237,12 @@ export function failureText(f: RunFailure): string {
  */
 export function ranOnText(
   run: Pick<BacktestRunSummaryDto, 'ranOn' | 'ranCommit'> &
-    Partial<Pick<BacktestRunSummaryDto, 'runnerCommit' | 'storeVersion' | 'dataThrough'>>,
+    Partial<
+      Pick<
+        BacktestRunSummaryDto,
+        'runnerCommit' | 'claimedUnder' | 'storeVersion' | 'dataThrough' | 'storeFetched'
+      >
+    >,
 ): string {
   if (!run.ranOn) return 'Ran on: not recorded';
   const short = (c: string | null | undefined) => (c ? c.slice(0, 8) : 'not known');
@@ -245,11 +250,14 @@ export function ranOnText(
   const line = twoCommits
     ? `Ran on: ${run.ranOn}, engine ${short(run.ranCommit)} · runner ${short(run.runnerCommit)}`
     : `Ran on: ${run.ranOn}, commit ${short(run.ranCommit)}`;
+  // N836: the setting said the Mac Studio, and the run went to Railway all the same.
+  if (run.claimedUnder === 'studio' && !run.storeVersion && run.ranOn !== 'Mac Studio')
+    return `${line} · sent there because the Mac Studio's store doesn't have the data this run reads`;
   // N817 (ADR 0223, decision 5): a Studio run names the market store it read.
   if (!run.storeVersion) return line;
   return `${line} · market store version ${run.storeVersion}, data through ${
     run.dataThrough ? formatDay(run.dataThrough) : 'not known'
-  }`;
+  }${run.storeFetched ? ` · read for this run before it started: ${run.storeFetched}` : ''}`;
 }
 
 /**
@@ -259,7 +267,6 @@ export function ranOnText(
 export const WAITING_TEXT: Record<NonNullable<BacktestRunSummaryDto['waitingFor']>, string> = {
   studio: 'Waiting for the Mac Studio',
   studio_offline: 'The Mac Studio is offline; this run waits until it is back',
-  studio_options: 'Options back tests are not yet supported on the Mac Studio',
 };
 
 /** N783: where a run's capital came from, in words. */

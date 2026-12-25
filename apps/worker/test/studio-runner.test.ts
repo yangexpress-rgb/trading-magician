@@ -141,6 +141,7 @@ function studio() {
     cloud,
     openStore: async () => store,
     execute: (text, hooks) => executeWorkPackage(text, store, hooks),
+    engineCommit: () => COMMIT,
     commit: COMMIT,
     now: () => SATURDAY,
     every: () => () => undefined,

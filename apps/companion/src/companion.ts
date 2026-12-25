@@ -398,6 +398,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             cloud,
             openStore,
             execute: forkExecutor({ storeModule }),
+            engineCommit: () => companionCommit(),
             commit,
             log: options.log,
           })

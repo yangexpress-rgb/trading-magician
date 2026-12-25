@@ -14,8 +14,8 @@ import {
 } from '../src/db';
 import { createIndexStoreHistory, withIndexHistory } from '../src/index-history';
 import { intradayThrough } from '../src/intraday';
-import { fetchLacking } from '../src/on-demand';
-import { createStoreHistory } from '../src/read';
+import { fetchLacking, type OnDemandOptions } from '../src/on-demand';
+import { createStoreHistory, readThroughOf } from '../src/read';
 import { backfillDaily, updateNightly, withRunLock, type RunContext } from '../src/run';
 import type { IntradayVendor, MarketDataVendor } from '../src/vendor';
 
@@ -151,8 +151,11 @@ const request = (symbol: string, patch: Partial<BarRequest> = {}): BarRequest =>
 });
 const VIX = request('VIX', { assetClass: 'index' });
 const now = () => NOW;
-const ensure = (requests: BarRequest[], patch: Partial<RunContext> = {}) =>
-  fetchLacking(sql, async () => ctx(patch), requests, { now, waitMs: 50 });
+const ensure = (
+  requests: BarRequest[],
+  patch: Partial<RunContext> = {},
+  options: Pick<OnDemandOptions, 'onFetched'> = {},
+) => fetchLacking(sql, async () => ctx(patch), requests, { now, waitMs: 50, ...options });
 /** Bars as a run reads them: pinned to the newest finished version. */
 const read = async (r: BarRequest) => {
   const pinned = (await currentStoreVersion(sql))?.version ?? null;
@@ -234,7 +237,7 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     failOn = 'all PEP';
     const got = await ensure([request('PEP')]);
     failOn = null;
-    expect(got).toMatch(/Daily bars for PEP could not be fetched: Alpaca went away/);
+    expect(got).toMatch(/Whole daily history of PEP could not be fetched: Alpaca went away/);
     await expect(read(request('PEP', { adjustment: 'split_only' }))).rejects.toThrow(/PEP/);
     expect(await ensure([request('PEP')])).toBeNull();
     expect((await read(request('PEP'))).bars).toHaveLength(5);
@@ -263,6 +266,71 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     calls = [];
     await updateNightly(ctx());
     expect(calls.filter((c) => c.startsWith('1Min'))).toEqual([]);
+  });
+
+  it('reads the days a run needs past the last update, and never runs short (N836)', async () => {
+    // The store as an update two sessions ago left it: KO and VIX end on June 12.
+    const cut = async () => {
+      await sql`DELETE FROM store.bar_1d_raw WHERE day > '2024-06-12'`;
+      await sql`DELETE FROM store.bar_1d_adj WHERE day > '2024-06-12'`;
+      await sql`UPDATE store.coverage SET wanted_to = '2024-06-12' WHERE series = 'bar_1d'`;
+      await sql`UPDATE store.index_history SET last_day = '2024-06-12', digest = 'older',
+        days = (SELECT jsonb_agg(d) FROM jsonb_array_elements(days) d WHERE d->>0 <= '2024-06-12')`;
+    };
+    await cut();
+    expect((await read(request('KO'))).bars).toHaveLength(3);
+    // A run that ends inside what is held asks for nothing.
+    calls = [];
+    expect(await ensure([request('KO', { to: '2024-06-12' })])).toBeNull();
+    expect(calls).toEqual([]);
+    // Refused with the reason when the days cannot be read.
+    failOn = 'raw KO';
+    expect(await ensure([request('KO')])).toMatch(
+      /Daily bars for 2024-06-13 and 2024-06-14 \(KO\) could not be fetched: Alpaca went away/,
+    );
+    failOn = null;
+    calls = [];
+    const fetched: string[] = [];
+    const onFetched = (what: string) => void fetched.push(what);
+    expect(await ensure([request('KO'), VIX], {}, { onFetched })).toBeNull();
+    expect(calls).toEqual(['raw KO', 'split KO', 'all KO']);
+    // What the run's record says, with the days.
+    expect(fetched).toEqual([
+      'the index history of VIX',
+      'daily bars for 2024-06-13 and 2024-06-14 (KO)',
+    ]);
+    expect((await read(request('KO'))).bars).toHaveLength(5);
+    expect((await read(VIX)).bars).toHaveLength(5);
+    // Only the run's own stocks were read; its data-through day is theirs.
+    expect(await readThroughOf(sql, ['KO'], '2024-06-14')).toBe('2024-06-14');
+    expect(await readThroughOf(sql, ['KO', 'TQQQ'], '2024-06-14')).toBe('2024-06-12');
+    calls = [];
+    expect(await ensure([request('KO'), VIX])).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a run whose index copy is behind and cannot be copied (N836)', async () => {
+    await sql`UPDATE store.index_history SET last_day = '2024-06-12'`;
+    const broken: IndexMirrorSource = {
+      indexPage: () => Promise.reject(new Error('Railway did not answer')),
+    };
+    expect(await ensure([VIX], { indices: broken })).toMatch(
+      /The index history of VIX could not be fetched: Railway did not answer/,
+    );
+    // A fresh copy that ends as early is all there is: the run goes on, and its bars say so.
+    const early: IndexMirrorSource = {
+      indexPage: async () => {
+        const page = await indices.indexPage({});
+        return {
+          ...page,
+          rows: page.rows.map((r) =>
+            r.kind === 'file' ? { ...r, digest: 'd2', days: r.days.slice(0, 3) } : r,
+          ),
+        };
+      },
+    };
+    expect(await ensure([VIX], { indices: early })).toBeNull();
+    expect((await read(VIX)).warnings.join()).toMatch(/copy of VIX ends on 2024-06-12/);
   });
 
   it('waits for another writer, then says so', async () => {

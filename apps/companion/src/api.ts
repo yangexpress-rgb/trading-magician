@@ -255,7 +255,7 @@ export class CompanionClient {
   backtestComplete(
     runId: string,
     resultJson: string,
-    store: { version: string; dataThrough: string | null },
+    store: { version: string; dataThrough: string | null; fetched?: string | null },
   ): Promise<z.infer<typeof BacktestStatusReply>> {
     return this.call('POST', this.backtestPath(runId, 'complete'), BacktestStatusReply, undefined, {
       raw: `{"result":${resultJson},"store":${JSON.stringify(store)}}`,

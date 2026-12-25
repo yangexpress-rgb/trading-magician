@@ -63,7 +63,7 @@ export async function claimForStudio(
         continue;
       }
       // A run queued before N817 has no options flag; the Studio has no options history, so
-      // it goes back to wait, marked, and is not taken again.
+      // it goes back to the queue marked for Railway's worker (N836).
       if (
         needsOptionsHistory({
           definition: work.definition,

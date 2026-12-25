@@ -1,4 +1,4 @@
-import { LAB_HOST_OFFLINE_AFTER_MS } from '@tm/domain';
+import { LAB_HOST_OFFLINE_AFTER_MS, type BarInterval } from '@tm/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAudit } from './audit';
@@ -9,8 +9,10 @@ import { backtestRuns } from './schema';
  * Back tests on the Mac Studio (N817, ADR 0223 decisions 5 and 9). One owner's setting says
  * where back tests run: on Railway's worker (the default) or on the Mac Studio, the ML host,
  * through its companion. Nothing switches it by itself, and nothing falls back: while it is
- * the Studio, Railway's worker claims none (`claim_backtest_run`) and runs wait in the queue
- * until the Studio claims them (`claim_studio_backtest_run`), saying why they wait. The
+ * the Studio, runs wait in the queue until the Studio claims them (`claim_studio_backtest_run`),
+ * saying why they wait. The one exception is stated, not a fallback (N836): a run that reads
+ * data the Studio's store does not serve is marked when it is queued (`studioServes`) and goes
+ * to Railway's worker (`claim_backtest_run`), and its "Ran on" says so. The
  * companion never accepts connections: it claims, renews, finishes and hands back runs with
  * outbound calls under its pairing token, holding each lease as `studio:<connection id>`.
  */
@@ -30,8 +32,26 @@ export const STUDIO_MAX_ATTEMPTS = 2;
  */
 export const STUDIO_OFFLINE_AFTER_MS = LAB_HOST_OFFLINE_AFTER_MS;
 
+/**
+ * The bar sizes the Studio's store serves to every back test (N836). It has no hourly bars, and
+ * its 1-minute bars, which 5-minute ones are built from, are not backfilled yet: add '5m' here
+ * once `backfill-minute` is done and 5-minute pairs match Railway's.
+ */
+export const STUDIO_BARS: readonly BarInterval[] = ['1d'];
+/**
+ * The sizes a run pinned to the Studio may read (N824): 5-minute bars too, which the store then
+ * fetches for that run alone (N834), so 5-minute pairs can be compared before they are routed.
+ */
+export const STUDIO_PINNED_BARS: readonly BarInterval[] = ['1d', '5m'];
+
+/** Whether the Studio's store serves everything a run reads: no options, only these bars (N836). */
+export const studioServes = (
+  run: { optionsLegs: boolean; intervals: Iterable<BarInterval> },
+  bars: readonly BarInterval[] = STUDIO_BARS,
+): boolean => !run.optionsLegs && [...run.intervals].every((i) => bars.includes(i));
+
 /** Why a queued run waits, when the setting is the Studio (null: it waits for Railway's worker). */
-export type BacktestWaitingFor = 'studio' | 'studio_offline' | 'studio_options';
+export type BacktestWaitingFor = 'studio' | 'studio_offline';
 
 export interface BacktestRunnerStatus {
   runsOn: BacktestRunsOn;
@@ -84,13 +104,14 @@ export async function backtestRunnerStatus(
 
 /** Why a queued run waits under this status; null when Railway's worker will take it. */
 export function backtestWaitingFor(
-  run: { status: string; optionsLegs: boolean; pinnedRunner?: string | null },
+  run: { status: string; railwayOnly: boolean; pinnedRunner?: string | null },
   status: BacktestRunnerStatus,
 ): BacktestWaitingFor | null {
   // N824: a run pinned to the Studio waits for it whatever the setting says.
-  const toStudio = status.runsOn === 'studio' || run.pinnedRunner === 'studio';
+  // N836: a run the Studio cannot serve goes to Railway's worker whatever the setting says.
+  const toStudio =
+    run.pinnedRunner === 'studio' || (status.runsOn === 'studio' && !run.railwayOnly);
   if (run.status !== 'queued' || !toStudio) return null;
-  if (run.optionsLegs) return 'studio_options';
   return status.studio?.online ? 'studio' : 'studio_offline';
 }
 
@@ -98,7 +119,6 @@ export function backtestWaitingFor(
 export const BACKTEST_WAITING_TEXT: Record<BacktestWaitingFor, string> = {
   studio: 'Waiting for the Mac Studio',
   studio_offline: 'The Mac Studio is offline; this run waits until it is back',
-  studio_options: 'Options back tests are not yet supported on the Mac Studio',
 };
 
 /**
@@ -163,6 +183,8 @@ export interface StudioStore {
   version: string;
   /** YYYY-MM-DD; null when the store does not say. */
   dataThrough: string | null;
+  /** N836: what the store read for this run before it started, with the days. */
+  fetched?: string | null | undefined;
 }
 
 /** Records the store the Studio reads this run's bars from. False if the lease is gone. */
@@ -174,7 +196,11 @@ export async function recordStudioStore(
 ): Promise<boolean> {
   const rows = await tx
     .update(backtestRuns)
-    .set({ storeVersion: store.version.slice(0, 64), dataThrough: store.dataThrough })
+    .set({
+      storeVersion: store.version.slice(0, 64),
+      dataThrough: store.dataThrough,
+      storeFetched: store.fetched?.slice(0, 500) ?? null,
+    })
     .where(held(runId, worker))
     .returning({ id: backtestRuns.id });
   return rows.length > 0;
@@ -183,7 +209,8 @@ export async function recordStudioStore(
 /**
  * Hands a run back to the queue untouched (N817): the Studio stops it before an index-outlook
  * window, or finds it trades options. The attempt is not counted, and what the claim wrote
- * is cleared. With `optionsLegs` the run is marked so the Studio does not take it again.
+ * is cleared. With `optionsLegs` the run is marked for Railway's worker, which then takes it
+ * whatever the setting (N836), and any pin to the Studio is dropped.
  */
 export async function releaseRun(
   tx: Transaction,
@@ -206,7 +233,8 @@ export async function releaseRun(
       claimedUnder: null,
       storeVersion: null,
       dataThrough: null,
-      ...(options.optionsLegs ? { optionsLegs: true } : {}),
+      storeFetched: null,
+      ...(options.optionsLegs ? { optionsLegs: true, railwayOnly: true, pinnedRunner: null } : {}),
     })
     .where(held(runId, worker))
     .returning({ id: backtestRuns.id });

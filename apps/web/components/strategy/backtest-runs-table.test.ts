@@ -49,6 +49,8 @@ function run(
     storeVersion: null,
     dataThrough: null,
     waitingFor: null,
+    runNote: null,
+    storeFetched: null,
     failure: null,
     provenance: {
       key: 'alpaca-sip',
