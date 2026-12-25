@@ -2,10 +2,17 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { LabRunsAnswer } from '@tm/db';
-import { LAB_DEFAULT_OBJECTIVE, LabRunStatePush, type LabRunSpec } from '@tm/domain';
+import {
+  LAB_DEFAULT_OBJECTIVE,
+  LAB_LIBRARY_VERSION,
+  LabRunStatePush,
+  type LabRunSpec,
+} from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CompanionClient } from '../src/api';
 import { localDatabase } from '../src/features';
+import { LAB_SCHEMA, rankMembers } from '../src/lab';
+import { LabRunWaits } from '../src/lab-ready';
 import { LabRuns, noEngine, type LabRunExecutor } from '../src/lab-runs';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
@@ -139,5 +146,80 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     >`select status from lab.run where id = ${ids(2)}`;
     expect(row?.status).toBe('cancelled');
     expect(runs.running).toBeUndefined();
+  });
+
+  it('holds a run while features or ranks are worked out again, says why, then starts it (N842)', async () => {
+    const A = ids(900);
+    for (const ddl of LAB_SCHEMA) await store.sql.unsafe(ddl);
+    await store.sql`insert into lab.bar_state (instrument_id, bar_size, status, features_stale)
+      values (${A}, '1d', 'ok', true)`;
+    pushes.length = 0;
+    let runsOfWork = 0;
+    let scored = 0;
+    let changedUnderIt = true;
+    const executor: LabRunExecutor = async () => {
+      runsOfWork += 1;
+      if (changedUnderIt) throw new LabRunWaits('Waiting: it changed.');
+    };
+    let t = Date.parse('2026-12-17T07:00:00Z');
+    const runs = new LabRuns(store.sql, client, cloud, executor, {
+      now: () => new Date((t += 1_000)),
+      lockbox: async () => {
+        scored += 1;
+      },
+    });
+    const opening = {
+      id: ids(901),
+      runId: ids(3),
+      runNo: 3,
+      candidateKey: '0:le:0.2',
+      atoms: [{ col: 0, column: 'rsi:2', side: 'le' as const, q: 0.2, level: 18.5 }],
+      objective: { win: LAB_DEFAULT_OBJECTIVE.win, costs: { slippageBps: 5 } },
+      lockbox: { from: '2024-01-02', to: '2024-03-28' },
+    };
+    answer = { host: true, runs: [spec(3), spec(4)], cancelled: [], openings: [opening] };
+    expect(await runs.pass()).toMatchObject({ received: 2, started: null, lockboxes: 0 });
+    // The cloud has both now. The reason goes up once, not on every pass.
+    answer = { host: true, runs: [], cancelled: [], openings: [opening] };
+    expect(await runs.pass()).toMatchObject({ started: null });
+    expect([runsOfWork, scored]).toEqual([0, 0]);
+    expect(pushes.map((p) => [p.runId, p.status, p.message])).toEqual([
+      [ids(3), 'received', null],
+      [ids(4), 'received', null],
+      [ids(3), 'received', expect.stringMatching(/^Waiting: the features of 1 stock are being/)],
+    ]);
+
+    // Cancelling works while it waits; the next run then says why it waits.
+    answer = { host: true, runs: [], cancelled: [ids(3)], openings: [] };
+    expect(await runs.pass()).toMatchObject({ cancelled: 1, started: null });
+    expect(pushes.at(-1)).toMatchObject({ runId: ids(4), status: 'received' });
+
+    // The features are done and the ranks are not: it still waits.
+    await store.sql`update lab.bar_state set features_stale = false`;
+    await store.sql`insert into lab.feature (instrument_id, bar_size, version, day, v)
+      values (${A}, '1d', ${LAB_LIBRARY_VERSION}, '2024-01-02', '{1}')`;
+    answer = { host: true, runs: [], cancelled: [], openings: [] };
+    expect(await runs.pass()).toMatchObject({ started: null });
+    expect(pushes.at(-1)?.message).toMatch(/^Waiting: every day's ranks/);
+
+    // Finished: it starts. The store changes as the engine reads it, so it waits again.
+    await store.sql`insert into lab.rank_state (bar_size, version, members)
+      values ('1d', ${LAB_LIBRARY_VERSION}, ${await rankMembers(store.sql)})`;
+    expect(await runs.pass()).toMatchObject({ started: ids(4) });
+    await runs.settle();
+    expect(pushes.at(-1)).toMatchObject({
+      status: 'running',
+      stage: 'preparing',
+      message: 'Waiting: it changed.',
+      error: null,
+    });
+    changedUnderIt = false;
+    expect(await runs.pass()).toMatchObject({ started: ids(4) });
+    await runs.settle();
+    expect(runsOfWork).toBe(2);
+    const [row] = await store.sql<
+      { status: string }[]
+    >`select status from lab.run where id = ${ids(4)}`;
+    expect(row?.status).toBe('done');
   });
 });

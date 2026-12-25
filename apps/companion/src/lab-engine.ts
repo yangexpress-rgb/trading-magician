@@ -11,6 +11,7 @@ import {
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import { LAB_LABEL_SCHEMA, labelRun } from './lab-labels';
+import { LAB_WAIT_EXIT, labNotReady, LabRunWaits, WAIT_UNKNOWN } from './lab-ready';
 import type { LabLockboxScorer, LabRunExecutor } from './lab-runs';
 import { pushOnce } from './ml';
 import { runProcess, TRAINER_DIR, type RunResult } from './python';
@@ -128,6 +129,8 @@ export function labEngine(options: LabEngineOptions): LabRunExecutor {
     });
     await Promise.all(pending);
     if (report.signal.aborted) throw report.signal.reason ?? new Error('cancelled');
+    if (result.code === LAB_WAIT_EXIT)
+      throw new LabRunWaits((await labNotReady(sql)) ?? WAIT_UNKNOWN);
     if (result.code !== 0) {
       const last = result.tail
         .filter((l) => !l.startsWith('{'))
@@ -187,6 +190,8 @@ export function labLockbox(options: LabEngineOptions): LabLockboxScorer {
         signal,
         log: (line) => log(`lab lockbox: ${line}`),
       });
+      if (result.code === LAB_WAIT_EXIT)
+        throw new LabRunWaits((await labNotReady(sql)) ?? WAIT_UNKNOWN);
       if (result.code !== 0) {
         const last = result.tail
           .filter((l) => !l.startsWith('{'))
@@ -198,6 +203,8 @@ export function labLockbox(options: LabEngineOptions): LabLockboxScorer {
       await answer(figures, null);
       log(`lab lockbox ${task.id}: ${figures.events} events, t ${figures.t.toFixed(2)}`);
     } catch (error) {
+      // Not an answer: the opening stays open until the store is finished (N842).
+      if (error instanceof LabRunWaits) throw error;
       const message = error instanceof Error ? error.message : String(error);
       await answer(null, message.slice(0, 480));
       log(`lab lockbox ${task.id} failed: ${message}`);

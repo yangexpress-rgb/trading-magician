@@ -182,7 +182,9 @@ export function labRunStateLine(r: LabRunView): string {
     case 'requested':
       return 'Waiting for the ML host to pick it up (it checks every 5 minutes while awake).';
     case 'received':
-      return 'The ML host has it and will start shortly.';
+      return r.message
+        ? `The ML host has it. ${r.message}`
+        : 'The ML host has it and will start shortly.';
     case 'running': {
       const stage = r.stage ? STAGE_WORDS[r.stage] : 'Running';
       const p =
