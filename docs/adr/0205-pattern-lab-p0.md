@@ -41,6 +41,16 @@ reuses all of that instead of a second agent.
    closes, adjusted and as traded, with their ratio, so a trigger can be explained later (owner,
    2026-12-21). It is only added to and stays on the host (vendor prices); the log line gives the
    symbol, the days and the ratios.
+   _Amended 2026-12-25 (N839):_ a history downloaded again after a dividend has its library
+   features worked out again, and every day is ranked again. The first design kept them because a
+   dividend scales every earlier price by one factor, but the feed rounds the scaled prices to the
+   cent, so ratios between days moved by about 1e-4 and the no look-ahead check, whose tolerance is
+   1e-5 and stays so, found stored rows that no longer matched (172 of 3,000 sampled on the ML
+   host, 2026-12-24; none held future data). The old rows stay readable, marked in
+   `lab.bar_state.features_stale`, until one transaction replaces them; ranks and market context are
+   replaced in one transaction too. The `ml_v1` store (ADR 0210) keeps its rows on a dividend.
+   Rows made stale before this version are not repaired by it: each is replaced at that stock's
+   next dividend.
 3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
    volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored
@@ -58,7 +68,8 @@ reuses all of that instead of a second agent.
    (SPY, QQQ, VIX). Every column that the app's registry can express is defined as that measure,
    held equal to it by a parity test at 1e-9 (`packages/backtest/src/lab-parity.test.ts`), so a
    pattern found on it can become a strategy condition without translation (F4). Stored as
-   `real[]` per symbol and day with a column manifest; history is computed once, then appended.
+   `real[]` per symbol and day with a column manifest; history is computed once, then appended
+   (and computed again when the bars are downloaded again, N839).
 5. **Artifacts (N740, A1–A4).** The host pushes a `lab_status` artifact (zod `LabStatusPush`)
    through the companion inbox when its content changes and at least every 6 hours (O316). The
    worker applies it into the Research Store table `lab_artifact`: immutable (update trigger),

@@ -67,7 +67,8 @@ import { pushOnce } from './ml';
  *    re-based adjusted history (a new dividend or split) is downloaded again
  *    in full instead of appended to;
  * 3. the feature library's own features for every bar, computed once and
- *    stored; new bars append (F2);
+ *    stored; new bars append (F2), and a history downloaded again has all of
+ *    its features worked out again (N839);
  * 4. cross-sectional ranks over each day's members and the market context;
  * 5. point-in-time checks on a sample;
  * 6. the status, pushed outbound when it changes (A2).
@@ -140,6 +141,9 @@ export const LAB_SCHEMA = [
   // The adjusted series' basis: split_only where the feed's dividend-adjusted
   // history is not positive (International Paper, 2026-12-17).
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS adjustment text NOT NULL DEFAULT 'split_and_dividend'`,
+  // The stored features were worked out from bars a dividend's re-basing has replaced since (N839).
+  // They stay readable until the feature step replaces them, in this pass or a later one.
+  `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS features_stale boolean NOT NULL DEFAULT false`,
   // What made a stored history be downloaded again, kept before the download replaces it (owner,
   // 2026-12-21): each overlap day's stored and fetched closes, adjusted and as traded. Only added
   // to, never changed; it holds vendor prices, so it stays on this computer.
@@ -635,11 +639,19 @@ async function storeBars(
       await tx`delete from lab.bar where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
     if (plan.full && (plan.adjustment === 'split_only' || breaks.length > 0)) {
       // A history on a new basis: its features are worked out again, and with them
-      // every day's ranks. (A dividend re-basing scales prices only; features hold.)
+      // every day's ranks.
       await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
       await tx`delete from lab.ml_feature where instrument_id = ${id}::uuid`;
       await tx`delete from lab.ml_label where instrument_id = ${id}::uuid`;
       await tx`delete from lab.rank_state where bar_size = ${BAR}`;
+    } else if (plan.full) {
+      // A dividend's re-basing scales every earlier price by one factor, but the feed rounds the
+      // scaled prices to the cent, so ratios between days move by about 1e-4: the library's
+      // features are worked out again too (N839). ml_v1 rows and labels are not (ADR 0205).
+      await tx`
+        update lab.bar_state set features_stale = exists (
+                 select 1 from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR})
+         where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
     }
     const rows = fresh.map(([day, b], i) => {
       const r = rawByDay.get(day);
@@ -711,24 +723,28 @@ export async function loadSeries(
 
 const OWN = () => labColumns().filter((c) => c.kind === 'own');
 
-/** Own features for instruments whose bars are ahead of their features. */
+/**
+ * Own features for instruments whose bars are ahead of their features, and all of them again
+ * for an instrument whose history was downloaded again on a new basis (N839).
+ */
 async function computeFeatures(
   sql: postgres.Sql,
   options: LabPassOptions,
 ): Promise<{ rows: number; pending: number }> {
-  const behind = await sql<{ id: string; after: string | null }[]>`
-    select s.instrument_id::text as id, f.last::text as after
+  const behind = await sql<{ id: string; after: string | null; stale: boolean }[]>`
+    select s.instrument_id::text as id, f.last::text as after, s.features_stale as stale
       from lab.bar_state s
       left join lateral (
         select max(day) as last from lab.feature
          where instrument_id = s.instrument_id and bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}
       ) f on true
-     where s.bar_size = ${BAR} and s.last_day is not null and (f.last is null or f.last < s.last_day)
+     where s.bar_size = ${BAR} and s.last_day is not null
+       and (s.features_stale or f.last is null or f.last < s.last_day)
      order by s.instrument_id`;
   const limit = options.maxFeatureInstruments ?? 200;
   const columns = OWN();
   let rows = 0;
-  for (const { id, after } of behind.slice(0, limit)) {
+  for (const { id, after, stale } of behind.slice(0, limit)) {
     const series = await loadSeries(sql, id);
     const values = computeOwnFeatures(series, columns);
     const out: {
@@ -739,7 +755,7 @@ async function computeFeatures(
       v: (number | null)[];
     }[] = [];
     series.days.forEach((day, i) => {
-      if (after && day <= after) return;
+      if (!stale && after && day <= after) return;
       out.push({
         instrument_id: id,
         bar_size: BAR,
@@ -748,16 +764,27 @@ async function computeFeatures(
         v: values.map((col) => real(col[i] as number)),
       });
     });
-    for (let i = 0; i < out.length; i += 1_000) {
-      const chunk = out.slice(i, i + 1_000);
-      await sql`
-        insert into lab.feature (instrument_id, bar_size, version, day, v)
-        select id, ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
-          ${chunk.map((r) => r.instrument_id)}::uuid[], ${chunk.map((r) => r.day)}::text[]::date[],
-          ${chunk.map((r) => arrayText(r.v))}::text[]
-        ) as t(id, day, v)
-        on conflict do nothing`;
-    }
+    // One transaction: a discovery run reading meanwhile sees the old rows or the new ones.
+    await sql.begin(async (tx) => {
+      if (stale) {
+        await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+        await tx`
+          update lab.bar_state set features_stale = false
+           where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+        // Its features moved, so every day is ranked again.
+        await tx`delete from lab.rank_state where bar_size = ${BAR}`;
+      }
+      for (let i = 0; i < out.length; i += 1_000) {
+        const chunk = out.slice(i, i + 1_000);
+        await tx`
+          insert into lab.feature (instrument_id, bar_size, version, day, v)
+          select id, ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
+            ${chunk.map((r) => r.instrument_id)}::uuid[], ${chunk.map((r) => r.day)}::text[]::date[],
+            ${chunk.map((r) => arrayText(r.v))}::text[]
+          ) as t(id, day, v)
+          on conflict do nothing`;
+      }
+    });
     rows += out.length;
   }
   return { rows, pending: Math.max(0, behind.length - limit) };
@@ -784,27 +811,29 @@ async function computeRanks(
   const members = `${sig?.members ?? ''}:${await membershipSignature(sql, [LAB_GROUP])}`;
   const [state] = await sql<{ members: string }[]>`
     select members from lab.rank_state where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
-  let [last] = await sql<{ d: string | null }[]>`
+  const [last] = await sql<{ d: string | null }[]>`
     select max(day)::text as d from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
-  let reranked = false;
-  if (last?.d && state?.members !== members) {
-    // Stored ranks stay until every day can be ranked again in the same pass.
-    if (!settled || !(await rankReadyTo(sql, expected)))
-      return { days: 0, rankedTo: last.d, reranked };
-    await sql.begin(async (tx) => {
-      await tx`delete from lab.feature_rank where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
-      await tx`delete from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
-    });
-    last = { d: null };
-    reranked = true;
-  }
-  const after = last?.d ?? null;
-  const ranked = await rankDays(sql, all, expected, after);
-  if (ranked.rankedTo && (reranked || !state || state.members !== members))
-    await sql`
+  const reranked = !!last?.d && state?.members !== members;
+  const keepState = (on: postgres.Sql) => on`
       insert into lab.rank_state (bar_size, version, members)
       values (${BAR}, ${LAB_LIBRARY_VERSION}, ${members})
       on conflict (bar_size, version) do update set members = excluded.members`;
+  if (reranked) {
+    // Stored ranks stay until every day can be ranked again in the same pass, and are replaced in
+    // one transaction: a discovery run reading meanwhile never finds a day without its ranks.
+    if (!settled || !(await rankReadyTo(sql, expected)))
+      return { days: 0, rankedTo: last.d, reranked: false };
+    return await sql.begin(async (t) => {
+      const tx = t as unknown as postgres.Sql;
+      await tx`delete from lab.feature_rank where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+      await tx`delete from lab.market where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+      const again = await rankDays(tx, all, expected, null);
+      if (again.rankedTo) await keepState(tx);
+      return { ...again, reranked };
+    });
+  }
+  const ranked = await rankDays(sql, all, expected, last?.d ?? null);
+  if (ranked.rankedTo && (!state || state.members !== members)) await keepState(sql);
   return { ...ranked, reranked };
 }
 
@@ -915,7 +944,7 @@ async function rankDays(
         });
       });
     }
-    await sql.begin(async (tx) => {
+    const write = async (tx: postgres.Sql) => {
       for (let k = 0; k < rankRows.length; k += 2_000) {
         const part = rankRows.slice(k, k + 2_000);
         await tx`
@@ -935,7 +964,10 @@ async function rankDays(
         select ${BAR}, ${LAB_LIBRARY_VERSION}, day, v::real[] from unnest(
           ${mrows.map((r) => r.day)}::text[]::date[], ${mrows.map((r) => r.v)}::text[]) as t(day, v)
         on conflict do nothing`;
-    });
+    };
+    // Ranking every day again already runs in one transaction, which has no begin of its own.
+    if ('begin' in sql) await sql.begin((tx) => write(tx as unknown as postgres.Sql));
+    else await write(sql);
     done += chunk.length;
   }
   return { days: done, rankedTo: days[days.length - 1] ?? after };
@@ -1571,7 +1603,7 @@ export async function runLabPass(
     expected,
     vetting === 0 && fetched.pending === 0 && features.pending === 0,
   );
-  if (ranks.reranked) options.log?.(`lab ranks: every day ranked again with former members`);
+  if (ranks.reranked) options.log?.('lab ranks: every day ranked again');
   const checks = await runChecks(sql, expected, options.random ?? Math.random);
   const base = await labStatus(sql, {
     now,
