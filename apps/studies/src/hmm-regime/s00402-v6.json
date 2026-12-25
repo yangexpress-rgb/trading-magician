@@ -1,0 +1,340 @@
+{
+  "schemaVersion": 7,
+  "initialCapital": "10000",
+  "trade": {
+    "kind": "group",
+    "universe": {
+      "type": "builtin",
+      "id": "sp500"
+    },
+    "ranking": {
+      "metric": "return",
+      "params": {
+        "skipMonths": "1",
+        "lookbackMonths": "12"
+      },
+      "direction": "desc",
+      "count": {
+        "type": "percent",
+        "value": 20
+      }
+    },
+    "splitTotal": false
+  },
+  "entry": {
+    "condition": {
+      "kind": "group",
+      "id": "b3b00000-0000-4000-8000-000000000001",
+      "op": "and",
+      "negate": false,
+      "children": [
+        {
+          "kind": "comparison",
+          "id": "b3b00000-0000-4000-8000-000000000002",
+          "left": {
+            "kind": "market",
+            "id": "b3b00000-0000-4000-8000-000000000003",
+            "field": "close",
+            "offset": 0,
+            "instrumentId": "662d5866-4dea-4398-b706-a7b05ad6230e",
+            "interval": "1d",
+            "adjustment": "split_and_dividend",
+            "session": "regular"
+          },
+          "operator": "gte",
+          "right": {
+            "kind": "calc",
+            "id": "b3b00000-0000-4000-8000-000000000030",
+            "op": "mul",
+            "args": [
+              {
+                "kind": "indicator",
+                "id": "b3b00000-0000-4000-8000-000000000004",
+                "name": "SMA",
+                "params": {
+                  "period": 200
+                },
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "662d5866-4dea-4398-b706-a7b05ad6230e",
+                "interval": "1d",
+                "adjustment": "split_and_dividend",
+                "session": "regular"
+              },
+              {
+                "kind": "constant",
+                "id": "b3b00000-0000-4000-8000-000000000031",
+                "value": "1.05"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "comparison",
+          "id": "b3b00000-0000-4000-8000-000000000005",
+          "left": {
+            "kind": "market",
+            "id": "b3b00000-0000-4000-8000-000000000006",
+            "field": "close",
+            "offset": 0,
+            "instrumentId": "00000000-0000-0000-0000-000000000000",
+            "interval": "1d",
+            "adjustment": "split_and_dividend",
+            "session": "regular"
+          },
+          "operator": "gte",
+          "right": {
+            "kind": "calc",
+            "id": "b3b00000-0000-4000-8000-000000000007",
+            "op": "mul",
+            "args": [
+              {
+                "kind": "indicator",
+                "id": "b3b00000-0000-4000-8000-000000000008",
+                "name": "SMA",
+                "params": {
+                  "period": 200
+                },
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "00000000-0000-0000-0000-000000000000",
+                "interval": "1d",
+                "adjustment": "split_and_dividend",
+                "session": "regular"
+              },
+              {
+                "kind": "constant",
+                "id": "b3b00000-0000-4000-8000-000000000009",
+                "value": "1.2"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "comparison",
+          "id": "b3b00000-0000-4000-8000-00000000000a",
+          "left": {
+            "kind": "metric",
+            "id": "b3b00000-0000-4000-8000-00000000000b",
+            "metric": "rsi",
+            "params": {
+              "period": 2,
+              "interval": "1d"
+            },
+            "instrumentId": "00000000-0000-0000-0000-000000000000"
+          },
+          "operator": "lt",
+          "right": {
+            "kind": "constant",
+            "id": "b3b00000-0000-4000-8000-00000000000c",
+            "value": "10"
+          }
+        },
+        {
+          "kind": "comparison",
+          "id": "b3b00000-0000-4000-8000-00000000000d",
+          "left": {
+            "kind": "market",
+            "id": "b3b00000-0000-4000-8000-00000000000e",
+            "field": "close",
+            "offset": 0,
+            "instrumentId": "00000000-0000-0000-0000-000000000000",
+            "interval": "1d",
+            "adjustment": "split_and_dividend",
+            "session": "regular"
+          },
+          "operator": "lte",
+          "right": {
+            "kind": "calc",
+            "id": "b3b00000-0000-4000-8000-00000000000f",
+            "op": "mul",
+            "args": [
+              {
+                "kind": "indicator",
+                "id": "b3b00000-0000-4000-8000-000000000010",
+                "name": "SMA",
+                "params": {
+                  "period": 5
+                },
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "00000000-0000-0000-0000-000000000000",
+                "interval": "1d",
+                "adjustment": "split_and_dividend",
+                "session": "regular"
+              },
+              {
+                "kind": "constant",
+                "id": "b3b00000-0000-4000-8000-000000000011",
+                "value": "0.97"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "trigger": {
+      "mode": "on_transition",
+      "cooldownBars": 0,
+      "confirmationBars": 0
+    },
+    "orders": [
+      {
+        "id": "b3b00000-0000-4000-8000-000000000012",
+        "legLabel": "Buy each selected",
+        "instrumentId": "00000000-0000-0000-0000-000000000000",
+        "accountId": "00000000-0000-0000-0000-000000000000",
+        "side": "buy",
+        "quantity": {
+          "type": "notional",
+          "value": "2000",
+          "rounding": "down"
+        },
+        "orderType": "market",
+        "timeInForce": "day",
+        "timing": {
+          "mode": "immediate"
+        }
+      }
+    ]
+  },
+  "exit": {
+    "condition": {
+      "kind": "group",
+      "id": "b3b00000-0000-4000-8000-000000000020",
+      "op": "or",
+      "negate": false,
+      "children": [
+        {
+          "kind": "comparison",
+          "id": "b3b00000-0000-4000-8000-000000000021",
+          "left": {
+            "kind": "market",
+            "id": "b3b00000-0000-4000-8000-000000000022",
+            "field": "close",
+            "offset": 0,
+            "instrumentId": "00000000-0000-0000-0000-000000000000",
+            "interval": "1d",
+            "adjustment": "split_and_dividend",
+            "session": "regular"
+          },
+          "operator": "gt",
+          "right": {
+            "kind": "indicator",
+            "id": "b3b00000-0000-4000-8000-000000000023",
+            "name": "SMA",
+            "params": {
+              "period": 5
+            },
+            "field": "close",
+            "offset": 0,
+            "instrumentId": "00000000-0000-0000-0000-000000000000",
+            "interval": "1d",
+            "adjustment": "split_and_dividend",
+            "session": "regular"
+          }
+        },
+        {
+          "kind": "comparison",
+          "id": "b3b00000-0000-4000-8000-000000000024",
+          "left": {
+            "kind": "metric",
+            "id": "b3b00000-0000-4000-8000-000000000025",
+            "metric": "rsi",
+            "params": {
+              "period": 2,
+              "interval": "1d"
+            },
+            "instrumentId": "00000000-0000-0000-0000-000000000000"
+          },
+          "operator": "gt",
+          "right": {
+            "kind": "constant",
+            "id": "b3b00000-0000-4000-8000-000000000026",
+            "value": "70"
+          }
+        },
+        {
+          "kind": "comparison",
+          "id": "b3b00000-0000-4000-8000-000000000027",
+          "left": {
+            "kind": "market",
+            "id": "b3b00000-0000-4000-8000-000000000028",
+            "field": "close",
+            "offset": 0,
+            "instrumentId": "00000000-0000-0000-0000-000000000000",
+            "interval": "1d",
+            "adjustment": "split_and_dividend",
+            "session": "regular"
+          },
+          "operator": "lt",
+          "right": {
+            "kind": "indicator",
+            "id": "b3b00000-0000-4000-8000-000000000029",
+            "name": "SMA",
+            "params": {
+              "period": 200
+            },
+            "field": "close",
+            "offset": 0,
+            "instrumentId": "00000000-0000-0000-0000-000000000000",
+            "interval": "1d",
+            "adjustment": "split_and_dividend",
+            "session": "regular"
+          }
+        }
+      ]
+    },
+    "trigger": {
+      "mode": "on_transition",
+      "cooldownBars": 0,
+      "confirmationBars": 0
+    },
+    "orders": [
+      {
+        "id": "b3b00000-0000-4000-8000-00000000002a",
+        "legLabel": "Exit each selected",
+        "instrumentId": "00000000-0000-0000-0000-000000000000",
+        "accountId": "00000000-0000-0000-0000-000000000000",
+        "side": "close",
+        "quantity": {
+          "type": "notional",
+          "value": "2000",
+          "rounding": "down"
+        },
+        "orderType": "market",
+        "timeInForce": "day",
+        "timing": {
+          "mode": "immediate"
+        }
+      }
+    ],
+    "mirrorEntry": true,
+    "rules": [
+      {
+        "kind": "timeStop",
+        "id": "b3b00000-0000-4000-8000-00000000002b",
+        "barsHeld": 10
+      }
+    ]
+  },
+  "execution": {
+    "multiLegPolicy": "concurrent",
+    "legTimeoutSec": 60,
+    "onLegFailure": "cancel_remaining",
+    "entryMilestone": "full_fill",
+    "reentry": {
+      "mode": "single_cycle"
+    },
+    "marketHoursPolicy": "queue",
+    "holidayCalendar": "NYSE",
+    "staleDataSec": 60
+  },
+  "risk": {
+    "maxOrderNotional": "2000",
+    "maxStrategyExposure": "10000",
+    "maxActiveOrders": 20,
+    "dailyLossLimit": "400",
+    "priceCollarPct": "5"
+  }
+}
