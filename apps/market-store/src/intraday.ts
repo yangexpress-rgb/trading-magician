@@ -369,8 +369,14 @@ export async function ingestIntradayUnit(
  * The units still to do (pure over the ledger): for each month in [from, to]
  * and each instrument, the days not yet asked for. With `refetchFrom`, days
  * from then on are asked again (late corrections). With `knownOnlyRecent`,
- * an instrument that already has ledger rows is only asked from `refetchFrom`
- * (the nightly increment: an unfinished backfill is left to `backfill-minute`).
+ * an instrument that already has ledger rows is only asked for the months from
+ * `refetchFrom` on (the nightly increment: an unfinished backfill is left to
+ * `backfill-minute`), and for a month read only partly before it.
+ *
+ * The ledger counts a month as read from its first day to `through`, so a unit
+ * always starts no later than the first day not yet read (N845): the nightly
+ * increment, asking a month the backfill had not reached only for its last days,
+ * would have marked the days before them read too.
  */
 export function planUnits(
   instruments: readonly ScopeInstrument[],
@@ -388,9 +394,11 @@ export function planUnits(
       let from = unitFrom;
       if (through !== undefined && through >= unitFrom) from = addDays(through, 1);
       if (options.knownOnlyRecent && ledger && ledger.size > 0) {
-        if (!options.refetchFrom || unitTo < options.refetchFrom) continue;
-        from = options.refetchFrom > unitFrom ? options.refetchFrom : unitFrom;
-      } else if (options.refetchFrom && options.refetchFrom < from) {
+        if (!options.refetchFrom) continue;
+        const partly = through !== undefined && through < unitTo;
+        if (unitTo < options.refetchFrom && !partly) continue;
+      }
+      if (options.refetchFrom && options.refetchFrom < from) {
         from = options.refetchFrom > unitFrom ? options.refetchFrom : unitFrom;
       }
       if (from > unitTo) continue;

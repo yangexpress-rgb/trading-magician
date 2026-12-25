@@ -159,7 +159,7 @@ describe('the resumable minute backfill (N818)', () => {
     expect(planUnits(insts, all, { from: '2024-01-15', to: '2024-03-02' })).toEqual([]);
   });
 
-  it('nightly: held instruments only from the refetch day, new ones from the start', () => {
+  it('nightly: held instruments from the refetch day or the first day not read, new ones from the start', () => {
     const done = new Map([[1, new Map([['2024-01', '2024-01-20']])]]);
     const units = planUnits(
       insts,
@@ -171,9 +171,51 @@ describe('the resumable minute backfill (N818)', () => {
       },
     );
     expect(units.map((u) => [u.month, u.from, u.to, u.instruments.map((i) => i.symbol)])).toEqual([
-      ['2024-01', '2024-01-29', '2024-01-31', ['AAA']],
+      ['2024-01', '2024-01-21', '2024-01-31', ['AAA']],
       ['2024-01', '2024-01-02', '2024-01-31', ['BBB']],
       ['2024-02', '2024-02-01', '2024-02-05', ['AAA', 'BBB']],
+    ]);
+  });
+
+  it('nightly: never marks days read that a stopped backfill had not reached (N845)', () => {
+    // The backfill was stopped after 2024-01; the nightly update comes before it goes on.
+    const night = { refetchFrom: '2024-03-20', knownOnlyRecent: true };
+    const range = { from: '2024-01-02', to: '2024-03-27' };
+    const one = [insts[0]!];
+    const first = planUnits(
+      one,
+      new Map([[1, new Map([['2024-01', '2024-01-31']])]]),
+      range,
+      night,
+    );
+    // The last month whole, not from the refetch day; February is left to the backfill.
+    expect(first.map((u) => [u.from, u.to])).toEqual([['2024-03-01', '2024-03-27']]);
+    const after = new Map([
+      [
+        1,
+        new Map([
+          ['2024-01', '2024-01-31'],
+          ['2024-03', '2024-03-27'],
+        ]),
+      ],
+    ]);
+    expect(planUnits(one, after, range).map((u) => [u.from, u.to])).toEqual([
+      ['2024-02-01', '2024-02-29'],
+    ]);
+    // A month read only partly before the refetch day is finished; a whole one is not asked again.
+    const partly = new Map([
+      [
+        1,
+        new Map([
+          ['2024-01', '2024-01-31'],
+          ['2024-02', '2024-02-09'],
+          ['2024-03', '2024-03-26'],
+        ]),
+      ],
+    ]);
+    expect(planUnits(one, partly, range, night).map((u) => [u.from, u.to])).toEqual([
+      ['2024-02-10', '2024-02-29'],
+      ['2024-03-20', '2024-03-27'],
     ]);
   });
 
@@ -201,6 +243,23 @@ describe('options backfill units (N818)', () => {
     expect(units.map((u) => [u.month, u.from, u.to, u.contracts.map((c) => c.contractId)])).toEqual(
       [['2024-04', '2024-02-01', '2024-04-10', [3]]],
     );
+    // N845, at night: an expiry month never read is read whole, never marked read from its last
+    // days; one read partly goes on where it stopped; a done one is not asked again.
+    const night = (done: [string, string][]) =>
+      planOptionUnits(contracts, new Map([['SPY', new Map(done)]]), '2024-04-10', {
+        refetchFrom: '2024-04-03',
+        knownOnlyRecent: true,
+      }).map((u) => [u.month, u.from, u.to]);
+    expect(night([['2024-03', '2024-03-31']])).toEqual([['2024-04', '2024-02-01', '2024-04-10']]);
+    expect(
+      night([
+        ['2024-03', '2024-03-08'],
+        ['2024-04', '2024-04-09'],
+      ]),
+    ).toEqual([
+      ['2024-03', '2024-03-09', '2024-03-31'],
+      ['2024-04', '2024-04-03', '2024-04-10'],
+    ]);
   });
 
   it('lists the seed underlyings and every S&P 500 member since February 2024', () => {

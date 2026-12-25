@@ -234,7 +234,9 @@ export interface OptionUnit {
  * The option bar units still to do (pure): for each underlying and expiry
  * month, the days from February 2024 (or after the ledger's `through`) to the
  * month's end or `to`, whichever is first. `refetchFrom` asks again from that
- * day; `knownOnlyRecent` limits underlyings already in the ledger to it.
+ * day; `knownOnlyRecent` limits underlyings already in the ledger to the months
+ * that reach it. A unit always starts no later than the first day not yet read,
+ * because the ledger counts every day up to `through` as read (N845).
  */
 export function planOptionUnits(
   contracts: readonly { contractId: number; symbol: string; underlying: string; expiry: string }[],
@@ -252,9 +254,11 @@ export function planOptionUnits(
     let from = OPTION_BARS_FROM;
     if (through !== undefined) from = addDays(through, 1);
     if (options.knownOnlyRecent && ledger && ledger.size > 0) {
-      if (!options.refetchFrom || unitTo < options.refetchFrom) continue;
-      from = options.refetchFrom > OPTION_BARS_FROM ? options.refetchFrom : OPTION_BARS_FROM;
-    } else if (options.refetchFrom && options.refetchFrom < from) {
+      if (!options.refetchFrom) continue;
+      const partly = through !== undefined && through < unitTo;
+      if (unitTo < options.refetchFrom && !partly) continue;
+    }
+    if (options.refetchFrom && options.refetchFrom < from) {
       from = options.refetchFrom > OPTION_BARS_FROM ? options.refetchFrom : OPTION_BARS_FROM;
     }
     if (from > unitTo) continue;
