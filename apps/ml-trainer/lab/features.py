@@ -10,9 +10,9 @@ order of `lab.ml_column`), who was in each index on each day
 year under `<folder>/ml_v1/year=YYYY/`, with `manifest.json` beside them.
 
 A year whose file holds its last session already is never written again
-(spec §10: an old version a model was trained on is never overwritten); the
-current year is written again each day with the new day appended. Prints one
-JSON line with the rows written per day and the share of NaN per feature on
+(spec §10: an old version a model was trained on is never overwritten), unless
+its members or some of its stored rows were corrected since; the current year
+is written again each day with the new day appended. Prints one JSON line with the rows written per day and the share of NaN per feature on
 the last day (the status row, spec §11).
 """
 
@@ -278,6 +278,21 @@ def members_digest(periods: list[tuple[str, str, str, str | None]], year: int) -
     return hashlib.sha256(",".join(rows).encode()).hexdigest()[:16]
 
 
+def revised_rows(conn: Any) -> dict[int, tuple[str, int]]:
+    """Per year, when its rows were last replaced because their bars were corrected, and how many
+    replacements it has had (N855). A store from before that keeps no such table."""
+    if not conn.execute("select to_regclass('lab.ml_feature_prior')").fetchone()[0]:
+        return {}
+    return {
+        int(y): (at, int(n))
+        for y, at, n in conn.execute(
+            """select extract(year from day)::int, max(replaced_at)::text, count(*)
+                 from lab.ml_feature_prior where version = %s group by 1""",
+            (VERSION,),
+        )
+    }
+
+
 def members_on(periods: list[tuple[str, str, str, str | None]], group: str, day: str) -> set[str]:
     return {iid for g, iid, a, b in periods if g == group and a <= day and (b is None or day < b)}
 
@@ -382,6 +397,7 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
     years_meta: dict[str, Any] = manifest.get("years", {})
     first = sessions[0] if sessions else through
     position = {d: i for i, d in enumerate(sessions)}
+    revised = revised_rows(conn)
     rows_by_day: dict[str, int] = {}
     written = []
     carried_days: list[str] = []
@@ -395,8 +411,9 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
         if meta and meta.get("last") == year_sessions[-1] and year < int(through[:4]):
             settled = not meta.get("provisional") or position[through] - position[year_sessions[-1]] > CARRY_SETTLE
             same_members = meta.get("members") == digest  # none recorded yet: written once to record it
-            if settled and same_members:
-                continue  # a finished year is written again only when its members change
+            at, _ = revised.get(year, (None, 0))
+            if settled and same_members and (meta.get("revised") or {}).get("at") == at:
+                continue  # a finished year is written again only when its members or rows change
         by_day = load_year(conn, year, through, keys)
         table: dict[str, list[Any]] = {k: [] for k in columns}
         provisional: list[str] = []
@@ -422,6 +439,8 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
         rewrites = list((meta or {}).get("rewritten", []))
         if meta and meta.get("members") not in (None, digest):
             rewrites.append({"at": time.strftime("%Y-%m-%d"), "rows_before": meta.get("rows"), "why": "members changed"})
+        if meta and year in revised and (meta.get("revised") or {}).get("at") != revised[year][0]:
+            rewrites.append({"at": time.strftime("%Y-%m-%d"), "rows_before": meta.get("rows"), "why": "corrected bars"})
         years_meta[str(year)] = {
             "rows": len(table["date"]),
             "first": table["date"][0],
@@ -430,6 +449,7 @@ def build(conn: Any, out: Path, through: str, sessions: list[str]) -> dict[str, 
             "provisional": provisional,
             "members": digest,
             **({"rewritten": rewrites} if rewrites else {}),
+            **({"revised": {"at": revised[year][0], "rows": revised[year][1]}} if year in revised else {}),
         }
         written.append(year)
         carried_days.extend(provisional)

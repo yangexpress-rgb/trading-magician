@@ -1801,6 +1801,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N852                                               | The Studio's factors are the ones Alpaca applied to its own bars, former tickers included                                   | §16.10              |
 | N853                                               | Ticker gaps Alpaca has no record of are settled from public filings; cancelled shares are split                             | §16.10              |
 | N854                                               | Pattern Lab's last days are worked out again when their bars are corrected or VIX posts late                                | §17.4               |
+| N855                                               | `ml_v1` rows of corrected bars become a new revision; the rows before are kept                                              | §17.4               |
 | N770                                               | Delisted former index members registered for back tests                                                                     | §16.9               |
 | N771                                               | Start: a reason with each acknowledged warning, kept in run history                                                         | §11.4               |
 | N772                                               | Runs that stop themselves: run-until date, stop after first cycle, Test badge                                               | §11.4               |

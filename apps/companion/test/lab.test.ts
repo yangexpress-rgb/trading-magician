@@ -912,4 +912,86 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const next = await pass(wednesday);
     expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
   });
+
+  it('replaces ml_v1 rows of corrected bars and keeps the rows before (N855)', async () => {
+    const sql = store.sql;
+    const id = MEMBERS.find((m) => m.symbol === 'S05')!.id;
+    // The test above: S05's Tuesday was read with a third of its volume, then in full.
+    const prior = await sql<
+      { id: string; day: string; revision: number; reason: string; same: boolean }[]
+    >`
+      select p.instrument_id::text as id, p.day::text, p.revision, p.reason,
+             p.v[1:29] = f.v[1:29] and p.v[33:34] = f.v[33:34] and p.v[36:39] = f.v[36:39] as same
+        from lab.ml_feature_prior p join lab.ml_feature f using (version, instrument_id, day)
+       where p.day >= '2026-12-18'`;
+    // One row, its first version; only the four volume columns moved.
+    expect([...prior]).toEqual([
+      { id, day: '2026-12-22', revision: 1, reason: 'bars corrected by a later read', same: true },
+    ]);
+    const revisions = await sql<{ revision: number; n: number }[]>`
+      select revision, count(*)::int as n from lab.ml_feature
+       where day >= '2026-12-18' group by 1 order by 1`;
+    expect(revisions.map((r) => r.revision)).toEqual([1, 2]);
+    expect(revisions[1]!.n).toBe(1);
+    const [left] = await sql`select 1 from lab.bar_state where ml_from is not null`;
+    expect(left).toBeUndefined();
+  });
+
+  it('corrects the volume values of days made before N855 once, from their bars', async () => {
+    const sql = store.sql;
+    const { correctMlVolumes, exportMlParquet, mlVolumeLines } = await import('../src/lab-ml');
+    const load = (i: string) => loadSeries(sql, i);
+    const check = () => correctMlVolumes(sql, load, { write: false });
+    // The re-based histories of the tests above moved a few values; the command settles them too.
+    await correctMlVolumes(sql, load, { write: true });
+    expect((await check()).days.every((d) => d.differ === 0)).toBe(true);
+    let builds = 0;
+    const run = async () => {
+      builds++;
+      const summary = { written: [2026], last_day: '2026-12-23', rows_by_day: {}, seconds: 1 };
+      return { code: 0, tail: [JSON.stringify({ version: 'ml_v1', ...summary })] };
+    };
+    await exportMlParquet(sql, run);
+    expect(await exportMlParquet(sql, run)).toBeNull();
+    // As the old code left them: the day's volume short, so the ratio is too; a price value that
+    // moved with a re-basing is not this command's business.
+    const id = MEMBERS.find((m) => m.symbol === 'S07')!.id;
+    await sql`
+      update lab.ml_feature set v[30] = v[30] * 0.34, v[1] = v[1] + 0.0001
+       where instrument_id = ${id} and day in ('2026-12-18', '2026-12-21')`;
+    const rowOf = async (day: string) => {
+      const [r] = await sql<{ v: (number | null)[]; revision: number }[]>`
+        select v, revision from lab.ml_feature where instrument_id = ${id} and day = ${day}`;
+      return r!;
+    };
+    const before = await rowOf('2026-12-18');
+    const found = await check();
+    expect(found.replaced).toBe(0);
+    expect(found.days.filter((d) => d.differ > 0).map((d) => [d.day, d.differ])).toEqual([
+      ['2026-12-18', 1],
+      ['2026-12-21', 1],
+    ]);
+    expect(await rowOf('2026-12-18')).toEqual(before);
+    expect(mlVolumeLines(found, false)[1]).toBe('2 rows of 1 instruments differ.');
+
+    // Only from the day asked for.
+    const later = await correctMlVolumes(sql, load, { from: '2026-12-21', write: true });
+    expect([later.stocks, later.replaced]).toEqual([1, 1]);
+    expect(await rowOf('2026-12-18')).toEqual(before);
+    const all = await correctMlVolumes(sql, load, { write: true });
+    expect(all.replaced).toBe(1);
+    const after = await rowOf('2026-12-18');
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.v[29]).toBeCloseTo((before.v[29] as number) / 0.34, 9);
+    expect(after.v[0]).toBe(before.v[0]);
+    const [kept] = await sql<{ v: (number | null)[]; revision: number; reason: string }[]>`
+      select v, revision, reason from lab.ml_feature_prior
+       where instrument_id = ${id} and day = '2026-12-18' order by revision desc limit 1`;
+    expect(kept).toEqual({ ...before, reason: 'volume of days first read before it was final' });
+    expect((await check()).days.every((d) => d.differ === 0)).toBe(true);
+    // The files are written again, once.
+    expect(await exportMlParquet(sql, run)).not.toBeNull();
+    expect(await exportMlParquet(sql, run)).toBeNull();
+    expect(builds).toBe(2);
+  });
 });
