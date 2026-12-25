@@ -1,11 +1,14 @@
 import {
+  MARKET_STORE_DIFFERENCES_MAX,
   MARKET_STORE_GAP_SAMPLE_MAX,
   MARKET_STORE_KNOWN_MAX,
+  type MarketStoreActivity,
   type MarketStoreCoveragePush,
   type MarketStoreDatasetCoverage,
   type MarketStoreKnownEvent,
   tradingDays,
 } from '@tm/domain';
+import type { NightlyResult } from './compare-wide';
 import { currentStoreVersion, type Sql } from './db';
 import type { MarketDataVendor } from './vendor';
 
@@ -161,15 +164,27 @@ export async function servedEvents(sql: Sql): Promise<ServedEvent[]> {
   }));
 }
 
+/** A night's price check as its store version keeps it (N849). */
+export type StoredPriceCheck = Pick<NightlyResult, 'check' | 'again'>;
+
+/** The newest price check a finished update kept, or null before the first. */
+export async function lastPriceCheck(sql: Sql): Promise<StoredPriceCheck | null> {
+  const [row] = await sql<{ prices: StoredPriceCheck }[]>`
+    SELECT detail->'prices' AS prices FROM store.store_version
+     WHERE status = 'done' AND detail ? 'prices' ORDER BY version DESC LIMIT 1`;
+  return row?.prices ?? null;
+}
+
 /** The coverage summary for the app (`market_store_coverage`), from the finished store version. */
 export async function coveragePush(
   sql: Sql,
-  input: { now: Date; commit: string | null },
+  input: { now: Date; commit: string | null; activity?: MarketStoreActivity | null },
 ): Promise<MarketStoreCoveragePush> {
   const version = await currentStoreVersion(sql);
   if (!version) throw new Error('The store has no finished version yet.');
   const gaps = await gapList(sql);
   const known = await unpricedEvents(sql);
+  const prices = await lastPriceCheck(sql);
   const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
   const [bars] = await sql<
     { n: string; rows: string | null; first: string | null; last: string | null; at: Date | null }[]
@@ -279,5 +294,10 @@ export async function coveragePush(
     storeCommit: input.commit,
     dataThrough: version.dataThrough,
     datasets,
+    prices: prices && {
+      ...prices.check,
+      differences: prices.check.differences.slice(0, MARKET_STORE_DIFFERENCES_MAX),
+    },
+    activity: input.activity ?? null,
   };
 }

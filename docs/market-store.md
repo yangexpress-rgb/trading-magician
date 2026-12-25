@@ -371,6 +371,40 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
   make missing partitions first). A drill copy of a store holding 1-minute bars is as large as the
   store: check free space first (`plan` gives the size).
 
+## Checking the adjusted prices (N849)
+
+Alpaca's rounding rule (N843) was measured, not published, so it is checked against Alpaca, bar by
+bar. Prices and volume must be equal to the last digit.
+
+```bash
+pnpm --filter @tm/market-store cli compare --wide            # both checks below
+pnpm --filter @tm/market-store cli compare --wide --offline  # the daily one only, no request
+```
+
+- **Daily bars, every stock:** the store's raw bars, factors and rounding against the adjusted daily
+  bars Alpaca served and the store keeps.
+- **5-minute bars, at least 60 stocks:** the bars a back test on the Studio reads against Alpaca's own
+  adjusted 5-minute bars, asked now. The stocks are every one with a split in the last two years (the
+  three sessions before it and the two from it), 15 under $1 and 20 from $1 to $10 as far as the store holds
+  them, and others. It needs the 1-minute bars, and holds the writer lock while it asks.
+
+It prints the counts per price range and writes every differing figure to
+`compare-wide-<time>.csv` in the log folder. Exit code 0 means all equal, 2 means a difference or a
+sampled stock the store does not hold. It changes nothing in the store.
+
+**Every night** the update runs both checks on a sample that moves: 200 stocks on daily bars and 20 of
+them on 5-minute bars, plus every stock that split in the last 7 days and every stock that differed
+the night before. The counts go to Admin › Market data store. While any bar differs, the rule "Market
+store prices differ from Alpaca" keeps one alert open for the admin and names the stocks; it closes
+when all of them match. A check that could not be made is said in the log and on the page, and the
+update then exits 3.
+
+## A download that is running (N850)
+
+`backfill-minute` tells the app when it starts, every 15 minutes, and when it ends. Admin › Market
+data store then shows what is downloading and how much is done. After 45 minutes without a word the
+page says it may have stopped.
+
 ## For other Studio programs
 
 `@tm/market-store` exports `createStoreHistory(sql, { rounding, now, openingAuctions })`, a

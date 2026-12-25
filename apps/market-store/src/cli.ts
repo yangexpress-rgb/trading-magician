@@ -59,6 +59,7 @@ import {
   nightOf,
   publishCoverage,
   updateNightly,
+  withRunLock,
 } from './run';
 import {
   checkGaps,
@@ -70,6 +71,7 @@ import {
 } from './report';
 import { must } from './util';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
+import { mismatchCsv, mismatchText, runWide, summarise, type SeriesResult } from './compare-wide';
 import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
 import { findGaps, type TickerGap } from './ticker-gaps';
@@ -117,6 +119,12 @@ import { scopeInstruments } from './universe';
  *                                  instruments (N837)
  *   compare [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's adjusted bars against the store's computed ones
+ *   compare --wide [--offline]     every stock's adjusted daily bars as the store works them out
+ *                                  against those Alpaca served, and 5-minute bars of 60 stocks or
+ *                                  more against Alpaca's own: every split of the last two years,
+ *                                  prices under $1 and under $10 (N849). Every difference goes to
+ *                                  a file; --offline asks Alpaca nothing (daily bars only). The
+ *                                  nightly update checks a sample that moves every night
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -228,6 +236,63 @@ async function ask(question: string): Promise<string> {
   } finally {
     rl.close();
   }
+}
+
+/** `compare --wide` (N849): the counts here, every differing figure in a file beside the report. */
+async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> {
+  const now = new Date();
+  const instruments = await scopeInstruments(sql);
+  const run = async () =>
+    runWide(
+      sql,
+      offline ? null : await vendorFor(e, true),
+      instruments,
+      {
+        asOf: nyDate(now),
+        to: lastFinalDay(now),
+        minuteFrom: e.settings.minuteFrom,
+        read: {
+          rounding: {
+            priceDecimals: e.settings.priceDecimals,
+            roundVolume: e.settings.roundVolume,
+          },
+          fiveMinute: e.settings.fiveMinuteSource,
+        },
+      },
+      out,
+    );
+  // Alone on the request allowance: beside a download the two together would pass the cap.
+  const report = offline ? await run() : await withRunLock(sql, run);
+  const parts = [report.daily, ...(report.fiveMinute ? [report.fiveMinute] : [])];
+  const mismatches = parts.flatMap((p) => p.mismatches);
+  const name = join(logDir(e.home), `compare-wide-${now.toISOString().replace(/[:.]/g, '')}`);
+  const short = ({ mismatches: list, ...rest }: SeriesResult) => ({ ...rest, listed: list.length });
+  await writeFile(
+    `${name}.json`,
+    `${JSON.stringify(
+      {
+        ...report,
+        daily: short(report.daily),
+        fiveMinute: report.fiveMinute && short(report.fiveMinute),
+      },
+      null,
+      2,
+    )}\n`,
+    { mode: 0o600 },
+  );
+  await writeFile(`${name}.csv`, mismatchCsv(mismatches), { mode: 0o600 });
+  if (report.fiveMinute)
+    out(
+      `5-minute sample: ${new Set(report.samples.map((s) => s.symbol)).size} stocks, ` +
+        `with all ${report.splits} splits since ${report.splitsSince}; ${report.fiveMinute.requests} requests.`,
+    );
+  for (const d of summarise(mismatches).slice(0, 40))
+    out(`  ${d.symbol} ${d.series} ${d.adjustment}: ${d.bars} bars differ, the first ${d.first}`);
+  for (const m of mismatches.slice(0, 20)) out(`  ${mismatchText(m)}`);
+  const unlisted = parts.reduce((a, p) => a + p.unlisted, 0);
+  if (unlisted) out(`${unlisted} more differing figures are counted, not listed.`);
+  out(`Report: ${name}.json; every differing figure: ${name}.csv`);
+  return mismatches.length || report.fiveMinute?.notHeld.length ? 2 : 0;
 }
 
 const dayCount = (n: number) => `${n} trading ${n === 1 ? 'day' : 'days'}`;
@@ -365,7 +430,8 @@ async function main(argv: string[]): Promise<number> {
                   throw new Error('--series is 1m, 5m or both');
                 })();
       return withStore(e, async (sql) => {
-        const ctx = await runContext(e, sql, false);
+        // With the app's connection: it is told how far the download is (N850).
+        const ctx = await runContext(e, sql, true);
         ctx.concurrency = concurrencyFlag(f.str('concurrency'), e.settings.backfillConcurrency);
         const from = date(f.str('from'), 'from');
         const to = date(f.str('to'), 'to');
@@ -691,6 +757,7 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'compare': {
       const e = await env();
+      if (f.has('wide')) return withStore(e, (sql) => compareWide(e, sql, f.has('offline')));
       const symbols =
         f
           .str('symbols')

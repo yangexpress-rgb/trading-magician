@@ -1,0 +1,676 @@
+import {
+  addDays,
+  isTradingDay,
+  nextTradingDay,
+  nyDate,
+  regularSession,
+  type MarketStorePriceCheck,
+  type MarketStorePriceCount,
+  type MarketStorePriceDifference,
+} from '@tm/domain';
+import { adjustBars, rawToVendor, type Adjustment, type StoredBar, type VendorBar } from './adjust';
+import type { Sql } from './db';
+import { multipliers } from './factors';
+import { dayWindow, MINUTE_FROM, missingIntraday } from './intraday';
+import { holderIndex, tickerOwners } from './owners';
+import { storeTransport, tickerEvents, type StoreReadOptions } from './read';
+import type { ScopeInstrument } from './universe';
+import type { IntradayVendor } from './vendor';
+
+/**
+ * Whether the store reproduces Alpaca's adjusted prices (N849). Alpaca's rounding rule
+ * (`alpacaPrice`, N843) was measured, not published, so it is checked in two ways:
+ *
+ * 1. Daily, without a request: raw bars × the store's factors, rounded by the rule, against the
+ *    adjusted daily bars Alpaca served and the store keeps (N823). Cheap enough for every stock.
+ * 2. 5-minute: the bars a back test on the Studio reads (built from 1-minute bars, adjusted and
+ *    rounded by the same code) against Alpaca's own adjusted 5Min bars, asked now.
+ *
+ * `compare --wide` runs both over the whole store and a fixed choice of stocks; the nightly update
+ * runs them on a sample that moves every night. Prices and volume must be equal to the last digit.
+ * VWAP and trade counts are counted apart: no back test reads them. So are 5-minute bars outside
+ * the regular session, which the app never uses. It reads; it writes nothing to the store.
+ */
+
+const ADJUSTMENTS = ['split', 'all'] as const;
+type Adjusted = (typeof ADJUSTMENTS)[number];
+const PRICES = ['o', 'h', 'l', 'c'] as const;
+
+/** Stocks the wide 5-minute check asks for at least. */
+export const WIDE_STOCKS = 60;
+/** Of those, stocks with prices under $1 and from $1 to $10, as far as the store holds them. */
+export const WIDE_BELOW_1 = 15;
+export const WIDE_BELOW_10 = 20;
+/** The nightly sample: stocks checked on daily bars, and of those on 5-minute bars. */
+export const NIGHTLY_DAILY = 200;
+export const NIGHTLY_FIVE = 20;
+/** Days after a split on which the nightly check always includes the stock. */
+export const SPLIT_FOLLOW_DAYS = 7;
+/** Differing figures listed one by one; more are only counted (a rule wrong for every bar). */
+export const MISMATCHES_MAX = 500_000;
+
+/** One bar that differs, or that only one side has (`bar`). */
+export interface Mismatch {
+  symbol: string;
+  series: '1d' | '5m';
+  adjustment: Adjusted;
+  t: string;
+  field: 'o' | 'h' | 'l' | 'c' | 'v' | 'bar';
+  alpaca: number | null;
+  store: number | null;
+}
+
+/** What one series' check found, over every stock given to it. */
+export interface SeriesResult {
+  /** Stocks with at least one bar compared. */
+  stocks: number;
+  /** Bars compared, and those equal in every price and in volume. */
+  bars: number;
+  reproduced: number;
+  /** Of the bars compared, those an adjustment changes: only they test the rule. */
+  adjusted: { bars: number; reproduced: number };
+  /** By Alpaca's own closing price of the bar, which decides the decimals. */
+  tiers: Record<Tier, { stocks: number; bars: number; reproduced: number }>;
+  /** Bars equal in prices and volume whose VWAP or trade count differs (no back test reads them). */
+  otherFigures: number;
+  /** 5-minute bars outside the regular session (the app never uses them). */
+  outsideSession: { bars: number; reproduced: number };
+  /** Stocks the store holds no bars for to compare. */
+  notHeld: string[];
+  mismatches: Mismatch[];
+  /** Differing figures beyond `MISMATCHES_MAX`, which are counted and not listed. */
+  unlisted: number;
+  requests: number;
+}
+
+export type Tier = 'from10' | 'from1' | 'below1';
+const tierOf = (price: number): Tier => (price >= 10 ? 'from10' : price >= 1 ? 'from1' : 'below1');
+
+/** Collects one series' figures. */
+class Tally {
+  private readonly stocks = new Set<string>();
+  private readonly tierStocks: Record<Tier, Set<string>> = {
+    from10: new Set(),
+    from1: new Set(),
+    below1: new Set(),
+  };
+  readonly result: SeriesResult = {
+    stocks: 0,
+    bars: 0,
+    reproduced: 0,
+    adjusted: { bars: 0, reproduced: 0 },
+    tiers: {
+      from10: { stocks: 0, bars: 0, reproduced: 0 },
+      from1: { stocks: 0, bars: 0, reproduced: 0 },
+      below1: { stocks: 0, bars: 0, reproduced: 0 },
+    },
+    otherFigures: 0,
+    outsideSession: { bars: 0, reproduced: 0 },
+    notHeld: [],
+    mismatches: [],
+    unlisted: 0,
+    requests: 0,
+  };
+
+  constructor(private readonly series: '1d' | '5m') {}
+
+  /** One stock's bars on one adjustment: every bar of either side. */
+  add(
+    symbol: string,
+    adjustment: Adjusted,
+    alpaca: readonly VendorBar[],
+    store: readonly VendorBar[],
+    changed: (t: string) => boolean,
+    inSession: (t: string) => boolean = () => true,
+  ): void {
+    const r = this.result;
+    const mine = new Map(store.map((b) => [Date.parse(b.t), b]));
+    const theirs = new Map(alpaca.map((b) => [Date.parse(b.t), b]));
+    for (const at of [...new Set([...theirs.keys(), ...mine.keys()])].sort((a, b) => a - b)) {
+      const a = theirs.get(at);
+      const s = mine.get(at);
+      const bar = (a ?? s) as VendorBar;
+      const found = differences(a, s);
+      if (!inSession(bar.t)) {
+        r.outsideSession.bars += 1;
+        if (!found.length) r.outsideSession.reproduced += 1;
+        continue;
+      }
+      const tier = tierOf(bar.c);
+      this.stocks.add(symbol);
+      this.tierStocks[tier].add(symbol);
+      const counts = [r, r.tiers[tier], ...(changed(bar.t) ? [r.adjusted] : [])];
+      for (const c of counts) c.bars += 1;
+      if (!found.length) {
+        for (const c of counts) c.reproduced += 1;
+        if (a?.vw !== s?.vw || a?.n !== s?.n) r.otherFigures += 1;
+      }
+      for (const f of found)
+        if (r.mismatches.length < MISMATCHES_MAX)
+          r.mismatches.push({ symbol, series: this.series, adjustment, t: bar.t, ...f });
+        else r.unlisted += 1;
+    }
+  }
+
+  done(): SeriesResult {
+    this.result.stocks = this.stocks.size;
+    for (const t of ['from10', 'from1', 'below1'] as const)
+      this.result.tiers[t].stocks = this.tierStocks[t].size;
+    return this.result;
+  }
+}
+
+function differences(
+  a: VendorBar | undefined,
+  s: VendorBar | undefined,
+): Pick<Mismatch, 'field' | 'alpaca' | 'store'>[] {
+  if (!a || !s) return [{ field: 'bar', alpaca: a?.c ?? null, store: s?.c ?? null }];
+  return [...PRICES, 'v' as const]
+    .filter((f) => a[f] !== s[f])
+    .map((field) => ({ field, alpaca: a[field], store: s[field] }));
+}
+
+/** Stocks read from the store at once in the daily check. */
+const DAILY_BATCH = 20;
+
+/** The daily check (no request): raw × factors by the rule, against Alpaca's bars as served. */
+export async function checkDaily(
+  sql: Sql,
+  instruments: readonly ScopeInstrument[],
+  asOf: string,
+): Promise<SeriesResult> {
+  const tally = new Tally('1d');
+  for (let at = 0; at < instruments.length; at += DAILY_BATCH) {
+    const batch = instruments.slice(at, at + DAILY_BATCH);
+    const ids = batch.map((i) => i.instrumentId);
+    const owners = await tickerOwners(sql, ids);
+    const holderOf = holderIndex(owners, ids);
+    const events = await tickerEvents(sql, owners, ids);
+    const rows = await sql<(StoredBar & { id: string; adjustment: Adjustment })[]>`
+      SELECT instrument_id AS id, 'raw' AS adjustment, day::text AS day, t, o::text AS o,
+             h::text AS h, l::text AS l, c::text AS c, v::text AS v, n::text AS n, vw::text AS vw
+        FROM store.bar_1d_raw WHERE instrument_id IN ${sql([...holderOf.keys()])}
+      UNION ALL
+      SELECT instrument_id, adjustment, day::text, t, o::text, h::text, l::text, c::text, v::text,
+             n::text, vw::text
+        FROM store.bar_1d_adj WHERE instrument_id IN ${sql([...holderOf.keys()])}
+      ORDER BY day`;
+    const held = new Map<string, StoredBar[]>();
+    for (const r of rows) {
+      const key = `${holderOf.get(Number(r.id))}|${r.adjustment}`;
+      const list = held.get(key);
+      if (list) list.push(r);
+      else held.set(key, [r]);
+    }
+    for (const i of batch) {
+      const raw = held.get(`${i.instrumentId}|raw`) ?? [];
+      const own = events.get(i.instrumentId) ?? [];
+      const changed = changedDays(raw, own, asOf);
+      let compared = false;
+      for (const adjustment of ADJUSTMENTS) {
+        const served = held.get(`${i.instrumentId}|${adjustment}`);
+        if (!raw.length || !served) continue;
+        compared = true;
+        const dayOf = new Map(raw.map((b) => [b.t, b.day]));
+        tally.add(
+          i.symbol,
+          adjustment,
+          served.map(rawToVendor),
+          adjustBars(raw, own, adjustment, asOf, {
+            priceDecimals: null,
+            roundVolume: true,
+            asAlpaca: true,
+          }),
+          (t) => changed[adjustment].has(dayOf.get(t) ?? ''),
+        );
+      }
+      if (!compared) tally.result.notHeld.push(i.symbol);
+    }
+  }
+  return tally.done();
+}
+
+/** The days whose bars an adjustment changes. */
+function changedDays(
+  bars: readonly Pick<StoredBar, 'day'>[],
+  events: Parameters<typeof multipliers>[1],
+  asOf: string,
+): Record<Adjusted, Set<string>> {
+  const days = bars.map((b) => b.day);
+  const out = { split: new Set<string>(), all: new Set<string>() };
+  multipliers(days, events, asOf).forEach((m, k) => {
+    const day = days[k] as string;
+    if (!m.split.eq(1)) out.split.add(day);
+    if (!m.all.eq(1)) out.all.add(day);
+  });
+  return out;
+}
+
+/** A stock and the New York days its 5-minute bars are compared on. */
+export interface FiveMinuteSample extends ScopeInstrument {
+  from: string;
+  to: string;
+  why: string;
+}
+
+const nyDayOf = (t: string) => nyDate(new Date(t));
+
+/** Whether a 5-minute bar is one the app reads: started in its day's regular session. */
+export function inRegularSession(t: string): boolean {
+  const session = regularSession(nyDayOf(t));
+  const at = Date.parse(t);
+  return !!session && at >= Date.parse(session.open) && at < Date.parse(session.close);
+}
+
+/** The 5-minute check: what a back test on the Studio reads against Alpaca's own answer. */
+export async function checkFiveMinute(
+  sql: Sql,
+  vendor: IntradayVendor,
+  samples: readonly FiveMinuteSample[],
+  options: StoreReadOptions,
+  asOf: string,
+): Promise<SeriesResult> {
+  const tally = new Tally('5m');
+  const store = storeTransport(sql, options);
+  const series = (options.fiveMinute ?? 'aggregate') === 'stored' ? 'bar_5m' : 'bar_1m';
+  for (const s of samples) {
+    if ((await missingIntraday(sql, series, [s.instrumentId], s.from, s.to)).length) {
+      tally.result.notHeld.push(s.symbol);
+      continue;
+    }
+    const { start, end } = dayWindow(s.from, s.to);
+    const events = await tickerEvents(sql, await tickerOwners(sql, [s.instrumentId]), [
+      s.instrumentId,
+    ]);
+    const days = daysBetween(s.from, s.to).map((day) => ({ day }));
+    const changed = changedDays(days, events.get(s.instrumentId) ?? [], asOf);
+    for (const adjustment of ADJUSTMENTS) {
+      const alpaca: VendorBar[] = [];
+      const got = await vendor.intradayBars(
+        [s.symbol],
+        '5Min',
+        start,
+        end,
+        async (page) => {
+          alpaca.push(...(page.get(s.symbol) ?? []));
+        },
+        adjustment,
+      );
+      tally.result.requests += got.requests;
+      const mine: VendorBar[] = [];
+      let token: string | undefined;
+      do {
+        const page = await store.data<{
+          bars: Record<string, VendorBar[]>;
+          next_page_token: string | null;
+        }>('/v2/stocks/bars', {
+          symbols: s.symbol,
+          timeframe: '5Min',
+          start,
+          end,
+          adjustment,
+          limit: 10_000,
+          page_token: token,
+        });
+        mine.push(...(page.bars[s.symbol] ?? []));
+        token = page.next_page_token ?? undefined;
+      } while (token);
+      tally.add(
+        s.symbol,
+        adjustment,
+        alpaca,
+        mine,
+        (t) => changed[adjustment].has(nyDayOf(t)),
+        inRegularSession,
+      );
+    }
+  }
+  return tally.done();
+}
+
+function daysBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) out.push(d);
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Which stocks
+
+export interface SplitEvent extends ScopeInstrument {
+  exDate: string;
+}
+
+/** Splits (stock dividends too) with an ex-date in [from, to], of the stocks in scope. */
+export async function splitsBetween(sql: Sql, from: string, to: string): Promise<SplitEvent[]> {
+  const rows = await sql<{ id: string; symbol: string; ex: string }[]>`
+    SELECT h.instrument_id AS id, h.symbol, f.ex_date::text AS ex
+      FROM store.factor f
+      JOIN store.factor_set s
+        ON s.instrument_id = f.instrument_id AND s.set_no = f.set_no AND s.is_current
+      JOIN store.instrument i ON i.instrument_id = f.instrument_id
+      JOIN store.instrument h ON h.instrument_id = coalesce(i.ticker_of, i.instrument_id)
+     WHERE f.split_ratio <> 1 AND f.status <> 'pending' AND h.in_scope
+       AND f.ex_date BETWEEN ${from} AND ${to}
+     ORDER BY h.symbol, f.ex_date`;
+  return rows.map((r) => ({ instrumentId: Number(r.id), symbol: r.symbol, exDate: r.ex }));
+}
+
+/** The day `sessions` trading days before `day`. */
+function back(day: string, sessions: number): string {
+  let d = day;
+  for (let left = sessions; left > 0;) {
+    d = addDays(d, -1);
+    if (isTradingDay(d)) left -= 1;
+  }
+  return d;
+}
+
+/** Three sessions before a split and the first two on it, no later than `to`. */
+function aroundSplit(e: SplitEvent, to: string): FiveMinuteSample {
+  const after = nextTradingDay(e.exDate);
+  return {
+    instrumentId: e.instrumentId,
+    symbol: e.symbol,
+    from: back(e.exDate, 3),
+    to: after < to ? after : to,
+    why: `split on ${e.exDate}`,
+  };
+}
+
+/** The newest day each stock closed in [low, high), before its last event where there is one. */
+async function daysPriced(
+  sql: Sql,
+  range: { from: string; to: string; asOf: string },
+  low: number,
+  high: number,
+): Promise<{ id: number; day: string }[]> {
+  const rows = await sql<{ id: string; day: string; before: boolean | null }[]>`
+    SELECT DISTINCT ON (b.instrument_id) b.instrument_id AS id, b.day::text AS day,
+           b.day < e.ex AS before
+      FROM store.bar_1d_adj b
+      JOIN store.instrument i ON i.instrument_id = b.instrument_id
+      LEFT JOIN (
+        SELECT f.instrument_id, max(f.ex_date) AS ex FROM store.factor f
+          JOIN store.factor_set s
+            ON s.instrument_id = f.instrument_id AND s.set_no = f.set_no AND s.is_current
+         WHERE f.status <> 'pending' AND f.ex_date <= ${range.asOf}
+         GROUP BY f.instrument_id
+      ) e ON e.instrument_id = b.instrument_id
+     WHERE i.in_scope AND i.ticker_of IS NULL AND b.adjustment = 'split'
+       AND b.c >= ${low} AND b.c < ${high} AND b.day BETWEEN ${range.from} AND ${range.to}
+     ORDER BY b.instrument_id, (b.day < e.ex) DESC NULLS LAST, b.day DESC`;
+  // Bars an event changes test the rule; the others only that nothing is changed.
+  return rows
+    .map((r) => ({ id: Number(r.id), day: r.day, before: r.before === true }))
+    .sort((a, b) => Number(b.before) - Number(a.before) || spread(a.id) - spread(b.id));
+}
+
+/** A fixed order that has nothing to do with the alphabet or the listing date. */
+const spread = (id: number) => Math.imul(id, 2_654_435_761) >>> 0;
+
+/**
+ * The stocks of the wide 5-minute check: every split since `since`, then stocks priced under $1,
+ * from $1 to $10 and from $10, until there are `WIDE_STOCKS`.
+ */
+export async function wideSample(
+  sql: Sql,
+  instruments: readonly ScopeInstrument[],
+  range: { since: string; minuteFrom: string; to: string; asOf: string },
+): Promise<FiveMinuteSample[]> {
+  const symbolOf = new Map(instruments.map((i) => [i.instrumentId, i.symbol]));
+  const out = (await splitsBetween(sql, range.since, range.to)).map((e) =>
+    aroundSplit(e, range.to),
+  );
+  const chosen = () => new Set(out.map((s) => s.instrumentId));
+  const priced = async (low: number, high: number, max: number, why: string) => {
+    const have = chosen();
+    const days = await daysPriced(
+      sql,
+      { from: range.minuteFrom, to: range.to, asOf: range.asOf },
+      low,
+      high,
+    );
+    for (const d of days.filter((x) => !have.has(x.id) && symbolOf.has(x.id)).slice(0, max))
+      out.push({
+        instrumentId: d.id,
+        symbol: symbolOf.get(d.id) as string,
+        from: d.day,
+        to: d.day,
+        why,
+      });
+  };
+  await priced(0, 1, WIDE_BELOW_1, 'priced under $1');
+  await priced(1, 10, WIDE_BELOW_10, 'priced from $1 to $10');
+  await priced(10, 1e12, Math.max(0, WIDE_STOCKS - chosen().size), 'priced from $10');
+  return out;
+}
+
+export interface WideReport {
+  asOf: string;
+  /** Splits since this day are all in the 5-minute check. */
+  splitsSince: string;
+  splits: number;
+  daily: SeriesResult;
+  /** Null when only the stored bars were compared (`--offline`). */
+  fiveMinute: SeriesResult | null;
+  samples: FiveMinuteSample[];
+}
+
+/** `compare --wide`: every stock on daily bars, `wideSample` on 5-minute bars. */
+export async function runWide(
+  sql: Sql,
+  vendor: IntradayVendor | null,
+  instruments: readonly ScopeInstrument[],
+  input: { asOf: string; to: string; minuteFrom?: string; read: StoreReadOptions },
+  log: (line: string) => void = () => {},
+): Promise<WideReport> {
+  const splitsSince = `${Number(input.asOf.slice(0, 4)) - 2}${input.asOf.slice(4)}`;
+  const daily = await checkDaily(sql, instruments, input.asOf);
+  log(seriesText('Daily bars', daily));
+  const samples = vendor
+    ? await wideSample(sql, instruments, {
+        since: splitsSince,
+        minuteFrom: input.minuteFrom ?? MINUTE_FROM,
+        to: input.to,
+        asOf: input.asOf,
+      })
+    : [];
+  const fiveMinute = vendor
+    ? await checkFiveMinute(sql, vendor, samples, input.read, input.asOf)
+    : null;
+  if (fiveMinute) log(seriesText('5-minute bars', fiveMinute));
+  return {
+    asOf: input.asOf,
+    splitsSince,
+    splits: (await splitsBetween(sql, splitsSince, input.to)).length,
+    daily,
+    fiveMinute,
+    samples,
+  };
+}
+
+const n = (x: number) => x.toLocaleString('en-US');
+
+/** One series' figures in a line or two. */
+export function seriesText(label: string, r: SeriesResult): string {
+  const tier = (t: Tier, name: string) =>
+    `${name} ${n(r.tiers[t].reproduced)}/${n(r.tiers[t].bars)} (${n(r.tiers[t].stocks)} stocks)`;
+  return (
+    `${label}: ${n(r.reproduced)}/${n(r.bars)} reproduced over ${n(r.stocks)} stocks; ` +
+    `of the bars an adjustment changes ${n(r.adjusted.reproduced)}/${n(r.adjusted.bars)}; ` +
+    `${tier('from10', 'from $10')}, ${tier('from1', '$1 to $10')}, ${tier('below1', 'under $1')}` +
+    (r.otherFigures ? `; ${n(r.otherFigures)} more differ in VWAP or trade count only` : '') +
+    (r.outsideSession.bars
+      ? `; outside the session ${n(r.outsideSession.reproduced)}/${n(r.outsideSession.bars)}`
+      : '') +
+    (r.notHeld.length ? `; not held: ${r.notHeld.join(', ')}` : '') +
+    '.'
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The nightly sample
+
+/** Tonight's part of a list that is gone through in turn, `size` a night. */
+export function tonights<T>(list: readonly T[], size: number, night: number): T[] {
+  if (list.length <= size) return [...list];
+  const first = (night * size) % list.length;
+  return Array.from({ length: size }, (_, k) => list[(first + k) % list.length] as T);
+}
+
+/** What a night's check found and what the next one asks again. */
+export interface NightlyResult {
+  check: MarketStorePriceCheck;
+  mismatches: Mismatch[];
+  /** The 5-minute windows that differed: asked again every night until they match. */
+  again: { symbol: string; from: string; to: string }[];
+}
+
+/**
+ * The nightly check: the next `NIGHTLY_DAILY` stocks on daily bars and the next `NIGHTLY_FIVE` on
+ * one 5-minute session each, a different one every time round. Always with them: every stock with a
+ * split in the last week, and whatever differed at the last check, so the app's alert ends only
+ * when that very stock matches again.
+ */
+export async function nightlyPriceCheck(
+  sql: Sql,
+  vendor: IntradayVendor | null,
+  instruments: readonly ScopeInstrument[],
+  input: {
+    now: Date;
+    asOf: string;
+    to: string;
+    minuteFrom?: string;
+    read: StoreReadOptions;
+    previous: Pick<NightlyResult, 'check' | 'again'> | null;
+  },
+): Promise<NightlyResult> {
+  const night = Math.floor(Date.parse(input.asOf) / 86_400_000);
+  const order = [...instruments].sort(
+    (a, b) => spread(a.instrumentId) - spread(b.instrumentId) || a.instrumentId - b.instrumentId,
+  );
+  const bySymbol = new Map(instruments.map((i) => [i.symbol, i]));
+  const splits = await splitsBetween(sql, addDays(input.to, -SPLIT_FOLLOW_DAYS), input.to);
+  const before = input.previous?.check.differences ?? [];
+  const one = (list: readonly ScopeInstrument[]) => [
+    ...new Map(list.map((i) => [i.instrumentId, i])).values(),
+  ];
+  const held = (symbols: readonly string[]) =>
+    symbols.flatMap((s) => bySymbol.get(s) ?? []) as ScopeInstrument[];
+
+  const daily = await checkDaily(
+    sql,
+    one([
+      ...splits,
+      ...held(before.filter((d) => d.series === '1d').map((d) => d.symbol)),
+      ...tonights(order, NIGHTLY_DAILY, night),
+    ]),
+    input.asOf,
+  );
+  let five: SeriesResult | null = null;
+  let failed: string | null = null;
+  let samples: FiveMinuteSample[] = [];
+  const again = input.previous?.again ?? [];
+  if (vendor) {
+    try {
+      samples = [
+        ...splits.map((e) => aroundSplit(e, input.to)),
+        ...again.flatMap((a) =>
+          held([a.symbol]).map((i) => ({ ...i, from: a.from, to: a.to, why: 'differed before' })),
+        ),
+        ...(await sessionsFor(sql, tonights(order, NIGHTLY_FIVE, night), {
+          from: input.minuteFrom ?? MINUTE_FROM,
+          to: input.to,
+          night,
+        })),
+      ];
+      five = await checkFiveMinute(sql, vendor, samples, input.read, input.asOf);
+    } catch (e) {
+      failed = `5-minute bars: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300);
+    }
+  }
+  const mismatches = [...daily.mismatches, ...(five?.mismatches ?? [])];
+  const off = new Set(five?.mismatches.map((m) => m.symbol));
+  const wrong = five
+    ? samples.filter((s) => off.has(s.symbol)).map(({ symbol, from, to }) => ({ symbol, from, to }))
+    : // Not asked tonight: what differed before still counts as differing.
+      again;
+  const kept = five ? [] : before.filter((d) => d.series === '5m');
+  const differences = [...summarise(mismatches), ...kept];
+  return {
+    check: {
+      checkedAt: input.now.toISOString(),
+      daily: countOf(daily),
+      fiveMinute: five && countOf(five),
+      differing: differences.reduce((a, d) => a + d.bars, 0),
+      differences,
+      failed,
+    },
+    mismatches,
+    again: wrong,
+  };
+}
+
+const countOf = (r: SeriesResult): MarketStorePriceCount => ({
+  stocks: r.stocks,
+  bars: r.bars,
+  reproduced: r.reproduced,
+  adjustedBars: r.adjusted.bars,
+});
+
+/** Mismatches as the app gets them: one line per stock, series and adjustment, without prices. */
+export function summarise(mismatches: readonly Mismatch[]): MarketStorePriceDifference[] {
+  const by = new Map<string, MarketStorePriceDifference & { seen: Set<string> }>();
+  for (const m of mismatches) {
+    const key = `${m.symbol}|${m.series}|${m.adjustment}`;
+    const d = by.get(key);
+    if (!d)
+      by.set(key, {
+        symbol: m.symbol.slice(0, 40),
+        series: m.series,
+        adjustment: m.adjustment,
+        bars: 1,
+        first: m.t,
+        seen: new Set([m.t]),
+      });
+    else if (!d.seen.has(m.t)) {
+      d.seen.add(m.t);
+      d.bars += 1;
+      if (Date.parse(m.t) < Date.parse(d.first)) d.first = m.t;
+    }
+  }
+  return [...by.values()].map(({ seen: _, ...d }) => d);
+}
+
+/** One session each: a day the stock traded, another one each time its turn comes. */
+async function sessionsFor(
+  sql: Sql,
+  instruments: readonly ScopeInstrument[],
+  range: { from: string; to: string; night: number },
+): Promise<FiveMinuteSample[]> {
+  const out: FiveMinuteSample[] = [];
+  for (const i of instruments) {
+    const [row] = await sql<{ day: string }[]>`
+      WITH days AS (
+        SELECT day, row_number() OVER (ORDER BY day) - 1 AS k, count(*) OVER () AS total
+          FROM store.bar_1d_raw
+         WHERE instrument_id = ${i.instrumentId} AND day BETWEEN ${range.from} AND ${range.to}
+      )
+      SELECT day::text AS day FROM days WHERE k = ${spread(i.instrumentId ^ range.night)} % total`;
+    if (row) out.push({ ...i, from: row.day, to: row.day, why: 'tonight’s turn' });
+  }
+  return out;
+}
+
+/** One differing figure in words: for the store's own log and terminal, never sent to the app. */
+export const mismatchText = (m: Mismatch): string =>
+  `${m.symbol} ${m.series} ${m.adjustment} ${m.t} ${m.field}: ` +
+  `Alpaca ${m.alpaca ?? 'none'}, store ${m.store ?? 'none'}`;
+
+/** Every differing figure as CSV lines, a heading first. */
+export function mismatchCsv(mismatches: readonly Mismatch[]): string {
+  const line = (m: Mismatch) =>
+    [m.symbol, m.series, m.adjustment, m.t, m.field, m.alpaca ?? '', m.store ?? ''].join(',');
+  return `${['symbol,series,adjustment,time,figure,alpaca,store', ...mismatches.map(line)].join('\n')}\n`;
+}

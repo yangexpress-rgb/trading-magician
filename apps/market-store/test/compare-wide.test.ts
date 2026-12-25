@@ -1,0 +1,349 @@
+import type { MarketStoreCoveragePush } from '@tm/domain';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Adjustment, VendorBar } from '../src/adjust';
+import type { Instrument, MembershipPeriod } from '../src/cloud';
+import {
+  inRegularSession,
+  mismatchCsv,
+  mismatchText,
+  runWide,
+  summarise,
+  tonights,
+} from '../src/compare-wide';
+import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
+import { lastPriceCheck } from '../src/report';
+import {
+  ACTIVITY_EVERY_MS,
+  backfillDaily,
+  backfillMinute,
+  updateNightly,
+  type RunContext,
+} from '../src/run';
+import { scopeInstruments } from '../src/universe';
+import type { IntradayVendor, MarketDataVendor, VendorAction } from '../src/vendor';
+
+/**
+ * `compare --wide`, the nightly price check and the download reports (N849, N850) on Postgres
+ * (TEST_DATABASE_URL), against a stand-in for Alpaca that adjusts prices by its own table.
+ */
+
+const url = process.env.TEST_DATABASE_URL;
+const server = url ? serverFromUrl(url) : null;
+const DB = `tm_market_store_wide_${process.pid}`;
+
+describe('which bars and stocks a check takes', () => {
+  it('goes through a list in turn, and round again', () => {
+    const list = ['a', 'b', 'c', 'd', 'e'];
+    expect([0, 1, 2].map((night) => tonights(list, 2, night))).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+      ['e', 'a'],
+    ]);
+    expect(tonights(list, 9, 4)).toEqual(list);
+  });
+
+  it('knows the regular session, half days too', () => {
+    expect(inRegularSession('2026-12-23T14:25:00Z')).toBe(false);
+    expect(inRegularSession('2026-12-23T14:30:00Z')).toBe(true);
+    expect(inRegularSession('2026-12-23T20:55:00Z')).toBe(true);
+    expect(inRegularSession('2026-12-23T21:00:00Z')).toBe(false);
+    expect(inRegularSession('2026-12-24T18:00:00Z')).toBe(false);
+    expect(inRegularSession('2026-12-25T15:00:00Z')).toBe(false);
+  });
+
+  it('counts a bar once however many of its figures differ, and tells the app no price', () => {
+    const m = {
+      symbol: 'AAA',
+      series: '5m' as const,
+      adjustment: 'split' as const,
+      alpaca: 120.85,
+      store: 120.86,
+    };
+    const list = [
+      { ...m, t: '2024-06-07T13:35:00Z', field: 'o' as const },
+      { ...m, t: '2024-06-07T13:30:00Z', field: 'o' as const },
+      { ...m, t: '2024-06-07T13:30:00Z', field: 'c' as const },
+    ];
+    expect(summarise(list)).toEqual([
+      { symbol: 'AAA', series: '5m', adjustment: 'split', bars: 2, first: '2024-06-07T13:30:00Z' },
+    ]);
+    expect(mismatchText(list[0]!)).toBe(
+      'AAA 5m split 2024-06-07T13:35:00Z o: Alpaca 120.85, store 120.86',
+    );
+    expect(mismatchCsv(list).split('\n')).toHaveLength(5);
+  });
+});
+
+// --- The stand-in --------------------------------------------------------------------------------
+
+const DAYS = [
+  '2024-06-04',
+  '2024-06-05',
+  '2024-06-06',
+  '2024-06-07',
+  '2024-06-10',
+  '2024-06-11',
+  '2024-06-12',
+  '2024-06-13',
+  '2024-06-14',
+];
+const SPLIT_DAY = '2024-06-10';
+/** Raw prices before and from June 10, and the shares one became that day. */
+const STOCKS: Record<string, { before: number; from: number; ratio: number }> = {
+  AAA: { before: 1208.55, from: 121.25, ratio: 10 },
+  LOW: { before: 0.3337, from: 1.3348, ratio: 0.25 },
+  MID: { before: 5.125, from: 5.25, ratio: 1 },
+  BIG: { before: 50.5, from: 51.25, ratio: 1 },
+};
+/** What Alpaca answers for the two that split, written out: 120.85, not 120.86. */
+const SERVED: Record<string, number> = { AAA: 120.85, LOW: 1.335 };
+/** Added to every 5-minute close of this stock when Alpaca is asked for adjusted bars. */
+let fault: { symbol: string; by: number } | null = null;
+let dailyFault: { symbol: string; by: number } | null = null;
+
+const bar = (symbol: string, day: string, at: string, adjustment: Adjustment): VendorBar => {
+  const s = STOCKS[symbol]!;
+  const changed = day < SPLIT_DAY && s.ratio !== 1 && adjustment !== 'raw';
+  const p = changed ? SERVED[symbol]! : day < SPLIT_DAY ? s.before : s.from;
+  const v = changed ? 1000 * s.ratio : 1000;
+  return { t: `${day}T${at}:00Z`, o: p, h: p, l: p, c: p, v, n: 5, vw: p };
+};
+const MINUTES = ['12:00', '13:30', '13:31', '13:35'];
+const calls: string[] = [];
+const intraday: IntradayVendor = {
+  vendor: 'alpaca',
+  feed: 'sip',
+  async intradayBars(symbols, timeframe, start, end, onPage, adjustment = 'raw') {
+    const out = new Map<string, VendorBar[]>();
+    for (const s of symbols) {
+      calls.push(`${timeframe} ${s} ${adjustment}`);
+      const list = DAYS.flatMap((d) =>
+        MINUTES.filter((m) => timeframe === '1Min' || m !== '13:31').map((m) => {
+          const b = bar(s, d, m, adjustment);
+          // The 13:30 bar holds two minutes' trades.
+          const two = timeframe === '5Min' && m === '13:30' ? 2 : 1;
+          const off = adjustment !== 'raw' && fault?.symbol === s ? fault.by : 0;
+          return { ...b, c: b.c + off, v: b.v * two, n: 5 * two };
+        }),
+      ).filter((b) => Date.parse(b.t) >= Date.parse(start) && Date.parse(b.t) <= Date.parse(end));
+      if (list.length) out.set(s, list);
+    }
+    await onPage(out);
+    return { requests: 1 };
+  },
+};
+const splitOf = (symbol: string): VendorAction => ({
+  vendorActionId: `${symbol}-split`,
+  kind: symbol === 'AAA' ? 'forward_split' : 'reverse_split',
+  symbol,
+  otherSymbol: null,
+  exDate: SPLIT_DAY,
+  recordDate: null,
+  payableDate: null,
+  processDate: SPLIT_DAY,
+  oldRate: symbol === 'AAA' ? '1' : '4',
+  newRate: symbol === 'AAA' ? '10' : '1',
+  cashRate: null,
+  payload: { id: `${symbol}-split` },
+});
+const daily: MarketDataVendor = {
+  vendor: 'alpaca',
+  feed: 'sip',
+  async dailyBars(symbols, from, to, adjustment) {
+    const data = new Map<string, VendorBar[]>();
+    for (const s of symbols)
+      if (STOCKS[s])
+        data.set(
+          s,
+          DAYS.filter((d) => d >= from && d <= to).map((d) => {
+            const b = bar(s, d, '04:00', adjustment);
+            return adjustment !== 'raw' && dailyFault?.symbol === s
+              ? { ...b, c: b.c + dailyFault.by }
+              : b;
+          }),
+        );
+    return { data, requests: 1 };
+  },
+  async auctions() {
+    return { data: new Map(), requests: 1 };
+  },
+  async corporateActions(symbols) {
+    return { data: ['AAA', 'LOW'].filter((s) => symbols.includes(s)).map(splitOf), requests: 1 };
+  },
+  async listings() {
+    return { data: [], requests: 0 };
+  },
+  async checkFeed() {
+    return { ok: true, detail: 'fake' };
+  },
+};
+const instruments: Instrument[] = Object.keys(STOCKS).map((symbol, i) => ({
+  id: `00000000-0000-4000-8000-00000000000${i + 1}`,
+  symbol,
+  assetClass: 'stock',
+  kind: 'tradable',
+  displayName: symbol,
+  venue: 'XNAS',
+  currency: 'USD',
+}));
+const periods: MembershipPeriod[] = instruments.map((i) => ({
+  groupId: 'sp500',
+  symbol: i.symbol,
+  instrumentId: i.id,
+  fromDate: '2016-01-04',
+  toDate: null,
+}));
+
+describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () => {
+  let sql: Sql;
+  let now = new Date('2024-06-15T02:00:00Z');
+  const sent: MarketStoreCoveragePush[] = [];
+  const log: string[] = [];
+  const read = { rounding: { priceDecimals: null, roundVolume: true }, now: () => now };
+  const ctx = (): RunContext => ({
+    sql,
+    vendor: daily,
+    intraday,
+    universe: { allInstruments: async () => instruments, membership: async () => periods },
+    coverage: { publish: async (p) => void sent.push(p) },
+    now: () => now,
+    log: (l) => void log.push(l),
+    scopeFrom: '2024-06-03',
+    minuteFrom: '2024-06-03',
+    commit: 'test',
+    read,
+  });
+  const wide = async (vendor: IntradayVendor | null) =>
+    runWide(sql, vendor, await scopeInstruments(sql), {
+      asOf: '2024-06-14',
+      to: '2024-06-14',
+      minuteFrom: '2024-06-03',
+      read,
+    });
+
+  beforeAll(async () => {
+    await ensureDatabase(server!, DB);
+    sql = connect(server!, DB);
+    await migrate(sql);
+    await backfillDaily(ctx());
+  });
+  afterAll(async () => {
+    await sql?.end();
+    const admin = connect(server!, 'postgres');
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+    await admin.end();
+  });
+
+  it('checks daily bars without a request, and says what it could not compare', async () => {
+    calls.length = 0;
+    const r = await wide(null);
+    expect(calls).toEqual([]);
+    expect(r.fiveMinute).toBeNull();
+    // Four stocks, nine days, two adjustments; two of the stocks changed on four days.
+    expect(r.daily).toMatchObject({ stocks: 4, bars: 72, reproduced: 72, mismatches: [] });
+    expect(r.daily.adjusted).toEqual({ bars: 16, reproduced: 16 });
+    // No minute bars yet: the 5-minute check names every stock rather than pass.
+    const five = (await wide(intraday)).fiveMinute!;
+    expect(five.bars).toBe(0);
+    expect(new Set(five.notHeld)).toEqual(new Set(['AAA', 'LOW', 'MID', 'BIG']));
+  });
+
+  it('tells the app that a download runs, how far it is, and that it ended (N850)', async () => {
+    sent.length = 0;
+    await backfillMinute(ctx());
+    expect(sent.map((p) => p.activity ?? null)).toEqual([
+      {
+        what: '1-minute bars from 2024-06-03 to 2024-06-14',
+        startedAt: now.toISOString(),
+        done: 0,
+        total: 1,
+      },
+      null,
+    ]);
+    expect(ACTIVITY_EVERY_MS).toBe(900_000);
+  });
+
+  it('compares every split and each price range on 5-minute bars', async () => {
+    const r = await wide(intraday);
+    const five = r.fiveMinute!;
+    expect(r.splits).toBe(2);
+    expect(r.samples.filter((s) => s.why === 'split on 2024-06-10').map((s) => s.symbol)).toEqual([
+      'AAA',
+      'LOW',
+    ]);
+    expect(r.samples[0]).toMatchObject({ from: '2024-06-05', to: '2024-06-11' });
+    expect(five.stocks).toBe(4);
+    expect(five.mismatches).toEqual([]);
+    expect(five.reproduced).toBe(five.bars);
+    expect(five.adjusted.bars).toBeGreaterThan(0);
+    // The 8:00 bar is counted apart: no back test reads it.
+    expect(five.outsideSession.bars).toBe(five.bars / 2);
+    expect(five.tiers.from1.stocks).toBe(2);
+  });
+
+  it('lists every bar that differs', async () => {
+    fault = { symbol: 'AAA', by: 0.01 };
+    const five = (await wide(intraday)).fiveMinute!;
+    fault = null;
+    expect(five.bars - five.reproduced).toBe(five.mismatches.length);
+    expect(new Set(five.mismatches.map((m) => `${m.symbol} ${m.field}`))).toEqual(
+      new Set(['AAA c']),
+    );
+    expect(five.mismatches).toHaveLength(20);
+  });
+
+  it('checks a sample every night, and asks again until what differed matches', async () => {
+    sent.length = 0;
+    await updateNightly(ctx());
+    expect(sent.at(-1)?.prices).toMatchObject({
+      daily: { stocks: 4, bars: 72, reproduced: 72 },
+      differing: 0,
+      differences: [],
+      failed: null,
+    });
+    expect(sent.at(-1)?.prices?.fiveMinute?.stocks).toBe(4);
+    expect(sent.at(-1)?.activity).toBeNull();
+
+    fault = { symbol: 'LOW', by: 0.001 };
+    now = new Date('2024-06-16T02:00:00Z');
+    const r = await updateNightly(ctx());
+    expect(r.errors).toEqual([]);
+    const found = sent.at(-1)!.prices!;
+    expect(found.differing).toBeGreaterThan(0);
+    expect(new Set(found.differences.map((d) => `${d.symbol} ${d.series}`))).toEqual(
+      new Set(['LOW 5m']),
+    );
+    expect(log.some((l) => l.startsWith('  DIFFERS LOW 5m'))).toBe(true);
+
+    // Alpaca can't be asked the next night: what differed still counts, and the reason is said.
+    const down: IntradayVendor = {
+      ...intraday,
+      intradayBars: async (...a) => {
+        if (a[5] && a[5] !== 'raw') throw new Error('Alpaca went away');
+        return intraday.intradayBars(...a);
+      },
+    };
+    const night = await updateNightly({ ...ctx(), intraday: down });
+    expect(night.errors).toEqual(['price check: 5-minute bars: Alpaca went away']);
+    expect(sent.at(-1)!.prices).toMatchObject({
+      differing: found.differing,
+      fiveMinute: null,
+      failed: '5-minute bars: Alpaca went away',
+    });
+    expect((await lastPriceCheck(sql))?.again.map((a) => a.symbol)).toContain('LOW');
+
+    fault = null;
+    await updateNightly(ctx());
+    expect(sent.at(-1)!.prices).toMatchObject({ differing: 0, differences: [], failed: null });
+  });
+
+  it('finds a daily bar the factors no longer explain', async () => {
+    dailyFault = { symbol: 'MID', by: 0.01 };
+    await updateNightly(ctx());
+    dailyFault = null;
+    expect(sent.at(-1)!.prices!.differences.map((d) => [d.symbol, d.series, d.bars])).toEqual([
+      ['MID', '1d', 9],
+      ['MID', '1d', 9],
+    ]);
+  });
+});

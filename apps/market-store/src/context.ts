@@ -50,6 +50,10 @@ export async function openRunContext(
     now: () => new Date(),
     log,
     scopeFrom: settings.scopeFrom,
+    read: {
+      rounding: { priceDecimals: settings.priceDecimals, roundVolume: settings.roundVolume },
+      fiveMinute: settings.fiveMinuteSource,
+    },
     minuteFrom: settings.minuteFrom,
     concurrency: settings.backfillConcurrency,
     commit: await gitCommit(APP_DIR),
