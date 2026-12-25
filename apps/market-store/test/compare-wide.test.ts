@@ -12,6 +12,14 @@ import {
   summarise,
   tonights,
 } from '../src/compare-wide';
+import {
+  daysCsv,
+  explainDaily,
+  explainDays,
+  explainedCsv,
+  explainedText,
+  isTie,
+} from '../src/explain';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { lastPriceCheck } from '../src/report';
 import {
@@ -322,6 +330,69 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
         throw new Error('rolled back');
       })
       .catch((e: Error) => expect(e.message).toBe('rolled back'));
+  });
+
+  it('shows what a differing figure is worked out from, and whether it is a tie (N860)', async () => {
+    await sql
+      .begin(async (tx) => {
+        const change = (symbol: string, day: string, set: string) =>
+          tx.unsafe(`UPDATE store.bar_1d_adj SET ${set} WHERE adjustment = 'all' AND day = '${day}'
+            AND instrument_id = (SELECT instrument_id FROM store.instrument WHERE symbol = '${symbol}')`);
+        // The other cent of an exact half, prices 17 cents off, and one share too few.
+        await change('AAA', '2024-06-05', 'c = 120.86');
+        await change('MID', '2024-06-06', 'o = o + 0.17');
+        await change('LOW', '2024-06-07', 'v = v - 1');
+        const db = tx as unknown as Sql;
+        const rows = await explainDaily(db, await scopeInstruments(db), '2024-06-14');
+        expect(rows).toHaveLength(3);
+        const [tie, off, volume] = ['AAA', 'MID', 'LOW'].map((x) =>
+          rows.find((r) => r.symbol === x)!,
+        );
+        expect(tie).toMatchObject({
+          day: '2024-06-05',
+          field: 'c',
+          raw: 1208.55,
+          factor: '0.1',
+          unrounded: '120.855',
+          stretch: { from: '2024-06-04', to: '2024-06-07', figures: 16 },
+        });
+        expect(tie!.distance).toBeLessThan(1e-9);
+        expect(isTie(tie!)).toBe(true);
+        expect(off).toMatchObject({ raw: 5.125, factor: '1', unrounded: '5.125' });
+        expect(off!.distance).toBeCloseTo(169.5, 6);
+        expect(isTie(off!)).toBe(false);
+        expect(volume).toMatchObject({ field: 'v', raw: 1000, store: 250, alpaca: 249 });
+        expect(volume!.stretch).toMatchObject({ figures: 4, ours: 3, best: 3 });
+        const text = explainedText(rows).join('\n');
+        expect(text).toContain('2 prices and 1 volumes differ');
+        expect(text).toContain('Ties: 1 of the prices.');
+        expect(text).toContain('NOT A TIE MID all 2024-06-06 o: Alpaca 5.295, store 5.125');
+        expect(explainedCsv(rows).trim().split('\n')).toHaveLength(4);
+        throw new Error('rolled back');
+      })
+      .catch((e: Error) => expect(e.message).toBe('rolled back'));
+  });
+
+  it('shows a few days from every side, with the events around them (N860)', async () => {
+    const aaa = (await scopeInstruments(sql)).find((i) => i.symbol === 'AAA')!;
+    const window = { from: '2024-06-06', to: '2024-06-10', asOf: '2024-06-14' };
+    const found = await explainDays(sql, daily, aaa, window);
+    const closes = (adjustment: Adjustment, source: string) =>
+      found.bars
+        .filter((b) => b.adjustment === adjustment && b.source === source)
+        .map((b) => [b.day, b.bar.c]);
+    const adjusted = [
+      ['2024-06-06', 120.85],
+      ['2024-06-07', 120.85],
+      ['2024-06-10', 121.25],
+    ];
+    expect(closes('raw', 'kept').map(([, c]) => c)).toEqual([1208.55, 1208.55, 121.25]);
+    for (const source of ['kept', 'worked out', 'alpaca now'])
+      expect(closes('all', source)).toEqual(adjusted);
+    expect(found.events).toHaveLength(1);
+    expect(found.events[0]).toMatchObject({ exDate: SPLIT_DAY });
+    expect(found.events[0]!.listed).toContain('AAA forward_split');
+    expect(daysCsv(found).trim().split('\n')).toHaveLength(1 + 3 * 8 + 1);
   });
 
   it('checks a sample every night, and asks again until what differed matches', async () => {
