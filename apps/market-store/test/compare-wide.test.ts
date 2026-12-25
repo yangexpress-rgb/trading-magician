@@ -6,6 +6,8 @@ import {
   inRegularSession,
   mismatchCsv,
   mismatchText,
+  offCsv,
+  offText,
   runWide,
   summarise,
   tonights,
@@ -290,6 +292,36 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       new Set(['AAA c']),
     );
     expect(five.mismatches).toHaveLength(20);
+    // One line for the stock (N855): a cent off, on every bar compared.
+    expect(five.off).toHaveLength(1);
+    expect(five.off[0]).toMatchObject({ symbol: 'AAA', priceBars: 20, volumeBars: 0, bars: 20 });
+    expect(five.off[0]!.worst).toBeCloseTo(0.01 / 120.85, 6);
+  });
+
+  it('names a stock whose factor is missing, and by how much its price is off (N855)', async () => {
+    await sql
+      .begin(async (tx) => {
+        await tx`UPDATE store.factor SET split_ratio = 1
+        WHERE instrument_id = (SELECT instrument_id FROM store.instrument WHERE symbol = 'AAA')`;
+        const r = await runWide(tx as unknown as Sql, null, await scopeInstruments(tx as never), {
+          asOf: '2024-06-14',
+          to: '2024-06-14',
+          read,
+        });
+        expect(r.daily.off).toHaveLength(1);
+        expect(r.daily.off[0]).toMatchObject({
+          symbol: 'AAA',
+          bars: 18,
+          priceBars: 8,
+          first: '2024-06-04T04:00:00Z',
+          last: '2024-06-07T04:00:00Z',
+        });
+        expect(r.daily.off[0]!.worst).toBeCloseTo(1208.55 / 120.85 - 1, 2);
+        expect(offText('Daily bars', r.daily.off)).toContain('more than 1% in 1,');
+        expect(offCsv(r.daily.off).split('\n')[1]).toMatch(/^AAA,1d,18,8,0,9\d\d\.\d{4},/);
+        throw new Error('rolled back');
+      })
+      .catch((e: Error) => expect(e.message).toBe('rolled back'));
   });
 
   it('checks a sample every night, and asks again until what differed matches', async () => {
