@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { ARMS, backtestInputs, placeboShifts, type Arm } from './arms';
-import { loadFromStore, missingDays, priceJumps, readSnapshot, type Manifest } from './data';
+import { loadFromStore, missingDays, readSnapshot, type Manifest } from './data';
 import { DEFINITIONS, definitionsHash } from './definitions';
 import frozen from './frozen.json' with { type: 'json' };
 import { lookaheadDates, lookaheadTest, regimeSeries, type RegimeSeries } from './regime';
@@ -164,7 +164,6 @@ async function stage1() {
   // Only the days the entries were decided on leave this function.
   const entries = entriesOf(r).map(({ decided, symbol }) => ({ decided, symbol }));
   const counts = countStage1(sessions, stress, entries);
-  const jumps = priceJumps(s);
   await save('stage1.json', {
     ...stamp(s.manifest.sha256),
     secondsPerRun: seconds,
@@ -176,16 +175,6 @@ async function stage1() {
     missing: missingDays(s, sessions),
     coverage: coverageOf(s).warnings,
     engineWarnings: r.warnings,
-    priceJumps: jumps,
-    // An entry whose year of look-back holds such a move may have been picked on a wrong price.
-    entriesAfterJump: entries.filter((e) =>
-      jumps.some(
-        (j) =>
-          j.symbol === e.symbol &&
-          j.day <= e.decided &&
-          Date.parse(e.decided) - Date.parse(j.day) < 372 * 86_400_000,
-      ),
-    ),
   });
   say(
     `stage 1: ${counts.entriesInStress} of ${counts.entries} entries in stress, in ${counts.spellsWithEntries} of ${counts.spells.length} spells: ${counts.passed ? 'go on' : 'cannot be judged'} (${seconds.toFixed(1)} s a run)`,

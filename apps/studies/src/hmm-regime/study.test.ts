@@ -18,10 +18,11 @@ import {
   dailyKey,
   packBars,
   readSnapshot,
-  splitAtGaps,
+  splitMembers,
   universeOf,
   unpackBars,
   unsealedBars,
+  withoutOtherCompanies,
   writeSnapshot,
   type MemberRow,
   type StudyData,
@@ -132,17 +133,37 @@ describe('the universe', () => {
       [dailyKey(uuid(2)), walk([...one, ...two], 2, 0, 0)],
       [dailyKey(uuid(3)), carried],
     ]);
-    const s = splitAtGaps(u, series);
-    expect(s.universe.members).toEqual([uuid(1), uuid(2), uuid(3), `${uuid(3)}#1`]);
+    const s = splitMembers(u, series);
+    expect(s.universe.members).toEqual([uuid(1), uuid(2), uuid(3), `${uuid(3)}#1.1`]);
     expect(s.universe.leftOut.map((x) => x.symbol)).toEqual(['PARA', 'GONE', 'NONE']);
     const days = (id: string) =>
       (s.series.get(dailyKey(id)) ?? []).map((b) => b.start.slice(0, 10));
     expect(days(uuid(1))).toEqual(one);
     expect(days(uuid(2))).toEqual(two);
     expect(days(uuid(3))).toEqual(two);
-    expect(days(`${uuid(3)}#1`)).toEqual(one);
+    expect(days(`${uuid(3)}#1.1`)).toEqual(one);
     expect(s.universe.memberSpans.get(uuid(3))).toEqual([{ from: '2019-04-02', to: null }]);
     expect(s.cut).toHaveLength(3);
+  });
+
+  it('starts a new stock at a move no adjustment covers', () => {
+    const days = tradingDays('2017-01-03', '2017-06-30');
+    const bars = walk(days, 1, 0, 0).map((b, i) => (i < 50 ? b : { ...b, close: b.close.div(4) }));
+    const u = universeOf([row('SPUN', 1, { to: '2017-06-01' })]);
+    const s = splitMembers(u, new Map([[dailyKey(uuid(1)), bars]]));
+    const at = days[50] as string;
+    expect(s.universe.memberSpans.get(`${uuid(1)}#1.1`)).toEqual([{ from: '2010-01-04', to: at }]);
+    expect(s.universe.memberSpans.get(uuid(1))).toEqual([{ from: at, to: '2017-06-01' }]);
+    expect(s.series.get(dailyKey(`${uuid(1)}#1.1`))).toHaveLength(50);
+    expect(s.series.get(dailyKey(uuid(1)))).toEqual(bars.slice(50));
+  });
+
+  it('leaves out the memberships of a ticker another company had until a day', () => {
+    const u = withoutOtherCompanies(
+      universeOf([row('CTRA', 1, { to: '2021-10-04' }), row('CTRA', 1, { from: '2021-10-04' })]),
+    );
+    expect(u.memberSpans.get(uuid(1))).toEqual([{ from: '2021-10-04', to: null }]);
+    expect(u.leftOut).toHaveLength(1);
   });
 
   it('neither asks for a sealed day nor passes one on', async () => {

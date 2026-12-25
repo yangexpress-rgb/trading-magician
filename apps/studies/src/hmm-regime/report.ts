@@ -29,8 +29,6 @@ export interface Stage1File {
   cut: string[];
   missing: { symbol: string; sessions: number }[];
   coverage: string[];
-  priceJumps: { symbol: string; day: string; ratio: number }[];
-  entriesAfterJump: { symbol: string; decided: string }[];
 }
 
 export interface RegimeReport {
@@ -47,13 +45,14 @@ export function stage1Report(s: Stage1File, regime: RegimeReport, m: Manifest): 
   const c = s.counts;
   const need = DEFINITIONS.stage1;
   const last = regime.fits.at(-1);
+  const top = [...c.spells].sort((a, b) => b.entries - a.entries)[0] as Stage1['spells'][number];
   return `# HMM regime filter, stage 1: counts only
 
 **${
     c.passed
       ? 'The counts pass: go on to stage 2.'
       : 'Cannot be judged: too few entries fall in stress, so the study stops here.'
-  }** ${c.entriesInStress} of ${c.entries} v3b entries were decided in stress, in ${c.spellsWithEntries} separate stress spells. The rule needs at least ${need.minEntriesInStress} entries in at least ${need.minSpellsWithEntries} spells. No profit or loss was split by state.
+  }** ${c.entriesInStress} of ${c.entries} v3b entries were decided in stress, in ${c.spellsWithEntries} separate stress spells. The rule needs at least ${need.minEntriesInStress} entries in at least ${need.minSpellsWithEntries} spells. No profit or loss was split by state. The spell from ${top.from} to ${top.to} alone holds ${top.entries} of them, so any stage 2 result leans on it.
 
 **Look-ahead test: ${regime.passed ? 'passed' : 'FAILED'}.** With the data cut at each of ${regime.lookahead.cuts.length} random dates and everything recomputed, the stress probability and the switch came out ${regime.passed ? 'exactly as in the full run' : 'different from the full run'}.
 
@@ -110,7 +109,7 @@ This is the ${last?.year ?? ''} fit, trained through ${last?.trainedThrough ?? '
 ## Data
 
 - ${s.members} S&P 500 members have bars. Left out: ${s.leftOut.length ? s.leftOut.map((x) => `${x.symbol} (${x.reason})`).join('; ') : 'none'}.
-- Tickers cut where they did not trade for more than ${DEFINITIONS.data.maxGapSessions} sessions, so two companies are never joined: ${s.cut.length ? s.cut.join('; ') : 'none'}.
+- Tickers cut where they did not trade for more than ${DEFINITIONS.data.maxGapSessions} sessions, so two companies are never joined, or where a close moved more than ${DEFINITIONS.data.maxCloseMove}-fold in a session, which no price adjustment covers: ${s.cut.length ? s.cut.join('; ') : 'none'}.
 - Member sessions without a bar: ${s.missing.reduce((a, x) => a + x.sessions, 0).toLocaleString('en-US')}${
     s.missing.length
       ? `, most of them ${s.missing
@@ -119,7 +118,6 @@ This is the ${last?.year ?? ''} fit, trained through ${last?.trainedThrough ?? '
           .join(', ')}`
       : ''
   }.
-- Closes that moved more than threefold in a session: ${s.priceJumps.length ? s.priceJumps.map((j) => `${j.symbol} ${j.day} (${n2(j.ratio)}x)`).join('; ') : 'none'}. Entries within a year after one: ${s.entriesAfterJump.length}.
 ${s.coverage.map((w) => `- ${w}`).join('\n')}
 - Known weakness: v3b's own rules were chosen after seeing recent years, 2025 and 2026 included, so its record here is flattering in every arm. No price from 2025-01-02 on was read.
 

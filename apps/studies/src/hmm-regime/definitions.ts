@@ -80,11 +80,18 @@ export const DEFINITIONS = {
     bars: "Alpaca's split- and dividend-adjusted daily bars as the store holds them, opening auctions included",
     // Tickers whose bars are not the S&P 500 member's (Alpaca serves the ticker's present owner).
     leftOut: ['PARA', 'STI'],
+    // The same, for the memberships that ended by a day: CTRA was Contura Energy until 2021, while
+    // the member (Cabot Oil & Gas, now Coterra) traded as COG.
+    leftOutUntil: { CTRA: '2021-10-04' },
     // A ticker's bars are cut where it did not trade for more than this many sessions (the engine's
     // own long gap): what follows may be another company. Alpaca fills such a time with bars of no
     // volume, which count as no bars. Each membership keeps the part that holds most of its days,
     // and two memberships on different parts are two stocks.
     maxGapSessions: 20,
+    // A close that moves by more than this factor in one session is a spin-off, merger or exchange
+    // of shares the prices are not adjusted for. The membership goes on as a new stock from there,
+    // so no return reads across it and no holding is carried through it.
+    maxCloseMove: 3,
   },
   arms: {
     A: 'no market gate',

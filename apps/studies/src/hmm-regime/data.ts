@@ -83,6 +83,24 @@ export function universeOf(rows: readonly MemberRow[], spySymbol = 'SPY'): Unive
   return u;
 }
 
+/** Drops the memberships the rules leave out by a day, also from a snapshot older than the rule. */
+export function withoutOtherCompanies(u: Universe): Universe {
+  const rules = DEFINITIONS.data.leftOutUntil as Record<string, string>;
+  const memberSpans = new Map(u.memberSpans);
+  const leftOut = [...u.leftOut];
+  for (const [id, spans] of u.memberSpans) {
+    const symbol = u.instruments.get(id)?.symbol ?? id;
+    const until = rules[symbol];
+    if (until === undefined) continue;
+    const kept = spans.filter((s) => s.to === null || s.to > until);
+    if (kept.length === spans.length) continue;
+    leftOut.push({ symbol, reason: `to ${until}: the ticker's bars are another company's` });
+    if (kept.length) memberSpans.set(id, kept);
+    else memberSpans.delete(id);
+  }
+  return { ...u, members: [...memberSpans.keys()].sort(), memberSpans, leftOut };
+}
+
 const dayOf = (bar: Bar | undefined) => bar?.start.slice(0, 10) ?? '';
 
 /** A ticker's bars in parts, with no long time without a trade inside one. */
@@ -97,12 +115,24 @@ export function tradedParts(bars: readonly Bar[]): Bar[][] {
   return parts.map((p) => bars.slice(p.from, p.to + 1));
 }
 
+/** The indexes at which a part starts anew because its close moved by more than the limit. */
+function movesIn(part: readonly Bar[]): number[] {
+  const limit = DEFINITIONS.data.maxCloseMove;
+  return part.flatMap((b, i) => {
+    const before = part[i - 1];
+    if (!before) return [];
+    const ratio = b.close.div(before.close).toNumber();
+    return ratio > limit || ratio < 1 / limit ? [i] : [];
+  });
+}
+
 /**
  * Cuts each member's bars where the ticker stopped trading for long and gives every membership the
  * part that holds most of its days, so no stock's history joins two companies that had one ticker
- * in turn. A membership with no bars on any of its days is left out.
+ * in turn. That part is cut again at moves no price adjustment covers, each piece a stock of its
+ * own for its days. A membership with no bars on any of its days is left out.
  */
-export function splitAtGaps(
+export function splitMembers(
   u: Universe,
   series: ReadonlyMap<string, Bar[]>,
 ): { universe: Universe; series: Map<string, Bar[]>; cut: string[] } {
@@ -135,14 +165,24 @@ export function splitAtGaps(
       }
       const n = held.indexOf(most);
       const part = parts[n] as Bar[];
-      const own = n === parts.length - 1 ? id : `${id}#${n + 1}`;
       if (parts.length > 1)
         cut.push(
           `${ref.symbol}, member ${period}: bars ${dayOf(part[0])} to ${dayOf(part.at(-1))}`,
         );
-      universe.instruments.set(own, ref);
-      universe.memberSpans.set(own, [...(universe.memberSpans.get(own) ?? []), span]);
-      out.set(dailyKey(own), part);
+      const starts = [0, ...movesIn(part)];
+      starts.forEach((start, k) => {
+        const next = starts[k + 1];
+        const from = k === 0 || span.from > dayOf(part[start]) ? span.from : dayOf(part[start]);
+        const end = next === undefined ? null : dayOf(part[next]);
+        const to = end === null || (span.to !== null && span.to < end) ? span.to : end;
+        if (to !== null && from >= to) return;
+        const last = n === parts.length - 1 && next === undefined;
+        const own = last ? id : `${id}#${n + 1}.${k + 1}`;
+        if (k > 0) cut.push(`${ref.symbol}: a new stock from ${from}`);
+        universe.instruments.set(own, ref);
+        universe.memberSpans.set(own, [...(universe.memberSpans.get(own) ?? []), { from, to }]);
+        out.set(dailyKey(own), part.slice(start, next));
+      });
     }
   }
   universe.members = [...universe.memberSpans.keys()].sort();
@@ -353,7 +393,10 @@ export async function readSnapshot(dir: string): Promise<StudyData> {
   const bytes = await readFile(join(dir, DATA_FILE));
   if (sha256(bytes) !== manifest.sha256) throw new Error('The snapshot has changed since its load');
   const s = deserialize(bytes) as Snapshot;
-  const split = splitAtGaps(s.universe, new Map(s.series.map((p) => [p.key, unpackBars(p)])));
+  const split = splitMembers(
+    withoutOtherCompanies(s.universe),
+    new Map(s.series.map((p) => [p.key, unpackBars(p)])),
+  );
   return {
     manifest,
     universe: split.universe,
@@ -383,33 +426,6 @@ export function missingDays(
     })
     .filter((x) => x.sessions > 0)
     .sort((a, b) => b.sessions - a.sessions);
-}
-
-export interface PriceJump {
-  symbol: string;
-  day: string;
-  ratio: number;
-}
-
-/**
- * Closes that move more than threefold from one session to the next: a real event or a bad
- * adjustment. Reported, never corrected.
- */
-export function priceJumps(s: StudyData, times = 3): PriceJump[] {
-  const out: PriceJump[] = [];
-  for (const id of s.universe.members) {
-    const bars = s.data.series.get(dailyKey(id)) ?? [];
-    for (let i = 1; i < bars.length; i++) {
-      const ratio = (bars[i] as Bar).close.div((bars[i - 1] as Bar).close).toNumber();
-      if (ratio > times || ratio < 1 / times)
-        out.push({
-          symbol: s.universe.instruments.get(id)?.symbol ?? id,
-          day: (bars[i] as Bar).start.slice(0, 10),
-          ratio,
-        });
-    }
-  }
-  return out;
 }
 
 export const dailyKey = (instrumentId: string) =>
