@@ -83,6 +83,9 @@ recompute compares the factors with Alpaca's own adjusted daily bars (`served.ts
 - A single day that fits nothing around it moves no factor. A correction is used only when it
   reproduces more of Alpaca's prices than the arithmetic did, and it stays as it is while the bars
   agree with it.
+- Events after the last bar of a stock that stopped trading are judged by its bars too (N859):
+  Alpaca leaves out some last dividends, and splits of a company that took the ticker over later.
+  One it left out counts as 1.
 
 An event without a price that no served bar tells anything about stays `unpriced`, its factor 1. The
 update's log says how many of Alpaca's adjusted prices the factors reproduce.
@@ -105,7 +108,9 @@ decimals from $10, three from $1, four below; a price no event changes keeps its
 Adjusted volume is whole shares with the fraction cut off, minute by minute for bars built from
 1-minute bars (N852). A
 split leaves many exact half cents, and Alpaca works them out in binary floating point (raw ÷ the
-split, × 100, rounded, ÷ 100), so a few go down: 1208.55 / 10 is 120.85. Measured on Alpaca's own
+split, × 100, rounded, ÷ 100), so a few go down: 1208.55 / 10 is 120.85. Before several splits it
+multiplies their ratios in floating point first and divides once, and it rounds a price even where
+the splits cancel each other out (N859; GP, SQQQ, SDS, UVXY and SVXY, 2026-12-25). Measured on Alpaca's own
 bars: SPY's 5-minute bars (12,336 changed prices, read 2026-12-24) and the daily bars of SNDK, NFLX
 and GME before their splits (read 2026-12-25). `compare` prints how many bars the rule reproduces
 ("rounded as Alpaca does"), and its report lists the ones it doesn't. Railway changes nothing in
