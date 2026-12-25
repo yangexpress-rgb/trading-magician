@@ -1810,8 +1810,8 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N857                                               | Pattern Lab reads the day's bars again from 8:15 PM New York, once the day's volume is in                                   | §17.4               |
 | N858                                               | The store pauses for the outlook windows on trading days only                                                               | §16.10              |
 | N859                                               | The Studio's prices of ended stocks, and before several splits, follow Alpaca's                                             | §16.10              |
+| N860                                               | `tm-companion lab-corrections` lists which daily bars a later read changed, and by how much                                 | §17.4               |
 | N861                                               | The Studio shows what a price that differs from Alpaca's is worked out from                                                 | §16.10              |
-| N861                                               | `tm-companion lab-corrections` lists which daily bars a later read changed, and by how much                                 | §17.4               |
 | N770                                               | Delisted former index members registered for back tests                                                                     | §16.9               |
 | N771                                               | Start: a reason with each acknowledged warning, kept in run history                                                         | §11.4               |
 | N772                                               | Runs that stop themselves: run-until date, stop after first cycle, Test badge                                               | §11.4               |
