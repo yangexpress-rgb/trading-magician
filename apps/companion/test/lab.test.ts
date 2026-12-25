@@ -24,6 +24,7 @@ import {
 } from '../src/lab';
 import { localDatabase } from '../src/features';
 import { formerInstrumentId } from '../src/lab-former';
+import { labNotReady } from '../src/lab-ready';
 import {
   hasMark,
   markStale,
@@ -552,13 +553,17 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       await expect(markStale(reader!.sql, found.stale)).rejects.toThrow(/read-only/);
 
       expect(await hasMark(sql)).toBe(true);
+      expect(await labNotReady(sql)).toBeNull();
       expect(await markStale(sql, found.stale)).toBe(1);
+      // A discovery run waits from here until the ranks have followed (N842).
+      expect(await labNotReady(sql)).toMatch(/^Waiting: the features of 1 stock are being/);
       expect(await markStale(sql, found.stale)).toBe(0);
       const out = await pass(now);
       expect(out.featureRows).toBe(found.stale[0]!.rows);
       expect(out.rankedDays).toBeGreaterThan(2_000);
       expect(out.checksFailed).toBe(0);
       expect((await check()).stale).toEqual([]);
+      expect(await labNotReady(sql)).toBeNull();
       const next = await pass(now);
       expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
 
@@ -566,10 +571,18 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       expect(await markStale(sql, MEMBERS.slice(9, 12))).toBe(3);
       const passes = [];
       const progress = [await repairProgress(reader!.sql)];
+      const waits = [await labNotReady(sql)];
       for (let i = 0; i < 3; i++) {
         passes.push(await pass(now, undefined, 10, 2));
         progress.push(await repairProgress(reader!.sql));
+        waits.push(await labNotReady(sql));
       }
+      expect(waits).toEqual([
+        expect.stringMatching(/^Waiting: the features of 3 stocks are being/),
+        expect.stringMatching(/^Waiting: the features of 1 stock are being/),
+        null,
+        null,
+      ]);
       expect(progress.map((p) => [p.marked, p.ranked])).toEqual([
         [3, true],
         [1, false],
@@ -577,10 +590,10 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
         [0, true],
       ]);
       expect(progressLine(progress[1]!)).toMatch(
-        /1 stocks still .*Don't start a discovery run yet/,
+        /1 stocks still .*A discovery run asked for now waits/,
       );
       expect(progressLine({ marked: 0, ranked: false })).toContain(
-        "Don't start a discovery run yet",
+        'A discovery run asked for now waits',
       );
       expect(progressLine(progress[2]!)).toContain('finished');
       expect(passes.map((p) => p.pendingFeatures)).toEqual([1, 0, 0]);

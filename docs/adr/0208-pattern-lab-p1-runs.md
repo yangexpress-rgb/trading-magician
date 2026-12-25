@@ -35,6 +35,12 @@ instruments it knows, so we couldn't tell whether Alpaca still holds their bars.
 4. **Companion.** A `lab-runs` job every 5 minutes on the research producer keeps runs in its
    `lab.run` table and runs the executor in the background so the hello and other jobs keep going;
    a cancel aborts it. Until the engine ships the executor fails runs with a plain reason.
+   _Amended 2026-12-25 (N842):_ no run and no lockbox opening starts while a stock is marked
+   `features_stale` or `lab.rank_state` does not match the members, because the store then holds old
+   and new rows side by side. The run stays where it was, its page says why, a cancel still reaches
+   it, and it starts on the first pass after. The engine reads the store in one repeatable-read
+   transaction and checks again inside it; if the store changed between the companion's check and the
+   read it ends with code 75, and the run waits instead of failing.
 5. **Pages.** Pattern Lab lists runs; `/pattern-lab/new` (admins) holds the objective form, shows
    the lockbox it will commit and is refused while the host is offline; `/pattern-lab/runs/{n}`
    shows status, the objective, the lockbox commit time and the plumbing under Advanced.

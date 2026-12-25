@@ -13,6 +13,7 @@ import type { CompanionClient } from '../src/api';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
 import { labEngine, labLockbox } from '../src/lab-engine';
+import { LAB_WAIT_EXIT, LabRunWaits } from '../src/lab-ready';
 import { LAB_RUN_SCHEMA } from '../src/lab-runs';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
@@ -185,6 +186,36 @@ describe.skipIf(isRoot)('the discovery engine on the host (N747)', () => {
     await expect(engine(spec, { sql: store.sql, report: reporter().report })).rejects.toThrow(
       /exit 1\): Traceback \.\.\. MemoryError: out of memory/,
     );
+  });
+
+  it('waits, and answers no lockbox opening, when the store is unfinished as the engine reads it (N842)', async () => {
+    const before = pushes.length;
+    const options = {
+      client,
+      storeUrl: store.url,
+      python: async () => 'python3',
+      runner: async () => ({ code: LAB_WAIT_EXIT, tail: ["Every day's ranks are ..."] }),
+    };
+    const task: LabLockboxTask = {
+      id: '00000000-0000-4000-8000-000000000202',
+      runId: RUN,
+      runNo: 1,
+      candidateKey: '0:le:0.2',
+      atoms: [{ col: 0, column: 'rsi:2', side: 'le', q: 0.2, level: 18.5 }],
+      objective: { win: LAB_DEFAULT_OBJECTIVE.win, costs: { slippageBps: 5 } },
+      lockbox: { from: '2024-01-02', to: '2024-03-28' },
+    };
+    await store.sql`insert into lab.bar_state (instrument_id, bar_size, status, features_stale)
+      values (${A}, '1d', 'ok', true)`;
+    try {
+      await expect(
+        labEngine(options)(spec, { sql: store.sql, report: reporter().report }),
+      ).rejects.toThrow(/^Waiting: the features of 1 stock are being worked out again/);
+      await expect(labLockbox(options)(task, store.sql)).rejects.toBeInstanceOf(LabRunWaits);
+      expect(pushes).toHaveLength(before);
+    } finally {
+      await store.sql`delete from lab.bar_state`;
+    }
   });
 
   it('scores a frozen candidate on the lockbox, pushes the figures, and leaves no labels behind (N748)', async () => {

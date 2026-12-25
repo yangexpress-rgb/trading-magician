@@ -135,12 +135,12 @@ export async function repairProgress(
   return { marked: m?.n ?? 0, ranked: !!ranked };
 }
 
-/** Said after both commands: a discovery run started midway would read old and new features mixed. */
+/** Said after both commands. The companion holds discovery runs back meanwhile (N842). */
 export function progressLine(p: { marked: number; ranked: boolean }): string {
   if (p.marked)
-    return `Repair under way: ${p.marked} stocks still to be replaced, then every day is ranked again. Don't start a discovery run yet; run \`lab-features check\` to see when it is finished.`;
+    return `Repair under way: ${p.marked} stocks still to be replaced, then every day is ranked again. A discovery run asked for now waits until then; run \`lab-features check\` to see when it is finished.`;
   if (!p.ranked)
-    return "Every day is still to be ranked again. Don't start a discovery run yet; run `lab-features check` to see when it is finished.";
+    return 'Every day is still to be ranked again. A discovery run asked for now waits until then; run `lab-features check` to see when it is finished.';
   return 'No repair is under way: features and ranks are finished.';
 }
 

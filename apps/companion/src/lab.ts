@@ -791,6 +791,20 @@ async function computeFeatures(
 }
 
 /**
+ * The members ranks are worked out over now, as `lab.rank_state` keeps them. Ranks are over each
+ * day's members, so names added later (vetted former members) mean every stored day is ranked
+ * again, once they have all their bars and features.
+ */
+export async function rankMembers(sql: postgres.Sql): Promise<string> {
+  const [sig] = await sql<{ members: string }[]>`
+    select md5(coalesce(string_agg(instrument_id::text || ':' || coalesce(member_to::text, ''),
+                                   ',' order by instrument_id), '')) as members
+      from lab.former_member where status = 'verified'`;
+  // Membership changes (a new import, a hand-kept change) re-rank every day too.
+  return `${sig?.members ?? ''}:${await membershipSignature(sql, [LAB_GROUP])}`;
+}
+
+/**
  * Cross-sectional ranks over each day's members, and the market context, for
  * the days every current member's features have reached.
  */
@@ -800,15 +814,7 @@ async function computeRanks(
   expected: string,
   settled: boolean,
 ): Promise<{ days: number; rankedTo: string | null; reranked: boolean }> {
-  // Ranks are over each day's members, so names added later (vetted former
-  // members) mean every stored day is ranked again, once they have all their
-  // bars and features.
-  const [sig] = await sql<{ members: string }[]>`
-    select md5(coalesce(string_agg(instrument_id::text || ':' || coalesce(member_to::text, ''),
-                                   ',' order by instrument_id), '')) as members
-      from lab.former_member where status = 'verified'`;
-  // Membership changes (a new import, a hand-kept change) re-rank every day too.
-  const members = `${sig?.members ?? ''}:${await membershipSignature(sql, [LAB_GROUP])}`;
+  const members = await rankMembers(sql);
   const [state] = await sql<{ members: string }[]>`
     select members from lab.rank_state where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
   const [last] = await sql<{ d: string | null }[]>`

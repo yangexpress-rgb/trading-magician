@@ -23,6 +23,8 @@ from . import db
 from .engine import lockbox_figures, run_discovery
 
 ENGINE_VERSION = "lab-engine 1"
+#: The store is being worked out again (N842): the companion lets the run wait and starts it later.
+WAIT_EXIT = 75
 
 
 def emit(**fields: object) -> None:
@@ -59,7 +61,8 @@ def main() -> None:
         inputs = db.load_spec(conn, source["id"]) if source else spec
         obj = inputs["objective"]
         emit(stage="preparing", done=0, total=1, message="Loading features and labels")
-        ds = db.load_dataset(conn, source["id"] if source else a.run_id, obj["searchFrom"], obj["searchTo"])
+        with db.finished_store(conn):
+            ds = db.load_dataset(conn, source["id"] if source else a.run_id, obj["searchFrom"], obj["searchTo"])
         if len(ds.day) == 0:
             raise SystemExit("No labelled member rows in the search period")
         ds.horizon = int(obj["win"]["sessions"])
@@ -94,7 +97,8 @@ def main() -> None:
 def lockbox(label_run_id: str, task: dict, out: str) -> None:
     """The lockbox result of one frozen candidate: labels under `label_run_id`, no search."""
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
-        ds = db.load_dataset(conn, label_run_id, task["from"], task["to"])
+        with db.finished_store(conn):
+            ds = db.load_dataset(conn, label_run_id, task["from"], task["to"])
     if len(ds.day) == 0:
         raise SystemExit("No labelled member rows in the lockbox")
     ds.horizon = int(task.get("sessions", ds.horizon))
@@ -105,4 +109,8 @@ def lockbox(label_run_id: str, task: dict, out: str) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except db.StoreUnfinished as unfinished:
+        print(unfinished, flush=True)
+        raise SystemExit(WAIT_EXIT) from None

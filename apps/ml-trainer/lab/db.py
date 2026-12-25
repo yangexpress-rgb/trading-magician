@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -46,6 +48,38 @@ def load_spec(conn: psycopg.Connection, run_id: str) -> dict[str, Any]:
     if not row:
         raise SystemExit(f"run {run_id} is not on this computer")
     return json.loads(row[0])
+
+
+class StoreUnfinished(Exception):
+    """Features or ranks are being worked out again, so a run has to wait (N842)."""
+
+
+@contextmanager
+def finished_store(conn: psycopg.Connection) -> Iterator[None]:
+    """One view of the store for everything read inside, refused while it is unfinished (N842).
+
+    The companion replaces a stock's features, and later every day's ranks, in transactions of its
+    own. Reading year by year outside one snapshot could take some years from before such a change
+    and some from after it.
+    """
+    with conn.transaction():
+        conn.execute("set transaction isolation level repeatable read, read only")
+        if _exists(conn, "lab.bar_state") and conn.execute(
+            """select 1 from information_schema.columns where table_schema = 'lab'
+                and table_name = 'bar_state' and column_name = 'features_stale'"""
+        ).fetchone():
+            if conn.execute("select 1 from lab.bar_state where bar_size = '1d' and features_stale limit 1").fetchone():
+                raise StoreUnfinished("Some stocks' features are being worked out again")
+        if _exists(conn, "lab.rank_state") and not conn.execute(
+            "select 1 from lab.rank_state where bar_size = '1d' and version = %s", (LIBRARY_VERSION,)
+        ).fetchone():
+            raise StoreUnfinished("Every day's ranks are being worked out again")
+        yield
+
+
+def _exists(conn: psycopg.Connection, table: str) -> bool:
+    row = conn.execute("select to_regclass(%s) is not null", (table,)).fetchone()
+    return bool(row and row[0])
 
 
 def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:

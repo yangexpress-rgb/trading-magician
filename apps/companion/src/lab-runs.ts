@@ -3,6 +3,7 @@ import { LabLockboxTask, LabRunSpec, type LabRunStage, type LabRunStatePush } fr
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
+import { labNotReady, LabRunWaits } from './lab-ready';
 import { pushOnce } from './ml';
 
 /**
@@ -12,6 +13,8 @@ import { pushOnce } from './ml';
  * time in the background, so the companion's other jobs (and its check-ins)
  * carry on while a run takes its hour. Each change of state goes up as a
  * push (O316); an admin's cancel arrives with the next ask and stops the run.
+ * While the store's features or ranks are being worked out again, a run waits
+ * and its page says why (N842).
  */
 
 export const LAB_RUN_SCHEMA = [
@@ -71,6 +74,8 @@ export interface LabRunsOptions {
  */
 export class LabRuns {
   private current: { id: string; abort: AbortController; done: Promise<void> } | undefined;
+  /** The waiting line last sent, so it goes up once and not on every pass. */
+  private toldWaiting: string | undefined;
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
   private readonly lockbox: LabLockboxScorer | undefined;
@@ -140,17 +145,25 @@ export class LabRuns {
     }
     // Lockbox openings are short: answered here, one pass at a time, never alongside a run.
     let lockboxes = 0;
-    if (this.lockbox && !this.current)
+    const waiting = this.current ? null : await labNotReady(this.sql);
+    if (this.lockbox && !this.current && !waiting)
       for (const task of answer.openings ?? []) {
         const [sent] = await this.sql<{ n: number }[]>`
           select count(*)::int as n from companion.pushed
            where client_key = ${`lab_lockbox_result:${task.id}`}`;
         if ((sent?.n ?? 0) > 0) continue;
-        await this.lockbox(LabLockboxTask.parse(task), this.sql);
+        try {
+          await this.lockbox(LabLockboxTask.parse(task), this.sql);
+        } catch (error) {
+          // The store changed under it: nothing was answered, and the next pass asks again.
+          if (!(error instanceof LabRunWaits)) throw error;
+          this.log(`lab lockbox ${task.id}: ${error.message}`);
+          break;
+        }
         lockboxes += 1;
       }
     let started: string | undefined;
-    if (!this.current) started = await this.startNext();
+    if (!this.current) started = await this.startNext(waiting);
     return {
       host: true,
       received,
@@ -158,21 +171,44 @@ export class LabRuns {
       lockboxes,
       running: this.current?.id ?? null,
       started: started ?? null,
+      ...(waiting ? { waiting } : {}),
     };
   }
 
-  private async startNext(): Promise<string | undefined> {
+  private async startNext(waiting: string | null): Promise<string | undefined> {
     const [next] = await this.sql<{ id: string; spec: unknown }[]>`
       select id, spec from lab.run where status in ('received', 'running')
        order by run_no limit 1`;
     if (!next) return undefined;
     const spec = LabRunSpec.parse(next.spec);
+    if (waiting) {
+      await this.wait(spec, waiting);
+      return undefined;
+    }
+    this.toldWaiting = undefined;
     const abort = new AbortController();
     const done = this.execute(spec, abort).finally(() => {
       if (this.current?.id === spec.id) this.current = undefined;
     });
     this.current = { id: spec.id, abort, done };
     return spec.id;
+  }
+
+  /** Says on the run's page why it waits. A run that had begun stays `running` in the cloud. */
+  private async wait(spec: LabRunSpec, message: string): Promise<void> {
+    const told = `${spec.id}: ${message}`;
+    if (this.toldWaiting === told) return;
+    const [row] = await this.sql<{ begun: boolean }[]>`
+      select started_at is not null as begun from lab.run where id = ${spec.id}`;
+    await this.push(spec.id, {
+      status: row?.begun ? 'running' : 'received',
+      stage: row?.begun ? 'preparing' : null,
+      progress: null,
+      message,
+      error: null,
+    });
+    this.toldWaiting = told;
+    this.log(`lab run ${spec.runNo}: ${message}`);
   }
 
   private async execute(spec: LabRunSpec, abort: AbortController): Promise<void> {
@@ -222,6 +258,17 @@ export class LabRuns {
           .sql`update lab.run set status = 'cancelled', finished_at = coalesce(finished_at, now())
           where id = ${spec.id}`;
         this.log(`lab run ${spec.runNo} cancelled`);
+        return;
+      }
+      if (error instanceof LabRunWaits) {
+        // The store changed as the run began to read it: a later pass starts it again.
+        await this.sql`update lab.run set status = 'received'
+          where id = ${spec.id} and status = 'running'`;
+        try {
+          await this.wait(spec, error.message);
+        } catch (e) {
+          this.log(`lab run ${spec.runNo}: the wait could not be reported: ${String(e)}`);
+        }
         return;
       }
       const message = (error instanceof Error ? error.message : String(error))
