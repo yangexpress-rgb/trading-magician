@@ -183,6 +183,7 @@ export const COPY_TABLES = [
   'store.option_bar_open30_raw',
   'store.option_progress',
   'store.option_chain_mirror',
+  'store.index_history',
   'store.mirror_state',
 ] as const;
 

@@ -214,7 +214,7 @@ export interface CompareReport {
 
 async function loadStored(sql: Sql, symbol: string, from: string, to: string) {
   const [inst] = await sql<{ id: string }[]>`
-    SELECT instrument_id AS id FROM store.instrument WHERE symbol = ${symbol}
+    SELECT instrument_id AS id FROM store.instrument WHERE symbol = ${symbol} AND ticker_of IS NULL
     ORDER BY app_instrument_id NULLS LAST LIMIT 1`;
   if (!inst) return null;
   const bars = await sql<StoredBar[]>`

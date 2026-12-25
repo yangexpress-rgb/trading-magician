@@ -8,6 +8,7 @@ import {
   type ActionKind,
   type FactorRow,
 } from './factors';
+import { holderIndex, ownerOn, tickerOwners, withFormers, type TickerOwners } from './owners';
 import type { ScopeInstrument } from './universe';
 import type { MarketDataVendor, VendorAction } from './vendor';
 
@@ -36,7 +37,7 @@ export interface IngestCounts {
   inserted: number;
   changed: number;
   symbolsWithData: number;
-  /** Instruments with a changed row (a held day answered differently). */
+  /** Instruments, as asked for, with a changed row (a held day answered differently). */
   changedIds?: Set<number>;
 }
 
@@ -89,6 +90,9 @@ export async function ingestDailyBars(
     changedIds: new Set(),
   };
   const adjusted = adjustment !== 'raw';
+  const holders = instruments.map((i) => i.instrumentId);
+  const owners = await tickerOwners(sql, holders);
+  const holderOf = holderIndex(owners, holders);
   const groups = chunks(instruments, 100);
   for (const [gi, group] of groups.entries()) {
     const ids = new Map(group.map((i) => [i.symbol, i.instrumentId]));
@@ -117,7 +121,7 @@ export async function ingestDailyBars(
             if (day < range.from || day > range.to) continue;
             any = true;
             rows.push({
-              instrument_id: id,
+              instrument_id: ownerOn(owners, id, day),
               ...(adjusted ? { adjustment, version } : {}),
               day,
               symbol,
@@ -167,7 +171,8 @@ export async function ingestDailyBars(
             if (x.inserted) inserted += 1;
             else {
               changed += 1;
-              changedIds.add(Number(x.instrument_id));
+              const id = Number(x.instrument_id);
+              changedIds.add(holderOf.get(id) ?? id);
             }
           }
         }
@@ -208,6 +213,10 @@ export async function ingestAuctions(
   log: (line: string) => void = () => {},
 ): Promise<IngestCounts> {
   const total: IngestCounts = { requests: 0, inserted: 0, changed: 0, symbolsWithData: 0 };
+  const owners = await tickerOwners(
+    sql,
+    instruments.map((i) => i.instrumentId),
+  );
   const groups = chunks(instruments, 100);
   for (const [gi, group] of groups.entries()) {
     const ids = new Map(group.map((i) => [i.symbol, i.instrumentId]));
@@ -232,7 +241,7 @@ export async function ingestAuctions(
             const day = d.d?.slice(0, 10);
             if (!day || day < range.from || day > range.to) continue;
             rows.push({
-              instrument_id: id,
+              instrument_id: ownerOn(owners, id, day),
               day,
               symbol,
               d: d.d,
@@ -296,9 +305,12 @@ export async function ingestListings(
       const ids = new Map(instruments.map((i) => [i.symbol, i.instrumentId]));
       const got = await vendor.listings([...ids.keys()]);
       let rows = 0;
+      // A ticker Alpaca lists twice, active and inactive, had two owners: the active one is this
+      // instrument's (N837).
+      const active = new Set(got.data.filter((l) => l.status === 'active').map((l) => l.symbol));
       for (const l of got.data) {
         const id = ids.get(l.symbol);
-        if (id === undefined) continue;
+        if (id === undefined || (l.status !== 'active' && active.has(l.symbol))) continue;
         await sql`
           INSERT INTO store.vendor_listing
             (instrument_id, vendor_symbol, status, exchange, name, payload, vendor, feed, fetched_at, batch_id)
@@ -335,7 +347,8 @@ async function symbolMap(sql: Sql): Promise<(symbol: string, day: string | null)
       FROM store.symbol_history h JOIN store.instrument i ON i.instrument_id = h.instrument_id
      WHERE ${lineageRow(sql)}`;
   const current = await sql<{ instrument_id: string; symbol: string }[]>`
-    SELECT instrument_id, symbol FROM store.instrument ORDER BY app_instrument_id NULLS LAST`;
+    SELECT instrument_id, symbol FROM store.instrument
+     WHERE ticker_of IS NULL ORDER BY app_instrument_id NULLS LAST`;
   const now = new Map<string, number>();
   for (const r of current) if (!now.has(r.symbol)) now.set(r.symbol, Number(r.instrument_id));
   type HistoryRow = (typeof rows)[number];
@@ -378,6 +391,7 @@ export async function ingestCorporateActions(
     async (batch) => {
       const got = await vendor.corporateActions(symbols, range.from, range.to);
       const map = await symbolMap(sql);
+      const owners = await tickerOwners(sql);
       let rows = 0;
       for (const a of got.data) {
         const instrumentId = map(a.symbol, a.exDate);
@@ -406,7 +420,7 @@ export async function ingestCorporateActions(
           if (x.instrument_id !== null) touched.add(Number(x.instrument_id));
         }
         if (a.kind === 'name_change' && a.otherSymbol && a.exDate && instrumentId !== null) {
-          await recordRename(sql, batch, instrumentId, a);
+          await recordRename(sql, batch, owners, instrumentId, a);
         }
       }
       return { requests: got.requests, rows, result: { requests: got.requests, actions: rows } };
@@ -424,8 +438,17 @@ export async function ingestCorporateActions(
  * the old one). An instrument still known by the old symbol keeps it alone (N822): the
  * successor ticker's later actions are not its own series'.
  */
-async function recordRename(sql: Sql, batch: Batch, instrumentId: number, a: VendorAction) {
+async function recordRename(
+  sql: Sql,
+  batch: Batch,
+  owners: TickerOwners,
+  holder: number,
+  a: VendorAction,
+) {
   const day = a.exDate as string;
+  // A rename from before another company took the ticker is its former owner's (N837).
+  const instrumentId = ownerOn(owners, holder, day);
+  const until = owners.get(holder)?.find((f) => f.instrumentId === instrumentId)?.until ?? null;
   const [own] = await sql<{ symbol: string }[]>`
     SELECT symbol FROM store.instrument WHERE instrument_id = ${instrumentId}`;
   if (!own || own.symbol !== a.otherSymbol) return;
@@ -434,7 +457,7 @@ async function recordRename(sql: Sql, batch: Batch, instrumentId: number, a: Ven
       (instrument_id, symbol, valid_from, valid_to, vendor, feed, fetched_at, batch_id)
     VALUES (${instrumentId}, ${a.symbol}, '2000-01-01', ${addDays(day, -1)},
             ${batch.vendor}, ${batch.feed}, ${batch.fetchedAt}, ${batch.batchId}),
-           (${instrumentId}, ${a.otherSymbol}, ${day}, NULL,
+           (${instrumentId}, ${a.otherSymbol}, ${day}, ${until},
             ${batch.vendor}, ${batch.feed}, ${batch.fetchedAt}, ${batch.batchId})
     ON CONFLICT (instrument_id, valid_from, vendor) DO UPDATE SET
       symbol = excluded.symbol, valid_to = excluded.valid_to`;
@@ -456,7 +479,7 @@ export async function recomputeFactors(
   log: (line: string) => void = () => {},
 ): Promise<RecomputeResult> {
   const ids = input.instrumentIds?.length
-    ? input.instrumentIds
+    ? [...new Set(withFormers(await tickerOwners(sql, input.instrumentIds), input.instrumentIds))]
     : (await sql<{ id: string }[]>`SELECT instrument_id AS id FROM store.instrument`).map((r) =>
         Number(r.id),
       );

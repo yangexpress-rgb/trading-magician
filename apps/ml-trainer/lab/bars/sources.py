@@ -140,30 +140,72 @@ class MarketStoreSource:
             (ids,),
         ).fetchall():
             out[app_id] = int(sid)
+        # A ticker two companies had is two instruments (N837) under the app's one id, which goes
+        # with the ticker to the later one. An index member is the company of its member days.
+        former = self._former_members(list(out.values()))
+        out = {i: former.get(sid, sid) for i, sid in out.items()}
         by_symbol = {r.symbol for r in refs if r.id not in out and r.symbol and r.local}
         if by_symbol:
-            # Former members and context tickers have local ids in the lab: found by symbol, an
-            # instrument the store keeps without an app id first, then a current symbol, then a
-            # symbol valid on the as-of day (read.ts resolveSymbols).
-            found: dict[str, int] = {}
-            for sym, sid, _rank in self.conn.execute(
+            # Former members and context tickers have local ids in the lab: found by symbol. A
+            # former member is the ticker's former owner, the latest first, or an instrument the
+            # store keeps without an app id; then a current symbol, then a symbol valid on the
+            # as-of day (read.ts resolveSymbols). A context ticker is the one trading now.
+            found: dict[tuple[str, bool], int] = {}
+            for sym, sid, rank in self.conn.execute(
                 """select symbol, instrument_id, rank from (
-                     select symbol, instrument_id, case when app_instrument_id is null then 0 else 1 end as rank
+                     select symbol, instrument_id, ticker_until,
+                            case when ticker_of is not null then 0 when app_instrument_id is null then 1 else 2 end as rank
                        from store.instrument where symbol = any(%s)
                      union all
-                     select symbol, instrument_id, 2 from store.symbol_history
+                     select symbol, instrument_id, null, 3 from store.symbol_history
                       where symbol = any(%s) and valid_from <= %s::date and (valid_to is null or valid_to >= %s::date)
-                   ) s order by rank, instrument_id""",
+                   ) s order by rank, ticker_until desc nulls last, instrument_id""",
                 (sorted(by_symbol), sorted(by_symbol), self.as_of, self.as_of),
             ).fetchall():
-                found.setdefault(sym, int(sid))
+                found.setdefault((sym, False), int(sid))
+                if rank > 0:
+                    found.setdefault((sym, True), int(sid))
             for r in refs:
-                if r.id not in out and r.local and r.symbol in found:
-                    out[r.id] = found[r.symbol]
+                if r.id not in out and r.local and (r.symbol, r.market) in found:
+                    out[r.id] = found[(r.symbol, r.market)]
         missing = [f"{r.symbol or '?'} ({r.id})" for r in refs if r.id not in out]
         if missing:
             raise NotInStoreError(sorted(set(missing)))
         return out
+
+    def _former_members(self, holders: Sequence[int]) -> dict[int, int]:
+        """Holders of a reused ticker whose index membership was a former owner's: holder -> that owner.
+
+        Every member day must fall to one company. Where they fall to two, the app's one id stands
+        for both and neither is the right answer: refused.
+        """
+        formers: dict[int, list[tuple[str, int]]] = defaultdict(list)
+        for holder, sid, until in self.conn.execute(
+            "select ticker_of, instrument_id, ticker_until::text from store.instrument where ticker_of = any(%s) "
+            "order by ticker_of, ticker_until",
+            (sorted(set(holders)),),
+        ).fetchall():
+            formers[int(holder)].append((until, int(sid)))
+        if not formers:
+            return {}
+        owners: dict[int, set[int]] = defaultdict(set)
+        symbols: dict[int, str] = {}
+        for holder, symbol, first, end in self.conn.execute(
+            "select h.instrument_id, h.symbol, m.from_date::text, m.to_date::text from store.instrument h "
+            "join store.membership_period m on m.app_instrument_id = h.app_instrument_id where h.instrument_id = any(%s)",
+            (sorted(formers),),
+        ).fetchall():
+            symbols[int(holder)] = symbol
+            start = "0001-01-01"  # each company has the ticker over [start, until], the holder without an end
+            for until, sid in [*formers[int(holder)], ("9999-12-30", int(holder))]:
+                # A member from ``first`` until the day before ``end`` (null: still one).
+                if first <= until and (end is None or end > start):
+                    owners[int(holder)].add(sid)
+                start = (dt.date.fromisoformat(until) + dt.timedelta(days=1)).isoformat()
+        both = sorted(symbols[h] for h, o in owners.items() if len(o) > 1)
+        if both:
+            raise NotInStoreError([f"{s}: two companies were index members under this ticker" for s in both])
+        return {h: next(iter(o)) for h, o in owners.items()}
 
     def events(self, store_ids: Iterable[int]) -> dict[int, list[EventFactors]]:
         out: dict[int, list[EventFactors]] = defaultdict(list)

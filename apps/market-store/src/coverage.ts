@@ -112,6 +112,8 @@ export async function refreshCoverage(
   const instruments = await sql<{ id: string; symbol: string }[]>`
     SELECT instrument_id AS id, symbol FROM store.instrument
      WHERE ${input.instrumentIds ? sql`instrument_id IN ${sql(input.instrumentIds)}` : sql`in_scope`}
+        OR ticker_of IN (SELECT h.instrument_id FROM store.instrument h
+                          WHERE ${input.instrumentIds ? sql`h.instrument_id IN ${sql(input.instrumentIds)}` : sql`h.in_scope`})
      ORDER BY instrument_id`;
   let misses = 0;
   let withGaps = 0;
@@ -207,7 +209,9 @@ export async function refreshIntradayCoverage(
   // Only instruments whose series was asked for at all; a series never backfilled has no rows.
   const instruments = await sql<{ id: string; symbol: string }[]>`
     SELECT i.instrument_id AS id, i.symbol FROM store.instrument i
-     WHERE i.in_scope AND EXISTS (SELECT 1 FROM store.intraday_progress p
+     WHERE (i.in_scope OR EXISTS (SELECT 1 FROM store.instrument h
+                                   WHERE h.instrument_id = i.ticker_of AND h.in_scope))
+       AND EXISTS (SELECT 1 FROM store.intraday_progress p
                                   WHERE p.series = ${input.series} AND p.instrument_id = i.instrument_id)
      ORDER BY i.instrument_id`;
   let misses = 0;

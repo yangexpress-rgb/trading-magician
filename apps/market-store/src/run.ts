@@ -28,6 +28,7 @@ import {
   storeOptionUnderlyings,
   type OptionBarSeries,
 } from './options-store';
+import { unsettledGaps } from './ticker-gaps';
 import { scopeInstruments, syncUniverse, type ScopeInstrument } from './universe';
 import type { IntradayVendor, MarketDataVendor, OptionsVendor } from './vendor';
 
@@ -441,6 +442,13 @@ export async function updateNightly(ctx: RunContext) {
         scopeFrom: ctx.scopeFrom,
         through: to,
       });
+      // A ticker that may have changed hands is told, not split: `tickers --check` asks (N837).
+      const gaps = await unsettledGaps(ctx.sql);
+      if (gaps.length)
+        ctx.log(
+          `Tickers that may have changed hands (no trade for more than 20 sessions, then again): ` +
+            `${gaps.map((g) => `${g.symbol} ${g.first}`).join(', ')}. "tickers --check" asks Alpaca.`,
+        );
       const extras = await nightlyExtras(ctx, version, { today, to });
       errors.push(...extras.errors);
       const detail = {

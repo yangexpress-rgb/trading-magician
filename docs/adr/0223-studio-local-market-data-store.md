@@ -34,6 +34,10 @@ may be kept.
    _Amended 2026-12-24 (N834):_ every stock and ETF the app lists is in scope, in a group or not
    (about 2,220 symbols with the former members), since a strategy may name any of them. The
    indices' daily histories, which Alpaca does not serve, are copied from Railway.
+   _Amended 2026-12-24 (N837):_ a ticker that a second company took over is two instruments, cut at
+   the gap between them, so no series an ML or research reader takes joins two companies. Alpaca's
+   own records decide it, never the gap alone. Back tests ask by ticker and still get the ticker's
+   whole series, as Railway does.
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
    _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside

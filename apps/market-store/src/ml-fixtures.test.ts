@@ -6,7 +6,7 @@ import { goldenCases, storeSchemaSql } from './ml-fixtures';
 /**
  * The ML readers compute adjusted bars in Python (apps/ml-trainer/lab/bars/adjust.py, N819) and
  * are tested against these fixtures; this test holds them equal to the store's own code
- * (adjustBars, migration 1), so a change here that the port does not follow fails one side.
+ * (adjustBars, migrations 1 and 6), so a change here that the port does not follow fails one side.
  */
 const fixture = (name: string) =>
   fileURLToPath(new URL(`../../ml-trainer/tests/fixtures/${name}`, import.meta.url));
@@ -28,7 +28,7 @@ describe('the golden adjustment cases the ML readers are tested against', () => 
 });
 
 describe('the store schema the ML reader tests build on', () => {
-  it('is migration 1 as committed', () => {
-    expect(readFileSync(fixture('market_store_schema_1.sql'), 'utf8')).toBe(storeSchemaSql());
+  it('is migrations 1 and 6 as committed', () => {
+    expect(readFileSync(fixture('market_store_schema.sql'), 'utf8')).toBe(storeSchemaSql());
   });
 });

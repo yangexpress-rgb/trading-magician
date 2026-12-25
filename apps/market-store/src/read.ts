@@ -31,12 +31,13 @@ import type { EventFactors } from './factors';
 import {
   aggregateBars,
   missingIntraday,
-  readIntradayRows,
+  readTickerRows,
   toStoredBar,
   type IntradayRow,
   type IntradaySeries,
   monthOf,
 } from './intraday';
+import { holderIndex, tickerOwners, withFormers, type TickerOwners } from './owners';
 import { OPTION_BARS_FROM, optionThrough, type OptionBarSeries } from './options-store';
 
 /**
@@ -119,7 +120,7 @@ interface Resolved {
 async function findSymbols(sql: Sql, symbols: readonly string[], day: string) {
   const rows = await sql<{ symbol: string; instrument_id: string; current: boolean }[]>`
     SELECT i.symbol, i.instrument_id, true AS current FROM store.instrument i
-    WHERE i.symbol IN ${sql(symbols as string[])}
+    WHERE i.symbol IN ${sql(symbols as string[])} AND i.ticker_of IS NULL
     UNION ALL
     SELECT h.symbol, h.instrument_id, false FROM store.symbol_history h
     WHERE h.symbol IN ${sql(symbols as string[])}
@@ -333,6 +334,20 @@ async function currentEvents(sql: Sql, ids: readonly number[]) {
   return out;
 }
 
+/**
+ * The events of a ticker's holder and its former owners together (N837): Alpaca adjusts a
+ * ticker's whole series for every event under it, so the bars served by ticker are too.
+ */
+async function tickerEvents(sql: Sql, owners: TickerOwners, holders: readonly number[]) {
+  const holderOf = holderIndex(owners, holders);
+  const out = new Map<number, EventFactors[]>();
+  for (const [id, events] of await currentEvents(sql, [...holderOf.keys()])) {
+    const holder = holderOf.get(id) as number;
+    out.set(holder, [...(out.get(holder) ?? []), ...events]);
+  }
+  return out;
+}
+
 export interface StoreReadOptions {
   rounding: Rounding;
   /** The day actions count up to (an ex-date after it is not applied yet). Default: today in New York. */
@@ -381,6 +396,7 @@ export function storeTransport(
     const asOf = nyDate(now());
     const resolved = await resolveSymbols(sql, symbols, asOf);
     const ids = [...new Set([...resolved.values()].map((r) => r.instrumentId))];
+    const owners = await tickerOwners(sql, ids);
     const lastDay = nyDate(new Date(Math.min(end, now().getTime())));
     const firstDay = nyDate(new Date(start));
     if (firstDay <= lastDay) {
@@ -405,7 +421,7 @@ export function storeTransport(
     }
     const limit = pageLimit(query);
     const cursor = decodeCursor(query.page_token);
-    const events = adjustment === 'raw' ? new Map() : await currentEvents(sql, ids);
+    const events = adjustment === 'raw' ? new Map() : await tickerEvents(sql, owners, ids);
     const out: Record<string, unknown[]> = {};
     let count = 0;
     let next: Cursor | null = null;
@@ -414,6 +430,7 @@ export function storeTransport(
       const r = resolved.get(symbol);
       if (!r) continue;
       const remaining = limit - count;
+      const ownerIds = withFormers(owners, [r.instrumentId]);
       let rows: IntradayRow[];
       let more: boolean;
       if (aggregate) {
@@ -424,15 +441,7 @@ export function storeTransport(
             : Math.ceil(start / FIVE_MIN) * FIVE_MIN;
         const last = Math.floor(end / FIVE_MIN) * FIVE_MIN + FIVE_MIN - 1;
         const want = remaining * 5 + 5;
-        const minutes = await readIntradayRows(
-          sql,
-          'bar_1m',
-          r.instrumentId,
-          first,
-          last,
-          want,
-          true,
-        );
+        const minutes = await readTickerRows(sql, 'bar_1m', ownerIds, first, last, want, true);
         const buckets = aggregateBars(minutes, 5);
         more = minutes.length === want;
         if (more) buckets.pop();
@@ -441,10 +450,10 @@ export function storeTransport(
       } else {
         const first = i === cursor.i && cursor.ts !== undefined ? cursor.ts : start;
         const inclusive = !(i === cursor.i && cursor.ts !== undefined);
-        const got = await readIntradayRows(
+        const got = await readTickerRows(
           sql,
           series,
-          r.instrumentId,
+          ownerIds,
           first,
           end,
           remaining + 1,
@@ -501,14 +510,18 @@ export function storeTransport(
           .map((r) => r.symbol)
           .join(', ')}`,
       );
+    // One series per ticker, as Alpaca serves it: its former owners' days, then the holder's.
+    const owners = await tickerOwners(sql, ids);
+    const holderOf = holderIndex(owners, ids);
+    const all = [...holderOf.keys()];
     const fromDay = addDays(new Date(start).toISOString().slice(0, 10), -1);
     const toDay = addDays(new Date(end).toISOString().slice(0, 10), 1);
     const rows = await sql<(StoredBar & { instrument_id: string })[]>`
       SELECT instrument_id, day::text AS day, t, o::text AS o, h::text AS h, l::text AS l,
              c::text AS c, v::text AS v, n::text AS n, vw::text AS vw
         FROM store.bar_1d_raw
-       WHERE instrument_id IN ${sql(ids)} AND day BETWEEN ${fromDay} AND ${toDay}
-       ORDER BY instrument_id, day`;
+       WHERE instrument_id IN ${sql(all)} AND day BETWEEN ${fromDay} AND ${toDay}
+       ORDER BY day`;
     // N823: adjusted daily bars are Alpaca's own, as served, not raw × factors. An instrument
     // held raw but not yet adjusted (its adjusted backfill has not run) is refused, never
     // computed: a back test reads exactly what Railway's reads or nothing.
@@ -520,9 +533,9 @@ export function storeTransport(
         SELECT instrument_id, day::text AS day, t, o::text AS o, h::text AS h, l::text AS l,
                c::text AS c, v::text AS v, n::text AS n, vw::text AS vw
           FROM store.bar_1d_adj
-         WHERE instrument_id IN ${sql(ids)} AND adjustment = ${adjustment}
+         WHERE instrument_id IN ${sql(all)} AND adjustment = ${adjustment}
            AND day BETWEEN ${fromDay} AND ${toDay}
-         ORDER BY instrument_id, day`
+         ORDER BY day`
           : // N825: the values current in version `asOf`: stored at or before it and not
             // replaced by then (a replaced value is in bar_1d_adj_prior with the version that
             // replaced it).
@@ -531,24 +544,24 @@ export function storeTransport(
                c::text AS c, v::text AS v, n::text AS n, vw::text AS vw
           FROM (
             SELECT instrument_id, day, t, o, h, l, c, v, n, vw FROM store.bar_1d_adj
-             WHERE instrument_id IN ${sql(ids)} AND adjustment = ${adjustment}
+             WHERE instrument_id IN ${sql(all)} AND adjustment = ${adjustment}
                AND day BETWEEN ${fromDay} AND ${toDay} AND version <= ${asOf}
             UNION ALL
             SELECT instrument_id, day, t, o, h, l, c, v, n, vw FROM store.bar_1d_adj_prior
-             WHERE instrument_id IN ${sql(ids)} AND adjustment = ${adjustment}
+             WHERE instrument_id IN ${sql(all)} AND adjustment = ${adjustment}
                AND day BETWEEN ${fromDay} AND ${toDay}
                AND version <= ${asOf} AND replaced_in > ${asOf}
           ) x
-         ORDER BY instrument_id, day`;
+         ORDER BY day`;
       const adjById = new Map<number, StoredBar[]>();
       for (const x of adj) {
         const t = Date.parse(x.t);
-        const id = Number(x.instrument_id);
+        const id = holderOf.get(Number(x.instrument_id)) as number;
         const list = adjById.get(id) ?? [];
         if (!adjById.has(id)) adjById.set(id, list);
         if (t >= start && t <= end) list.push(x);
       }
-      const heldRaw = new Set(rows.map((x) => Number(x.instrument_id)));
+      const heldRaw = new Set(rows.map((x) => holderOf.get(Number(x.instrument_id))));
       const missing = [...resolved.values()].filter(
         (r) => heldRaw.has(r.instrumentId) && !adjById.has(r.instrumentId),
       );
@@ -563,12 +576,12 @@ export function storeTransport(
       }
       return { bars: out, next_page_token: null };
     }
-    const events = adjustment === 'raw' ? new Map() : await currentEvents(sql, ids);
+    const events = adjustment === 'raw' ? new Map() : await tickerEvents(sql, owners, ids);
     const byId = new Map<number, StoredBar[]>();
     for (const r of rows) {
       const t = Date.parse(r.t);
       if (t < start || t > end) continue;
-      const id = Number(r.instrument_id);
+      const id = holderOf.get(Number(r.instrument_id)) as number;
       const list = byId.get(id);
       if (list) list.push(r);
       else byId.set(id, [r]);
@@ -594,14 +607,16 @@ export function storeTransport(
       .filter(Boolean);
     const resolved = await resolveSymbols(sql, symbols, nyDate(now()));
     const ids = [...new Set([...resolved.values()].map((r) => r.instrumentId))];
+    const holderOf = holderIndex(await tickerOwners(sql, ids), ids);
     const rows = await sql<
       { instrument_id: string; d: string; open_prints: unknown; close_prints: unknown }[]
     >`SELECT instrument_id, d, open_prints, close_prints FROM store.auction_1d_raw
-       WHERE instrument_id IN ${sql(ids)} AND day BETWEEN ${String(query.start)} AND ${String(query.end)}
-       ORDER BY instrument_id, day`;
+       WHERE instrument_id IN ${sql([...holderOf.keys()])}
+         AND day BETWEEN ${String(query.start)} AND ${String(query.end)}
+       ORDER BY day`;
     const byId = new Map<number, unknown[]>();
     for (const r of rows) {
-      const id = Number(r.instrument_id);
+      const id = holderOf.get(Number(r.instrument_id)) as number;
       const day: Record<string, unknown> = { d: r.d };
       if (r.open_prints !== null) day.o = r.open_prints;
       if (r.close_prints !== null) day.c = r.close_prints;

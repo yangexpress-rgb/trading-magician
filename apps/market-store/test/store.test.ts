@@ -321,7 +321,7 @@ describe.skipIf(!server)('market store on Postgres', () => {
     expect(await ensureDatabase(server!, DB)).toBe(true);
     expect(await ensureDatabase(server!, DB)).toBe(false);
     sql = connect(server!, DB);
-    expect(await migrate(sql)).toEqual([1, 2, 3, 4, 5]);
+    expect(await migrate(sql)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(await migrate(sql)).toEqual([]);
   });
   afterAll(async () => {
