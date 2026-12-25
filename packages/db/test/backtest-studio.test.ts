@@ -452,19 +452,25 @@ describe('a platform admin pins one run to the Mac Studio for parity (N824)', ()
     expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
   });
 
-  it('refuses anyone but a platform admin, and options strategies', async () => {
+  it('refuses anyone but a platform admin', async () => {
     const s = await as(member, (tx) =>
       createStrategy(tx, member, { name: 'Member', definition: stockDefinition() }),
     );
     await expect(
       as(member, (tx) => startBacktest(tx, member, s.id, inputs, { pinnedRunner: 'studio' })),
     ).rejects.toThrow(/platform admin/);
+  });
+
+  it('pins a run with option legs too (N846)', async () => {
     process.env.OPTIONS_TRADING_ENABLED = 'true';
     onTestFinished(() => {
       delete process.env.OPTIONS_TRADING_ENABLED;
     });
-    await expect(
-      pinnedRun(newWheelDefinition({ underlyingId: demoA, accountId: adminAccount })),
-    ).rejects.toThrow(/options history/);
+    const run = await pinnedRun(
+      newWheelDefinition({ underlyingId: demoA, accountId: adminAccount }),
+    );
+    expect(run.waitingFor).toBe('studio');
+    expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+    expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(run.id);
   });
 });

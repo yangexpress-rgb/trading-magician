@@ -45,11 +45,24 @@ export const STUDIO_BARS: readonly BarInterval[] = ['1d'];
  */
 export const STUDIO_PINNED_BARS: readonly BarInterval[] = ['1d', '1h', '5m'];
 
-/** Whether the Studio's store serves everything a run reads: no options, only these bars (N836). */
+/**
+ * Whether every back test with option legs runs on the Studio (N846): not until its store's
+ * options are filled (`backfill-options`) and pairs match Railway's. A pinned one may, and the
+ * store then fetches the contracts and bars it needs.
+ */
+export const STUDIO_OPTIONS = false;
+
+/** Whether the Studio serves everything a run reads (N836); `pinned` when an admin pins it there. */
 export const studioServes = (
   run: { optionsLegs: boolean; intervals: Iterable<BarInterval> },
-  bars: readonly BarInterval[] = STUDIO_BARS,
-): boolean => !run.optionsLegs && [...run.intervals].every((i) => bars.includes(i));
+  pinned = false,
+): boolean => {
+  const bars = pinned ? STUDIO_PINNED_BARS : STUDIO_BARS;
+  return (
+    (pinned || STUDIO_OPTIONS || !run.optionsLegs) &&
+    [...run.intervals].every((i) => bars.includes(i))
+  );
+};
 
 /** Why a queued run waits, when the setting is the Studio (null: it waits for Railway's worker). */
 export type BacktestWaitingFor = 'studio' | 'studio_offline';

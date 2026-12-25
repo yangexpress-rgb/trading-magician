@@ -6,6 +6,7 @@ import { createIndexStoreHistory, withIndexHistory } from './index-history';
 import { defaultDeps, instanceServer, resolveInstance, startInstance } from './instance';
 import { makeLog } from './log';
 import { fetchLacking } from './on-demand';
+import type { OptionNeed } from './options-store';
 import { createStoreHistory, createStoreOptionsHistory, readThroughOf } from './read';
 
 /**
@@ -18,8 +19,8 @@ import { createStoreHistory, createStoreOptionsHistory, readThroughOf } from './
  *
  * `bars` serves daily, hourly (built from the stored 1-minute bars, N844), 5-minute (built the
  * same way, or Alpaca's stored 5Min bars per the store's `fiveMinuteSource`) and, through the transport, 1-minute bars (N818).
- * `optionsHistory` is the options history Railway's back tests use, over the store; the
- * companion does not read it yet (option-leg runs stay on Railway until enabled there).
+ * `optionsHistory` is the options history Railway's back tests use, over the store: contracts,
+ * their daily bars and the first 30 minutes' VWAP (N846).
  */
 export async function openBarStore() {
   const home = storeHome();
@@ -48,9 +49,10 @@ export async function openBarStore() {
     bars: withIndexHistory(stocks, createIndexStoreHistory(sql, { asOfVersion: () => pinned })),
     /**
      * N834: fetches what a run will ask for and the store lacks (a symbol, a series), before the
-     * run asks for the version and reads. Null when everything was held.
+     * run asks for the version and reads. Null when everything was held. `optionNeeds` are the
+     * underlyings whose option contracts the run trades, and its last day (N846).
      */
-    ensure: (requests: readonly BarRequest[]) => {
+    ensure: (requests: readonly BarRequest[], optionNeeds: readonly OptionNeed[] = []) => {
       asked = [
         ...new Set(
           requests.filter((r) => !isIndicatorOnlyClass(r.assetClass)).map((r) => r.symbol),
@@ -59,6 +61,7 @@ export async function openBarStore() {
       fetched = [];
       return fetchLacking(sql, () => openRunContext(settings, sql, log, true), requests, {
         fiveMinute: settings.fiveMinuteSource,
+        optionNeeds,
         onFetched: (what) => fetched.push(what),
       });
     },

@@ -800,7 +800,7 @@ const runBacktestTool = tool({
         .literal('studio')
         .optional()
         .describe(
-          'Platform admins only: run on the Mac Studio whatever the "Back tests run on" setting says (parity runs). Refused for anyone else and for options strategies',
+          'Platform admins only: run on the Mac Studio whatever the "Back tests run on" setting says (parity runs); the Mac Studio\'s store then fetches the option contracts or minute bars it lacks. Refused for anyone else',
         ),
     },
     {

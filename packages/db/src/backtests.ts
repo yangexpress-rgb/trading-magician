@@ -54,7 +54,6 @@ import {
   backtestWaitingFor,
   type BacktestRunsOn,
   type BacktestWaitingFor,
-  STUDIO_PINNED_BARS,
   studioServes,
 } from './backtest-studio';
 import {
@@ -437,12 +436,10 @@ export async function startBacktest(
     ...(machine ? { machine } : {}),
   });
   const reads = { optionsLegs, intervals: new Set(plans.map((p) => p.spec.interval)) };
-  if (options.pinnedRunner && !studioServes(reads, STUDIO_PINNED_BARS)) {
+  if (options.pinnedRunner && !studioServes(reads, true)) {
     throw new StrategyError(
       'invalid_state',
-      optionsLegs
-        ? 'Options back tests can’t run on the Mac Studio yet: it has no options history'
-        : 'This back test can’t run on the Mac Studio: its store has no bars of a size it reads',
+      'This back test can’t run on the Mac Studio: its store has no bars of a size it reads',
     );
   }
 
@@ -808,6 +805,8 @@ export interface RunWork {
   cancelRequested: boolean;
   /** Which attempt this is (1 for the first claim), for the worker's stage log. */
   attempts: number;
+  /** 'studio' when an admin pinned the run to the Mac Studio (N824). */
+  pinnedRunner: string | null;
 }
 
 /** Everything a claimed run needs, or null if this worker no longer holds it. */
@@ -822,6 +821,7 @@ export async function loadRunWork(
       definition: strategyVersions.definition,
       cancelRequested: backtestRuns.cancelRequested,
       attempts: backtestRuns.attempts,
+      pinnedRunner: backtestRuns.pinnedRunner,
     })
     .from(backtestRuns)
     .innerJoin(strategyVersions, eq(strategyVersions.id, backtestRuns.versionId))
@@ -857,6 +857,7 @@ export async function loadRunWork(
     instruments: new Map(rows.map((r) => [r.id, instrumentRef(r)])),
     cancelRequested: row.cancelRequested,
     attempts: row.attempts,
+    pinnedRunner: row.pinnedRunner,
   };
 }
 

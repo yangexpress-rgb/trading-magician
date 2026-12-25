@@ -4,6 +4,7 @@ import {
   encodeValue,
   ENGINE_FAILURE_TEXT,
   needsOptionsHistory,
+  optionUnderlyings,
   runWorkPackage,
   type BacktestWorkPackage,
 } from '@tm/backtest';
@@ -13,8 +14,8 @@ import type { StudioBarStore, StudioStoreVersion } from './backtest-store';
 /**
  * One back test on the Mac Studio (N817): the work package the cloud built from Core, run
  * through the same `runWorkPackage` as Railway's worker, with bars from the Studio's market
- * store only. No options history is given, so a run with option legs is refused with that
- * reason (the cloud does not hand such runs to the Studio in the first place).
+ * store only. A run with option legs reads its contracts and their bars there too (N846); a
+ * store too old to have them refuses it with that reason.
  */
 
 export type StudioProgress = {
@@ -39,7 +40,11 @@ export type BacktestExecutor = (
   hooks: { onProgress: (p: StudioProgress) => void; signal: AbortSignal },
 ) => Promise<ExecOutcome>;
 
-export const OPTIONS_NOT_ON_STUDIO = 'Options back tests are not yet supported on the Mac Studio';
+export const OPTIONS_NOT_ON_STUDIO =
+  "The Mac Studio's market store is too old to run options back tests";
+
+/** What a run needs of the store. */
+type ExecStore = Pick<StudioBarStore, 'bars' | 'version' | 'ensure' | 'optionsHistory'>;
 
 /** A simulation step is reported at most this often. */
 const STEP_EVERY_MS = 5_000;
@@ -72,16 +77,20 @@ export function failureMessage(error: unknown): string {
 /** Runs a package against a store, in this process. The child process calls this too. */
 export async function executeWorkPackage(
   packageText: string,
-  store: Pick<StudioBarStore, 'bars' | 'version' | 'ensure'>,
+  store: ExecStore,
   hooks: { onProgress: (p: StudioProgress) => void; signal?: AbortSignal },
   now: () => number = Date.now,
 ): Promise<ExecOutcome> {
   try {
     const pkg = decodeWorkPackage(packageText);
-    if (needsOptionsHistory(pkg)) return { ok: false, message: OPTIONS_NOT_ON_STUDIO };
+    if (needsOptionsHistory(pkg) && !store.optionsHistory)
+      return { ok: false, message: OPTIONS_NOT_ON_STUDIO };
     hooks.onProgress({ stage: 'loading', done: 0, total: 0 });
     // N834: what the store lacks is fetched into it once, first; the run reads only the store.
-    const lacks = await store.ensure?.(barRequests(pkg));
+    const lacks = await store.ensure?.(
+      barRequests(pkg),
+      optionUnderlyings(pkg).map((underlying) => ({ underlying, to: pkg.inputs.to })),
+    );
     if (lacks) return { ok: false, message: scrub(lacks).slice(0, 800) };
     const version = await store.version();
     if (!version)
@@ -89,12 +98,15 @@ export async function executeWorkPackage(
     let last = 0;
     const ran = await runWorkPackage(
       pkg,
-      { bars: store.bars },
+      { bars: store.bars, optionsHistory: () => store.optionsHistory?.() },
       {
         onBarsProgress: async () => {
           if (hooks.signal?.aborted) throw new Error('The back test was stopped');
         },
         beforeSimulate: async () => (hooks.signal?.aborted ? 'canceled' : 'go'),
+        beforeOptionsLoad: () => async () => {
+          if (hooks.signal?.aborted) throw new Error('The back test was stopped');
+        },
         onSimulating: () => hooks.onProgress({ stage: 'simulating', done: 0, total: 0 }),
         onProgress: (done, total) => {
           const t = now();
@@ -122,8 +134,6 @@ function barRequests(pkg: BacktestWorkPackage): BarRequest[] {
 }
 
 /** The executor for tests and for a store already open in this process. */
-export function inProcessExecutor(
-  store: Pick<StudioBarStore, 'bars' | 'version' | 'ensure'>,
-): BacktestExecutor {
+export function inProcessExecutor(store: ExecStore): BacktestExecutor {
   return (packageText, hooks) => executeWorkPackage(packageText, store, hooks);
 }

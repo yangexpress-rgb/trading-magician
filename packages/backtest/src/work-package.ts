@@ -1,4 +1,5 @@
 import {
+  isOptionLeg,
   UnsupportedBarRequestError,
   type EventData,
   type FundamentalObservation,
@@ -92,6 +93,18 @@ export interface BacktestWorkPackage {
 /** Whether the run lists option contracts and fetches their bars as it simulates. */
 export const needsOptionsHistory = (pkg: Pick<BacktestWorkPackage, 'definition' | 'machine'>) =>
   !pkg.machine && hasBacktestOptionLegs(pkg.definition);
+
+/** The symbols whose option contracts the run lists and trades (N846); none without option legs. */
+export function optionUnderlyings(
+  pkg: Pick<BacktestWorkPackage, 'definition' | 'machine' | 'instruments'>,
+): string[] {
+  if (!needsOptionsHistory(pkg)) return [];
+  const { entry, exit } = pkg.definition;
+  const legs = [...entry.orders, ...exit.orders].filter((o) => isOptionLeg(o));
+  return [
+    ...new Set(legs.flatMap((o) => pkg.instruments.get(o.instrumentId)?.symbol ?? [])),
+  ].sort();
+}
 
 /** Where a run's bars, and an options run's contracts, come from. */
 export interface WorkPackageSources {

@@ -1,4 +1,4 @@
-import type { BarSource } from '@tm/backtest';
+import type { BarSource, OptionsHistory } from '@tm/backtest';
 import type { BarRequest } from '@tm/domain';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -22,14 +22,26 @@ export interface StudioStoreVersion {
   fetched?: string | null;
 }
 
+/** An underlying whose option contracts a run trades, and the run's last day (N846). */
+export interface OptionNeed {
+  underlying: string;
+  to: string;
+}
+
 export interface StudioBarStore {
   /** Bars as the worker's provider gives them (a HistoricalDataProvider over the store). */
   bars: BarSource;
   /**
    * Fetches into the store, once, what these requests need and it lacks, before the run reads
-   * (N834): null when it then holds everything, else why the run cannot go on.
+   * (N834): null when it then holds everything, else why the run cannot go on. An options run
+   * also names the underlyings whose contracts it trades (N846).
    */
-  ensure?(requests: readonly BarRequest[]): Promise<string | null>;
+  ensure?(
+    requests: readonly BarRequest[],
+    optionNeeds?: readonly OptionNeed[],
+  ): Promise<string | null>;
+  /** Option contracts and their bars from the store alone (N846); absent in an older store. */
+  optionsHistory?(): OptionsHistory;
   /** The newest finished store version, or null when the store has none yet. */
   version(): Promise<StudioStoreVersion | null>;
   close(): Promise<void>;
@@ -66,6 +78,7 @@ export async function loadBarStore(path: string): Promise<OpenBarStore> {
     return {
       bars: store.bars,
       ...(store.ensure ? { ensure: store.ensure.bind(store) } : {}),
+      ...(store.optionsHistory ? { optionsHistory: store.optionsHistory.bind(store) } : {}),
       // A store that numbers its versions gives a number; it is recorded as text.
       version: async () => {
         const v = (await store.version()) as {
