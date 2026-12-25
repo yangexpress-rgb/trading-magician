@@ -88,7 +88,13 @@ async function writeDay(sql: Sql, day: MirrorChainDay, tag: Record<string, unkno
 export async function pullChainMirror(
   sql: Sql,
   source: ChainMirrorSource,
-  input: { version: number | null; full?: boolean; pageLimit?: number },
+  input: {
+    version: number | null;
+    full?: boolean;
+    pageLimit?: number;
+    /** Waited for before each page: the outlook windows (N835). */
+    quiet?: (() => Promise<void>) | undefined;
+  },
   log: (line: string) => void = () => {},
 ): Promise<ChainMirrorResult> {
   const [state] = await sql<{ next_updated_since: Date | null }[]>`
@@ -113,6 +119,7 @@ export async function pullChainMirror(
   const result: ChainMirrorResult = { mode, pages: 0, days: 0, rows: 0, removed: 0 };
   try {
     for (let i = 0; i < 1_000_000; i++) {
+      await input.quiet?.();
       const page = await source.chainPage({
         dataset: CHAIN_DATASET,
         ...(cursor ? { cursor } : {}),

@@ -1,3 +1,4 @@
+import type { MarketStoreCoveragePush } from '@tm/domain';
 import { z } from 'zod';
 
 /**
@@ -5,8 +6,8 @@ import { z } from 'zod';
  * apps/companion/src/api.ts, which this app does not import so the
  * companion's code stays untouched): the instruments and the point-in-time
  * group membership, with the companion's pairing token. The store never says
- * hello as the companion and pushes nothing yet; `CoverageSink` is where a
- * coverage push will go once the cloud accepts one.
+ * hello as the companion; the one thing it pushes is its coverage summary
+ * (N835, `CoverageSink`).
  */
 
 export const Instrument = z.object({
@@ -158,7 +159,11 @@ const FetchState = z.discriminatedUnion('status', [
   z.object({ status: z.literal('failed'), error: z.string() }),
 ]);
 
-export class CloudClient implements UniverseSource, ChainMirrorSource, IndexMirrorSource {
+const PushReply = z.object({ pushId: z.string() });
+
+export class CloudClient
+  implements UniverseSource, ChainMirrorSource, IndexMirrorSource, CoverageSink
+{
   private readonly base: string;
 
   constructor(
@@ -226,6 +231,20 @@ export class CloudClient implements UniverseSource, ChainMirrorSource, IndexMirr
     return (await this.get('/membership', MembershipReply)).periods;
   }
 
+  /** Queues the coverage summary; the worker applies it and the page shows it. */
+  async publish(summary: MarketStoreCoveragePush): Promise<void> {
+    await this.send(
+      'POST',
+      '/pushes',
+      PushReply,
+      JSON.stringify({
+        kind: 'market_store_coverage',
+        clientKey: `coverage:${summary.storeVersion}:${summary.madeAt}`,
+        payload: summary,
+      }),
+    );
+  }
+
   private get<T>(path: string, schema: z.ZodType<T>): Promise<T> {
     return this.send('GET', path, schema);
   }
@@ -260,7 +279,7 @@ export class CloudClient implements UniverseSource, ChainMirrorSource, IndexMirr
   }
 }
 
-/** The coverage summary the app's coverage page will show (pushed by a later change). */
+/** The coverage summary the `coverage` command prints. */
 export interface CoverageSummary {
   storeVersion: number | null;
   dataThrough: string | null;
@@ -276,9 +295,9 @@ export interface CoverageSummary {
   checkedAt: string;
 }
 
-/** Where a coverage summary goes. The cloud end does not exist yet. */
+/** Where the coverage summary goes: the app's page Admin › Market data store. */
 export interface CoverageSink {
-  publish(summary: CoverageSummary): Promise<void>;
+  publish(summary: MarketStoreCoveragePush): Promise<void>;
 }
 
 /**

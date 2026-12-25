@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { addDays, nyDate } from '@tm/domain';
-import type { ChainMirrorSource, IndexMirrorSource, UniverseSource } from './cloud';
+import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
 import {
@@ -20,6 +20,7 @@ import {
 } from './intraday';
 import { indicesBehind, pullIndexHistories } from './index-history';
 import { pullChainMirror } from './mirror';
+import { coveragePush } from './report';
 import {
   discoverContracts,
   ingestOptionBars,
@@ -63,6 +64,10 @@ export interface RunContext {
   chains?: ChainMirrorSource | null;
   /** N834: the indices' daily histories, from the cloud the same way. */
   indices?: IndexMirrorSource | null;
+  /** N835: returns outside an outlook window, waits inside one (the copies from Railway). */
+  quiet?: () => Promise<void>;
+  /** N835: where the coverage summary goes after an update or a daily backfill. */
+  coverage?: CoverageSink | null;
   /** First day of 1-minute bars (default 2020-01-02). */
   minuteFrom?: string;
   /** Units fetched side by side in the intraday and options passes (default 1). */
@@ -191,6 +196,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
         `Backfill done: ${bars.inserted} bars new, ${bars.changed} changed; ${coverage.misses} misses, ` +
           `${coverage.withGaps} with gaps.`,
       );
+      await publishCoverage(ctx);
       return { version, ...detail };
     } catch (e) {
       await closeVersion(ctx.sql, version, 'failed', {
@@ -295,12 +301,30 @@ async function symbolsWithHistory(sql: Sql, ids: readonly number[]): Promise<str
   return rows.map((r) => r.symbol);
 }
 
+/**
+ * Sends the coverage summary to the app's page (N835). A summary that cannot
+ * be sent fails nothing: the reason is logged and returned.
+ */
+export async function publishCoverage(ctx: RunContext): Promise<string | null> {
+  if (!ctx.coverage) return null;
+  try {
+    await ctx.coverage.publish(await coveragePush(ctx.sql, { now: ctx.now(), commit: ctx.commit }));
+    ctx.log('Coverage summary sent to the app.');
+    return null;
+  } catch (e) {
+    ctx.log(`The coverage summary was not sent (${message(e)}).`);
+    return `coverage summary: ${message(e)}`;
+  }
+}
+
 export async function updateNightly(ctx: RunContext) {
   return withRunLock(ctx.sql, async () => {
     const today = nyDate(ctx.now());
     const to = lastFinalDay(ctx.now());
     const version = await openVersion(ctx.sql, 'update', { to }, ctx.commit);
     ctx.log(`Nightly update through ${to}, store version ${version}.`);
+    // Parts that failed without failing the update: recorded, and told by the exit code (N835).
+    const errors: string[] = [];
     try {
       if (ctx.universe) {
         try {
@@ -311,6 +335,7 @@ export async function updateNightly(ctx: RunContext) {
           });
           ctx.log(`Universe: ${u.instruments} instruments (${u.added} new, ${u.renamed} renamed).`);
         } catch (e) {
+          errors.push(`universe: ${message(e)}`);
           ctx.log(
             `The universe was not refreshed (${e instanceof Error ? e.message : String(e)}); ` +
               'yesterday’s list is used.',
@@ -318,9 +343,10 @@ export async function updateNightly(ctx: RunContext) {
         }
       }
       const all = await scopeInstruments(ctx.sql);
-      await ingestListings(ctx.sql, ctx.vendor, all, version, ctx.log).catch((e: unknown) =>
-        ctx.log(`Listings were not read (${e instanceof Error ? e.message : String(e)}).`),
-      );
+      await ingestListings(ctx.sql, ctx.vendor, all, version, ctx.log).catch((e: unknown) => {
+        errors.push(`listings: ${message(e)}`);
+        ctx.log(`Listings were not read (${message(e)}).`);
+      });
       // Held: its history was read to the end, which its coverage row says (N834). One whose first
       // read was cut short has bars but no row, and is read again whole.
       const held = new Map(
@@ -385,6 +411,7 @@ export async function updateNightly(ctx: RunContext) {
         through: to,
       });
       const extras = await nightlyExtras(ctx, version, { today, to });
+      errors.push(...extras.errors);
       const detail = {
         fresh: fresh.length,
         bars,
@@ -394,14 +421,16 @@ export async function updateNightly(ctx: RunContext) {
         factors,
         coverage,
         ...extras.detail,
-        ...(extras.errors.length ? { errors: extras.errors } : {}),
+        ...(errors.length ? { errors } : {}),
       };
       await closeVersion(ctx.sql, version, 'done', detail);
       ctx.log(
         `Update done: ${bars?.inserted ?? 0} bars new, ${bars?.changed ?? 0} changed, ` +
           `${factors.readjusted} re-adjusted, ${coverage.misses} misses.`,
       );
-      return { version, ...detail };
+      const unsent = await publishCoverage(ctx);
+      if (unsent) errors.push(unsent);
+      return { version, ...detail, errors };
     } catch (e) {
       await closeVersion(ctx.sql, version, 'failed', {
         error: e instanceof Error ? e.message : String(e),
@@ -652,7 +681,12 @@ async function nightlyExtras(
   }
   if (ctx.indices) {
     try {
-      const r = await pullIndexHistories(ctx.sql, ctx.indices, { version }, ctx.log);
+      const r = await pullIndexHistories(
+        ctx.sql,
+        ctx.indices,
+        { version, quiet: ctx.quiet },
+        ctx.log,
+      );
       detail.index_history = r;
       for (const f of r.failed) errors.push(`index_history ${f.symbol}: ${f.error}`);
     } catch (e) {
@@ -667,7 +701,12 @@ async function nightlyExtras(
       const full =
         !state?.last_full_at ||
         ctx.now().getTime() - state.last_full_at.getTime() > CHAIN_FULL_EVERY_DAYS * 86_400_000;
-      detail.option_chains = await pullChainMirror(ctx.sql, ctx.chains, { version, full }, ctx.log);
+      detail.option_chains = await pullChainMirror(
+        ctx.sql,
+        ctx.chains,
+        { version, full, quiet: ctx.quiet },
+        ctx.log,
+      );
     } catch (e) {
       errors.push(`option_chains: ${message(e)}`);
       ctx.log(`Option chains were not mirrored (${message(e)}).`);
@@ -685,7 +724,7 @@ export async function mirrorChains(ctx: RunContext, input: { full?: boolean } = 
       const r = await pullChainMirror(
         ctx.sql,
         ctx.chains as ChainMirrorSource,
-        { version, full: !!input.full },
+        { version, full: !!input.full, quiet: ctx.quiet },
         ctx.log,
       );
       await closeVersion(ctx.sql, version, 'done', { option_chains: r });
@@ -704,7 +743,7 @@ export async function mirrorIndices(ctx: RunContext) {
   return withRunLock(ctx.sql, async () => {
     const version = await openVersion(ctx.sql, 'update', { dataset: 'index_history' }, ctx.commit);
     try {
-      const r = await pullIndexHistories(ctx.sql, source, { version }, ctx.log);
+      const r = await pullIndexHistories(ctx.sql, source, { version, quiet: ctx.quiet }, ctx.log);
       await closeVersion(ctx.sql, version, 'done', { index_history: r });
       return { version, ...r };
     } catch (e) {

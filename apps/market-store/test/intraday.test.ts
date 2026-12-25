@@ -772,7 +772,14 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
       chainPage([chainDay('2024-07-01', 'opra', '8.1')], '1', 'full'),
       chainPage([chainDay('2024-07-02', 'cboe', '8.3')], null, 'full'),
     ];
-    const r = await mirrorChains(ctx());
+    // Each page waits for the outlook windows first (N835).
+    let waits = 0;
+    const quiet = async () => {
+      expect(chainRequests).toHaveLength(waits);
+      waits += 1;
+    };
+    const r = await mirrorChains({ ...ctx(), quiet });
+    expect(waits).toBe(2);
     expect(r).toMatchObject({ mode: 'full', pages: 2, days: 2, rows: 4 });
     expect(chainRequests).toEqual([{}, { cursor: '1' }]);
     chainPages = [chainPage([chainDay('2024-07-02', 'cboe', '8.4')], null, 'changed')];
@@ -794,7 +801,7 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     optionCalls.length = 0;
     chainPages = [chainPage([], null, 'changed')];
     const r = await updateNightly(ctx());
-    expect(r).not.toHaveProperty('errors');
+    expect(r.errors).toEqual([]);
     expect(r).toHaveProperty('bar_1m');
     expect(r).toHaveProperty('bar_5m');
     expect(r).toHaveProperty('options');

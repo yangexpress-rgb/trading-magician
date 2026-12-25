@@ -9,6 +9,7 @@ import {
   gapText,
   gapsText,
   isBehind,
+  knownText,
   sourceText,
   studioContact,
 } from '@/lib/market-store-text';
@@ -48,6 +49,7 @@ export default async function MarketDataStorePage() {
 
   const contact = studioContact(view.companion.seenAt, new Date());
   const { latest } = view;
+  const withKnown = view.datasets.filter((d) => d.known && d.known.length > 0);
   return (
     <div className="space-y-6">
       <Card aria-labelledby="store-heading">
@@ -162,6 +164,45 @@ export default async function MarketDataStorePage() {
           </Table>
         )}
       </Card>
+
+      {withKnown.map((d) => (
+        <Card key={d.id} aria-labelledby={`known-${d.id}`}>
+          <h2 id={`known-${d.id}`} className="section-title">
+            Known events with no price
+          </h2>
+          <p className="mt-1 mb-3 text-sm text-ink-muted">
+            {knownText(d)} Back tests are not affected: they read the adjusted bars as the vendor
+            serves them.
+          </p>
+          <details>
+            <summary className="cursor-pointer text-sm">Show the list</summary>
+            <div className="mt-3">
+              <Table label={`${d.label}: known events with no price`} phoneStack>
+                <thead>
+                  <tr>
+                    <Th>Symbol</Th>
+                    <Th>Ex-date</Th>
+                    <Th>Event</Th>
+                    <Th>Changes bars held</Th>
+                    <Th>Why there is no price</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(d.known ?? []).map((k) => (
+                    <tr key={`${k.symbol}-${k.day}`}>
+                      <Td>{k.symbol}</Td>
+                      <Td>{k.day}</Td>
+                      <Td>{k.event}</Td>
+                      <Td>{k.affectsBars ? 'Yes' : 'No'}</Td>
+                      <Td>{k.reason}</Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </div>
+          </details>
+        </Card>
+      ))}
 
       {view.history.length > 0 && (
         <Card aria-labelledby="history-heading">

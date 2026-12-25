@@ -154,6 +154,20 @@ pnpm --filter @tm/market-store cli coverage
 pnpm --filter @tm/market-store cli compare --apply
 ```
 
+Three views of what is missing (N835), symbols, dates and counts only:
+
+```sh
+pnpm --filter @tm/market-store cli coverage --gaps            # each instrument's missing days
+pnpm --filter @tm/market-store cli coverage --gaps --check    # asks Alpaca for those days again
+pnpm --filter @tm/market-store cli coverage --unpriced        # events with no price for a factor
+```
+
+`--check` says for each stretch whether Alpaca has the bar (the store missed it; the command then
+ends with code 2) or has none either (a halt), and names days on which Alpaca lists an auction
+print but no bar. It writes nothing. The same lists, with every dataset's dates and counts, go to
+the app's page Admin › Market data store after each update and daily backfill; `coverage --send`
+sends them by hand.
+
 `compare` fetches Alpaca's own adjusted bars for a sample (NVDA, AVGO, CMG, WMT, KO, AAPL, TSLA,
 GE, MMM, SPY), reports which rounding matches them, and checks whole series end to end. The report
 is saved in the store's log folder.
@@ -174,7 +188,13 @@ three times a night. Each update syncs the universe, copies the index histories 
 when one is behind: FRED publishes NDX near midnight; `mirror-indices` does it by hand), reads new instruments' history, re-reads the
 last week of bars (for late corrections) and the auctions, reads corporate actions from 30 days
 back to 90 days ahead, recomputes every instrument's factors (a dated re-adjustment row for each
-change) and refreshes coverage. Logs go to
+change) and refreshes coverage. The copies from Railway wait outside the outlook windows, page by
+page, as the Alpaca requests do (N835).
+
+Each writing command leaves its ending in the log (N835): `Command update ended: exit code 0, 68.4
+min.` 0 is done, 1 failed, 3 is an update that finished while a part of it failed (the log names
+it; the nightly job doesn't run again for it), and 128 + n was stopped by signal n. A start without an
+end was killed outright. Logs go to
 `~/Library/Application Support/Trading Magician Market Store/logs/`. `install.sh --remove`
 removes it.
 
@@ -308,8 +328,8 @@ It also exports `dailyBars(sql, symbols, from, to, adjustment, options)` and
 To connect, `resolveInstance(await readStoreSettings(storeHome()))` gives the instance,
 `startInstance(instance, defaultDeps(companionHome()))` starts it if needed and
 `instanceServer(…)` gives the address with the Keychain's password.
-`CoverageSink` (the coverage page's push) and `NonBarMirror` (the mirror of Core's non-bar inputs)
-are interfaces only; they are built by other changes.
+`NonBarMirror` (the mirror of Core's non-bar inputs) is an interface only; it is built by another
+change.
 
 ## Back tests on the Mac Studio (N817)
 
