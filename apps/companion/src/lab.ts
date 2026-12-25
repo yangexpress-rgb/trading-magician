@@ -14,6 +14,7 @@ import {
   LAB_MARKET,
   LAB_MARKET_SYMBOLS,
   ML_CONTEXT_SYMBOLS,
+  ML_FEATURE_VERSION,
   LAB_OWN_FAMILIES,
   labColumns,
   marketColumn,
@@ -148,6 +149,8 @@ export const LAB_SCHEMA = [
   // read soon after the close can hold part of the day's volume, and the next evening's read holds
   // it all. The feature step works that day and every later one out again, then clears this.
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS features_from date`,
+  // The same for the ML feature store's rows (N856), which keep the row they replace.
+  `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS ml_from date`,
   // What made a stored history be downloaded again, kept before the download replaces it (owner,
   // 2026-12-21): each overlap day's stored and fetched closes, adjusted and as traded. Only added
   // to, never changed; it holds vendor prices, so it stays on this computer.
@@ -641,8 +644,12 @@ async function storeBars(
     return 0;
   }
   await sql.begin(async (tx) => {
-    if (plan.full)
+    if (plan.full) {
+      // The download can also bring the last days' whole volume: ml_v1 rows made before it (N856).
+      const from = await firstNewVolume(tx as unknown as postgres.Sql, id, rawByDay);
+      if (from) await markMlFrom(tx as unknown as postgres.Sql, id, from);
       await tx`delete from lab.bar where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+    }
     if (plan.full && (plan.adjustment === 'split_only' || breaks.length > 0)) {
       // A history on a new basis: its features are worked out again, and with them
       // every day's ranks.
@@ -653,7 +660,8 @@ async function storeBars(
     } else if (plan.full) {
       // A dividend's re-basing scales every earlier price by one factor, but the feed rounds the
       // scaled prices to the cent, so ratios between days move by about 1e-4: the library's
-      // features are worked out again too (N839). ml_v1 rows and labels are not (ADR 0205).
+      // features are worked out again too (N839). ml_v1 rows and labels are not (ADR 0205), apart
+      // from the last days' when their volume was still short (N856).
       await tx`
         update lab.bar_state set features_stale = exists (
                  select 1 from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR})
@@ -741,12 +749,50 @@ async function markCorrected(
     );
   })?.day;
   if (!from) return;
+  await markMlFrom(tx, t.id, from);
+  if (t.symbol === 'SPY') {
+    // Every ml_v1 row reads SPY's closes (beta, idiosyncratic volatility).
+    const close = rows.find((r) => held.get(r.day)?.close !== r.close)?.day;
+    if (close) await markMlFrom(tx, null, close);
+  }
   await tx`
     update lab.bar_state set features_from = least(features_from, ${from}::date)
      where instrument_id = ${t.id}::uuid and bar_size = ${BAR}
        and exists (select 1 from lab.feature where instrument_id = ${t.id}::uuid
                       and bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION} and day >= ${from}::date)`;
   if (t.market) await redoRanksFrom(tx, from);
+}
+
+/**
+ * ml_v1 rows from `from` on rest on a bar corrected since: worked out again, the rows before kept
+ * in `lab.ml_feature_prior` (N856). Without an id, every instrument's.
+ */
+async function markMlFrom(tx: postgres.Sql, id: string | null, from: string): Promise<void> {
+  await tx`
+    update lab.bar_state s set ml_from = least(s.ml_from, ${from}::date)
+     where s.bar_size = ${BAR} ${id ? tx`and s.instrument_id = ${id}::uuid` : tx``}
+       and exists (select 1 from lab.ml_feature f where f.version = ${ML_FEATURE_VERSION}
+                      and f.instrument_id = s.instrument_id and f.day >= ${from}::date)`;
+}
+
+/** The first of the last days held whose volume as traded the fresh download changes. */
+async function firstNewVolume(
+  tx: postgres.Sql,
+  id: string,
+  fresh: ReadonlyMap<string, Bar>,
+): Promise<string | null> {
+  const held = await tx<{ day: string; volume: number }[]>`
+    select day::text, volume_raw as volume from lab.bar b
+     where instrument_id = ${id}::uuid and bar_size = ${BAR} and volume_raw is not null
+       and day >= (select max(day) from lab.bar
+                    where instrument_id = ${id}::uuid and bar_size = ${BAR}) - ${OVERLAP_DAYS}::int
+     order by day`;
+  return (
+    held.find((h) => {
+      const now = fresh.get(h.day)?.volume.toNumber();
+      return now !== undefined && now !== h.volume;
+    })?.day ?? null
+  );
 }
 
 /** Days ranked already whose values moved are ranked again from the first of them (N854). */
@@ -1700,9 +1746,9 @@ export async function runLabPass(
     BAR,
     options.maxFeatureInstruments ?? 200,
   );
-  if (ml.rows || mlLabels.rows)
+  if (ml.rows || ml.replaced || mlLabels.rows)
     options.log?.(
-      `lab ml_v1: ${ml.rows} feature rows, ${mlLabels.rows} label rows, ${ml.pending + mlLabels.pending} instruments to go`,
+      `lab ml_v1: ${ml.rows} feature rows, ${ml.replaced} replaced after a corrected bar, ${mlLabels.rows} label rows, ${ml.pending + mlLabels.pending} instruments to go`,
     );
   const ranks = await computeRanks(
     sql,

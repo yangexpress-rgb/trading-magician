@@ -151,6 +151,24 @@ data.parquet`, with `manifest.json` (columns, rows, first and last day and SHA-2
       third Friday of March, June, September and December) after `SP500_CHANGES_CHECKED` and the
       last listed change has taken effect, so the hand-kept list is not forgotten.
 
+11. **Corrected bars make a new revision of a row (N856, 2026-12-25).** Since 2026-12-17 the daily
+    job makes each day's rows from the read soon after the close, which can hold part of the day's
+    volume, and nothing went back to them. On the ML host the volume columns of Dec 17 to 23
+    differed from their bars for most stocks (found by the PR 808 comparison). Now a read that
+    changes a held bar marks the first changed day in `lab.bar_state.ml_from`, for every instrument
+    when SPY's close changed; that day and later ones are worked out again, and where a value
+    changed the row becomes `revision` + 1 and the row before goes to `lab.ml_feature_prior`, with
+    the reason and the time. `lab.ml_feature` holds the newest revision only, so every reader gets
+    the corrected values without a change. The columns and formulas are the same, so
+    `feature_version` stays `ml_v1`. A replaced row builds the Parquet files again, a finished
+    year's too (`revised` and `rewritten` in the manifest). A dividend's re-basing still changes no
+    row, apart from the last days whose volume as traded the fresh download changes; a split still
+    drops and rebuilds the history. Labels are not touched.
+    Days made before this version are corrected once by hand: `tm-companion ml-features check`
+    compares the four volume columns (`liq_rel_vol_20`, `liq_dollar_vol_20`, `liq_updown_vol_20`,
+    `liq_amihud_20`) from 2026-12-17 with the bars held now and only reads; `ml-features correct`
+    replaces those four values the same way, every other value staying as it was.
+
 Backup (2026-12-18, Yong): after each build that wrote something, the companion copies
 `lab/ml/ml_v1` to a folder Yong chooses (`tm-companion ml-backup <folder>` or `TM_ML_BACKUP_DIR`),
 as `ml_v1` with the copy before kept as `ml_v1.prev` (copied to `ml_v1.new` first, then swapped).

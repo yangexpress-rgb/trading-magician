@@ -46,6 +46,8 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion lab-features <check|repair> [--json]    (N840: compares every stored Pattern Lab feature with its
  *                                                         bars; check only reads, repair marks the stocks that
  *                                                         differ and the running companion works them out again)
+ *   tm-companion ml-features <check|correct> [--from YYYY-MM-DD] [--json] (N856: compares ml_v1's volume columns with
+ *                                                         the bars; correct replaces them and keeps the rows before)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -1761,6 +1763,58 @@ async function labFeatures(args: string[], home: string): Promise<number> {
   }
 }
 
+/**
+ * The ML feature store's volume columns against their bars (N856). `check` cannot write. `correct`
+ * replaces them in the rows from `--from` (the first day the daily job made) and keeps the rows
+ * before; the companion's next pass writes the files again.
+ */
+async function mlFeatures(args: string[], home: string): Promise<number> {
+  const what = args[0];
+  const from = args.includes('--from') ? args[args.indexOf('--from') + 1] : undefined;
+  if (
+    (what !== 'check' && what !== 'correct') ||
+    (args.includes('--from') && !/^\d{4}-\d{2}-\d{2}$/.test(from ?? ''))
+  ) {
+    err('Usage: tm-companion ml-features <check|correct> [--from YYYY-MM-DD] [--json]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: what === 'check',
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const ml = await import('./lab-ml');
+    const { loadSeries } = await import('./lab');
+    if (what === 'correct' && !(await ml.keepsPriorMlRows(store.sql))) {
+      err(
+        'The running companion is older than this command and could not keep the rows before. Install this version first. Nothing was changed.',
+      );
+      return 3;
+    }
+    const write = what === 'correct';
+    const report = await ml.correctMlVolumes(store.sql, (id) => loadSeries(store.sql, id), {
+      ...(from ? { from } : {}),
+      write,
+    });
+    if (args.includes('--json')) out(JSON.stringify(report, null, 2));
+    else for (const line of ml.mlVolumeLines(report, write)) out(line);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -1826,9 +1880,11 @@ async function main(argv: string[]): Promise<number> {
       return storeRead(args, home);
     case 'lab-features':
       return labFeatures(args, home);
+    case 'ml-features':
+      return mlFeatures(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read|lab-features>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read|lab-features|ml-features>',
       );
       return 2;
   }

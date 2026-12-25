@@ -61,7 +61,8 @@ reuses all of that instead of a second agent.
    check named differed only on such days, from 2026-12-16. The first corrected day is now kept in
    `lab.bar_state.features_from`; that day and every later one are worked out again, and ranks and
    market context from the same day (`lab.rank_state.redo_from`). The newest day stays provisional
-   until the next evening. `ml_v1` keeps its rows here too.
+   until the next evening. `ml_v1` rows are replaced for such days too, and the rows before kept,
+   since N856 (ADR 0210, item 11).
 3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
    volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored

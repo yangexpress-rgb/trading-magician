@@ -32,6 +32,20 @@ export const LAB_ML_SCHEMA = [
      PRIMARY KEY (version, instrument_id, day)
    )`,
   `CREATE INDEX IF NOT EXISTS lab_ml_feature_day_idx ON lab.ml_feature (version, day)`,
+  // Which version of the row this is: 1 as first worked out, one more each time a corrected bar
+  // replaced it (N856). Every reader reads lab.ml_feature, so the newest; the rows before are
+  // kept beside it and never changed.
+  `ALTER TABLE lab.ml_feature ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 1`,
+  `CREATE TABLE IF NOT EXISTS lab.ml_feature_prior (
+     version text NOT NULL,
+     instrument_id uuid NOT NULL,
+     day date NOT NULL,
+     revision integer NOT NULL,
+     v double precision[] NOT NULL,
+     reason text NOT NULL,
+     replaced_at timestamptz NOT NULL DEFAULT now(),
+     PRIMARY KEY (version, instrument_id, day, replaced_at)
+   )`,
   `CREATE TABLE IF NOT EXISTS lab.ml_column (
      version text NOT NULL,
      idx integer NOT NULL,
@@ -183,52 +197,204 @@ export async function refreshMlInstruments(
 }
 
 /**
+ * Replaces stored rows whose values changed, keeping each row it replaces (N856). Rows equal to
+ * what is stored stay as they are. One transaction per call, given by the caller.
+ */
+async function replaceMlRows(
+  tx: postgres.Sql,
+  id: string,
+  rows: readonly { day: string; v: string }[],
+  reason: string,
+): Promise<number> {
+  let replaced = 0;
+  for (let i = 0; i < rows.length; i += 1_000) {
+    const part = rows.slice(i, i + 1_000);
+    const days = part.map((r) => r.day);
+    const values = part.map((r) => r.v);
+    await tx`
+      insert into lab.ml_feature_prior (version, instrument_id, day, revision, v, reason)
+      select f.version, f.instrument_id, f.day, f.revision, f.v, ${reason}
+        from lab.ml_feature f
+        join (select day, v::double precision[] as v
+                from unnest(${days}::text[]::date[], ${values}::text[]) as t(day, v)) n
+          on n.day = f.day
+       where f.version = ${ML_FEATURE_VERSION} and f.instrument_id = ${id}::uuid
+         and f.v is distinct from n.v`;
+    const done = await tx`
+      update lab.ml_feature f set v = n.v, revision = f.revision + 1
+        from (select day, v::double precision[] as v
+                from unnest(${days}::text[]::date[], ${values}::text[]) as t(day, v)) n
+       where f.version = ${ML_FEATURE_VERSION} and f.instrument_id = ${id}::uuid
+         and f.day = n.day and f.v is distinct from n.v`;
+    replaced += done.count;
+  }
+  return replaced;
+}
+
+export const ML_REASON_BARS = 'bars corrected by a later read';
+export const ML_REASON_VOLUME = 'volume of days first read before it was final';
+
+/**
  * `ml_v1` rows for instruments whose bars are ahead of their stored features.
  * New bars append; a history worked out again (new basis) was dropped by the
- * bar loader and comes back whole.
+ * bar loader and comes back whole. Rows resting on a bar corrected since are
+ * replaced, the ones before kept (N856).
  */
 export async function computeMlFeatures(
   sql: postgres.Sql,
   load: (id: string) => Promise<LabBarSeries>,
   bar: string,
   limit: number,
-): Promise<{ rows: number; pending: number }> {
-  const behind = await sql<{ id: string; after: string | null }[]>`
-    select s.instrument_id::text as id, f.last::text as after
+): Promise<{ rows: number; replaced: number; pending: number }> {
+  const behind = await sql<{ id: string; after: string | null; from: string | null }[]>`
+    select s.instrument_id::text as id, f.last::text as after, s.ml_from::text as "from"
       from lab.bar_state s
       join lab.ml_instrument m on m.instrument_id = s.instrument_id
       left join lateral (
         select max(day) as last from lab.ml_feature
          where version = ${ML_FEATURE_VERSION} and instrument_id = s.instrument_id
       ) f on true
-     where s.bar_size = ${bar} and s.last_day is not null and (f.last is null or f.last < s.last_day)
+     where s.bar_size = ${bar} and s.last_day is not null
+       and (s.ml_from is not null or f.last is null or f.last < s.last_day)
      order by s.instrument_id`;
-  if (behind.length === 0) return { rows: 0, pending: 0 };
+  if (behind.length === 0) return { rows: 0, replaced: 0, pending: 0 };
   const [spyRow] = await sql<{ id: string }[]>`
     select instrument_id::text as id from lab.ml_instrument where symbol = 'SPY' and role = 'context'`;
   const spySeries = spyRow ? await load(spyRow.id) : undefined;
   const spy = spySeries ? { days: spySeries.days, close: spySeries.close } : undefined;
   let rows = 0;
-  for (const { id, after } of behind.slice(0, limit)) {
+  let replaced = 0;
+  for (const { id, after, from } of behind.slice(0, limit)) {
     const series = id === spyRow?.id && spySeries ? spySeries : await load(id);
     const cols = computeMlV1(series, spy);
     const out: { day: string; v: string }[] = [];
+    const again: { day: string; v: string }[] = [];
     series.days.forEach((day, i) => {
-      if (after && day <= after) return;
-      out.push({ day, v: doubles(cols.map((c) => c[i] as number)) });
+      const fresh = !after || day > after;
+      if (!fresh && !(from && day >= from)) return;
+      (fresh ? out : again).push({ day, v: doubles(cols.map((c) => c[i] as number)) });
     });
-    for (let i = 0; i < out.length; i += 1_000) {
-      const part = out.slice(i, i + 1_000);
-      await sql`
-        insert into lab.ml_feature (version, instrument_id, day, v)
-        select ${ML_FEATURE_VERSION}, ${id}::uuid, day, v::double precision[] from unnest(
-          ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => r.v)}::text[]
-        ) as t(day, v)
-        on conflict do nothing`;
-    }
+    // One transaction: a reader sees all the old rows or all the new ones.
+    await sql.begin(async (tx) => {
+      if (from) {
+        replaced += await replaceMlRows(tx as unknown as postgres.Sql, id, again, ML_REASON_BARS);
+        await tx`
+          update lab.bar_state set ml_from = null
+           where instrument_id = ${id}::uuid and bar_size = ${bar}`;
+      }
+      for (let i = 0; i < out.length; i += 1_000) {
+        const part = out.slice(i, i + 1_000);
+        await tx`
+          insert into lab.ml_feature (version, instrument_id, day, v)
+          select ${ML_FEATURE_VERSION}, ${id}::uuid, day, v::double precision[] from unnest(
+            ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => r.v)}::text[]
+          ) as t(day, v)
+          on conflict do nothing`;
+      }
+    });
     rows += out.length;
   }
-  return { rows, pending: Math.max(0, behind.length - limit) };
+  return { rows, replaced, pending: Math.max(0, behind.length - limit) };
+}
+
+/** The columns that read volume; the others read prices only. */
+export const ML_VOLUME_COLUMNS = [
+  'liq_rel_vol_20',
+  'liq_dollar_vol_20',
+  'liq_updown_vol_20',
+  'liq_amihud_20',
+] as const;
+/** The first day the daily job worked out by itself: days before came from a whole build. */
+export const ML_FIRST_DAILY_DAY = '2026-12-17';
+/** Relative, as the no look-ahead check's (lab.ts). */
+const ML_VOLUME_TOLERANCE = 1e-5;
+
+export interface MlVolumeDay {
+  day: string;
+  rows: number;
+  /** Rows whose volume values differ from what the bars held now give. */
+  differ: number;
+}
+
+/**
+ * The one-time correction of the days first read before their volume was final (N856; owner,
+ * 2026-12-25): the four volume columns only, from the bars held now. Every other value stays as it
+ * was, and the row before is kept. Without `write` it only compares.
+ */
+export async function correctMlVolumes(
+  sql: postgres.Sql,
+  load: (id: string) => Promise<LabBarSeries>,
+  options: { from?: string; write: boolean; onStock?: (done: number, of: number) => void },
+): Promise<{ stocks: number; replaced: number; days: MlVolumeDay[] }> {
+  const from = options.from ?? ML_FIRST_DAILY_DAY;
+  const at = ML_VOLUME_COLUMNS.map((k) => ML_V1_COLUMNS.findIndex((c) => c.key === k));
+  const stocks = await sql<{ id: string }[]>`
+    select distinct instrument_id::text as id from lab.ml_feature
+     where version = ${ML_FEATURE_VERSION} and day >= ${from}::date order by 1`;
+  const days = new Map<string, MlVolumeDay>();
+  let touched = 0;
+  let replaced = 0;
+  for (const [n, { id }] of stocks.entries()) {
+    const stored = await sql<{ day: string; v: (number | null)[] }[]>`
+      select day::text, v from lab.ml_feature
+       where version = ${ML_FEATURE_VERSION} and instrument_id = ${id}::uuid and day >= ${from}::date
+       order by day`;
+    const series = await load(id);
+    const cols = computeMlV1(series);
+    const index = new Map(series.days.map((day, i) => [day, i]));
+    const rows: { day: string; v: string }[] = [];
+    for (const row of stored) {
+      const d = days.get(row.day) ?? { day: row.day, rows: 0, differ: 0 };
+      days.set(row.day, d);
+      d.rows++;
+      const i = index.get(row.day);
+      if (i === undefined) continue;
+      const v = row.v.map((x) => x ?? NaN);
+      const now = at.map((c) => (cols[c] as Float64Array)[i] as number);
+      if (at.every((c, k) => sameValue(v[c] as number, now[k] as number))) continue;
+      d.differ++;
+      at.forEach((c, k) => (v[c] = now[k] as number));
+      rows.push({ day: row.day, v: doubles(v) });
+    }
+    if (rows.length) touched++;
+    if (rows.length && options.write)
+      replaced += await sql.begin((tx) =>
+        replaceMlRows(tx as unknown as postgres.Sql, id, rows, ML_REASON_VOLUME),
+      );
+    options.onStock?.(n + 1, stocks.length);
+  }
+  return {
+    stocks: touched,
+    replaced,
+    days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)),
+  };
+}
+
+function sameValue(a: number, b: number): boolean {
+  if (Number.isNaN(a) || Number.isNaN(b)) return Number.isNaN(a) && Number.isNaN(b);
+  return Math.abs(a - b) <= ML_VOLUME_TOLERANCE * Math.max(Math.abs(a), Math.abs(b));
+}
+
+/** Whether this store keeps replaced rows: a companion with N856 has run on it. */
+export async function keepsPriorMlRows(sql: postgres.Sql): Promise<boolean> {
+  const [row] = await sql<{ there: boolean }[]>`
+    select to_regclass('lab.ml_feature_prior') is not null as there`;
+  return !!row?.there;
+}
+
+export function mlVolumeLines(
+  r: { stocks: number; replaced: number; days: readonly MlVolumeDay[] },
+  write: boolean,
+): string[] {
+  const n = (x: number) => x.toLocaleString('en-US');
+  const differ = r.days.reduce((a, d) => a + d.differ, 0);
+  return [
+    `${n(r.days.reduce((a, d) => a + d.rows, 0))} stored ml_v1 rows compared with their bars, volume columns only.`,
+    differ === 0
+      ? 'All equal.'
+      : `${n(differ)} rows of ${n(r.stocks)} instruments differ${write ? `; ${n(r.replaced)} replaced, the rows before are kept in lab.ml_feature_prior` : ''}.`,
+    ...r.days.map((d) => `  ${d.day}: ${n(d.differ)} of ${n(d.rows)} rows`),
+  ];
 }
 
 /** Label rows for stocks whose bars reach past their stored labels (spec §9). */
@@ -383,7 +549,7 @@ export async function membershipSignature(
 /**
  * Builds the Parquet files once every instrument's features have caught up and
  * SPY's features reach a day the last good build did not, or the membership
- * changed since it (spec §10–§11).
+ * changed or a stored row was replaced since it (spec §10–§11).
  */
 export async function exportMlParquet(
   sql: postgres.Sql,
@@ -399,7 +565,17 @@ export async function exportMlParquet(
   const [done] = await sql<
     { through: string | null; ok: boolean; ran_at: Date | string; members: string | null }[]
   >`select through::text, ok, ran_at, members from lab.ml_export where id = 1`;
-  if (done?.ok && done.through && done.through >= reach.last && done.members === members)
+  // Rows replaced since the last build (N856) are written to the files too.
+  const [revised] = await sql<{ since: boolean }[]>`
+    select coalesce(max(replaced_at) > (select ran_at from lab.ml_export where id = 1), false) as since
+      from lab.ml_feature_prior where version = ${ML_FEATURE_VERSION}`;
+  if (
+    done?.ok &&
+    done.through &&
+    done.through >= reach.last &&
+    done.members === members &&
+    !revised?.since
+  )
     return null;
   // A failed build is tried again an hour later, not every pass.
   if (done && !done.ok && Date.now() - new Date(done.ran_at).getTime() < 3_600_000) return null;
