@@ -38,6 +38,11 @@ may be kept.
    the gap between them, so no series an ML or research reader takes joins two companies. Alpaca's
    own records decide it, never the gap alone. Back tests ask by ticker and still get the ticker's
    whole series, as Railway does.
+   _Amended 2026-12-24 (N838):_ an event the store has no price for (a spun-off company it holds no
+   bar of, a dividend not below the close before) takes the factor Alpaca itself applied, read off
+   the served adjusted bars. Its own arithmetic stays first; Alpaca's bars fill only what it cannot
+   price, and the row says so (status `vendor_adjusted`: from the vendor's adjusted series, not from
+   a price).
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
    _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside

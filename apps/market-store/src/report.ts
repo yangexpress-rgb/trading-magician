@@ -132,6 +132,35 @@ export async function unpricedEvents(sql: Sql): Promise<MarketStoreKnownEvent[]>
   });
 }
 
+export interface ServedEvent {
+  symbol: string;
+  day: string;
+  event: string;
+  /** What the event multiplies every earlier price by, dividend and spin-off together. */
+  factor: number;
+}
+
+/** The events of the current factor sets that took Alpaca's own factor (N838). */
+export async function servedEvents(sql: Sql): Promise<ServedEvent[]> {
+  const rows = await sql<
+    { symbol: string; day: string; factor: string; kinds: string[] | null }[]
+  >`SELECT i.symbol, f.ex_date::text AS day,
+           (f.dividend_factor * f.spinoff_factor)::text AS factor,
+           (SELECT array_agg(DISTINCT a.kind ORDER BY a.kind) FROM store.corporate_action a
+             WHERE a.vendor = f.vendor AND a.vendor_action_id = ANY (f.action_ids)) AS kinds
+      FROM store.factor f
+      JOIN store.factor_set s ON s.instrument_id = f.instrument_id AND s.set_no = f.set_no
+      JOIN store.instrument i ON i.instrument_id = f.instrument_id
+     WHERE s.is_current AND f.status = 'vendor_adjusted'
+     ORDER BY i.symbol, f.ex_date`;
+  return rows.map((r) => ({
+    symbol: r.symbol,
+    day: r.day,
+    event: (r.kinds ?? []).map((k) => KIND_WORDS[k] ?? k).join(' and ') || 'corporate action',
+    factor: Number(r.factor),
+  }));
+}
+
 /** The coverage summary for the app (`market_store_coverage`), from the finished store version. */
 export async function coveragePush(
   sql: Sql,

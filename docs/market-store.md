@@ -65,6 +65,17 @@ its adjustment, the warnings and the data version's digest come from the same co
 A symbol the store does not hold, or whose first read was cut short (it has no `store.coverage`
 row), is refused, never answered empty.
 
+**Events with no price (N838).** The factor of a spin-off needs the spun-off company's close, and
+that of a dividend a higher close before it. Where the store has neither, the event takes the factor
+Alpaca itself applied, read off `store.bar_1d_adj`. Its row is tagged status `vendor_adjusted`:
+derived from the vendor's adjusted series, not from a price. It is the split-and-dividend price
+over the split price before the ex-date, over the same ratio from it on, across up to 20 sessions a
+side so that rounding to cents averages out. A dividend of the same day keeps its own factor; the
+spin-off gets the rest. A factor of 1 means Alpaca changed no price for the event. The factor stays as
+it is while Alpaca's bars agree with it, so a later dividend's rounding is no re-adjustment. Where
+the bars cannot tell, the event stays `unpriced`, its factor 1, and the update's log says why. It
+needs no request and runs with every factor recompute, so with each nightly update.
+
 **Rounding.** Alpaca's rounding of adjusted bars is not published. The store rounds adjusted
 prices to 4 decimals (half-up) and volume to whole shares by default. `compare` measures which
 rounding reproduces Alpaca's numbers exactly and `compare --apply` saves it. Until `compare` has
@@ -164,7 +175,7 @@ Three views of what is missing (N835), symbols, dates and counts only:
 ```sh
 pnpm --filter @tm/market-store cli coverage --gaps            # each instrument's missing days
 pnpm --filter @tm/market-store cli coverage --gaps --check    # asks Alpaca for those days again
-pnpm --filter @tm/market-store cli coverage --unpriced        # events with no price for a factor
+pnpm --filter @tm/market-store cli coverage --unpriced        # events with no price for a factor, and those with Alpaca's own
 ```
 
 `--check` says for each stretch whether Alpaca has the bar (the store missed it; the command then
