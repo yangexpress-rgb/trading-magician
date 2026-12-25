@@ -3,6 +3,7 @@ import Decimal from 'decimal.js';
 import type { StoredBar, VendorBar } from './adjust';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import { nextMonth, partitionName } from './migrations';
+import { ownerOn, tickerOwners, withFormers } from './owners';
 import type { ScopeInstrument } from './universe';
 import type { IntradayTimeframe, IntradayVendor } from './vendor';
 
@@ -311,6 +312,7 @@ export async function ingestIntradayUnit(
   });
   let inserted = 0;
   let changed = 0;
+  const owners = await tickerOwners(sql, [...ids.values()]);
   try {
     const got = await vendor.intradayBars(
       [...ids.keys()],
@@ -326,7 +328,7 @@ export async function ingestIntradayUnit(
             const row = toIntradayRow(b);
             const day = nyDate(new Date(row.ts));
             if (day < unit.from || day > unit.to) continue;
-            rows.push({ instrumentId: id, row });
+            rows.push({ instrumentId: ownerOn(owners, id, day), row });
           }
         }
         const w = await writeRows(sql, spec.table, batch, rows);
@@ -334,7 +336,8 @@ export async function ingestIntradayUnit(
         changed += w.changed;
       },
     );
-    const idList = [...ids.values()];
+    // The month counts as read for the ticker's former owners too (N837).
+    const idList = withFormers(owners, [...ids.values()]);
     await refreshDays(sql, series, idList, unit.from, unit.to, batch);
     const monthStart = `${unit.month}-01`;
     await sql`
@@ -525,6 +528,26 @@ export async function missingIntraday(
       const got = have.get(`${id}|${month}`);
       if (got === undefined || got < need) out.push({ instrumentId: id, month });
     }
+  }
+  return out;
+}
+
+/** `readIntradayRows` over a ticker's owners in turn, the oldest first (N837). */
+export async function readTickerRows(
+  sql: Sql,
+  series: IntradaySeries,
+  owners: readonly number[],
+  after: number,
+  end: number,
+  limit: number,
+  inclusive = false,
+): Promise<IntradayRow[]> {
+  const out: IntradayRow[] = [];
+  for (const id of owners) {
+    if (out.length >= limit) break;
+    out.push(
+      ...(await readIntradayRows(sql, series, id, after, end, limit - out.length, inclusive)),
+    );
   }
   return out;
 }

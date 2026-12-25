@@ -9,13 +9,14 @@ import { MIGRATIONS } from './migrations';
  *
  * - `goldenCases()`: inputs from real factor arithmetic (computeFactors) and the expected bars
  *   from adjustBars; the Python port of the adjustment must reproduce them exactly.
- * - `storeSchemaSql()`: migration 1's statements (applied migrations are never edited), which
- *   the Python reader tests build their throwaway store from.
+ * - `storeSchemaSql()`: the statements of migration 1 (the daily store) and 6 (a reused ticker's
+ *   owners), which are never edited once applied: the Python reader tests build their throwaway
+ *   store from them.
  *
  * `ml-fixtures.test.ts` holds the committed files equal to this code. Regenerate after a
  * deliberate change (from apps/market-store):
  * `pnpm exec tsx src/ml-fixtures.ts golden > ../ml-trainer/tests/fixtures/market_store_adjust_golden.json`
- * `pnpm exec tsx src/ml-fixtures.ts schema > ../ml-trainer/tests/fixtures/market_store_schema_1.sql`
+ * `pnpm exec tsx src/ml-fixtures.ts schema > ../ml-trainer/tests/fixtures/market_store_schema.sql`
  */
 
 export interface GoldenCase {
@@ -180,11 +181,11 @@ export function goldenCases(): GoldenCase[] {
   return out;
 }
 
-/** Migration 1 (the daily store) as one SQL script, one statement per `;`-terminated block. */
+/** Migrations 1 and 6 as one SQL script, one statement per `;`-terminated block. */
 export function storeSchemaSql(): string {
-  const first = MIGRATIONS.find((m) => m.id === 1);
-  if (!first) throw new Error('migration 1 is missing');
-  return `${first.statements.map((s) => `${s.trim()};`).join('\n\n')}\n`;
+  const wanted = MIGRATIONS.filter((m) => m.id === 1 || m.id === 6);
+  if (wanted.length !== 2) throw new Error('migration 1 or 6 is missing');
+  return `${wanted.flatMap((m) => m.statements.map((s) => `${s.trim()};`)).join('\n\n')}\n`;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

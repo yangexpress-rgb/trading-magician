@@ -113,11 +113,11 @@ export async function syncUniverse(
         ? await tx<Row[]>`SELECT instrument_id, symbol FROM store.instrument
             WHERE app_instrument_id = ${e.appInstrumentId}`
         : await tx<Row[]>`SELECT instrument_id, symbol FROM store.instrument
-            WHERE app_instrument_id IS NULL AND symbol = ${e.symbol}`;
+            WHERE app_instrument_id IS NULL AND ticker_of IS NULL AND symbol = ${e.symbol}`;
       if (!row && e.appInstrumentId) {
         // A former member kept by symbol that the app now lists.
         [row] = await tx<Row[]>`UPDATE store.instrument SET app_instrument_id = ${e.appInstrumentId}
-          WHERE app_instrument_id IS NULL AND symbol = ${e.symbol}
+          WHERE app_instrument_id IS NULL AND ticker_of IS NULL AND symbol = ${e.symbol}
           RETURNING instrument_id, symbol`;
       }
       if (!row) {
@@ -170,7 +170,10 @@ export interface ScopeInstrument {
   symbol: string;
 }
 
-/** The instruments in scope, by their current symbol. */
+/**
+ * The instruments in scope, by their current symbol: one per ticker, the company that has it now.
+ * What Alpaca answers for days before that goes to the ticker's former owner (owners.ts, N837).
+ */
 export async function scopeInstruments(
   sql: Sql,
   symbols?: readonly string[],
@@ -178,8 +181,9 @@ export async function scopeInstruments(
   const rows = symbols?.length
     ? await sql<{ instrument_id: string; symbol: string }[]>`
         SELECT instrument_id, symbol FROM store.instrument
-        WHERE symbol IN ${sql(symbols as string[])} ORDER BY symbol`
+        WHERE symbol IN ${sql(symbols as string[])} AND ticker_of IS NULL ORDER BY symbol`
     : await sql<{ instrument_id: string; symbol: string }[]>`
-        SELECT instrument_id, symbol FROM store.instrument WHERE in_scope ORDER BY symbol`;
+        SELECT instrument_id, symbol FROM store.instrument
+        WHERE in_scope AND ticker_of IS NULL ORDER BY symbol`;
   return rows.map((r) => ({ instrumentId: Number(r.instrument_id), symbol: r.symbol }));
 }

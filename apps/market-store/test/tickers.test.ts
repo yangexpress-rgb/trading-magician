@@ -1,0 +1,366 @@
+import { tradingDays, type BarRequest } from '@tm/domain';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { VendorBar } from '../src/adjust';
+import type { Instrument, UniverseSource } from '../src/cloud';
+import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
+import { createStoreHistory } from '../src/read';
+import { gapList } from '../src/report';
+import { backfillDaily, backfillMinute, updateNightly, type RunContext } from '../src/run';
+import { checkTickers, splitReusedTickers } from '../src/tickers';
+import type { IntradayVendor, MarketDataVendor, VendorAction, VendorListing } from '../src/vendor';
+
+/**
+ * A ticker two companies had (N837), on a real Postgres against a stand-in for Alpaca that, like
+ * Alpaca, answers by ticker and adjusts the whole series for every event under it.
+ *
+ * REUSE: a company to 2024-01-31 (dividend 2024-01-16), bars carried without a trade to
+ * 2024-02-20, another company from 2024-06-03 (2-for-1 split 2024-06-10). HALT: one company that
+ * did not trade for as long; nothing says it was another.
+ */
+
+const url = process.env.TEST_DATABASE_URL;
+const server = url ? serverFromUrl(url) : null;
+const DB = `tm_market_store_tickers_${process.pid}`;
+
+const FIRST = '2024-06-03';
+const bar = (day: string, c: number, v = 1_000): VendorBar => ({
+  t: `${day}T05:00:00Z`,
+  o: c,
+  h: c + 1,
+  l: c - 1,
+  c,
+  v,
+  n: v ? 10 : 0,
+  vw: c,
+});
+const days = (from: string, to: string) => tradingDays(from, to);
+const raw: Record<string, VendorBar[]> = {
+  REUSE: [
+    ...days('2024-01-02', '2024-01-31').map((d, i) => bar(d, 40 + i)),
+    ...days('2024-02-01', '2024-02-20').map((d) => bar(d, 60, 0)),
+    ...days(FIRST, '2024-06-13').map((d, i) => bar(d, 200 + 2 * i)),
+  ],
+  HALT: [
+    ...days('2024-01-02', '2024-01-31').map((d) => bar(d, 10)),
+    ...days(FIRST, '2024-06-13').map((d) => bar(d, 11)),
+  ],
+  SPY: days('2024-01-02', '2024-06-13').map((d) => bar(d, 500)),
+};
+const base = {
+  otherSymbol: null,
+  recordDate: null,
+  payableDate: null,
+  processDate: null,
+  oldRate: null,
+  newRate: null,
+  cashRate: null,
+};
+const act = (
+  id: string,
+  kind: VendorAction['kind'],
+  exDate: string,
+  rest: Partial<VendorAction> = {},
+): VendorAction => ({
+  ...base,
+  vendorActionId: id,
+  kind,
+  symbol: 'REUSE',
+  exDate,
+  payload: { id },
+  ...rest,
+});
+let actions: VendorAction[] = [
+  act('old-div', 'cash_dividend', '2024-01-16', { cashRate: '2' }),
+  act('merger', 'cash_merger', '2024-02-01', { otherSymbol: 'OXY' }),
+  act('new-split', 'forward_split', '2024-06-10', { oldRate: '1', newRate: '2' }),
+];
+const listings: VendorListing[] = [
+  ['REUSE', 'Newcomer Inc', 'active'],
+  ['REUSE', 'Old Petroleum Corp', 'inactive'],
+  ['HALT', 'Halted plc', 'active'],
+].map(([symbol, name, status]) => ({
+  symbol: symbol!,
+  name: name!,
+  status: status!,
+  exchange: 'NYSE',
+  payload: { symbol, name, status },
+}));
+
+/** Every event under the ticker applies to every bar before it, whoever's bar it is. */
+function multiplier(symbol: string, day: string, adjustment: string): { p: number; v: number } {
+  let p = 1;
+  let v = 1;
+  for (const a of actions) {
+    if (a.symbol !== symbol || !a.exDate || day >= a.exDate) continue;
+    if (a.kind === 'forward_split') {
+      p /= Number(a.newRate);
+      v *= Number(a.newRate);
+    }
+    if (a.kind === 'cash_dividend' && adjustment === 'all') {
+      const before = raw[symbol]!.filter((b) => b.t.slice(0, 10) < a.exDate!).at(-1)!;
+      p *= 1 - Number(a.cashRate) / before.c;
+    }
+  }
+  return { p, v };
+}
+
+const minutes = (symbol: string): VendorBar[] =>
+  raw[symbol]!.filter((b) => b.v > 0).flatMap((b) =>
+    ['14:30:00Z', '14:31:00Z'].map((at) => ({ ...b, t: `${b.t.slice(0, 10)}T${at}` })),
+  );
+
+const vendor: MarketDataVendor & IntradayVendor = {
+  vendor: 'alpaca',
+  feed: 'sip',
+  async dailyBars(symbols, from, to, adjustment) {
+    const data = new Map(
+      symbols.map((s) => [
+        s,
+        (raw[s] ?? [])
+          .filter((b) => b.t.slice(0, 10) >= from && b.t.slice(0, 10) <= to)
+          .map((b) => {
+            if (adjustment === 'raw') return b;
+            const m = multiplier(s, b.t.slice(0, 10), adjustment);
+            const px = (x: number) => Number((x * m.p).toFixed(2));
+            return {
+              ...b,
+              o: px(b.o),
+              h: px(b.h),
+              l: px(b.l),
+              c: px(b.c),
+              v: b.v * m.v,
+              vw: px(b.c),
+            };
+          }),
+      ]),
+    );
+    return { data, requests: 1 };
+  },
+  async auctions(symbols, from, to) {
+    return {
+      data: new Map(
+        symbols.map((s) => [
+          s,
+          (raw[s] ?? [])
+            .filter((b) => b.v > 0 && b.t.slice(0, 10) >= from && b.t.slice(0, 10) <= to)
+            .map((b) => ({
+              d: b.t.slice(0, 10),
+              o: [{ c: 'O', p: b.o, s: 100, x: 'N' }],
+              c: null,
+            })),
+        ]),
+      ),
+      requests: 1,
+    };
+  },
+  async corporateActions(symbols, from, to) {
+    return {
+      data: actions.filter(
+        (a) => symbols.includes(a.symbol) && a.exDate! >= from && a.exDate! <= to,
+      ),
+      requests: 1,
+    };
+  },
+  async listings(symbols) {
+    return { data: listings.filter((l) => symbols.includes(l.symbol)), requests: 2 };
+  },
+  async checkFeed() {
+    return { ok: true, detail: 'fake' };
+  },
+  async intradayBars(symbols, _timeframe, start, end, onPage) {
+    await onPage(
+      new Map(
+        symbols.map((s) => [
+          s,
+          minutes(s).filter(
+            (b) => Date.parse(b.t) >= Date.parse(start) && Date.parse(b.t) <= Date.parse(end),
+          ),
+        ]),
+      ),
+    );
+    return { requests: 1 };
+  },
+};
+
+const app = (n: number, symbol: string, assetClass = 'stock'): Instrument => ({
+  id: `00000000-0000-4000-8000-00000000000${n}`,
+  symbol,
+  assetClass,
+  kind: 'tradable',
+  displayName: symbol,
+  venue: 'XNYS',
+  currency: 'USD',
+});
+const instruments = [app(1, 'REUSE'), app(2, 'HALT'), app(3, 'SPY', 'etf')];
+const universe: UniverseSource = {
+  allInstruments: async () => instruments,
+  membership: async () => [
+    {
+      groupId: 'sp500',
+      symbol: 'REUSE',
+      instrumentId: instruments[0]!.id,
+      fromDate: '2016-01-04',
+      toDate: '2024-02-01',
+    },
+  ],
+};
+
+let now = new Date('2024-06-14T03:00:00Z'); // 23:00 New York, 2024-06-13
+let sql: Sql;
+const ctx = (): RunContext => ({
+  sql,
+  vendor,
+  intraday: vendor,
+  universe,
+  now: () => now,
+  log: () => {},
+  scopeFrom: '2024-01-02',
+  minuteFrom: '2024-01-02',
+  commit: 'test',
+});
+
+async function dropDb(name: string) {
+  const admin = connect(server!, 'postgres', 1);
+  try {
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  } finally {
+    await admin.end();
+  }
+}
+
+/** What a back test reads by ticker: every adjustment of the daily bars, and 5-minute bars. */
+async function byTicker() {
+  const history = createStoreHistory(sql, {
+    rounding: { priceDecimals: 4, roundVolume: true },
+    now: () => now,
+    openingAuctions: true,
+  });
+  const request: BarRequest = {
+    instrumentId: 'x',
+    symbol: 'REUSE',
+    assetClass: 'stock',
+    interval: '1d',
+    from: '2024-01-02',
+    to: '2024-06-14',
+    adjustment: 'none',
+    session: 'regular',
+  };
+  const out: string[] = [];
+  for (const interval of ['1d', '5m'] as const)
+    for (const adjustment of ['none', 'split_only', 'split_and_dividend'] as const) {
+      const r = await history.getBars({ ...request, interval, adjustment });
+      expect(r.bars.length).toBeGreaterThan(20);
+      out.push(JSON.stringify([interval, adjustment, r.dataVersion, r.bars, r.warnings]));
+    }
+  return out;
+}
+
+const held = (table: string) =>
+  sql.unsafe<{ name: string; first: string; last: string; n: number }[]>(
+    `SELECT coalesce(i.name, '') AS name, min(b.day)::text AS first, max(b.day)::text AS last,
+            count(*)::int AS n
+       FROM ${table} b JOIN store.instrument i USING (instrument_id)
+      WHERE i.symbol = 'REUSE' GROUP BY 1 ORDER BY 2`,
+  );
+
+describe.skipIf(!server)('a ticker two companies had (N837)', () => {
+  let before: string[];
+  beforeAll(async () => {
+    await dropDb(DB);
+    await ensureDatabase(server!, DB);
+    sql = connect(server!, DB);
+    await migrate(sql);
+    await backfillDaily(ctx());
+    await backfillMinute(ctx());
+    before = await byTicker();
+  });
+  afterAll(async () => {
+    await sql?.end();
+    if (server) await dropDb(DB);
+  });
+
+  it('finds the gap under carried bars, and says whose index membership it touches', async () => {
+    const r = await checkTickers({ sql, vendor });
+    expect(r.checked.map((c) => [c.symbol, c.last, c.first, c.carried, c.verdict])).toEqual([
+      ['HALT', '2024-01-31', FIRST, 0, 'undecided'],
+      ['REUSE', '2024-01-31', FIRST, 13, 'reused'],
+    ]);
+    expect(r.checked[1]!.why).toContain('cash merger (OXY) on 2024-02-01');
+    expect(r.checked[1]!.members).toEqual([
+      { group: 'sp500', from: '2016-01-04', to: '2024-02-01', side: 'before' },
+    ]);
+    expect(r.quick).toEqual([]);
+  });
+
+  it('splits only the reused ticker, and back tests by ticker read what they read before', async () => {
+    const r = await splitReusedTickers(ctx());
+    expect(r.splits).toHaveLength(1);
+    expect(r.splits[0]).toMatchObject({ symbol: 'REUSE', first: FIRST, dailyBars: 34, actions: 2 });
+    for (const table of ['store.bar_1d_raw', 'store.auction_1d_raw', 'store.intraday_day']) {
+      const rows = await held(table);
+      expect(
+        rows.map((x) => x.name),
+        table,
+      ).toEqual(['Old Petroleum Corp', 'REUSE']);
+      expect(rows[0]!.last < FIRST && rows[1]!.first === FIRST, table).toBe(true);
+    }
+    // Each company's factors come from its own events and closes.
+    const factors = await sql<{ former: boolean; ex: string; status: string }[]>`
+      SELECT i.ticker_of IS NOT NULL AS former, f.ex_date::text AS ex, f.status
+        FROM store.factor f JOIN store.factor_set s USING (instrument_id, set_no)
+        JOIN store.instrument i USING (instrument_id)
+       WHERE s.is_current AND i.symbol = 'REUSE' ORDER BY ex`;
+    expect([...factors]).toEqual([
+      { former: true, ex: '2024-01-16', status: 'ok' },
+      { former: false, ex: '2024-06-10', status: 'ok' },
+    ]);
+    // No company's series has the gap any more; the undecided one still does.
+    expect((await gapList(sql)).map((g) => g.symbol)).toEqual(['HALT']);
+    expect(await byTicker()).toEqual(before);
+    // Nothing left to split.
+    expect((await splitReusedTickers(ctx())).splits).toEqual([]);
+  });
+
+  it('keeps writing each day to its own company, whole histories included', async () => {
+    // The next session, with a dividend that has Alpaca re-adjust the whole series.
+    now = new Date('2024-06-15T03:00:00Z');
+    raw.REUSE!.push(bar('2024-06-14', 110));
+    raw.HALT!.push(bar('2024-06-14', 11));
+    raw.SPY!.push(bar('2024-06-14', 500));
+    actions = [...actions, act('new-div', 'cash_dividend', '2024-06-14', { cashRate: '1' })];
+    await updateNightly(ctx());
+    const rows = await held('store.bar_1d_raw');
+    expect(rows.map((x) => [x.name, x.first, x.last, x.n])).toEqual([
+      ['Old Petroleum Corp', '2024-01-02', '2024-02-20', 34],
+      ['REUSE', FIRST, '2024-06-14', 10],
+    ]);
+    const [old] = await sql<{ c: string }[]>`
+      SELECT a.c::text AS c FROM store.bar_1d_adj a JOIN store.instrument i USING (instrument_id)
+       WHERE i.ticker_of IS NOT NULL AND a.adjustment = 'all' AND a.day = '2024-01-31'`;
+    // As Alpaca serves the ticker: the newcomer's split and dividend applied to the old bars too.
+    const m = multiplier('REUSE', '2024-01-31', 'all');
+    expect(Number(old!.c)).toBe(Number((60 * m.p).toFixed(2)));
+    const own = await sql<{ id: string; former: boolean }[]>`
+      SELECT a.vendor_action_id AS id, i.ticker_of IS NOT NULL AS former
+        FROM store.corporate_action a JOIN store.instrument i USING (instrument_id) ORDER BY 1`;
+    expect([...own]).toEqual([
+      { id: 'merger', former: true },
+      { id: 'new-div', former: false },
+      { id: 'new-split', former: false },
+      { id: 'old-div', former: true },
+    ]);
+    const fresh = await byTicker();
+    // The same store, never split, would answer the same.
+    await sql.begin(async (tx) => {
+      const [x] = await tx<{ id: string; holder: string }[]>`
+        SELECT instrument_id AS id, ticker_of AS holder FROM store.instrument
+         WHERE ticker_of IS NOT NULL`;
+      for (const table of ['bar_1d_raw', 'bar_1d_adj', 'auction_1d_raw', 'bar_1m_raw'])
+        await tx.unsafe(
+          `UPDATE store.${table} SET instrument_id = ${x!.holder} WHERE instrument_id = ${x!.id}`,
+        );
+    });
+    const joined = await byTicker();
+    expect(joined).toEqual(fresh);
+  });
+});

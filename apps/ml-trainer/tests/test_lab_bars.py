@@ -231,7 +231,7 @@ def dbs():
     head, _ = URL.rsplit("/", 1)
     lab_url, store_url = (f"{head}/{n}" for n in names)
     with psycopg.connect(store_url, autocommit=True) as c:
-        c.execute((FIXTURES / "market_store_schema_1.sql").read_text())
+        c.execute((FIXTURES / "market_store_schema.sql").read_text())
         build_store(c)
     with psycopg.connect(lab_url, autocommit=True) as c:
         c.execute(LAB_DDL)
@@ -399,6 +399,54 @@ def test_the_holdout_and_live_reads_need_their_grants(dbs, tmp_path: Path) -> No
             lb.read_daily(src, "live", refs, "2024-12-20", "2025-01-07")
         live = lb.read_daily(src, "live", refs, "2024-12-20", "2025-01-07", grant=lb.live_grant("market_store"))
         assert {r.day: r.close for r in live.rows}["2025-01-03"] == store_close("2025-01-03")
+
+
+U_REU, U_BOTH, U_REU_LAB, U_REU_CTX = ("00000000-0000-4000-8000-0000000000b%d" % k for k in range(1, 5))
+
+
+def reused_ticker(c, symbol: str, app: str, member: tuple[str, str | None]) -> tuple[int, int]:
+    """A ticker one company had to 2024-12-26 (closes of 10) and another has since (closes of 90)."""
+    tag = "'alpaca', 'sip', now(), %s"
+    insert = ("insert into store.instrument (app_instrument_id, symbol, asset_class, ticker_of, ticker_until, vendor, feed, fetched_at, batch_id) "
+              f"values (%s, %s, 'stock', %s, %s, {tag}) returning instrument_id")
+    holder = c.execute(insert, (app, symbol, None, None, BATCH)).fetchone()[0]
+    former = c.execute(insert, (None, symbol, holder, "2024-12-26", BATCH)).fetchone()[0]
+    for d in DAYS:
+        sid, px = (former, "10") if d <= "2024-12-26" else (holder, "90")
+        c.execute(f"insert into store.bar_1d_raw (instrument_id, day, symbol, t, o, h, l, c, v, n, vw, vendor, feed, fetched_at, batch_id) "
+                  f"values (%s, %s, %s, %s, %s, %s, %s, %s, 1000, 10, %s, {tag})", (sid, d, symbol, f"{d}T05:00:00Z", px, px, px, px, px, BATCH))
+    c.execute(f"insert into store.membership_period (group_id, symbol, app_instrument_id, from_date, to_date, vendor, feed, fetched_at, batch_id) "
+              f"values ('sp500', %s, %s, %s, %s, {tag})", (symbol, app, *member, BATCH))
+    return holder, former
+
+
+@needs_db
+def test_a_reused_ticker_never_joins_two_companies(dbs) -> None:
+    import psycopg
+
+    _, store_url = dbs
+    with psycopg.connect(store_url, autocommit=True) as sc:
+        holder, former = reused_ticker(sc, "REU", U_REU, ("2016-01-04", "2024-12-25"))
+        src = lb.MarketStoreSource(sc, ad.Rounding(), AS_OF)
+
+        def closes(ref: lb.Ref) -> set[float]:
+            return {r.close for r in lb.read_daily(src, "train", [ref], "2024-12-20", "2024-12-31").rows}
+
+        # The app's one id was an index member as the first company: its bars, and they end with it.
+        assert src.resolve([lb.Ref(U_REU, "REU")]) == {U_REU: former} and closes(lb.Ref(U_REU, "REU")) == {10.0}
+        # The lab's own former member of that ticker is that company too; a context ticker is today's.
+        assert closes(lb.Ref(U_REU_LAB, "REU", local=True)) == {10.0}
+        assert closes(lb.Ref(U_REU_CTX, "REU", market=True, local=True)) == {90.0}
+        # A member as the later company only: the later company's bars.
+        sc.execute("update store.membership_period set from_date = '2024-12-27', to_date = null where symbol = 'REU'")
+        assert src.resolve([lb.Ref(U_REU, "REU")]) == {U_REU: holder} and closes(lb.Ref(U_REU, "REU")) == {90.0}
+        # Not a member at all: the company the app lists today.
+        sc.execute("delete from store.membership_period where symbol = 'REU'")
+        assert src.resolve([lb.Ref(U_REU, "REU")]) == {U_REU: holder}
+        # A membership over both companies has no single answer: refused.
+        reused_ticker(sc, "BOTH", U_BOTH, ("2016-01-04", None))
+        with pytest.raises(lb.NotInStoreError, match="two companies"):
+            src.resolve([lb.Ref(U_BOTH, "BOTH")])
 
 
 INTRADAY_DDL = """

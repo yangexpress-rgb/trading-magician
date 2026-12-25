@@ -236,3 +236,17 @@ CREATE TABLE store.coverage (
   batch_id uuid NOT NULL REFERENCES store.fetch_batch (batch_id),
          PRIMARY KEY (instrument_id, series)
        );
+
+ALTER TABLE store.instrument
+         ADD COLUMN ticker_of bigint REFERENCES store.instrument (instrument_id),
+         ADD COLUMN ticker_until date,
+         ADD CONSTRAINT instrument_former_ck
+           CHECK ((ticker_of IS NULL) = (ticker_until IS NULL)
+                  AND (ticker_of IS NULL OR app_instrument_id IS NULL));
+
+DROP INDEX store.instrument_symbol_unlisted_uq;
+
+CREATE UNIQUE INDEX instrument_symbol_unlisted_uq ON store.instrument (symbol)
+         WHERE app_instrument_id IS NULL AND ticker_of IS NULL;
+
+CREATE UNIQUE INDEX instrument_former_uq ON store.instrument (ticker_of, ticker_until);

@@ -65,6 +65,8 @@ import { must } from './util';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
 import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
+import { findGaps, type TickerGap } from './ticker-gaps';
+import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
 import { scopeInstruments } from './universe';
 
 /**
@@ -98,6 +100,10 @@ import { scopeInstruments } from './universe';
  *   coverage --gaps [--check]      each instrument's missing days; --check asks Alpaca for them again
  *   coverage --unpriced            the events the store's own factors could not price
  *   coverage --send                sends the summary to the app's page Admin › Market data store
+ *   tickers [--check] [--split] [--symbols A,B]
+ *                                  tickers two companies had: --check asks Alpaca's asset records
+ *                                  about each, --split gives the former companies their own
+ *                                  instruments (N837)
  *   compare [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's adjusted bars against the store's computed ones
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
@@ -224,6 +230,22 @@ function gapLine(g: GapRow | GapCheck): string {
   return g.auctionOnly.length
     ? `${head}: Alpaca has no bar either, but lists auction prints on ${g.auctionOnly.join(', ')}`
     : `${head}: Alpaca has no bar and no auction print either`;
+}
+
+function tickerLine(g: TickerGap): string {
+  const carried = g.carried ? `, ${g.carried} of them carried bars of no volume` : '';
+  return `  ${g.symbol}: last trade ${g.last}, next ${g.first} (${dayCount(g.sessions)} between${carried})`;
+}
+
+function checkedLines(c: CheckedTicker): string[] {
+  const says = { reused: 'ANOTHER COMPANY', same: 'same company', undecided: 'UNDECIDED' };
+  const lines = [`${tickerLine(c)}: ${says[c.verdict]}. ${c.why}`];
+  for (const m of c.members)
+    lines.push(
+      `      member of ${m.group} ${m.from} to ${m.to ?? 'today'}: ` +
+        { before: 'the company before', after: 'the company after', both: 'BOTH SIDES' }[m.side],
+    );
+  return lines;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -529,6 +551,58 @@ async function main(argv: string[]): Promise<number> {
         if (s.misses.length) {
           out(`Misses (${s.misses.length}):`);
           for (const m of s.misses) out(`  ${m.symbol}: ${m.reason}`);
+        }
+        return 0;
+      });
+    }
+    case 'tickers': {
+      const e = await env();
+      const symbols = f
+        .str('symbols')
+        ?.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return withStore(e, async (sql) => {
+        if (!f.has('check') && !f.has('split')) {
+          const gaps = (await findGaps(sql)).filter(
+            (g) => !symbols?.length || symbols.includes(g.symbol),
+          );
+          out(`${gaps.length} stretches of more than 20 sessions without a trade.`);
+          for (const g of gaps) out(tickerLine(g));
+          return 0;
+        }
+        const ctx = await runContext(e, sql, true);
+        const r = f.has('split')
+          ? await splitReusedTickers(ctx, symbols)
+          : { ...(await checkTickers(ctx, symbols)), version: null, splits: [] };
+        const of = (v: string) => r.checked.filter((c) => c.verdict === v);
+        out(
+          `${r.checked.length} stretches of more than 20 sessions without a trade in ` +
+            `${new Set(r.checked.map((c) => c.symbol)).size} tickers: ${of('reused').length} another company, ` +
+            `${of('same').length} the same company, ${of('undecided').length} undecided ` +
+            `(${r.requests} requests).`,
+        );
+        for (const c of r.checked) for (const line of checkedLines(c)) out(line);
+        out(
+          `${r.quick.length} tickers that Alpaca says a company left and that traded on without such a stretch (listed only).`,
+        );
+        for (const q of r.quick)
+          out(
+            `  ${q.symbol}: ${q.action.kind.replaceAll('_', ' ')}` +
+              `${q.action.otherSymbol ? ` (${q.action.otherSymbol})` : ''} on ${q.action.day}, ` +
+              `${dayCount(q.tradedAfter)} after it`,
+          );
+        if (f.has('split')) {
+          out(
+            r.version === null
+              ? 'Nothing to split.'
+              : `Store version ${r.version}: ${r.splits.length} tickers split.`,
+          );
+          for (const s of r.splits)
+            out(
+              `  ${s.symbol}: instrument ${s.former} holds the company before ${s.first} ` +
+                `(${s.dailyBars} daily bars, ${s.actions} actions), instrument ${s.holder} the one since`,
+            );
         }
         return 0;
       });

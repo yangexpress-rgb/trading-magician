@@ -173,6 +173,34 @@ print but no bar. It writes nothing. The same lists, with every dataset's dates 
 the app's page Admin › Market data store after each update and daily backfill; `coverage --send`
 sends them by hand.
 
+**Reused tickers (N837).** Alpaca answers by ticker, so a ticker that a second company took over
+comes back as one series: APC is Anadarko to 2019 and another company from 2026.
+
+```sh
+pnpm --filter @tm/market-store cli tickers            # tickers that stopped trading and came back
+pnpm --filter @tm/market-store cli tickers --check    # what Alpaca's records say about each
+pnpm --filter @tm/market-store cli tickers --split    # splits those that are another company
+```
+
+- **Finding:** more than 20 sessions without a trade, with trades on both sides. Bars of no volume
+  are not trades, so a gap under the bars Alpaca carries after a company's end is found too (SE).
+- **Deciding:** a ticker is reused when Alpaca records the first company's end or its rename away
+  at the gap, when Alpaca lists the ticker under two different names, or when it is one of the known
+  cases (`KNOWN_GAPS`) and the ticker's present name is not the first company's. Anything else is
+  printed as undecided and left whole; `KNOWN_GAPS` is where a decision about it goes. A company
+  that was only halted (NBIS, formerly Yandex) stays one instrument.
+- **Splitting:** the first company gets an instrument of its own (`ticker_of` names the one that has
+  the ticker now, `ticker_until` the last day the ticker counts as its own). Its bars, auctions,
+  corporate actions and minute bars move there as they are, and both sides' factors and coverage are
+  worked out again. Later reads of the ticker write each day to its own company. It can be run again.
+  Split only when no back test is running on the Studio, and move every checkout that reads the
+  store to this version first: older code doesn't know a ticker can have two instruments.
+- **Reading:** back tests ask by ticker and read the companies' days in a row, as Alpaca serves them
+  to Railway, so a split changes no back test. The ML and research readers read one instrument: for
+  an app id, the company that was the index member; if members' days fall to both, they refuse it.
+- A ticker that changed hands without such a gap is listed from Alpaca's records, never split. The
+  nightly update names new gaps nobody has settled in the log.
+
 `compare` fetches Alpaca's own adjusted bars for a sample (NVDA, AVGO, CMG, WMT, KO, AAPL, TSLA,
 GE, MMM, SPY), reports which rounding matches them, and checks whole series end to end. The report
 is saved in the store's log folder.

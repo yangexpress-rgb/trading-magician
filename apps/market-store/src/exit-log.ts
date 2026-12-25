@@ -17,6 +17,7 @@ export const LOGGED_COMMANDS: ReadonlySet<string> = new Set([
   'backfill-options',
   'mirror-chains',
   'mirror-indices',
+  'tickers',
   'update',
   'nightly',
 ]);
