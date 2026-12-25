@@ -397,16 +397,25 @@ export function mlVolumeLines(
   ];
 }
 
-/** Label rows for stocks whose bars reach past their stored labels (spec §9). */
+/**
+ * Label rows for stocks whose bars reach past their stored labels (spec §9). `newest` names the
+ * last closed session and the one before it: until a stock's bar of that session was read with the
+ * day's final figures (`lab.bar_state.settled_for`, N857), its labels end a session earlier.
+ */
 export async function computeMlLabelRows(
   sql: postgres.Sql,
   load: (id: string) => Promise<LabBarSeries>,
   bar: string,
   limit: number,
+  newest?: { day: string; before: string },
 ): Promise<{ rows: number; pending: number }> {
   // A stock is behind when its bars reach more than ten sessions past its last label.
-  const behind = await sql<{ id: string; after: string | null }[]>`
-    select s.instrument_id::text as id, l.last::text as after
+  const reach = newest
+    ? sql`case when s.last_day = ${newest.day}::date and s.settled_for is distinct from s.last_day
+               then ${newest.before}::date else s.last_day end`
+    : sql`s.last_day`;
+  const behind = await sql<{ id: string; after: string | null; reach: string }[]>`
+    select s.instrument_id::text as id, l.last::text as after, (${reach})::text as reach
       from lab.bar_state s
       join lab.ml_instrument m on m.instrument_id = s.instrument_id and m.role = 'stock'
       left join lateral (
@@ -414,14 +423,16 @@ export async function computeMlLabelRows(
          where version = ${ML_FEATURE_VERSION} and instrument_id = s.instrument_id
       ) l on true
      where s.bar_size = ${bar} and s.last_day is not null
-       and (l.end10 is null or l.end10 < s.last_day)
+       and (l.end10 is null or l.end10 < ${reach})
        and s.first_day is not null and s.last_day - s.first_day > 20
      order by s.instrument_id`;
   let rows = 0;
   const orNull = (x: number) => (Number.isNaN(x) ? null : x);
-  for (const { id, after } of behind.slice(0, limit)) {
+  for (const { id, after, reach: to } of behind.slice(0, limit)) {
     const series = await load(id);
-    const labels = computeMlLabels(series).filter((r) => !after || r.day > after);
+    const labels = computeMlLabels(series).filter(
+      (r) => (!after || r.day > after) && r.end10 <= to,
+    );
     for (let i = 0; i < labels.length; i += 1_000) {
       const part = labels.slice(i, i + 1_000);
       await sql`

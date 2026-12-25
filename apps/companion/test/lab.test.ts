@@ -15,6 +15,7 @@ import {
 import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  barsFinalAt,
   expectedLastDay,
   loadSeries,
   real,
@@ -305,7 +306,8 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [l] = await sql<{ ids: number; end10: string; last: string }[]>`
       select count(distinct instrument_id)::int as ids, max(label_end_10)::text as end10,
              max(day)::text as last from lab.ml_label`;
-    expect(l).toMatchObject({ ids: 24, end10: '2026-12-17', last: '2026-12-03' });
+    // It is 20:00: Thursday's bars are read again at 20:15 (N857), so labels end on Wednesday.
+    expect(l).toMatchObject({ ids: 24, end10: '2026-12-16', last: '2026-12-02' });
     // The Parquet build runs once per new day, and not again while nothing changed.
     const { exportMlParquet } = await import('../src/lab-ml');
     let runs = 0;
@@ -993,5 +995,70 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     expect(await exportMlParquet(sql, run)).not.toBeNull();
     expect(await exportMlParquet(sql, run)).toBeNull();
     expect(builds).toBe(2);
+  });
+
+  it('reads the day again once its volume is final, and works it out again (N857)', async () => {
+    const sql = store.sql;
+    expect(new Date(barsFinalAt('2026-12-24')).toISOString()).toBe('2026-12-25T01:15:00.000Z');
+    expect(new Date(barsFinalAt('2026-07-15')).toISOString()).toBe('2026-07-16T00:15:00.000Z');
+    const id = MEMBERS.find((m) => m.symbol === 'S05')!.id;
+    const labelsTo = async () => {
+      const [r] = await sql<{ d: string }[]>`
+        select max(label_end_10)::text as d from lab.ml_label where instrument_id = ${id}`;
+      return r!.d;
+    };
+    const summaryDay = async () => {
+      const [r] = await sql<{ v: number; revision: number }[]>`
+        select v[30] as v, revision from lab.ml_feature
+         where instrument_id = ${id} and day = '2026-12-24'`;
+      return r!;
+    };
+    // Soon after the half day's close: a third of S05's volume, and VIX has not posted.
+    partVolume.set('S05', '2026-12-24');
+    stopAfter.set('VIX', '2026-12-23');
+    await pass(new Date('2026-12-24T19:00:00Z'));
+    partVolume.clear();
+    stopAfter.delete('VIX');
+    const early = await summaryDay();
+    expect(early.revision).toBe(1);
+    expect(await labelsTo()).toBe('2026-12-23');
+
+    // Not before 20:15, and never while an outlook window is open (Monday 08:50).
+    const before = calls;
+    await pass(new Date('2026-12-25T01:10:00Z'));
+    await pass(new Date('2026-12-28T13:50:00Z'));
+    expect(calls).toBe(before);
+
+    const lines: string[] = [];
+    const late = new Date('2026-12-25T01:20:00Z');
+    const out = await pass(late, (line) => lines.push(line));
+    expect(calls).toBeGreaterThan(before);
+    expect(lines.some((l) => l.endsWith('2026-12-24 read again'))).toBe(true);
+    expect(out.rankedDays).toBe(1);
+    expect(out.checksFailed).toBe(0);
+    expect((await staleFeatures(sql, (i) => loadSeries(sql, i))).stale).toEqual([]);
+    const settled = await summaryDay();
+    expect(settled.revision).toBe(2);
+    expect(settled.v).toBeGreaterThan(early.v * 2);
+    expect(await labelsTo()).toBe('2026-12-24');
+    const [vix] = await sql<{ level: number; close: number }[]>`
+      select m.v[8] as level, b.close from lab.market m
+        join lab.bar b on b.instrument_id = ${VIX} and b.day = m.day where m.day = '2026-12-24'`;
+    expect(vix!.level).toBeCloseTo(vix!.close, 3);
+    // What the second read changed is kept: S05's volume, nothing else.
+    const kept = await sql<
+      { id: string; final: boolean; before: number[]; after: number[] }[]
+    >`select instrument_id::text as id, was_final as final, before, after
+        from lab.bar_correction where day = '2026-12-24'`;
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ id, final: false });
+    expect(kept[0]!.before.slice(0, 4)).toEqual(kept[0]!.after.slice(0, 4));
+    expect(kept[0]!.before[4]! / kept[0]!.after[4]!).toBeCloseTo(0.34, 3);
+
+    // Once is enough.
+    const done = calls;
+    const next = await pass(late);
+    expect(calls).toBe(done);
+    expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
   });
 });
