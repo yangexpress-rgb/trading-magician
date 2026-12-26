@@ -455,6 +455,11 @@ export interface FormerMember {
   /** The last trading day under it, also the day Alpaca is asked as of. */
   last: string;
   name: string;
+  /**
+   * The symbol of `PRICE_SOURCES` the bars are read under in place of the ticker as of `last` (N880).
+   * Its adjusted prices are today's, so that they run on into the company's present series.
+   */
+  under?: string;
 }
 
 /**
@@ -463,12 +468,26 @@ export interface FormerMember {
  */
 export const FORMER_MEMBERS: readonly FormerMember[] = [
   { ticker: 'ANDV', last: '2018-09-28', name: 'Andeavor, before August 2017 Tesoro' },
+  { ticker: 'APTV', last: '2017-12-04', name: 'Delphi Automotive, now Aptiv', under: 'APTV' },
+  {
+    ticker: 'ARNC',
+    last: '2020-04-03',
+    name: 'Alcoa Inc., then Arconic Inc., now Howmet Aerospace',
+    under: 'HWM',
+  },
   { ticker: 'CBS', last: '2019-12-04', name: 'CBS Corporation' },
   { ticker: 'CDAY', last: '2024-01-31', name: 'Ceridian HCM, now Dayforce' },
   { ticker: 'COG', last: '2021-10-01', name: 'Cabot Oil & Gas, now Coterra Energy' },
   { ticker: 'DD', last: '2017-08-31', name: 'E. I. du Pont de Nemours' },
+  { ticker: 'FTI', last: '2017-01-13', name: 'FMC Technologies, now TechnipFMC', under: 'FTI' },
   { ticker: 'LB', last: '2021-08-02', name: 'L Brands, now Bath & Body Works' },
   { ticker: 'PARA', last: '2025-08-06', name: 'Paramount Global' },
+  {
+    ticker: 'QVCA',
+    last: '2018-04-06',
+    name: 'Liberty Interactive QVC Group, now Qurate Retail',
+    under: 'QRTEA',
+  },
   { ticker: 'SATS', last: '2026-06-23', name: 'EchoStar' },
   { ticker: 'SNDK', last: '2016-05-11', name: 'SanDisk, bought by Western Digital in 2016' },
   { ticker: 'STI', last: '2019-12-06', name: 'SunTrust Banks' },
@@ -506,10 +525,12 @@ export async function memberBars(
     jobs.push({
       minutes: false,
       run: async () => {
+        const symbol = m.under ?? m.ticker;
+        const on = m.under ? undefined : m.last;
         const ask = async (adjustment: Adjustment) => {
-          const got = await vendor.dailyBars([m.ticker], from, m.last, adjustment, m.last);
+          const got = await vendor.dailyBars([symbol], from, m.last, adjustment, on);
           requests += got.requests;
-          return (got.data.get(m.ticker) ?? []).filter((b) => b.t.slice(0, 10) <= m.last);
+          return (got.data.get(symbol) ?? []).filter((b) => b.t.slice(0, 10) <= m.last);
         };
         const [raw, split, all] = await Promise.all([ask('raw'), ask('split'), ask('all')]);
         const line = (adjustment: Adjustment, b: VendorBar, price: number, volume: number) =>
@@ -520,6 +541,12 @@ export async function memberBars(
             ...PRICES.map((f) => Number((b[f] * price).toFixed(6))),
             Math.trunc(b.v / volume),
           ].join(',');
+        if (m.under)
+          return [
+            ...raw.map((b) => line('raw', b, 1, 1)),
+            ...split.map((b) => line('split', b, 1, 1)),
+            ...all.map((b) => line('all', b, 1, 1)),
+          ];
         const own = (adjustment: 'split' | 'all', served: readonly VendorBar[]) => {
           const at = new Map(served.map((b) => [b.t, b]));
           const found = ownAdjustment(
@@ -554,17 +581,18 @@ export async function memberBars(
         run: async () => {
           const lines: string[] = [];
           const to = new Date(Date.parse(nyDayStart(end)) - 1_000).toISOString();
+          const symbol = m.under ?? m.ticker;
           const got = await vendor.intradayBars(
-            [m.ticker],
+            [symbol],
             '1Min',
             nyDayStart(first),
             to,
             async (page) => {
-              for (const b of page.get(m.ticker) ?? [])
+              for (const b of page.get(symbol) ?? [])
                 lines.push([m.ticker, nyDate(b.t), nyMinute(b.t), b.c, b.v].join(','));
             },
             'raw',
-            m.last,
+            m.under ? undefined : m.last,
           );
           requests += got.requests;
           return lines;

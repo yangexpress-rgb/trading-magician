@@ -170,7 +170,12 @@ export function sourcedData(
     const all = partsOf(source);
     const wanted = all.filter((p) => p.from <= to && p.to >= from);
     if (!wanted.length) return [];
-    const { symbols: _symbols, page_token: _token, limit: _limit, ...rest } = query;
+    const rest: Query = {
+      ...query,
+      symbols: undefined,
+      page_token: undefined,
+      limit: undefined,
+    };
     const dated = start.length > 10;
     const window = (p: Part): Query => ({
       ...rest,
