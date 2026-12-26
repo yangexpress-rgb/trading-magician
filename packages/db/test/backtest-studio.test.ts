@@ -34,7 +34,7 @@ import { createTestDatabase, type TestDatabase } from './harness';
 /**
  * N817 (ADR 0223, decision 9): "Back tests run on: Railway / Studio". The setting at claim
  * time decides: while it is the Studio, Railway's worker claims nothing and runs wait, saying
- * why; only the ML host's pairing claims them, never a run with option legs; switching back
+ * why; only the ML host's pairing claims them; switching back
  * lets the worker take the waiting runs. A Studio lease is held as studio:<connection>.
  */
 
@@ -261,22 +261,20 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
     });
   });
 
-  it('sends a run with option legs to Railway, whatever the setting (N836)', async () => {
+  it('runs back tests with option legs on the Studio (N867)', async () => {
     process.env.OPTIONS_TRADING_ENABLED = 'true';
     onTestFinished(() => {
       delete process.env.OPTIONS_TRADING_ENABLED;
     });
     await setRunsOn('studio');
     const wheel = await queueRun(newWheelDefinition({ underlyingId: demoA, accountId: account }));
-    expect(wheel.waitingFor).toBeNull();
-    const stock = await queueRun();
-    expect(stock.waitingFor).toBe('studio');
-    expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(stock.id);
-    expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
-    expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(wheel.id);
+    expect(wheel.waitingFor).toBe('studio');
     expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
-    // The setting stays named beside the runner, so the run shows why it is on Railway.
-    expect((await as(member, (tx) => getBacktest(tx, wheel.id))).claimedUnder).toBe('studio');
+    expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(wheel.id);
+    // Railway's worker takes them again once the setting is Railway.
+    await setRunsOn('railway');
+    const next = await queueRun(newWheelDefinition({ underlyingId: demoA, accountId: account }));
+    expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(next.id);
   });
 
   it.each([
@@ -296,6 +294,8 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
       expect(early.waitingFor).toBeNull();
       expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
       expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(early.id);
+      // The setting stays named beside the runner, so the run shows why it is on Railway.
+      expect((await as(member, (tx) => getBacktest(tx, early.id))).claimedUnder).toBe('studio');
     },
   );
 

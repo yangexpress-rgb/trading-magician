@@ -344,8 +344,7 @@ pnpm --filter @tm/market-store cli drill
   answers hold only each session's opening bar, which is all the app's `fetchOptionOpeningVwap`
   reads), so `createStoreOptionsHistory(sql)` (and `optionsHistory` from `bar-store.ts`) is the
   app's own `fetchOptionContracts`, `fetchOptionBars` and `fetchOptionOpeningVwap` over the store.
-  The companion does **not** use it yet: options back tests run on Railway (N836) until that is
-  turned on in the companion by its own change.
+  Options back tests on the Studio read them there (N846), and all of them run on it since N867.
 - **Railway's recorded option chains** (the evening CBOE or Alpaca chains Railway stores because
   they cannot be fetched again, `option_chain_snapshot` in the Research Store) are mirrored nightly
   through the core_mirror dataset `option_chains`: whole underlying-days, at most 50 and 20,000
@@ -503,15 +502,13 @@ of an index ends as early as the old one, the run goes on and says where the ind
 data-through day is the day its own stocks were read through. What was read for a run, with the days,
 is recorded on it (`store_fetched`) and shown beside where it ran; a failure names the missing days.
 
-**What goes to Railway while the setting is the Mac Studio (N836).** A run with option legs
-is marked `railway_only` when it is queued, and only Railway claims it. It
-shows "Ran on: Railway staging worker" and why it went there. Every other run still waits for the
-Studio, with no fallback. 5-minute runs joined the Studio on 2026-12-26 (N862) and hourly ones after them
-(N864), once their pairs matched and the minute bars were filled; one that reads such bars from
-before 2020-01-02, its warm-up included, still goes to Railway. Until its pairs match, an admin can
-pin a run with option legs to the Studio (N846): pinned, it reads
-contracts, their daily bars and the first 30 minutes' prices from the store, which first fetches what
-it lacks of the underlyings the run trades.
+**What goes to Railway while the setting is the Mac Studio (N836).** Only a run that reads hourly or
+5-minute bars from before 2020-01-02, its warm-up included. It is marked `railway_only` when it is
+queued, and only Railway claims it. It shows "Ran on: Railway staging worker" and why it went there.
+Every other run waits for the Studio, with no fallback. 5-minute runs joined it on 2026-12-26 (N862),
+hourly ones (N864) and those with option legs (N867) after them, each once its pairs matched
+Railway's. An options run reads contracts, their daily bars and the first 30 minutes' prices from the
+store, which first fetches what it lacks of the underlyings the run trades (N846).
 
 **The engine commit is read at each claim (N836)**, from the checkout the child process runs, so a
 store checkout moved without a companion restart is named correctly.

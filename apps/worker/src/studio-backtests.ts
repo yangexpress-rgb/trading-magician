@@ -63,9 +63,9 @@ export async function claimForStudio(
         await inTenant((tx) => finishCanceled(tx, runId, worker));
         continue;
       }
-      // The Studio takes a run with option legs only when it is pinned there (N846) until all of
-      // them run on it; one that reaches it otherwise (queued before N817, with no options flag)
-      // goes back to the queue marked for Railway's worker (N836).
+      // While options runs are Railway's (`STUDIO_OPTIONS` false), the Studio takes one only when it
+      // is pinned there (N846); one that reaches it otherwise goes back to the queue marked for
+      // Railway's worker (N836).
       if (
         !STUDIO_OPTIONS &&
         work.pinnedRunner !== 'studio' &&
