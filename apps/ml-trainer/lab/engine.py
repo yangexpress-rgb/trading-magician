@@ -27,6 +27,7 @@ principles of 2026-12-17).
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -64,6 +65,18 @@ CONTROL_PERCENTILE = 95.0
 # (Yong 2026-12-17: one shuffle's 95th percentile moved 2.06-3.03 with the seed).
 CONTROL_RUNS = 4
 EULER_GAMMA = 0.5772156649015329
+
+# SCRATCH, NOT FOR MAIN: the search-power measurements of 2026-12-26 (Yong). Both off = the engine
+# as it is, to the last digit (test_power.py).
+# Option 1: the screen scores groups of features whose rank correlation is at least this (0 = off).
+GROUPS = float(os.environ.get("TM_LAB_GROUPS") or 0)
+# Option 2: each test year is judged by rules learned on every other year ("1" = on).
+OTHER_YEARS = os.environ.get("TM_LAB_OTHER_YEARS") == "1"
+# Sessions left out after a test year when later years train too: the last label of the test year
+# can run up to 5 sessions into the next one, and the rest stays empty.
+GAP_AFTER = 20
+GROUP_ROWS = 50_000
+LINKAGE = "average"
 
 Progress = Callable[[str, int, int], None]
 
@@ -113,7 +126,7 @@ class Atom:
         return f"{self.col}:{self.side}:{self.q:.1f}"
 
 
-@dataclass
+@dataclass(slots=True)
 class Stats:
     events: int
     days: int  # sessions with events
@@ -219,7 +232,60 @@ def fold_rows(ds: Dataset, test_year: int) -> tuple[np.ndarray, np.ndarray]:
     start = int(test_days[0])
     # Purge: no training label is decided within PURGE_SESSIONS of the test year or exits in it.
     train = (ds.year < test_year) & (ds.day < start - PURGE_SESSIONS) & (ds.exit_day < start)
+    if OTHER_YEARS:
+        # The few labels that run past the gap (a stock without prices for months) are not tested,
+        # so no label window of the test year reaches a training day after it.
+        end = int(test_days[-1]) + GAP_AFTER
+        test = test & (ds.exit_day <= end)
+        train |= (ds.year > test_year) & (ds.day > end)
     return train, test
+
+
+def feature_groups(X: np.ndarray, rho: float) -> list[list[int]]:
+    """Columns joined when their absolute rank correlation is at least rho (see LINKAGE)."""
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
+    from scipy.stats import rankdata
+
+    ok = np.isfinite(X)
+    Z = np.zeros(X.shape)
+    for c in range(X.shape[1]):
+        if ok[:, c].any():
+            v = rankdata(X[ok[:, c], c])
+            Z[ok[:, c], c] = (v - v.mean()) / max(float(v.std()), 1e-12)
+    M = ok.astype(np.float64)
+    # Over the rows both columns have.
+    n = np.maximum(M.T @ M, 1)
+    mx, sq = (Z.T @ M) / n, ((Z * Z).T @ M) / n
+    var = np.maximum(sq - mx * mx, 0)
+    cov = (Z.T @ Z) / n - mx * mx.T
+    d = np.sqrt(var * var.T)
+    corr = np.divide(cov, d, out=np.zeros_like(cov), where=d > 1e-9)
+    dist = 1 - np.minimum(np.abs(corr), 1)
+    dist = (dist + dist.T) / 2
+    np.fill_diagonal(dist, 0)
+    if len(dist) < 2:
+        return [[c] for c in range(len(dist))]
+    label = fcluster(linkage(squareform(dist, checks=False), LINKAGE), 1 - rho + 1e-9, "distance")
+    groups: dict[int, list[int]] = {}
+    for c, g in enumerate(label):
+        groups.setdefault(int(g), []).append(c)
+    return sorted(groups.values())
+
+
+def group_importance(model: Any, X: np.ndarray, y: np.ndarray, groups: list[list[int]], seed: int) -> np.ndarray:
+    """How much worse the model gets when a whole group is shuffled together (three shuffles)."""
+    from sklearn.metrics import roc_auc_score
+
+    base = roc_auc_score(y, model.predict_proba(X)[:, 1])
+    out = np.zeros(len(groups))
+    for g, cols in enumerate(groups):
+        rng = np.random.default_rng([seed, g])
+        for _ in range(3):
+            moved = X.copy()
+            moved[:, cols] = X[np.ix_(rng.permutation(len(X)), cols)]
+            out[g] += (base - roc_auc_score(y, model.predict_proba(moved)[:, 1])) / 3
+    return out
 
 
 def screen(ds: Dataset, train: np.ndarray, win: np.ndarray, seed: int) -> dict[str, Any]:
@@ -257,6 +323,27 @@ def screen(ds: Dataset, train: np.ndarray, win: np.ndarray, seed: int) -> dict[s
     two_classes = len(np.unique(yv)) == 2
     auc_trees = float(roc_auc_score(yv, trees.predict_proba(Xv)[:, 1])) if two_classes else float("nan")
     auc_logistic = float(roc_auc_score(yv, logistic.predict_proba(Xv)[:, 1])) if two_classes else float("nan")
+    if GROUPS and two_classes:
+        some = np.arange(len(Xf))
+        if len(some) > GROUP_ROWS:
+            some = np.sort(np.random.default_rng([seed, 1]).choice(len(Xf), GROUP_ROWS, replace=False))
+        groups = feature_groups(Xf[some], GROUPS)
+        scores = group_importance(trees, Xv, yv, groups, seed)
+        order = sorted(range(len(groups)), key=lambda g: (-scores[g], g))
+        best = [g for g in order[:FOLD_TOP_FEATURES] if scores[g] > 0] or order[:FOLD_TOP_FEATURES]
+        for g, cols in enumerate(groups):
+            importance[usable[cols]] = scores[g]
+        return {
+            "aucTrees": auc_trees,
+            "aucLogistic": auc_logistic,
+            "importance": importance,
+            "top": [int(usable[c]) for g in best for c in groups[g]],
+            "groups": len(groups),
+            "groupsPassed": len(best),
+            "groupColumns": [[ds.columns[int(usable[c])] for c in cols] for cols in groups],
+            "fitRows": int(len(fit_rows)),
+            "validRows": int(len(val_rows)),
+        }
     if two_classes:
         imp = permutation_importance(trees, Xv, yv, n_repeats=3, scoring="roc_auc", random_state=seed)
         importance[usable] = imp.importances_mean
@@ -274,7 +361,7 @@ def screen(ds: Dataset, train: np.ndarray, win: np.ndarray, seed: int) -> dict[s
     }
 
 
-@dataclass
+@dataclass(slots=True)
 class Trial:
     no: int
     fold: int
@@ -310,12 +397,12 @@ class Ledger:
         # Every candidate tested out of sample with its verdict; the result shows the best 20.
         self.tested: list[dict[str, Any]] = []
 
-    def add(self, trial: Trial, mask: np.ndarray) -> None:
+    def add(self, trial: Trial, bits: np.ndarray) -> None:
+        """bits: the rule's mask on sample_rows."""
         self.trials.append(trial)
         if trial.control:
             return
         self.seen += 1
-        bits = mask[self.sample_rows]
         if len(self.reservoir) < EFFECTIVE_SAMPLE:
             self.reservoir.append(bits)
         else:
@@ -355,40 +442,80 @@ def beam_search(
     masks = [atom_mask(ds.X, a, lv) for a, lv in zip(atoms, levels)]
     trials: list[Trial] = []
     seen: set[frozenset[int]] = set()
-
     train_p, test_p = period_days(ds, train), period_days(ds, test)
+    lag = ds.horizon - 1
+    n_days = len(ds.days)
+    sampled = [m[ledger.sample_rows] for m in masks]
 
-    def score(idx: tuple[int, ...], mask: np.ndarray) -> Trial | None:
+    class Part:
+        """One period's rows of a parent rule: a further condition is scored on these rows alone,
+        in the same row order, so every sum is the one stats_of makes over all rows."""
+
+        def __init__(self, mask: np.ndarray, period: np.ndarray) -> None:
+            self.rows = np.flatnonzero(mask)
+            self.day, self.excess, self.win, self.period = ds.day[self.rows], excess[self.rows], win[self.rows], period
+
+        def stats(self, atom: int) -> Stats:
+            hit = masks[atom][self.rows]
+            day = self.day[hit]
+            cnt = np.bincount(day, minlength=n_days)[self.period]
+            tot = np.bincount(day, weights=self.excess[hit], minlength=n_days)[self.period]
+            has = cnt > 0
+            series = np.zeros(len(cnt))
+            series[has] = tot[has] / cnt[has]
+            events = len(day)
+            return series_stats(
+                series, has, events, float(self.win[hit].mean()) if events else 0.0, lag, ds.horizon
+            )
+
+    def parent(idx: tuple[int, ...]) -> tuple[Part, Part, np.ndarray]:
+        m = np.ones(len(ds.day), bool)
+        for i in idx:
+            m &= masks[i]
+        return Part(m & train, train_p), Part(m & test, test_p), m[ledger.sample_rows]
+
+    def score(idx: tuple[int, ...], part: tuple[Part, Part, np.ndarray]) -> Trial | None:
         if len(trials) >= budget:
             return None
-        tr = stats_of(ds, mask & train, excess, win, train_p)
-        te = stats_of(ds, mask & test, excess, win, test_p)
+        j = idx[-1]
         trial = Trial(
-            len(ledger.trials) + 1, fold, control, tuple(atoms[i] for i in idx), tuple(levels[i] for i in idx), tr, te
+            len(ledger.trials) + 1, fold, control, tuple(atoms[i] for i in idx), tuple(levels[i] for i in idx),
+            part[0].stats(j), part[1].stats(j),
         )
         trials.append(trial)
-        ledger.add(trial, mask)
+        ledger.add(trial, part[2] & sampled[j])
         on_trial()
         return trial
 
     market = frozenset(ds.market_cols)
     a_n = len(atoms)
-    remaining = max(0, budget - a_n)
-    widths = {2: max(1, int(remaining * 0.6 / max(a_n, 1))), 3: max(1, int(remaining * 0.4 / max(a_n, 1)))}
-    beam: list[tuple[tuple[int, ...], np.ndarray, Trial]] = []
+    if GROUPS:
+        # As many rules extended for the conditions there are as today's search extends for 16
+        # features (6 conditions each); the tries follow from that, without a cap.
+        base = 6 * FOLD_TOP_FEATURES
+        left = max(0, budget - base)
+        grow = max(1.0, a_n / base)
+        widths = {k: max(1, round(int(left * w / base) * grow)) for k, w in ((2, 0.6), (3, 0.4))}
+        budget = 10**9
+    else:
+        remaining = max(0, budget - a_n)
+        widths = {2: max(1, int(remaining * 0.6 / max(a_n, 1))), 3: max(1, int(remaining * 0.4 / max(a_n, 1)))}
+    beam: list[tuple[tuple[int, ...], Trial]] = []
+    everything = parent(())
     for i in range(a_n):
-        t = score((i,), masks[i])
+        t = score((i,), everything)
         if t is None:
             break
         seen.add(frozenset((i,)))
         if qualifies(t, market):
-            beam.append(((i,), masks[i], t))
+            beam.append(((i,), t))
     for level in range(2, max_conditions + 1):
-        beam.sort(key=lambda b: -b[2].train.t)
+        beam.sort(key=lambda b: -b[1].train.t)
         beam = beam[: widths.get(level, 1)]
-        nxt: list[tuple[tuple[int, ...], np.ndarray, Trial]] = []
-        for idx, mask, _ in beam:
+        nxt: list[tuple[tuple[int, ...], Trial]] = []
+        for idx, _ in beam:
             cols = {atoms[i].col for i in idx}
+            own = parent(idx)
             for j in range(a_n):
                 if atoms[j].col in cols:
                     continue
@@ -396,12 +523,11 @@ def beam_search(
                 if key in seen:
                     continue
                 seen.add(key)
-                m = mask & masks[j]
-                t = score((*idx, j), m)
+                t = score((*idx, j), own)
                 if t is None:
                     break
                 if qualifies(t, market):
-                    nxt.append(((*idx, j), m, t))
+                    nxt.append(((*idx, j), t))
         beam = nxt
     ranked = [t for t in trials if qualifies(t, market)]
     ranked.sort(key=lambda t: -t.train.t)
@@ -566,12 +692,14 @@ def run_discovery(
         thresholds. Years from the first fold that chose it on are out of sample: they carry
         the significance figures; all years count for steadiness (O322: 6 of 8)."""
         first: dict[str, int] = {}
+        picked: dict[str, set[int]] = {}
         rule: dict[str, Trial] = {}
         chosen_by: dict[str, int] = {}
         for y, t in picks:
             k = t.rule_key()
             first[k] = min(first.get(k, y), y)
             rule.setdefault(k, t)
+            picked.setdefault(k, set()).add(y)
             chosen_by[k] = chosen_by.get(k, 0) + 1
         out = []
         for key, t in rule.items():
@@ -591,7 +719,9 @@ def run_discovery(
                     levels.append(lv)
                     m &= atom_mask(ds.X, a, lv) if np.isfinite(lv) else np.zeros(len(m), bool)
                 st = stats_of(ds, m, excess, win, period)
-                oos = y >= first[key]
+                # Learned on every other year, only the years whose own step picked the rule are
+                # out of sample: every other step has seen this year.
+                oos = y in picked[key] if OTHER_YEARS else y >= first[key]
                 if oos:
                     sr, hs = day_series(ds, m, excess, period)
                     grid[np.flatnonzero(period)] = sr
