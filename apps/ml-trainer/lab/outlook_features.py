@@ -24,7 +24,7 @@ import math
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
@@ -306,6 +306,7 @@ def load_inputs(
     *,
     quotes: bool = False,
     earnings: bool = True,
+    correct: Callable[..., None] | None = None,
 ) -> Inputs:
     """Everything the build reads from the companion's store, cut at ``through`` when given
     (and the pre-market summaries at ``next_day``, the session the cut build is for).
@@ -316,8 +317,9 @@ def load_inputs(
     publisher, else the app's quote, else the rebuilt close, marked on the record (reading 11).
 
     Earnings come from ``lab.earnings_release``; a store without it stops the build unless
-    ``earnings`` is off, and then the earnings columns are empty, never zero."""
-    lake = filed_counts_only(ol.load_lake(conn, str(through) if through else None, next_day=next_day))
+    ``earnings`` is off, and then the earnings columns are empty, never zero. ``correct`` is for
+    trials on corrected bars only (``ol.load_lake``)."""
+    lake = filed_counts_only(ol.load_lake(conn, str(through) if through else None, next_day=next_day, **({"correct": correct} if correct else {})))
     closed: dict[str, list[dt.date]] = {}
     series = ol.load_series(conn, SERIES, quotes=quotes, closed=closed)
     premarket = ol.load_premarket(conn, str(next_day or through) if (next_day or through) else None)
