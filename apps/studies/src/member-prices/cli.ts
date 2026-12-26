@@ -10,7 +10,18 @@ import {
 } from '@tm/backtest';
 import { parseDefinition, referencedInstruments, type StrategyDefinition } from '@tm/domain';
 import { copiedBars, listedAs, membersOf, readCopy, type Side } from './copy';
-import { changesCsv, changesOf, partHash, tradesOf, type TradeChange } from './compare';
+import {
+  changesCsv,
+  changesOf,
+  dropOf,
+  partHash,
+  statsOf,
+  takingEverySignal,
+  tradesCsv,
+  tradesOf,
+  type Trade,
+  type TradeChange,
+} from './compare';
 
 /**
  * What the corrected member prices change in back tests of index strategies (N880), on files alone:
@@ -29,6 +40,8 @@ interface RunSpec {
   from: string;
   to: string;
   capital: string;
+  /** Every buy at the strategy's largest order, and no limit that skips a signal. */
+  everySignal?: boolean;
   stored?: { id: string; fills: string; equity: string };
 }
 
@@ -94,19 +107,28 @@ async function main() {
   };
 
   const changed: { name: string; changes: TradeChange[] }[] = [];
+  const all: { name: string; side: Side; trades: Trade[] }[] = [];
   const report = [];
   for (const r of specs) {
-    const definition = parseDefinition(
+    const saved = parseDefinition(
       JSON.parse(await readFile(join(file, '..', r.definition), 'utf8')) as unknown,
     );
+    const definition = r.everySignal ? takingEverySignal(saved) : saved;
     const [before, after] = [await run(r, definition, 'before'), await run(r, definition, 'after')];
     const trades = (side: Side, x: { result: BacktestResult; group: string }) =>
       tradesOf(x.result, (id, day) => listedAs(copy[side], x.group, id, day));
     const [b, a] = [trades('before', before), trades('after', after)];
+    all.push(
+      { name: r.name, side: 'before', trades: b },
+      { name: r.name, side: 'after', trades: a },
+    );
     const changes = changesOf(b, a);
     const hashes = (x: BacktestResult) => ({
       fills: partHash(x.fills),
       equity: partHash(x.equity),
+      perTrade: statsOf(x.trades),
+      aborted: x.trades.filter((t) => t.status === 'aborted').length,
+      ...dropOf(x.equity),
     });
     const own = hashes(before.result);
     const line = {
@@ -114,6 +136,7 @@ async function main() {
       from: r.from,
       to: r.to,
       capital: r.capital,
+      everySignal: r.everySignal ?? false,
       storeVersion: copy.storeVersion,
       stored: r.stored ?? null,
       sameAsStored: r.stored
@@ -140,6 +163,7 @@ async function main() {
   const name = values.only ?? 'all';
   await writeFile(join(outDir, `${name}.json`), `${JSON.stringify(report, null, 2)}\n`);
   await writeFile(join(outDir, `${name}.csv`), changesCsv(changed));
+  await writeFile(join(outDir, `${name}.trades.csv`), tradesCsv(all));
 }
 
 await main();

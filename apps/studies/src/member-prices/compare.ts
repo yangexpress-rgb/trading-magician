@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import type { BacktestResult } from '@tm/backtest';
-import { nyDate } from '@tm/domain';
+import type { BacktestResult, BacktestTrade } from '@tm/backtest';
+import { nyDate, type StrategyDefinition } from '@tm/domain';
+import Decimal from 'decimal.js';
 
 /** What two runs of one strategy differ in, trade by trade (N880). */
 
@@ -16,6 +17,7 @@ export interface Trade {
   exitPrice: string;
   exitReason: string;
   net: string;
+  returnPct: string;
 }
 
 export function tradesOf(
@@ -41,8 +43,110 @@ export function tradesOf(
       exitPrice: sell?.averagePrice ?? '',
       exitReason: t.exitReason ?? '',
       net: t.netPnl,
+      returnPct: t.returnPct ?? '',
     };
   });
+}
+
+/**
+ * A strategy with every signal taken: each buy is worth the strategy's own largest order, and the
+ * limits that stop later signals (exposure, active orders, the day's loss) are off. With capital
+ * for every member at once, what is bought no longer depends on the order of fills.
+ */
+export function takingEverySignal(d: StrategyDefinition): StrategyDefinition {
+  const largest = d.risk.maxOrderNotional;
+  if (!largest) throw new Error('The strategy has no largest order');
+  const {
+    maxStrategyExposure: _e,
+    maxStrategyExposureSet: _s,
+    maxActiveOrders: _a,
+    dailyLossLimit: _l,
+    ...risk
+  } = d.risk;
+  void [_e, _s, _a, _l];
+  return {
+    ...d,
+    risk,
+    entry: {
+      ...d.entry,
+      orders: d.entry.orders.map((o) => ({
+        ...o,
+        quantity: { type: 'notional', value: largest, rounding: 'down' },
+      })),
+    },
+  };
+}
+
+export interface TradeStats {
+  /** Closed trades. */
+  trades: number;
+  winRatePct: string;
+  averageReturnPct: string;
+  medianReturnPct: string;
+  /** The average's standard error, the trades decided in one month counted as one draw. */
+  averageErrorPct: string;
+  /** Average net result of a trade, $. */
+  expectancy: string;
+  profitFactor: string | null;
+}
+
+/** What a run's closed trades made, one by one: nothing here depends on the size of the account. */
+export function statsOf(
+  trades: readonly Pick<BacktestTrade, 'status' | 'returnPct' | 'netPnl' | 'entryTime'>[],
+): TradeStats | null {
+  const closed = trades.flatMap((t) =>
+    t.status === 'closed' && t.returnPct !== null && t.entryTime
+      ? [
+          {
+            ret: new Decimal(t.returnPct),
+            net: new Decimal(t.netPnl),
+            month: nyDate(t.entryTime).slice(0, 7),
+          },
+        ]
+      : [],
+  );
+  const n = closed.length;
+  if (!n) return null;
+  const zero = new Decimal(0);
+  const sum = (v: readonly Decimal[]) => v.reduce((a, b) => a.plus(b), zero);
+  const sorted = closed.map((t) => t.ret).sort((a, b) => a.comparedTo(b));
+  const at = (i: number) => sorted[i] ?? zero;
+  const mean = sum(sorted).div(n);
+  const months = new Map<string, Decimal>();
+  for (const t of closed)
+    months.set(t.month, (months.get(t.month) ?? zero).plus(t.ret.minus(mean)));
+  const spread = sum([...months.values()].map((v) => v.times(v)))
+    .sqrt()
+    .div(n);
+  const lost = sum(closed.filter((t) => t.net.lt(0)).map((t) => t.net)).abs();
+  const won = sum(closed.filter((t) => t.net.gt(0)).map((t) => t.net));
+  return {
+    trades: n,
+    winRatePct: new Decimal(closed.filter((t) => t.net.gt(0)).length).div(n).times(100).toFixed(2),
+    averageReturnPct: mean.toFixed(3),
+    medianReturnPct: at((n - 1) >> 1)
+      .plus(at(n >> 1))
+      .div(2)
+      .toFixed(3),
+    averageErrorPct: spread.toFixed(3),
+    expectancy: sum(closed.map((t) => t.net))
+      .div(n)
+      .toFixed(2),
+    profitFactor: lost.gt(0) ? won.div(lost).toFixed(2) : null,
+  };
+}
+
+/** The largest fall of the equity curve from an earlier high, in dollars, and the most invested. */
+export function dropOf(equity: BacktestResult['equity']) {
+  let peak = new Decimal(equity[0]?.equity ?? 0);
+  let drop = new Decimal(0);
+  let invested = new Decimal(0);
+  for (const p of equity) {
+    peak = Decimal.max(peak, p.equity);
+    drop = Decimal.max(drop, peak.minus(p.equity));
+    invested = Decimal.max(invested, p.grossExposure);
+  }
+  return { largestDrop: drop.toFixed(2), mostInvested: invested.toFixed(2) };
 }
 
 export interface TradeChange {
@@ -79,6 +183,19 @@ export function changesOf(before: readonly Trade[], after: readonly Trade[]): Tr
   const at = (c: TradeChange) => key((c.before ?? c.after) as Trade);
   return out.sort((x, y) => (at(x) < at(y) ? -1 : at(x) > at(y) ? 1 : 0));
 }
+
+/** Every trade of a run, before and after, with what it returned. */
+export const tradesCsv = (
+  runs: readonly { name: string; side: string; trades: readonly Trade[] }[],
+) =>
+  `${[
+    `run,side,decided,ticker,${FIELDS.join(',')},return_pct`,
+    ...runs.flatMap(({ name, side, trades }) =>
+      trades.map((t) =>
+        [name, side, t.decided, t.ticker, ...FIELDS.map((f) => t[f]), t.returnPct].join(','),
+      ),
+    ),
+  ].join('\n')}\n`;
 
 const HEADING = `run,change,decided,ticker,${FIELDS.map((f) => `${f}_before`).join(',')},${FIELDS.map((f) => `${f}_after`).join(',')}`;
 
