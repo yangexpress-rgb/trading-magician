@@ -2,6 +2,7 @@ import {
   addDays,
   currentSymbolFor,
   NDX_PERIODS,
+  type PriceSegment,
   priceSourceOf,
   SP500_PERIODS,
   tradingDays,
@@ -74,13 +75,98 @@ export interface IndexDays {
 }
 
 /** Days looked into by hand whose finding is as it should be. */
-export const EXPLAINED_DAYS: readonly {
+export interface ExplainedDays {
   symbol: string;
   from: string;
   to: string;
   finding: DayRange['finding'];
   why: string;
-}[] = [];
+}
+
+/**
+ * Members the list keeps for some days after they last traded: the index committee's change comes
+ * later than the takeover. `from` is the first day without trading, `to` the last day on the list.
+ */
+const STOPPED: readonly [symbol: string, from: string, to: string, cause: string][] = [
+  ['AGN', '2020-05-11', '2020-05-11', 'Taken over by AbbVie'],
+  ['ANSS', '2025-07-17', '2025-07-25', 'Taken over by Synopsys'],
+  ['ATVI', '2023-10-16', '2023-10-17', 'Taken over by Microsoft'],
+  ['AVB', '2026-08-17', '2026-08-17', 'Merged with Equity Residential into Vivmark Residential'],
+  ['CTLT', '2024-12-18', '2024-12-20', 'Taken over by Novo Holdings'],
+  ['CTXS', '2022-09-30', '2022-09-30', 'Taken over by Vista and Elliott'],
+  ['CXO', '2021-01-19', '2021-01-20', 'Taken over by ConocoPhillips'],
+  ['DAY', '2026-02-04', '2026-02-06', 'Taken over by Thoma Bravo'],
+  ['ESRX', '2018-12-21', '2018-12-21', 'Taken over by Cigna'],
+  ['ETFC', '2020-10-02', '2020-10-06', 'Taken over by Morgan Stanley'],
+  ['FRC', '2023-05-01', '2023-05-03', 'Halted: closed by its regulator before the open'],
+  ['HES', '2025-07-18', '2025-07-22', 'Taken over by Chevron'],
+  ['HOLX', '2026-04-07', '2026-04-08', 'Taken over by Blackstone and TPG'],
+  ['JNPR', '2025-07-02', '2025-07-08', 'Taken over by Hewlett Packard Enterprise'],
+  ['KVUE', '2026-11-02', '2026-11-03', 'Taken over by Kimberly-Clark'],
+  ['MRO', '2024-11-22', '2024-11-25', 'Taken over by ConocoPhillips'],
+  ['MXIM', '2021-08-26', '2021-08-27', 'Taken over by Analog Devices'],
+  ['NBL', '2020-10-05', '2020-10-09', 'Taken over by Chevron'],
+  ['NFX', '2019-02-14', '2019-02-14', 'Taken over by Encana'],
+  [
+    'PARA',
+    '2025-08-07',
+    '2025-08-07',
+    'Merged into Paramount Skydance, on the list as PSKY a day later',
+  ],
+  ['PXD', '2024-05-03', '2024-05-07', 'Taken over by Exxon Mobil'],
+  ['RHT', '2019-07-09', '2019-07-12', 'Taken over by IBM'],
+  ['RTN', '2020-04-03', '2020-04-03', 'Merged with United Technologies'],
+  ['SIVB', '2023-03-10', '2023-03-14', 'Halted: closed by its regulator that morning'],
+  ['TECH', '2026-12-03', '2026-12-03', 'Taken over by Merck KGaA'],
+  ['TSS', '2019-09-18', '2019-09-20', 'Taken over by Global Payments'],
+  ['TWTR', '2022-10-28', '2022-10-31', 'Taken over by Elon Musk'],
+  ['VAR', '2021-04-15', '2021-04-19', 'Taken over by Siemens Healthineers'],
+  ['WBD', '2026-10-06', '2026-10-08', 'Taken over by Paramount Skydance'],
+  ['WCG', '2020-01-24', '2020-01-27', 'Taken over by Centene'],
+  ['XLNX', '2022-02-14', '2022-02-18', 'Taken over by AMD'],
+];
+
+export const EXPLAINED_DAYS: readonly ExplainedDays[] = [
+  ...STOPPED.map(([symbol, from, to, cause]) => ({
+    symbol,
+    from,
+    to,
+    finding: 'vendor has none' as const,
+    why: `${cause}; no trading from ${from}, the list keeps it to ${to}`,
+  })),
+  {
+    symbol: 'AMCR',
+    from: '2019-06-07',
+    to: '2019-06-10',
+    finding: 'vendor has none',
+    why: 'Not yet listed: Amcor first traded on 2019-06-11, the list has it for Bemis from 2019-06-07',
+  },
+];
+
+/**
+ * Stays whose ticker in the list is not the one the company traded under then, or not on every day.
+ * Alpaca is asked for these days by the ticker of the time.
+ */
+const TICKERS_THEN: readonly { symbol: string; from: string; segments: PriceSegment[] }[] = [
+  // Yahoo and Wyndham Worldwide got the list's tickers only on leaving the index.
+  { symbol: 'AABA', from: '2016-01-04', segments: [{ ticker: 'YHOO' }] },
+  { symbol: 'WYND', from: '2016-01-04', segments: [{ ticker: 'WYN' }] },
+  // Dr Pepper Snapple became Keurig Dr Pepper on 2018-07-10.
+  { symbol: 'KDP', from: '2016-01-04', segments: [{ ticker: 'DPS' }] },
+  {
+    symbol: 'BHGE',
+    from: '2016-01-04',
+    segments: [{ ticker: 'BHI', asOf: '2017-07-03', until: '2017-07-05' }, { ticker: 'BHGE' }],
+  },
+  // ACE took over Chubb Corporation, its name and its ticker.
+  {
+    symbol: 'CB',
+    from: '2016-01-04',
+    segments: [{ ticker: 'ACE', asOf: '2016-01-14', until: '2016-01-15' }, { ticker: 'CB' }],
+  },
+  // IR was Gardner Denver's from 2020-03-02, a day before the list changes.
+  { symbol: 'IR', from: '2016-01-04', segments: [{ ticker: 'IR', asOf: '2020-02-28' }] },
+];
 
 interface Bar {
   day: string;
@@ -223,7 +309,7 @@ const AT_ONCE = 8;
 export async function indexDays(
   sql: Sql,
   vendor: Pick<MarketDataVendor, 'dailyBars'>,
-  input: { from: string; to: string; by: 'app' | 'code'; explained?: typeof EXPLAINED_DAYS },
+  input: { from: string; to: string; by: 'app' | 'code'; explained?: readonly ExplainedDays[] },
 ): Promise<IndexDays & { requests: number }> {
   const stays = await indexStays(sql, input.from, input.to, input.by);
   const owners = await tickerOwners(sql);
@@ -269,13 +355,15 @@ export async function indexDays(
     const source = priceSourceOf(
       currentSymbolFor({ symbol: s.symbol, from: s.from, to: addDays(s.to, 1) }),
     );
-    if (!source)
+    const then = TICKERS_THEN.find((t) => t.symbol === s.symbol && t.from === s.from);
+    const segments = then?.segments ?? source?.segments;
+    if (!segments)
       return Promise.all([ask(s.symbol, s.from, s.to, s.to), ask(s.symbol, s.from, s.to, s.from)]);
     // Put together by hand: each part from its own ticker, as of its own day.
     let from = '0000-01-01';
     const parts: Promise<Map<string, Bar>>[] = [];
-    for (const p of source.segments) {
-      const until = p.until ? addDays(p.until, -1) : (source.last ?? '9999-12-31');
+    for (const p of segments) {
+      const until = p.until ? addDays(p.until, -1) : (source?.last ?? '9999-12-31');
       const a = from > s.from ? from : s.from;
       const b = until < s.to ? until : s.to;
       // Asked without a day, a symbol of this list would be answered from this list.
@@ -298,7 +386,7 @@ export async function indexDays(
         const silent = rangesOf(s, got).filter(
           (r) => r.finding === 'vendor has none' || r.finding === 'only in the store',
         );
-        if (silent.length && !priceSourceOf(s.heldAs ?? '')) {
+        if (silent.length && answers.length > 1) {
           for (const r of silent.slice(0, 20))
             answers.push(await ask(s.symbol, s.from, s.to, r.from));
           got = stayDays(days, mine, answers);

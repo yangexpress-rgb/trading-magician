@@ -66,6 +66,15 @@ const SOURCES: PriceSource[] = [
     ],
     note: '',
   },
+  {
+    symbol: 'THIRD',
+    name: 'New, one share for three',
+    segments: [
+      { ticker: 'OLD', asOf: '2021-10-01', until: '2021-10-04', shares: 1 / 3 },
+      { ticker: 'NEW' },
+    ],
+    note: '',
+  },
 ];
 const sourceOf = (s: string) => SOURCES.find((x) => x.symbol === s);
 
@@ -194,6 +203,33 @@ describe('each company under its own symbol (N880)', () => {
     expect(paid[1]).toEqual(plain[1]);
   });
 
+  it('leaves split-adjusted prices and share counts alone where a share was paid', async () => {
+    const get = sourcedData(fake().ask, sourceOf);
+    for (const adjustment of ['split', 'all']) {
+      const bars = async (s: string) =>
+        (await get<Bars>('/v2/stocks/bars', daily(s, adjustment, '2021-10-01', '2021-10-04'))).bars[
+          s
+        ]!;
+      const [plain, paid] = [await bars('NEW'), await bars('PAID')];
+      expect(paid.map((b) => b.v)).toEqual(plain.map((b) => b.v));
+      if (adjustment === 'split') expect(paid).toEqual(plain);
+    }
+  });
+
+  it('follows a reverse split at the join, in prices and share counts', async () => {
+    const get = sourcedData(fake().ask, sourceOf);
+    for (const adjustment of ['split', 'all']) {
+      const bars = async (s: string) =>
+        (await get<Bars>('/v2/stocks/bars', daily(s, adjustment, '2021-10-01', '2021-10-04'))).bars[
+          s
+        ]!;
+      const [plain, third] = [await bars('NEW'), await bars('THIRD')];
+      expect(third[0]!.c / plain[0]!.c).toBeCloseTo(3, 2);
+      expect(third[0]!.v).toBe(Math.floor(plain[0]!.v / 3 + 1e-6));
+      expect(third[1]).toEqual(plain[1]);
+    }
+  });
+
   it('passes on what is only the living ticker, and every other symbol, as it was asked', async () => {
     const { ask, asked } = fake();
     const get = sourcedData(ask, sourceOf);
@@ -201,11 +237,15 @@ describe('each company under its own symbol (N880)', () => {
     await get('/v2/stocks/bars', q);
     expect(asked).toEqual([{ path: '/v2/stocks/bars', ...q }]);
     asked.length = 0;
-    const both = await get<Bars>('/v2/stocks/bars', { ...q, start: '2021-09-01T00:00:00Z', symbols: 'SPY,AAA.2017' });
-    expect(Object.keys(both.bars)).toEqual(['SPY', 'NEW']);
+    const both = await get<Bars>('/v2/stocks/bars', {
+      ...q,
+      start: '2021-09-01T00:00:00Z',
+      symbols: 'SPY,AAA.2017',
+    });
+    // The former company had no days then, so nothing is asked for it.
+    expect(Object.keys(both.bars)).toEqual(['SPY']);
     expect(asked.map((a) => [a.symbols, a.adjustment, a.asof])).toEqual([
       ['SPY', 'all', undefined],
-      ['NEW', 'all', undefined],
     ]);
     asked.length = 0;
     // A question about a ticker on a day is not about a company.

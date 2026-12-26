@@ -152,8 +152,12 @@ export function sourcedData(
       const first = raw[0]?.t.slice(0, 10) ?? from;
       const close = raw.at(-1)?.c ?? 0;
       const paid = part.worth && close > 0 ? (close - part.worth) / close : 1;
+      // A payment or a spin-off is no split: it lowers neither the split-adjusted prices nor the
+      // share counts, as with Alpaca's own.
       const times = (k: 'split' | 'all') =>
-        living ? (own.get(k)?.level ?? 1) : (next?.[k] ?? 1) * paid;
+        living
+          ? (own.get(k)?.level ?? 1)
+          : ((next?.[k] ?? 1) * (k === 'all' ? paid : 1)) / (part.shares ?? 1);
       const lookup = (k: 'split' | 'all') => byDay(own.get(k)?.factors ?? new Map(), times(k));
       if (!living) out[i] = { price: lookup(adjustment), shares: lookup('split') };
       next = { split: lookup('split')(first), all: kinds.length > 1 ? lookup('all')(first) : 1 };

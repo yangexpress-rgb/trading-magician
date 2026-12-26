@@ -22,12 +22,17 @@ export interface PriceSegment {
   until?: string;
   /**
    * What a share received at the join besides the share itself, in dollars of the last price before
-   * it. Adjusted prices before the join are lowered by it, as for any dividend. For a special
+   * it. Prices adjusted for dividends too are lowered by it before the join. For a special
    * dividend it is the dividend. For shares of a company spun off, it is the part of the last price
    * they stood for by both closes of the first day, so that the adjusted return of that day is what
    * a holder of both made.
    */
   worth?: number;
+  /**
+   * Shares held after the join for one before it, where the feed does not join the two itself: a
+   * third after a one-for-three reverse split. Prices and share counts before the join follow it.
+   */
+  shares?: number;
 }
 
 export interface PriceSource {
@@ -142,6 +147,8 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     symbol: 'HWM',
     name: 'Howmet Aerospace',
     segments: [
+      // Alcoa Inc.'s one-for-three reverse split; the feed keeps the days before it apart.
+      { ticker: 'AA', asOf: '2016-10-05', until: '2016-10-06', shares: 1 / 3 },
       // AA closed at 23.00 and ARNC at 18.92 on 2016-11-01: 28.72 x 7.6667 / 26.5867.
       { ticker: 'AA', asOf: '2016-10-31', until: '2016-11-01', worth: 8.2818 },
       // ARNC closed at 6.92 and HWM at 13.20 on 2020-04-01: 16.06 x 1.73 / 14.93.

@@ -331,9 +331,13 @@ export const REUSED_SYMBOLS: readonly { symbol: string; until: string; as: strin
 /**
  * Tickers a member's period has although the company traded under another one, which is where the
  * price feed keeps its days (N880): the file gives Yahoo and Wyndham Worldwide tickers they got only
- * on leaving the index.
+ * on leaving the index. Fortune Brands left it as FBHS two sessions after becoming FBIN.
  */
-export const PRICED_UNDER: Readonly<Record<string, string>> = { AABA: 'YHOO', WYND: 'TNL' };
+export const PRICED_UNDER: Readonly<Record<string, string>> = {
+  AABA: 'YHOO',
+  FBHS: 'FBIN',
+  WYND: 'TNL',
+};
 
 /**
  * The symbol a period's company is priced under now, following renames from the period's own
