@@ -656,7 +656,7 @@ export async function backfillOptions(ctx: RunContext, input: OptionsBackfillInp
         ctx.sql,
         vendor,
         underlyings,
-        { today, version },
+        { today, version, skipRefused: true },
         concurrency,
         ctx.log,
       );
@@ -676,7 +676,8 @@ export async function backfillOptions(ctx: RunContext, input: OptionsBackfillInp
         );
       }
       await closeVersion(ctx.sql, version, 'done', detail);
-      return { version, ...detail };
+      const refused = [...(added.refused ?? []), ...(listedAgain.refused ?? [])].sort();
+      return { version, ...detail, refused };
     } catch (e) {
       await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
       throw e;
@@ -761,7 +762,7 @@ async function nightlyExtras(
           ctx.sql,
           ctx.options,
           underlyings,
-          { today: input.today, version },
+          { today: input.today, version, skipRefused: true },
           opts,
           ctx.log,
         );
