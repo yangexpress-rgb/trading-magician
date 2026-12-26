@@ -1136,8 +1136,13 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     if (live) return await mlOutlookLive(stage, args, home, config, store);
     const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
     const { MACRO_EVENTS } = await import('@tm/domain');
-    const { mkdir, writeFile } = await import('node:fs/promises');
-    const dir = join(home, 'lab', 'ml', 'outlook');
+    const { mkdir, mkdtemp, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    // The corrected-bars trial leaves the live folder as it is, its event tables included.
+    const dir =
+      stage === 'corrected'
+        ? await mkdtemp(join(tmpdir(), 'tm-outlook-'))
+        : join(home, 'lab', 'ml', 'outlook');
     await mkdir(dir, { recursive: true });
     // The repo's FOMC, CPI and NFP table, for the "event day" setup. Scheduled releases only:
     // an unscheduled move (FOMC 2020-03-03 and 2020-03-15) was not known at the prior close.
