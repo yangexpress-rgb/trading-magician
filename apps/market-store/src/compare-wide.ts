@@ -151,6 +151,20 @@ export const withinBars = (mismatches: readonly Mismatch[]): number =>
       .map((m) => `${m.symbol}|${m.series}|${m.adjustment}|${m.t}`),
   ).size;
 
+const barsOf = (mismatches: readonly Mismatch[], keep: (m: Mismatch) => boolean): number =>
+  new Set(mismatches.filter(keep).map((m) => `${m.symbol}|${m.series}|${m.adjustment}|${m.t}`))
+    .size;
+
+/**
+ * What the exact part of a T1 line says (N884): the known bars (ties and accepted), those within
+ * tolerance beyond them, and whether every figure was equal.
+ */
+export function exactText(mismatches: readonly Mismatch[]): string {
+  const known = barsOf(mismatches, (m) => m.known === 'tie' || m.known === 'accepted');
+  const within = withinBars(mismatches);
+  return `${known} known bars (ties and accepted), ${within} more within tolerance; exact: ${mismatches.length ? 'no' : 'yes'}.`;
+}
+
 /** A stock with a bar that differs (N855): every one of them, however many figures differ. */
 export interface StockOff {
   symbol: string;
@@ -871,7 +885,7 @@ export async function nightlyPriceCheck(
           within,
           allowed: gate.passed ? summarise(beyond).reduce((a, d) => a + d.bars, 0) : 0,
           passed: gate.passed,
-          line: gate.line.slice(0, 400),
+          line: `${gate.line} ${exactText(mismatches)}`.slice(0, 400),
           rule: tolerancesText('t1').slice(0, 400),
           drift: driftNote(within, input.withinBefore ?? [])?.slice(0, 300) ?? null,
         },
