@@ -282,14 +282,16 @@ def company_check(lake: ol.Lake, price: Any, limit: float = 0.15) -> list[str]:
     return [f"{sym}: {len(v)} days, {v[0]} to {v[-1]}" for sym, v in sorted(far.items())]
 
 
-def files_check(lake: ol.Lake, rows: list[dict[str, Any]], folder: Path) -> dict[str, Any]:
+def files_check(lake: ol.Lake, price: Any, rows: list[dict[str, Any]], folder: Path) -> dict[str, Any]:
     """The S&P 500's columns of 2016-2019 from the store against the same from the minute files."""
     from lab.vp.definitions import FIRST_TEST_TO
 
     spx = {r["day"]: r for r in rows if r["index"] == "spx"}
-    theirs = [r for r in day_rows(lake, file_price(lake, folder), FIRST_DAY, FIRST_TEST_TO) if r["index"] == "spx" and r["weight"] > 0]
+    files = file_price(lake, folder)
+    theirs = [r for r in day_rows(lake, files, FIRST_DAY, FIRST_TEST_TO) if r["index"] == "spx" and r["weight"] > 0]
     pairs = [(spx[r["day"]], r) for r in theirs if r["day"] in spx]
-    return {c: _gap([a[c] for a, _ in pairs], [b[c] for _, b in pairs]) for c in (*DAY_COLUMNS, *BREADTH_COLUMNS, "weight")}
+    return {**{c: _gap([a[c] for a, _ in pairs], [b[c] for _, b in pairs]) for c in (*DAY_COLUMNS, *BREADTH_COLUMNS, "weight")},
+            "members_only_in": one_sided(lake, price, files, FIRST_DAY, FIRST_TEST_TO)}
 
 
 def outcome_check(data: disc.Data, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -304,6 +306,67 @@ def outcome_check(data: disc.Data, rows: list[dict[str, Any]]) -> dict[str, Any]
         out[index] = {y: _gap([r["move_0935"] for r in mine if r["day"].year == y], [held.get(r["day"], np.nan) for r in mine if r["day"].year == y])
                       for y in sorted({r["day"].year for r in mine})}
     return out
+
+
+def explain_0935(lake: ol.Lake, price: Any, data: disc.Data, rows: list[dict[str, Any]], premarket: Any, top: int = 5) -> list[dict[str, Any]]:
+    """The days through 2021 on which ``outcome_check`` finds more than 1 bp, each with the members behind
+    it. ``premarket(day)`` gives the feature table's source (``outlook.load_premarket``). A member's part
+    is its weighted move against the index's in one source less the same in the other; the parts add up
+    to the difference. ``rebuilt_bp`` is that source read today less the table: not zero, and the source
+    itself has changed since the table was made. Differences only, no price."""
+    sealed = disc.seal(data)
+    index_of = {d: t for t, d in enumerate(lake.dates)}
+    out = []
+    for index in ol.INDEXES:
+        f = sealed.frames[index]
+        held = dict(zip(f.days.astype("datetime64[D]").tolist(), f.labels[LABEL]))
+        W = ol.weights(lake, index, prior_only=True)
+        for r in rows:
+            day, was = r["day"], held.get(r["day"], np.nan)
+            if r["index"] != index or day.year > om.LAST_CV_YEAR or not abs(r["move_0935"] - was) > 1e-4:
+                continue
+            t = index_of[day]
+            ks = np.flatnonzero(lake.member[index][:, t] & (W[:, t] > 0))
+            w, base = W[ks, t], prior_close(lake, t)[ks]
+            theirs = premarket(day)
+            quote = [theirs.get(lake.symbol_on(int(k), t), (0, None, None))[2] for k in ks]
+            A = price(t, ks)
+            n = (cut_of(day) - mk.OPEN_MINUTE) // mk.MARK_MINUTES
+            with np.errstate(invalid="ignore"):
+                a = A[:, 0] / base - 1
+                b = np.array([np.nan if q is None else q for q in quote], float) / base - 1
+                a[~np.isfinite(A[:, n - STALE_MARKS : n]).any(1) | (np.abs(a) > ol.BAD_MOVE)] = np.nan
+                b[np.abs(b) > ol.BAD_MOVE] = np.nan
+            in_a, in_b = np.isfinite(a), np.isfinite(b)
+            level = float(w[in_b] @ b[in_b] / w[in_b].sum()) if in_b.any() else 0.0
+            part = np.where(in_a, w * (np.nan_to_num(a) - level) / max(w[in_a].sum(), 1e-9), 0.0) - np.where(
+                in_b, w * (np.nan_to_num(b) - level) / max(w[in_b].sum(), 1e-9), 0.0)
+            most = [j for j in np.argsort(-np.abs(part), kind="stable")[:top] if abs(part[j]) >= 1e-6]
+            out.append({
+                "index": index, "day": str(day), "difference_bp": om._r(1e4 * (r["move_0935"] - was), 2), "rebuilt_bp": om._r(1e4 * (level - was), 2),
+                "members": [f"{lake.symbol_on(int(ks[j]), t)} {1e4 * part[j]:+.2f} bp ("
+                            + ("only in the minute store" if not in_b[j] else "only in the feature table's source" if not in_a[j]
+                               else f"price {100 * ((1 + a[j]) / (1 + b[j]) - 1):+.2f}%") + f", weight {100 * w[j]:.2f}%)" for j in most],
+                "only_store": int((in_a & ~in_b).sum()), "only_table": int((in_b & ~in_a).sum()),
+            })
+    return out
+
+
+def one_sided(lake: ol.Lake, price: Any, other: Any, first: str, last: str) -> dict[str, list[str]]:
+    """The S&P 500 members one source prices and the other does not, by the rule of ``day_columns``, with
+    their number of days: what stands behind the differences of ``files_check``."""
+    n_of = {t: (cut_of(d) - mk.OPEN_MINUTE) // mk.MARK_MINUTES for t, d in enumerate(lake.dates)}
+    only: dict[str, dict[str, list[str]]] = {"store": {}, "files": {}}
+    for t in range(1, len(lake.dates)):
+        if not first <= str(lake.dates[t]) <= last:
+            continue
+        ks = np.flatnonzero(lake.member["spx"][:, t] & np.isfinite(prior_close(lake, t)))
+        here, there = (np.isfinite(p[:, 0]) & np.isfinite(p[:, n_of[t] - STALE_MARKS : n_of[t]]).any(1) for p in (price(t, ks), other(t, ks)))
+        for name, m in (("store", here & ~there), ("files", there & ~here)):
+            for k in ks[m]:
+                only[name].setdefault(lake.symbol_on(int(k), t), []).append(str(lake.dates[t]))
+    return {name: [f"{sym}: {len(v)} days, {v[0]} to {v[-1]}" for sym, v in sorted(got.items(), key=lambda x: (-len(x[1]), x[0]))]
+            for name, got in only.items()}
 
 
 def gaps(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -654,11 +717,14 @@ def main_days(a: argparse.Namespace, home: Path, out_dir: Path, data: disc.Data,
     price = store_price(lake, parts, marks)
     rows = day_rows(lake, price)
     g = gaps(rows)
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        conn.execute("set default_transaction_read_only = on")
+        why = explain_0935(lake, price, data, rows, lambda day: ol.load_premarket(conn, only=str(day)).get(day, {}))
     notes = {
         "model_version": MODEL_VERSION, "code_commit": code[0], "code_clean": code[1], "first": FIRST_DAY, "last": LAST_DAY, "store_version": version[0],
         "gaps": g, "members_not_in_store": missing, "member_months_not_held": not_held(lake, parts, marks),
-        "check_company": company_check(lake, price), "check_0935": outcome_check(data, rows),
-        **({"check_files_spx_2016_2019": files_check(lake, rows, Path(a.files).expanduser())} if a.files else {}),
+        "check_company": company_check(lake, price), "check_0935": outcome_check(data, rows), "check_0935_days": why,
+        **({"check_files_spx_2016_2019": files_check(lake, price, rows, Path(a.files).expanduser())} if a.files else {}),
     }
     path, sha = write_days(out_dir, rows, notes)
     print(f"{len(rows)} index-days; written to {path}")

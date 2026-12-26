@@ -314,6 +314,46 @@ def test_the_store_is_held_to_the_feature_tables_0935_level_through_2021_only() 
     assert c[2018]["over_1bp"] == 0 and c[2019]["over_1bp"] == c[2019]["days"] and max(c) == 2021
 
 
+def test_a_day_off_the_feature_tables_level_names_the_members_behind_it() -> None:
+    sessions = ["2021-10-22", "2021-10-25", "2022-01-03"]
+    lk = lake(sessions, [[100, 100, 100]] * 4)
+    ours = lambda t, r: flat(101, 102, 100, 100)[r]
+    rows = pm.day_rows(lk, ours)
+    theirs = {"S0": (0, None, 101.0), "S1": (0, None, 98.0), "S2": (0, None, 100.0)}  # another price for S1, none for S3
+    label = float(np.mean([0.01, -0.02, 0.0]))
+    frame = d.Frame(lk.days[1:], {}, {"co": np.array([label, 5.0])}, 0)  # 2022 is as far off as it can be and never looked at
+    why = pm.explain_0935(lk, ours, d.Data({i: frame for i in ol.INDEXES}, {}, {}), rows, lambda day: theirs)
+    assert [(w["index"], w["day"]) for w in why] == [("spx", "2021-10-25"), ("ndx", "2021-10-25")]
+    w = why[0]
+    assert w["difference_bp"] == pytest.approx(1e4 * (0.0075 - label), abs=0.01) and w["rebuilt_bp"] == 0
+    assert (w["only_store"], w["only_table"]) == (1, 0)
+    assert w["members"][0].startswith("S1 ") and "price +4.08%" in w["members"][0]
+    assert any(x.startswith("S3 ") and "only in the minute store" in x for x in w["members"])
+    assert sum(float(x.split()[1]) for x in w["members"]) == pytest.approx(w["difference_bp"], abs=0.03)
+    same = {f"S{k}": (0, None, p) for k, p in enumerate((101.0, 102.0, 100.0, 100.0))}
+    moved = pm.explain_0935(lk, ours, d.Data({i: frame for i in ol.INDEXES}, {}, {}), rows, lambda day: same)[0]
+    assert moved["members"] == [] and moved["rebuilt_bp"] == moved["difference_bp"]  # the source has changed since the table
+
+
+def test_members_only_one_source_prices_are_counted_by_name() -> None:
+    lk = lake(["2019-01-02", "2019-01-03", "2019-01-04"], [[100, 100, 100]] * 3)
+
+    def files(t: int, r: np.ndarray) -> np.ndarray:
+        a = flat(101, 101, 101)
+        a[2] = np.nan
+        if t == 2:
+            a[0, -6:] = np.nan
+        return a[r]
+
+    def store(t: int, r: np.ndarray) -> np.ndarray:
+        a = flat(101, 101, 101)
+        a[1] = np.nan
+        return a[r]
+
+    got = pm.one_sided(lk, store, files, "2019-01-01", "2019-12-31")
+    assert got == {"store": ["S2: 2 days, 2019-01-03 to 2019-01-04", "S0: 1 days, 2019-01-04 to 2019-01-04"], "files": ["S1: 2 days, 2019-01-03 to 2019-01-04"]}
+
+
 def test_the_minute_files_give_the_same_marks(tmp_path, monkeypatch) -> None:
     from lab.vp import events, store
 
