@@ -3,6 +3,7 @@ import {
   labPerTrade,
   labResultLine,
   labRuleLines,
+  labStabilityLine,
   type LabCandidate,
   type LabRunResult,
   type LabVerdictCode,
@@ -24,6 +25,7 @@ const label = (key: string) => LABELS.get(key) ?? key;
 const TONE: Record<LabVerdictCode, 'ok' | 'warn' | 'neutral' | 'danger'> = {
   holds_up: 'ok',
   bias: 'warn',
+  unstable: 'warn',
   unsteady: 'neutral',
   control: 'neutral',
   not_significant: 'neutral',
@@ -75,6 +77,7 @@ function CandidateCard({
   rank,
   controlP95,
   pooled,
+  stability,
   lockbox,
 }: {
   c: LabCandidate;
@@ -82,6 +85,7 @@ function CandidateCard({
   controlP95: number;
   /** Results scored under ADR 0209 §8 (out-of-sample count, pooled controls); older ones not. */
   pooled: boolean;
+  stability: LabRunResult['stability'];
   lockbox: LockboxProps | null;
 }) {
   return (
@@ -120,6 +124,13 @@ function CandidateCard({
           {pct(c.bias.worstMean)} (worst case, {n(c.bias.missingEvents)} events they might have
           added).
         </li>
+        {c.stability && stability && (
+          <li data-testid="lab-candidate-stability">
+            Stability check: held up again in {c.stability.again} of {stability.reruns} slightly
+            changed reruns; needs {stability.need}
+            {stability.provisional ? ' (provisional)' : ''}.
+          </li>
+        )}
         <li>
           Chosen by {c.foldsChosen} of the yearly searches
           {c.firstChosen ? `, first for ${c.firstChosen}` : ''}; positive in {c.yearsPositive} of{' '}
@@ -201,6 +212,9 @@ export function RunResults({
                 .map((f) => label(f.column))
                 .join(', ')}.`}
           </li>
+          {result.stability && (
+            <li data-testid="lab-stability">{labStabilityLine(result.stability)}</li>
+          )}
           <li>Run time {Math.round(result.seconds.total / 60)} minutes on the ML host.</li>
         </ul>
       </Card>
@@ -211,6 +225,7 @@ export function RunResults({
           rank={i + 1}
           controlP95={result.control.p95}
           pooled={result.outOfSample !== undefined}
+          stability={result.stability}
           lockbox={lockbox}
         />
       ))}

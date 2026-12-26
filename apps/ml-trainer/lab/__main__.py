@@ -19,7 +19,7 @@ import time
 
 import psycopg
 
-from . import db
+from . import db, stability
 from .engine import lockbox_figures, run_discovery
 
 ENGINE_VERSION = "lab-engine 1"
@@ -69,12 +69,22 @@ def main() -> None:
         loaded = time.time()
         fp = db.fingerprint(ds, inputs)
         emit(stage="screening", done=0, total=1, message=f"{len(ds.day):,} rows, {ds.X.shape[1]} features")
+        settings = {
+            "seed": int(inputs["seed"]),
+            "trial_cap": int(inputs["trialCap"]),
+            "max_conditions": int(inputs["maxConditions"]),
+        }
         result, ledger = run_discovery(
             ds,
-            seed=int(inputs["seed"]),
-            trial_cap=int(inputs["trialCap"]),
-            max_conditions=int(inputs["maxConditions"]),
+            **settings,
             progress=lambda stage, done, total: emit(stage=stage, done=done, total=total),
+        )
+        stability.check(
+            ds, result, ledger, settings,
+            progress=lambda done, total: emit(
+                stage="validating", done=done, total=total,
+                message=f"Stability check: {stability.RERUNS} reruns on slightly changed data",
+            ),
         )
         emit(stage="reporting", done=0, total=1, message="Saving the trial ledger")
         db.save_ledger(

@@ -307,6 +307,8 @@ class Ledger:
         self.reservoir: list[np.ndarray] = []
         self.rng = rng
         self.seen = 0
+        # Every candidate tested out of sample with its verdict; the result shows the best 20.
+        self.tested: list[dict[str, Any]] = []
 
     def add(self, trial: Trial, mask: np.ndarray) -> None:
         self.trials.append(trial)
@@ -679,6 +681,7 @@ def run_discovery(
         c["oosYears"] = sum(1 for yr in c["years"] if yr["outOfSample"])
         c["yearsPositive"] = sum(1 for yr in c["years"] if yr["outOfSample"] and yr["events"] > 0 and yr["mean"] > 0)
         c["verdict"] = verdict(c, control_p95)
+    ledger.tested = real
     for c in ctrl:
         c.pop("_series", None)
         c.pop("_has", None)

@@ -27,6 +27,8 @@ export const LAB_VERDICT_CODES = [
   'control',
   'unsteady',
   'bias',
+  // Held up in the normal run, but not again in enough of the slightly changed reruns (N876).
+  'unstable',
 ] as const;
 export type LabVerdictCode = (typeof LAB_VERDICT_CODES)[number];
 
@@ -80,6 +82,9 @@ export const LabCandidate = z.object({
     departedExcess: num,
     averageMean: num,
   }),
+  /** Only on a rule that held up in the normal run (N876): in how many reruns a rule sharing
+   * enough of its trades held up again, and the largest such share in each. */
+  stability: z.object({ again: z.number().int(), shares: z.array(num).max(20) }).optional(),
   verdict: z.object({ code: z.enum(LAB_VERDICT_CODES), text: z.string().max(200) }),
 });
 export type LabCandidate = z.infer<typeof LabCandidate>;
@@ -135,6 +140,23 @@ export const LabRunResult = z.object({
     p95Each: z.array(num).max(20).optional(),
   }),
   method: z.object({ days: z.number().int(), mean: num, t: num, controlT: num }),
+  /** The stability check (N876). It runs only when a rule held up; absent on older results. */
+  stability: z
+    .object({
+      /** Its numbers are still provisional: chosen on two planted rules. */
+      provisional: z.boolean(),
+      ran: z.boolean(),
+      reruns: z.number().int(),
+      need: z.number().int(),
+      /** Largest relative change of an input value, e.g. 0.000001. */
+      change: num,
+      /** Smallest share of the larger rule's trades that counts as the same effect. */
+      share: num,
+      /** Rules that held up in the normal run, over all tested, and how many of them passed. */
+      heldUp: z.number().int(),
+      passed: z.number().int(),
+    })
+    .optional(),
   dataset: z.object({
     rows: z.number().int(),
     days: z.number().int(),
@@ -159,6 +181,16 @@ export function labResultLine(r: LabRunResult): string {
   return held === 0
     ? `Nothing holds up: ${r.candidates.length} combinations checked out of sample (${tries} tries).`
     : `${held} of ${r.candidates.length} combinations hold up (${tries} tries).`;
+}
+
+/** The run's stability check in words, and that its numbers are still provisional (N876). */
+export function labStabilityLine(s: NonNullable<LabRunResult['stability']>): string {
+  const what = s.ran
+    ? `Stability check: ${s.passed} of ${s.heldUp} rule${s.heldUp === 1 ? '' : 's'} that held up did so again in at least ${s.need} of ${s.reruns} slightly changed reruns.`
+    : 'Stability check: not run, because no rule held up.';
+  return s.provisional
+    ? `${what} Provisional: only two planted rules were used to choose its numbers.`
+    : what;
 }
 
 /** A candidate's rule, one condition a line: "Dollar volume over n bars (n 20) ≥ 8.66 (its 80th percentile)". */

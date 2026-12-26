@@ -460,9 +460,20 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
             departedExcess: -0.001,
             averageMean: 0.002,
           },
+          stability: { again: 4, shares: [1, 0.8, 0.7, 0.6, 0.2] },
           verdict: { code: 'holds_up', text: 'Holds up' },
         },
       ],
+      stability: {
+        provisional: true,
+        ran: true,
+        reruns: 5,
+        need: 4,
+        change: 0.000001,
+        share: 0.5,
+        heldUp: 1,
+        passed: 1,
+      },
       control: { candidates: 30, p95: 2.4, best: 2.9 },
       method: { days: 800, mean: 0.0015, t: 3.1, controlT: 0.4 },
       dataset: { rows: 1_100_000, days: 2_260, features: 84, unpricedByYear: { '2017': 9_000 } },
@@ -481,8 +492,14 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
   await page.goto(`/pattern-lab/runs/${runNo}`);
   const results = page.getByTestId('lab-run-results');
   await expect(results).toContainText('1 of 1 combinations hold up (41,200 tries).');
+  await expect(results.getByTestId('lab-stability')).toContainText(
+    'Provisional: only two planted rules were used to choose its numbers.',
+  );
   const card = page.getByTestId('lab-candidate');
   await expect(card).toHaveAttribute('data-verdict', 'holds_up');
+  await expect(card.getByTestId('lab-candidate-stability')).toContainText(
+    'held up again in 4 of 5 slightly changed reruns; needs 4 (provisional)',
+  );
   await expect(card).toContainText('≤ 18.50 (its 20th percentile)');
   await expect(card).toContainText('Score after correcting for the search: 99.00%, needs 95.00%');
   // Per trade: the all-days average over the days with a signal (0.21% × 820 / 410).
