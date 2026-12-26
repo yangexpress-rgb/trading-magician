@@ -23,7 +23,12 @@ import { outlookPrepare, pythonOutlookStage } from './lab-outlook';
 import { secReader } from './lab-earnings';
 import { runOutlookClock } from './lab-outlook-clock';
 import { backupOutlookRecord } from './outlook-backup';
-import { BACKTEST_JOB, BACKTESTS_EVERY_MS, StudioBacktests } from './backtest-runner';
+import {
+  BACKTEST_JOB,
+  BACKTESTS_EVERY_MS,
+  backtestSlots,
+  StudioBacktests,
+} from './backtest-runner';
 import { forkExecutor } from './backtest-child';
 import { barStoreModule, loadBarStore } from './backtest-store';
 import { companionCommit } from './commit';
@@ -67,8 +72,6 @@ export function companionJobs(
   mlBackup?: () => Promise<MlBackupResult>,
   /** Pattern Lab's daily summary, built after the Parquet files (lab-summary.ts). */
   mlSummary?: MlSummaryJob,
-  /** N817: back tests on the Mac Studio, when a market store is set up on this computer. */
-  backtests?: StudioBacktests,
   /** N817: the code commit this companion runs, sent with each hello. */
   commit: string | null = null,
 ): Job[] {
@@ -230,17 +233,6 @@ export function companionJobs(
         }
       },
     },
-    ...(backtests
-      ? [
-          {
-            // N817: one back test at a time from the queue, in the background, clear of the
-            // index outlook's windows (backtest-runner.ts).
-            name: BACKTEST_JOB,
-            everyMs: BACKTESTS_EVERY_MS,
-            run: () => backtests.pass(),
-          },
-        ]
-      : []),
     {
       // ML (ADR 0117): mirror the cloud's runs, train locally, push what is new.
       name: 'ml',
@@ -398,6 +390,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             cloud,
             openStore,
             execute: forkExecutor({ storeModule }),
+            slots: backtestSlots(options.config.backtestSlots),
             engineCommit: () => companionCommit(),
             commit,
             log: options.log,
@@ -462,6 +455,20 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             },
             clockStop.signal,
           );
+    // The back tests have a loop of their own too (N868): a long job (a training, a mirror) must
+    // not keep a waiting back test waiting.
+    const backtestsStop = new AbortController();
+    const backtestLoop = backtests
+      ? runJobs(
+          [{ name: BACKTEST_JOB, everyMs: BACKTESTS_EVERY_MS, run: () => backtests.pass() }],
+          backtestsStop.signal,
+          {
+            ...options.hooks,
+            log: options.log,
+            onResult: (job, outcome) => recordJob(store.sql, job, outcome),
+          },
+        )
+      : undefined;
     try {
       return await runJobs(
         companionJobs(
@@ -475,7 +482,6 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
           mlExport,
           mlBackup,
           mlSummary,
-          backtests,
           commit,
         ),
         options.signal,
@@ -486,8 +492,10 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
         },
       );
     } finally {
-      // A back test still running goes back to the queue, to run again later.
+      // The back tests still running go back to the queue, to run again later.
+      backtestsStop.abort();
       await backtests?.shutdown().catch(() => undefined);
+      await backtestLoop?.catch(() => undefined);
       // The store closes only after the clock's last look has finished.
       stopClock();
       options.signal.removeEventListener('abort', stopClock);

@@ -98,18 +98,30 @@ export function gitCommit(cwd: string): Promise<string | null> {
   });
 }
 
-/** Runs `fn` as the store's only writer; `waitMs` waits that long for another to finish. */
-export async function withRunLock<T>(sql: Sql, fn: () => Promise<T>, waitMs = 0): Promise<T> {
+/**
+ * Runs `fn` as the store's only writer; `waitMs` waits that long for another to finish.
+ * `worthWaiting`, asked when that time is up, may keep it waiting, to `longestMs` at most (N868).
+ */
+export async function withRunLock<T>(
+  sql: Sql,
+  fn: () => Promise<T>,
+  waitMs = 0,
+  longer?: { worthWaiting: () => Promise<boolean>; longestMs: number },
+): Promise<T> {
   const reserved = await sql.reserve();
   try {
-    const giveUp = Date.now() + waitMs;
+    const from = Date.now();
     for (;;) {
       const [r] = await reserved<{ ok: boolean }[]>`
         SELECT pg_try_advisory_lock(${RUN_LOCK}) AS ok`;
       if (r?.ok) break;
-      if (Date.now() >= giveUp)
+      const waited = Date.now() - from;
+      if (
+        waited >= waitMs &&
+        !(longer && waited < longer.longestMs && (await longer.worthWaiting()))
+      )
         throw new Error(`${STORE_BUSY_TEXT}. Start it again when that has ended.`);
-      await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, waitMs)));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, waitMs)));
     }
     try {
       return await fn();

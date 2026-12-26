@@ -497,13 +497,22 @@ tm-companion backtest-store ~/tm-market-store/apps/market-store/src/bar-store.ts
 
 (The path must be absolute; `~` is expanded by the shell.) With no store module set, or a store with no finished version, the companion claims no back test and runs wait. Whether back tests run on Railway or the Studio is the owner's choice in Settings › Local research storage.
 
+**Several back tests run side by side (N868).** The companion fills as many slots as the computer
+carries, each back test in a process of its own, and claims the next waiting one as soon as one ends.
+On the Mac Studio (18 cores, 64 GB) that is 6. `tm-companion backtest-slots` shows the number;
+`backtest-slots <1 to 12>` sets it and `backtest-slots auto` works it out again (restart
+`tm-companion run` to apply). The number is a third of the cores or one for each 10 GB of memory,
+whichever is fewer, and at most 6. Every run reads the store as it stood in one version, so runs
+beside it change nothing in its result. All of them stop and go back to the queue when an outlook
+window opens. Fetches into the store still take turns, under the one request cap.
+
 **What the store lacks is fetched before the run (N834).** The runner gives the store every series
 the run will read. For what it lacks, the store opens a version of its own (`detail.dataset` =
 `on-demand`), fetches it once within the request cap and outside the outlook windows, and the run
 then starts and reads only the store. It fetches the whole daily history of an instrument, the
 minute bars of the run's months, or the index histories; a symbol it does not know first has the
 app's list read again. It waits up to a minute for an update or backfill that is writing (10 minutes
-before N851). If something can't be had, the run does not start, and its message says what and why.
+before N851), and up to 15 minutes when the writer is another back test's own fetch (N868). If something can't be had, the run does not start, and its message says what and why.
 Minute bars fetched for one run do not start the nightly minute update; only `backfill-minute` does.
 
 **A busy store sends the run to Railway (N851).** When that wait ends with the other writer still at
