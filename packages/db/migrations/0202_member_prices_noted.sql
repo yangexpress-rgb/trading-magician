@@ -118,9 +118,9 @@ UPDATE "backtest_run" AS r
 -- hangs on which orders were filled first. The range is that of their measured runs on slightly
 -- different prices. The average trade is that of the corrected prices with every signal taken. Its
 -- t value counts the trades entered in one month as one draw, since trades overlap for weeks.
-WITH spread (number, low, high, average, spy, more) AS (
-  VALUES ('S00112', '$9,505.43', '$10,689.29', '0.90% on average (t = 2.0', '0.95%', ''),
-         ('S00163', '$5,763.31', '$6,644.04', '0.78% on average (t = 1.7', '0.80%',
+WITH spread (number, low, high, average, spy, usual, timing, more) AS (
+  VALUES ('S00112', '$9,505.43', '$10,689.29', '0.90% on average (t = 2.0', '0.95%', '0.72%', '0.23% (t = 0.5)', ''),
+         ('S00163', '$5,763.31', '$6,644.04', '0.78% on average (t = 1.7', '0.80%', '0.76%', '0.04% (t = 0.1)',
           ' With each entry day counted once, whatever its number of trades, the average is 0.31% (t = 1.5): much of it comes from a few crowded days, such as 2025-04-25 with 62 trades that averaged 7.5%.')
 )
 UPDATE "backtest_run" AS r
@@ -128,7 +128,8 @@ UPDATE "backtest_run" AS r
          coalesce(r."run_note" || ' ', '') ||
          'This result depends on the order of fills: $5,000 does not cover every signal, so one changed price changes what is bought later. From 2023-12-24 to 2026-12-23 this strategy ended between ' ||
          spread.low || ' and ' || spread.high || ' on slightly different prices. With every signal taken, a trade returned ' ||
-         spread.average || ', errors clustered by entry month); SPY returned ' || spread.spy || ' over the same days, so the gain was the market''s own.' || spread.more
+         spread.average || ', errors clustered by entry month); SPY returned ' || spread.spy || ' over the same days, so the gain was the market''s own. The signals did not choose better moments either: over all stretches of the same length in that window SPY returned ' ||
+         spread.usual || ', so their timing added ' || spread.timing || '.' || spread.more
   FROM "strategy" AS s
   JOIN spread ON spread.number = split_part(s."lab_number", '-', 1)
  WHERE s."id" = r."strategy_id"

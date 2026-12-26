@@ -598,7 +598,7 @@ describe('the queue', () => {
     expect(await note(early)).toBeNull();
     // S00112 at $5,000: which orders fill first decides what is bought later.
     expect(await note(small)).toMatch(
-      /^In this run's window.*kept as it was\. This result depends on the order of fills: .* ended between \$9,505\.43 and \$10,689\.29 on slightly different prices\. With every signal taken, a trade returned 0\.90% on average \(t = 2\.0, errors clustered by entry month\); SPY returned 0\.95% over the same days, so the gain was the market's own\.$/,
+      /^In this run's window.*kept as it was\. This result depends on the order of fills: .* ended between \$9,505\.43 and \$10,689\.29 on slightly different prices\. With every signal taken, a trade returned 0\.90% on average \(t = 2\.0, errors clustered by entry month\); SPY returned 0\.95% over the same days, so the gain was the market's own\. The signals did not choose better moments either: over all stretches of the same length in that window SPY returned 0\.72%, so their timing added 0\.23% \(t = 0\.5\)\.$/,
     );
     expect(await note(five)).not.toContain('order of fills');
   });
