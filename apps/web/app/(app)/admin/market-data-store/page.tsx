@@ -13,6 +13,8 @@ import {
   gapsText,
   isBehind,
   knownDifferenceTexts,
+  membersCheckText,
+  memberStayText,
   knownText,
   priceCountText,
   sourceText,
@@ -56,6 +58,7 @@ export default async function MarketDataStorePage() {
   const contact = studioContact(view.companion.seenAt, now);
   const { latest } = view;
   const { prices } = latest;
+  const staysOff = prices?.members?.differing.length ?? 0;
   const download = latest.activity && activityText(latest.activity, latest.receivedAt, now);
   const withKnown = view.datasets.filter((d) => d.known && d.known.length > 0);
   return (
@@ -116,18 +119,22 @@ export default async function MarketDataStorePage() {
           </h2>
           <p className="mt-1 mb-4 text-sm text-ink-muted">
             Each night the store&apos;s adjusted prices and volumes are compared with Alpaca&apos;s
-            for the next stocks in turn, with every stock that split in the last week and any that
-            differed the last time. You are notified when a bar differs.
+            on every daily bar, and on 5-minute bars for the next stocks in turn, with every stock
+            that split in the last week and any that differed the last time. Alpaca is also asked
+            which company had each index member&apos;s ticker, and its bars are compared. You are
+            notified when something differs.
           </p>
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[12rem_1fr]">
             <dt className="text-ink-muted">Result</dt>
             <dd className="text-content">
-              <Badge tone={prices.differing > 0 || prices.failed ? 'warn' : 'ok'}>
+              <Badge tone={prices.differing > 0 || staysOff > 0 || prices.failed ? 'warn' : 'ok'}>
                 {prices.differing > 0
                   ? `${count(prices.differing)} ${prices.differing === 1 ? 'bar differs' : 'bars differ'}`
-                  : prices.failed
-                    ? 'Not finished'
-                    : 'All the same'}
+                  : staysOff > 0
+                    ? `${count(staysOff)} index ${staysOff === 1 ? 'member differs' : 'members differ'}`
+                    : prices.failed
+                      ? 'Not finished'
+                      : 'All the same'}
               </Badge>{' '}
               checked {when(prices.checkedAt)}
               {prices.failed && <span className="block text-ink-muted">{prices.failed}</span>}
@@ -136,7 +143,20 @@ export default async function MarketDataStorePage() {
             <dd className="text-content">{priceCountText(prices.daily)}</dd>
             <dt className="text-ink-muted">5-minute bars</dt>
             <dd className="text-content">{fiveMinuteCheckText(prices)}</dd>
+            {prices.members && (
+              <>
+                <dt className="text-ink-muted">Index members</dt>
+                <dd className="text-content">{membersCheckText(prices.members)}</dd>
+              </>
+            )}
           </dl>
+          {prices.members && prices.members.differing.length > 0 && (
+            <ul className="mt-3 text-sm text-content">
+              {prices.members.differing.map((s) => (
+                <li key={`${s.symbol}-${s.from}`}>{memberStayText(s)}</li>
+              ))}
+            </ul>
+          )}
           {prices.differences.length > 0 && (
             <ul className="mt-3 text-sm text-content">
               {prices.differences.map((d) => (

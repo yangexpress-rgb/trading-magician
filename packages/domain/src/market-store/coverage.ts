@@ -96,6 +96,17 @@ export const MarketStorePriceDifference = z.object({
 });
 export type MarketStorePriceDifference = z.infer<typeof MarketStorePriceDifference>;
 
+/** A member's stay in an index whose stored bars are not the ones of the company it was (N878). */
+export const MarketStoreMemberStay = z.object({
+  symbol: text(40).min(1),
+  from: day,
+  /** The last day as a member. */
+  to: day,
+  /** Trading days with other prices, without a bar, or with a bar that is not the company's. */
+  days: z.number().int().min(1),
+});
+export type MarketStoreMemberStay = z.infer<typeof MarketStoreMemberStay>;
+
 /**
  * The nightly check that the store's adjusted prices are Alpaca's (N849), on a sample that moves
  * every night: how many bars it compared, how many differ and which stocks they belong to.
@@ -116,6 +127,19 @@ export const MarketStorePriceCheck = z.object({
     .object({
       ties: z.number().int().min(0),
       accepted: z.array(z.object({ symbol: text(40).min(1), day, why: text(200) })).max(20),
+    })
+    .optional(),
+  /**
+   * Whether the bars of every S&P 500 and Nasdaq-100 member since 2016 are that company's (N878):
+   * Alpaca is asked who had the ticker then. Absent from a store that does not check it.
+   */
+  members: z
+    .object({
+      stays: z.number().int().min(0),
+      differing: z.array(MarketStoreMemberStay).max(MARKET_STORE_DIFFERENCES_MAX),
+      /** Stays looked into: they raise no alert, and each says why. */
+      known: z.array(MarketStoreMemberStay.extend({ why: text(200) })).max(60),
+      failed: text(300).nullable(),
     })
     .optional(),
   /** Why the check, or its 5-minute part, could not be made. */

@@ -27,6 +27,8 @@ import {
   findTwins,
   isOff,
   memberBars,
+  membersCheck,
+  ownAdjustment,
   memberStretches,
   stretchCsv,
   stretchText,
@@ -481,6 +483,17 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
         expect(text).toContain('5 membership stretches, 5 comparisons: 1 differ');
         expect(text).toContain('MID sp500 2024-06-04 to 2024-06-14, held as MID (by both): 9 days');
         expect(stretchCsv(checks).trim().split('\n')).toHaveLength(6);
+        // The nightly check tells it, unless the stay is a known one (N878).
+        const input = { from: '2024-06-04', to: '2024-06-14' };
+        const line = { symbol: 'MID', from: '2024-06-04', to: '2024-06-14', days: 9 };
+        const night = await membersCheck(db, then, input);
+        expect(night.members).toEqual({ stays: 5, differing: [line], known: [], failed: null });
+        expect(night.off).toHaveLength(1);
+        const known = [{ symbol: 'MID', to: '2024-06-14', why: 'looked into' }];
+        expect((await membersCheck(db, then, { ...input, known })).members).toMatchObject({
+          differing: [],
+          known: [{ ...line, why: 'looked into' }],
+        });
         throw new Error('rolled back');
       })
       .catch((e: Error) => expect(e.message).toBe('rolled back'));
@@ -489,7 +502,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
   it("writes a former member's own bars in order, asked as of its last day (N877)", async () => {
     const asked: string[] = [];
     const files = { daily: [] as string[], minutes: [] as string[] };
-    const { requests } = await memberBars(
+    const { requests, moves } = await memberBars(
       {
         dailyBars: (symbols, from, to, adjustment, on) => {
           asked.push(`1Day ${adjustment} ${on}`);
@@ -508,6 +521,11 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       },
     );
     expect(requests).toBe(5);
+    expect(moves.map((m) => [m.ticker, m.adjustment, m.day])).toEqual([
+      ['AAA', 'split', '2024-06-10'],
+      ['AAA', 'all', '2024-06-10'],
+    ]);
+    expect(moves[0]!.ratio).toBeCloseTo(0.1, 4);
     expect(asked).toEqual([
       '1Day raw 2024-06-12',
       '1Day split 2024-06-12',
@@ -517,7 +535,9 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     ]);
     expect(files.daily).toHaveLength(21);
     expect(files.daily[0]).toBe('AAA,2024-06-04,raw,1208.55,1208.55,1208.55,1208.55,1000');
-    expect(files.daily[7]).toBe('AAA,2024-06-04,split,120.85,120.85,120.85,120.85,10000');
+    // Adjusted to its last day, worked out from the raw prices: a tenth, to the ranges' width.
+    expect(files.daily[7]).toMatch(/^AAA,2024-06-04,split,120\.8\d*,.*,(9999|1000\d)$/);
+    expect(files.daily[13]).toBe('AAA,2024-06-12,split,121.25,121.25,121.25,121.25,1000');
     expect(files.minutes).toHaveLength(28);
     // 12:00 UTC is 8:00 in New York in June.
     expect(files.minutes[0]).toBe('AAA,2024-06-04,480,1208.55,1000');
@@ -525,6 +545,25 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     expect(FORMER_MEMBERS.map((m) => m.ticker)).toEqual(
       [...FORMER_MEMBERS.map((m) => m.ticker)].sort(),
     );
+  });
+
+  it("takes a later owner's splits out of a former member's adjusted prices (N878)", () => {
+    // Raw 60 to 69.9; a dividend of 1% on day 6, and the later owner's 1-for-1,000 on every day.
+    const round = (x: number) => Math.round(x * 100) / 100;
+    const list = Array.from({ length: 10 }, (_, k) => {
+      const raw = [60.13 + k, 60.77 + k, 59.61 + k, 60.35 + k];
+      const day = `2024-07-${String(k + 1).padStart(2, '0')}`;
+      return { day, raw, served: raw.map((p) => round(p * 1000 * (k < 6 ? 0.99 : 1))) };
+    });
+    const { factors, moves } = ownAdjustment(list);
+    expect(moves).toEqual([{ day: '2024-07-07', ratio: expect.closeTo(0.99, 6) }]);
+    expect(factors.get('2024-07-10')).toBe(1);
+    expect(factors.get('2024-07-01')).toBeCloseTo(0.99, 6);
+    // One bar corrected on one side only is no event.
+    list[7]!.served = list[7]!.served.map((p) => p * 1.02);
+    expect(ownAdjustment(list).moves).toEqual(moves);
+    expect(ownAdjustment(list).factors.get('2024-07-08')).toBe(1);
+    expect(ownAdjustment([])).toEqual({ factors: new Map(), moves: [] });
   });
 
   it('counts days only one side has, and volumes apart from prices (N877)', () => {
@@ -570,6 +609,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       daily: { stocks: 4, bars: 72, reproduced: 72 },
       differing: 0,
       differences: [],
+      members: { stays: 4, differing: [], known: [], failed: null },
       failed: null,
     });
     expect(sent.at(-1)?.prices?.fiveMinute?.stocks).toBe(4);

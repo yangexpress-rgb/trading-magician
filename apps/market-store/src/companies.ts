@@ -1,8 +1,14 @@
-import { addDays, nyDate } from '@tm/domain';
-import type { VendorBar } from './adjust';
+import {
+  addDays,
+  MARKET_STORE_DIFFERENCES_MAX,
+  nyDate,
+  type MarketStorePriceCheck,
+} from '@tm/domain';
+import type { Adjustment, VendorBar } from './adjust';
 import type { Sql } from './db';
 import { nyDayStart } from './intraday';
 import { ownerOn, tickerOwners, withFormers, type TickerOwners } from './owners';
+import { overlap, priceRanges, type PriceDay, type Range } from './served';
 import type { IntradayVendor, MarketDataVendor } from './vendor';
 
 /**
@@ -289,6 +295,93 @@ export async function findTwins(sql: Sql, from: string): Promise<Twins[]> {
 /** A stretch whose prices or days are not those of the company Alpaca names. */
 export const isOff = (c: StretchCheck): boolean => c.price + c.onlyHeld + c.onlyAsked > 0;
 
+/** Where the member lists' stays are checked from: Alpaca's first day. */
+export const MEMBERS_FROM = '2016-01-04';
+
+/**
+ * Stays looked into on 2026-12-26 that raise no alert every night (N878), by the ticker in the list
+ * and the last day as a member. A stay leaves this list when its bars are corrected.
+ */
+export const KNOWN_STAYS: readonly { symbol: string; to: string; why: string }[] = [
+  ...[
+    ['ANDV', '2018-09-30'],
+    ['CBS', '2019-12-04'],
+    ['CDAY', '2024-01-31'],
+    ['COG', '2021-10-03'],
+    ['DD', '2017-08-31'],
+    ['LB', '2021-08-02'],
+    ['PARA', '2025-08-07'],
+    ['SATS', '2026-06-23'],
+    ['SNDK', '2016-03-15'],
+    ['SNDK', '2016-05-11'],
+    ['STI', '2019-12-08'],
+    ['TE', '2016-06-30'],
+    ['VIAC', '2022-02-16'],
+  ].map(([symbol = '', to = '']) => ({
+    symbol,
+    to,
+    why: 'Found on 2026-12-26; its correction is prepared.',
+  })),
+  {
+    symbol: 'BBT',
+    to: '2019-12-08',
+    why: 'Another company has the ticker today; back tests read BB&T under TFC and are right.',
+  },
+  {
+    symbol: 'CCEP',
+    to: '2016-05-30',
+    why: 'The S&P 500 list has the company twice, as CCE and as CCEP; the ticker did not exist yet.',
+  },
+  {
+    symbol: 'KDP',
+    to: '2018-07-01',
+    why: 'The list gives Dr Pepper Snapple the ticker it got a week later; the bars are right.',
+  },
+];
+
+/** Every member's stay, asked and compared, as the nightly check tells the app (N878). */
+export async function membersCheck(
+  sql: Sql,
+  vendor: Pick<MarketDataVendor, 'dailyBars'>,
+  input: { from: string; to: string; known?: typeof KNOWN_STAYS },
+): Promise<{
+  members: NonNullable<MarketStorePriceCheck['members']>;
+  off: StretchCheck[];
+  requests: number;
+}> {
+  const stretches = await memberStretches(sql, input.from, input.to);
+  const { checks, requests } = await checkStretches(sql, vendor, stretches);
+  // One line a stay, by the reader that is furthest off, whichever index it was in.
+  const by = new Map<string, StretchCheck>();
+  const days = (c: StretchCheck) => c.price + c.onlyHeld + c.onlyAsked;
+  for (const c of checks.filter(isOff)) {
+    const key = `${c.symbol}|${c.to}`;
+    const seen = by.get(key);
+    if (!seen || days(c) > days(seen)) by.set(key, c);
+  }
+  const known = new Map(
+    (input.known ?? KNOWN_STAYS).map((k) => [`${k.symbol}|${k.to}` as string, k.why] as const),
+  );
+  const lines = [...by].map(([key, c]) => ({
+    line: { symbol: c.symbol, from: c.from, to: c.to, days: days(c) },
+    why: known.get(key),
+    check: c,
+  }));
+  return {
+    members: {
+      stays: stretches.length,
+      differing: lines
+        .filter((l) => l.why === undefined)
+        .map((l) => l.line)
+        .slice(0, MARKET_STORE_DIFFERENCES_MAX),
+      known: lines.flatMap((l) => (l.why === undefined ? [] : [{ ...l.line, why: l.why }])),
+      failed: null,
+    },
+    off: lines.filter((l) => l.why === undefined).map((l) => l.check),
+    requests,
+  };
+}
+
 const HEADING =
   'index,ticker,from,to,held_as,instrument_id,by,days_held,days_asked,same,price_differs,' +
   'volume_differs,only_held,only_asked,first_off,last_off,worst_close';
@@ -319,6 +412,13 @@ export function stretchCsv(checks: readonly StretchCheck[]): string {
   return `${[HEADING, ...lines].join('\n')}\n`;
 }
 
+/** One stay that differs, in a line. */
+export const stayText = (c: StretchCheck): string =>
+  `${c.symbol} ${c.group} ${c.from} to ${c.to}, held as ${c.heldAs ?? 'nothing'}` +
+  `${c.by ? ` (by ${c.by})` : ''}: ${c.price} days with other prices (closes up to ` +
+  `${(c.worst * 100).toFixed(2)}% off), ${c.onlyHeld} only in the store, ` +
+  `${c.onlyAsked} only at Alpaca, ${c.same} the same; ${c.firstOff} to ${c.lastOff}`;
+
 /** What was found, in lines: the stretches that differ, then the companies held twice. */
 export function stretchText(checks: readonly StretchCheck[], twins: readonly Twins[]): string[] {
   const off = checks.filter(isOff);
@@ -327,13 +427,7 @@ export function stretchText(checks: readonly StretchCheck[], twins: readonly Twi
   return [
     `${stays} membership stretches, ${checks.length} comparisons: ${off.length} differ in prices or days, ` +
       `${volumes.length} in volumes alone.`,
-    ...off.map(
-      (c) =>
-        `  ${c.symbol} ${c.group} ${c.from} to ${c.to}, held as ${c.heldAs ?? 'nothing'}` +
-        `${c.by ? ` (by ${c.by})` : ''}: ${c.price} days with other prices (closes up to ` +
-        `${(c.worst * 100).toFixed(2)}% off), ${c.onlyHeld} only in the store, ` +
-        `${c.onlyAsked} only at Alpaca, ${c.same} the same; ${c.firstOff} to ${c.lastOff}`,
-    ),
+    ...off.map((c) => `  ${stayText(c)}`),
     `${twins.length} pairs of members hold the same bars:`,
     ...twins.map((t) => `  ${t.a} and ${t.b}: ${t.days} days, ${t.first} to ${t.last}`),
   ];
@@ -379,32 +473,116 @@ const nyMinute = (t: string): number => {
   return Number(h) * 60 + Number(m);
 };
 
+/** Days running that must leave a constant before it counts as moved: one bad bar is no event. */
+const MOVED_DAYS = 3;
+
+/** Where an adjusted series' constant moves: prices before `day` are multiplied by `ratio`. */
+export interface OwnMove {
+  day: string;
+  ratio: number;
+}
+
+/**
+ * A former member's own adjustment, by day (pure). Asked for a ticker as of a day, Alpaca gives that
+ * company's raw bars, but adjusts them for what the ticker's later owner did too: Paramount's come
+ * back a thousand times too high. Those later events multiply every day alike, so they go when the
+ * last day is set to 1; what then moves the constant are the company's own splits and dividends.
+ */
+export function ownAdjustment(days: readonly PriceDay[]): {
+  factors: Map<string, number>;
+  moves: OwnMove[];
+} {
+  const ranges = days.map((d) => overlap(priceRanges(d), 0));
+  const meets = (a: Range | null | undefined, b: Range) => !!a && a.lo <= b.hi && a.hi >= b.lo;
+  const stretches: { from: number; at: Range }[] = [];
+  let now: Range | null = null;
+  for (let k = days.length - 1; k >= 0; k--) {
+    const r = ranges[k];
+    if (!r) continue;
+    if (now && meets(r, now)) now = { lo: Math.max(now.lo, r.lo), hi: Math.min(now.hi, r.hi) };
+    else {
+      const next = ranges.slice(Math.max(0, k - MOVED_DAYS + 1), k + 1);
+      const held: Range | null = now;
+      if (held && next.some((x) => meets(x, held))) continue;
+      now = { lo: r.lo, hi: r.hi };
+      stretches.push({ from: k, at: now });
+    }
+    (stretches.at(-1) as { at: Range }).at = now;
+  }
+  const middle = (r: Range) => (r.lo + r.hi) / 2;
+  const last = stretches[0] ? middle(stretches[0].at) : 1;
+  const factors = new Map<string, number>();
+  const moves: OwnMove[] = [];
+  stretches.forEach((s, i) => {
+    const factor = middle(s.at) / last;
+    const before = stretches[i - 1];
+    if (before)
+      moves.push({
+        day: (days[s.from + 1] as PriceDay).day,
+        ratio: middle(s.at) / middle(before.at),
+      });
+    const until = stretches[i + 1]?.from ?? -1;
+    for (let k = s.from; k > until; k--) factors.set((days[k] as PriceDay).day, factor);
+  });
+  return { factors, moves: moves.reverse() };
+}
+
 /**
  * The bars of `members` from `from` to each one's last day, for a trial on a copy: daily bars raw,
- * split-adjusted and fully adjusted, and 1-minute raw bars. Lines go out in order; nothing is stored.
+ * split-adjusted and fully adjusted to its last day, and 1-minute raw bars. Lines go out in order;
+ * nothing is stored.
  */
 export async function memberBars(
   vendor: Pick<MarketDataVendor, 'dailyBars'> & Pick<IntradayVendor, 'intradayBars'>,
   members: readonly FormerMember[],
   from: string,
   write: { daily: (lines: string[]) => void; minutes: (lines: string[]) => void },
-): Promise<{ requests: number }> {
+): Promise<{ requests: number; moves: (OwnMove & { ticker: string; adjustment: string })[] }> {
   let requests = 0;
+  const moves: (OwnMove & { ticker: string; adjustment: string })[] = [];
   const jobs: { minutes: boolean; run: () => Promise<string[]> }[] = [];
   for (const m of members) {
-    for (const adjustment of ['raw', 'split', 'all'] as const)
-      jobs.push({
-        minutes: false,
-        run: async () => {
+    jobs.push({
+      minutes: false,
+      run: async () => {
+        const ask = async (adjustment: Adjustment) => {
           const got = await vendor.dailyBars([m.ticker], from, m.last, adjustment, m.last);
           requests += got.requests;
-          return (got.data.get(m.ticker) ?? [])
-            .filter((b) => b.t.slice(0, 10) <= m.last)
-            .map((b) =>
-              [m.ticker, b.t.slice(0, 10), adjustment, b.o, b.h, b.l, b.c, b.v].join(','),
-            );
-        },
-      });
+          return (got.data.get(m.ticker) ?? []).filter((b) => b.t.slice(0, 10) <= m.last);
+        };
+        const [raw, split, all] = await Promise.all([ask('raw'), ask('split'), ask('all')]);
+        const line = (adjustment: Adjustment, b: VendorBar, price: number, volume: number) =>
+          [
+            m.ticker,
+            b.t.slice(0, 10),
+            adjustment,
+            ...PRICES.map((f) => Number((b[f] * price).toFixed(6))),
+            Math.trunc(b.v / volume),
+          ].join(',');
+        const own = (adjustment: 'split' | 'all', served: readonly VendorBar[]) => {
+          const at = new Map(served.map((b) => [b.t, b]));
+          const found = ownAdjustment(
+            raw.flatMap((b) => {
+              const s = at.get(b.t);
+              if (!s) return [];
+              const four = (x: VendorBar) => PRICES.map((f) => x[f]);
+              return [{ day: b.t.slice(0, 10), raw: four(b), served: four(s) }];
+            }),
+          );
+          for (const x of found.moves) moves.push({ ticker: m.ticker, adjustment, ...x });
+          return found.factors;
+        };
+        const splits = own('split', split);
+        const alls = own('all', all);
+        const factor = (by: ReadonlyMap<string, number>, b: VendorBar) =>
+          by.get(b.t.slice(0, 10)) ?? 1;
+        return [
+          ...raw.map((b) => line('raw', b, 1, 1)),
+          ...raw.map((b) => line('split', b, factor(splits, b), factor(splits, b))),
+          ...raw.map((b) => line('all', b, factor(alls, b), factor(splits, b))),
+        ];
+      },
+    });
     // A quarter a request series, so that the requests of one stock run side by side.
     for (let start = from; start <= m.last;) {
       const next = addDays(start, 91);
@@ -448,5 +626,5 @@ export async function memberBars(
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, work));
-  return { requests };
+  return { requests, moves };
 }
