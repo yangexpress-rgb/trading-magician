@@ -34,6 +34,8 @@ may be kept.
    _Amended 2026-12-24 (N834):_ every stock and ETF the app lists is in scope, in a group or not
    (about 2,220 symbols with the former members), since a strategy may name any of them. The
    indices' daily histories, which Alpaca does not serve, are copied from Railway.
+   _Amended 2026-12-25 (N866):_ nine former or context tickers that only Pattern Lab reads are in
+   scope too, so its readers can take every member's bars from here.
    _Amended 2026-12-24 (N837):_ a ticker that a second company took over is two instruments, cut at
    the gap between them, so no series an ML or research reader takes joins two companies. Alpaca's
    own records decide it, never the gap alone. Back tests ask by ticker and still get the ticker's
@@ -91,6 +93,10 @@ may be kept.
    pages); the Studio mirrors it nightly. Non-bar inputs that live in Core (earnings, filings,
    option signals, rates, short interest, group membership) are mirrored and versioned in P1.
 8. **Seals** from 2025 onward apply in the ML and research readers, not in the store or back tests.
+   _Amended 2026-12-25 (N866):_ these readers take daily prices from Alpaca's own adjusted bars, as
+   back tests do (N823), not from raw prices times factors, and treat them as Pattern Lab treats its
+   own download. They switch by a command that first compares every stock they read and refuses
+   unless every open and close is equal.
 9. **No silent fallback.** A back test set to run on the Studio waits and says the Studio is
    offline; moving back to Railway is the owner's switch. A parity gate (summary, every trade and
    data versions identical) comes before any switch.
@@ -102,6 +108,8 @@ may be kept.
    _Amended 2026-12-26 (N864):_ hourly runs too, on the same terms.
    _Amended 2026-12-26 (N867):_ runs with option legs too, once the options download had ended and the
    four running options strategies' pairs matched.
+   _Amended 2026-12-26 (N868):_ the Studio runs several back tests side by side, each in its own
+   process; the store keeps one writer at a time.
    _Amended 2026-12-25 (N851):_ a run that lacks data while another writer holds the store (a
    download or the nightly update) goes to Railway too, with a note on the run, instead of failing.
 10. **Order and stops:** this ADR, then P1 (store and daily updater), P3a (daily back tests from the

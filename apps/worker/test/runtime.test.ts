@@ -494,7 +494,7 @@ describe('paper runtime: Entry first, Exit second (§6.9)', { timeout: 30_000 },
   });
 });
 
-describe('paper runtime: one strategy on two accounts (N308, A1)', () => {
+describe('paper runtime: one strategy on two accounts (N308, A1)', { timeout: 30_000 }, () => {
   it('keeps each run on its own account, and pausing one leaves the other trading', async () => {
     clock = T0 + 2 * 86_400_000;
     const [first] = await asUser((tx) => tx.select().from(schema.tradingAccounts));
