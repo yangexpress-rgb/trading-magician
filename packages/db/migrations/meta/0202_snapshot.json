@@ -2024,7 +2024,7 @@
         },
         "backtest_run_note_length": {
           "name": "backtest_run_note_length",
-          "value": "char_length(\"backtest_run\".\"run_note\") <= 1500"
+          "value": "char_length(\"backtest_run\".\"run_note\") <= 1600"
         },
         "backtest_run_claimed_under": {
           "name": "backtest_run_claimed_under",

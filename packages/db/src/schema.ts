@@ -1493,7 +1493,7 @@ export const backtestRuns = pgTable(
     check('backtest_run_ran_commit_length', sql`char_length(${t.ranCommit}) <= 64`),
     check('backtest_run_runner_commit_length', sql`char_length(${t.runnerCommit}) <= 64`),
     check('backtest_run_store_fetched_length', sql`char_length(${t.storeFetched}) <= 500`),
-    check('backtest_run_note_length', sql`char_length(${t.runNote}) <= 1500`),
+    check('backtest_run_note_length', sql`char_length(${t.runNote}) <= 1600`),
     check(
       'backtest_run_claimed_under',
       sql`${t.claimedUnder} is null or ${t.claimedUnder} in ('railway', 'studio')`,

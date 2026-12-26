@@ -14,7 +14,7 @@ CREATE TABLE "group_membership_held" (
 --> statement-breakpoint
 ALTER TABLE "backtest_run" DROP CONSTRAINT "backtest_run_note_length";--> statement-breakpoint
 ALTER TABLE "group_membership_held" ADD CONSTRAINT "group_membership_held_instrument_id_instrument_id_fk" FOREIGN KEY ("instrument_id") REFERENCES "public"."instrument"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "backtest_run" ADD CONSTRAINT "backtest_run_note_length" CHECK (char_length("backtest_run"."run_note") <= 1500);;--> statement-breakpoint
+ALTER TABLE "backtest_run" ADD CONSTRAINT "backtest_run_note_length" CHECK (char_length("backtest_run"."run_note") <= 1600);;--> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON "group_membership_held" TO tm_secrets;--> statement-breakpoint
 GRANT SELECT ON "group_membership_held" TO tm_app;--> statement-breakpoint
 INSERT INTO "group_membership_held" ("group_id", "symbol", "from_date", "to_date", "instrument_id", "served")
