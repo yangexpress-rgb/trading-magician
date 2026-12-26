@@ -299,7 +299,7 @@ export const isOff = (c: StretchCheck): boolean => c.price + c.onlyHeld + c.only
 export const MEMBERS_FROM = '2016-01-04';
 
 /**
- * Stays looked into on 2026-12-26 that raise no alert every night (N878), by the ticker in the list
+ * Stays looked into on 2026-12-26 that raise no alert every night (N879), by the ticker in the list
  * and the last day as a member. A stay leaves this list when its bars are corrected.
  */
 export const KNOWN_STAYS: readonly { symbol: string; to: string; why: string }[] = [
@@ -339,7 +339,7 @@ export const KNOWN_STAYS: readonly { symbol: string; to: string; why: string }[]
   },
 ];
 
-/** Every member's stay, asked and compared, as the nightly check tells the app (N878). */
+/** Every member's stay, asked and compared, as the nightly check tells the app (N879). */
 export async function membersCheck(
   sql: Sql,
   vendor: Pick<MarketDataVendor, 'dailyBars'>,

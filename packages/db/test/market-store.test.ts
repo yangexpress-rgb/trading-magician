@@ -301,7 +301,7 @@ describe('Market data store coverage (N816)', () => {
     expect(await night(good)).toHaveLength(2);
     // A check that failed and knows of no difference opens nothing.
     expect(await night({ ...good, fiveMinute: null, failed: 'Alpaca went away' })).toHaveLength(2);
-    // An index member with another company's bars alerts though every price matches (N878).
+    // An index member with another company's bars alerts though every price matches (N879).
     const stay = { symbol: 'DD', from: '2016-01-04', to: '2017-08-31', days: 420 };
     const members = { stays: 987, differing: [], known: [{ ...stay, why: 'known' }], failed: null };
     expect(await night({ ...good, members })).toHaveLength(2);

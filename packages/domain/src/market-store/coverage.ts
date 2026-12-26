@@ -96,7 +96,7 @@ export const MarketStorePriceDifference = z.object({
 });
 export type MarketStorePriceDifference = z.infer<typeof MarketStorePriceDifference>;
 
-/** A member's stay in an index whose stored bars are not the ones of the company it was (N878). */
+/** A member's stay in an index whose stored bars are not the ones of the company it was (N879). */
 export const MarketStoreMemberStay = z.object({
   symbol: text(40).min(1),
   from: day,
@@ -130,7 +130,7 @@ export const MarketStorePriceCheck = z.object({
     })
     .optional(),
   /**
-   * Whether the bars of every S&P 500 and Nasdaq-100 member since 2016 are that company's (N878):
+   * Whether the bars of every S&P 500 and Nasdaq-100 member since 2016 are that company's (N879):
    * Alpaca is asked who had the ticker then. Absent from a store that does not check it.
    */
   members: z

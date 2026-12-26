@@ -483,7 +483,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
         expect(text).toContain('5 membership stretches, 5 comparisons: 1 differ');
         expect(text).toContain('MID sp500 2024-06-04 to 2024-06-14, held as MID (by both): 9 days');
         expect(stretchCsv(checks).trim().split('\n')).toHaveLength(6);
-        // The nightly check tells it, unless the stay is a known one (N878).
+        // The nightly check tells it, unless the stay is a known one (N879).
         const input = { from: '2024-06-04', to: '2024-06-14' };
         const line = { symbol: 'MID', from: '2024-06-04', to: '2024-06-14', days: 9 };
         const night = await membersCheck(db, then, input);
@@ -547,7 +547,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     );
   });
 
-  it("takes a later owner's splits out of a former member's adjusted prices (N878)", () => {
+  it("takes a later owner's splits out of a former member's adjusted prices (N879)", () => {
     // Raw 60 to 69.9; a dividend of 1% on day 6, and the later owner's 1-for-1,000 on every day.
     const round = (x: number) => Math.round(x * 100) / 100;
     const list = Array.from({ length: 10 }, (_, k) => {

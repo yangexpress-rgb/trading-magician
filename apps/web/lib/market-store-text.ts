@@ -107,12 +107,12 @@ export function differenceText(d: MarketStorePriceDifference): string {
   return `${d.symbol} · ${size}, ${how}: ${count(d.bars)} ${d.bars === 1 ? 'bar' : 'bars'}, the first on ${d.first.slice(0, 10)}`;
 }
 
-/** "PARA, a member 2022-02-17 to 2025-08-06: 869 days with another company's bars or none" (N878) */
+/** "PARA, a member 2022-02-17 to 2025-08-06: 869 days with another company's bars or none" (N879) */
 export function memberStayText(s: MarketStoreMemberStay): string {
   return `${s.symbol}, a member ${s.from} to ${s.to}: ${count(s.days)} ${s.days === 1 ? 'day' : 'days'} with another company’s bars or none`;
 }
 
-/** What the check of index members did (N878). */
+/** What the check of index members did (N879). */
 export function membersCheckText(m: NonNullable<MarketStorePriceCheck['members']>): string {
   if (m.failed) return `Not finished: ${m.failed}`;
   const off = m.differing.length + m.known.length;

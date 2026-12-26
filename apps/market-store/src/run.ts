@@ -924,7 +924,7 @@ async function nightlyPrices(
 }
 
 /**
- * Whether every index member's bars are that company's (N878). Null while no member list is held.
+ * Whether every index member's bars are that company's (N879). Null while no member list is held.
  * When Alpaca cannot be asked, what was found the last time still counts.
  */
 async function nightlyMembers(

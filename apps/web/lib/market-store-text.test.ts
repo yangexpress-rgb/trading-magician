@@ -45,7 +45,7 @@ describe('Market data store words (N816)', () => {
     ]);
   });
 
-  it('says whether every index member has its own bars (N878)', () => {
+  it('says whether every index member has its own bars (N879)', () => {
     const stay = { symbol: 'PARA', from: '2022-02-17', to: '2025-08-07', days: 869 };
     const members = { stays: 987, differing: [stay], known: [], failed: null };
     expect(membersCheckText(members)).toBe(

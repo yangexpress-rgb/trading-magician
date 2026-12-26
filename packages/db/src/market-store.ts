@@ -97,7 +97,7 @@ async function judgePrices(
   summary: MarketStoreCoveragePush,
 ): Promise<string | undefined> {
   const { prices } = summary;
-  // A member's stay under another company's bars counts too (N878): asking by ticker, as the rest
+  // A member's stay under another company's bars counts too (N879): asking by ticker, as the rest
   // of the check does, finds the same wrong bars on both sides.
   const stays = prices?.members?.differing ?? [];
   const differing = (prices?.differing ?? 0) + stays.reduce((a, s) => a + s.days, 0);
