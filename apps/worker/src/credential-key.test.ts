@@ -13,7 +13,10 @@ import { awsKmsCalls, kmsKey, loadCredentialKey, type KmsCalls } from './credent
 import { loadWorkerEnv } from './env';
 
 const ARN = 'arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab';
+// Both pairs are made while the file loads: finding the primes takes seconds on a busy machine,
+// which is no part of what a test times.
 const pair = generateCredentialKeyPair();
+const other = generateCredentialKeyPair();
 const AAD = 'user-1:credential-1:alpaca';
 
 /**
@@ -88,7 +91,6 @@ describe('credential key in AWS KMS (ADR 0035)', () => {
   });
 
   it('refuses a value sealed under another key without calling KMS', async () => {
-    const other = generateCredentialKeyPair();
     const sealed = sealSecret(other.publicKey, 'value', AAD);
     const { kms, calls } = fakeKms();
     const key = await kmsKey(ARN, kms);
