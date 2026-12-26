@@ -468,7 +468,21 @@ pnpm --filter @tm/market-store cli compare --explain --symbols CCEP --from 2017-
   Alpaca's price lies in that range; every other one is printed.
 - **With days** (at most 31 days and 5 symbols; three requests a symbol) it shows those bars raw and
   adjusted: as kept, as worked out, and as Alpaca has them now, with the events listed around them and
-  the factor used for each.
+  the factor used for each. With `--ticker-on 2017-08-31` it also shows the raw bars of the company
+  that had the ticker on that day, and with `--ticker-on -` the ticker's own bars without its renames
+  (N877, one more request a symbol). Alpaca joins a company's days under all its tickers, so DD before
+  2017-09-01 is Dow Chemical there, not DuPont.
+
+**Is a member's bar that member's? (N877)** `compare --companies` asks Alpaca for every stay of a
+ticker in the S&P 500 or the Nasdaq-100 since 2016-01-04 (`--from`, `--symbols`), as of the stay's last
+day, and compares all its raw daily bars with what the store holds: under the app's instrument for the
+member and under today's holder of the ticker. It prints each stay that differs, and each pair of
+members that hold the same bars, which is one company held twice (CCE and CCEP in early 2016). A check
+that asks by ticker cannot see such a fault, because Alpaca gives it the same answer the store got. It
+takes one request a stay, only reads, and ends with 2 when a stay differs. A stay that differs is asked
+for twice more, as of ten days before its end and of its first day, since the lists are a few days off.
+With `--export DIR` it writes the own bars of the former members the first run found (`FORMER_MEMBERS`),
+daily and by the minute, to files for trials on copies; it stores nothing.
 
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every

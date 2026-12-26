@@ -249,6 +249,7 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
     from: string,
     to: string,
     adjustment: Adjustment,
+    tickerOn?: string,
   ): Promise<Fetched<Map<string, VendorBar[]>>> {
     const out = new Map<string, VendorBar[]>();
     let requests = 0;
@@ -267,6 +268,7 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
           end: new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 86_400_000).toISOString(),
           adjustment: ADJUST[adjustment],
           feed: ALPACA_FEED,
+          ...(tickerOn ? { asof: tickerOn } : {}),
           limit: 10_000,
           sort: 'asc',
           page_token: token,
@@ -288,7 +290,7 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
     dailyBars: bars,
     optionsFeed: ALPACA_OPTIONS_FEED,
 
-    async intradayBars(symbols, timeframe, start, end, onPage, adjustment = 'raw') {
+    async intradayBars(symbols, timeframe, start, end, onPage, adjustment = 'raw', tickerOn) {
       let requests = 0;
       for (let at = 0; at < symbols.length; at += BAR_BATCH) {
         const batch = symbols.slice(at, at + BAR_BATCH);
@@ -304,6 +306,7 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
             end,
             adjustment,
             feed: ALPACA_FEED,
+            ...(tickerOn ? { asof: tickerOn } : {}),
             limit: BAR_PAGE,
             sort: 'asc',
             page_token: token,

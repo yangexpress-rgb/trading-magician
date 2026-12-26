@@ -20,6 +20,17 @@ import {
   explainedText,
   isTie,
 } from '../src/explain';
+import {
+  checkStretches,
+  compareStretch,
+  FORMER_MEMBERS,
+  findTwins,
+  isOff,
+  memberBars,
+  memberStretches,
+  stretchCsv,
+  stretchText,
+} from '../src/companies';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { lastPriceCheck } from '../src/report';
 import {
@@ -395,6 +406,161 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     expect(found.events[0]).toMatchObject({ exDate: SPLIT_DAY });
     expect(found.events[0]!.listed).toContain('AAA forward_split');
     expect(daysCsv(found).trim().split('\n')).toHaveLength(1 + 3 * 8 + 1);
+  });
+
+  it('asks for the company that had the ticker on a day, when told to (N877)', async () => {
+    const aaa = (await scopeInstruments(sql)).find((i) => i.symbol === 'AAA')!;
+    const asked: (string | undefined)[] = [];
+    const other: Pick<MarketDataVendor, 'dailyBars'> = {
+      async dailyBars(symbols, from, to, adjustment, tickerOn) {
+        asked.push(tickerOn);
+        const r = await daily.dailyBars(symbols, from, to, adjustment);
+        if (tickerOn)
+          r.data = new Map([...r.data].map(([s, l]) => [s, l.map((b) => ({ ...b, c: 7 }))]));
+        return r;
+      },
+    };
+    const window = { from: '2024-06-06', to: '2024-06-07', asOf: '2024-06-14' };
+    await explainDays(sql, other, aaa, window);
+    expect(asked).toEqual([undefined, undefined, undefined]);
+    const found = await explainDays(sql, other, aaa, { ...window, tickerOn: '2024-06-06' });
+    expect(asked.slice(3)).toEqual([undefined, undefined, undefined, '2024-06-06']);
+    const then = found.bars.filter((b) => b.source === 'alpaca by day');
+    expect(then.map((b) => [b.day, b.adjustment, b.bar.c])).toEqual([
+      ['2024-06-06', 'raw', 7],
+      ['2024-06-07', 'raw', 7],
+    ]);
+  });
+
+  it("finds a member whose bars are another company's, and one held twice (N877)", async () => {
+    await sql
+      .begin(async (tx) => {
+        const db = tx as unknown as Sql;
+        // BIG was a member under a former ticker too, and AAA left on June 7.
+        await tx`UPDATE store.membership_period SET to_date = '2024-06-07' WHERE symbol = 'AAA'`;
+        await tx`INSERT INTO store.membership_period
+                   SELECT group_id, 'OLD', app_instrument_id, from_date, '2024-06-06', vendor, feed,
+                          fetched_at, batch_id FROM store.membership_period WHERE symbol = 'BIG'`;
+        await tx`UPDATE store.membership_period SET from_date = '2024-06-06' WHERE symbol = 'BIG'`;
+        // MID holds what BIG holds.
+        await tx`UPDATE store.bar_1d_raw m SET o = b.o, h = b.h, l = b.l, c = b.c, v = b.v
+                   FROM store.bar_1d_raw b, store.instrument i, store.instrument j
+                  WHERE m.instrument_id = i.instrument_id AND i.symbol = 'MID'
+                    AND b.instrument_id = j.instrument_id AND j.symbol = 'BIG' AND b.day = m.day`;
+        const asked: string[] = [];
+        const then: Pick<MarketDataVendor, 'dailyBars'> = {
+          async dailyBars(symbols, from, to, adjustment, tickerOn) {
+            asked.push(`${symbols.join()} ${from} ${to} ${adjustment} ${tickerOn}`);
+            const own = symbols[0] === 'OLD' ? 'BIG' : symbols[0]!;
+            const r = await daily.dailyBars([own], from, to, adjustment);
+            const list = r.data.get(own)!;
+            return { ...r, data: new Map([[symbols[0]!, list]]) };
+          },
+        };
+        const stretches = await memberStretches(db, '2024-06-04', '2024-06-14');
+        const { checks, requests } = await checkStretches(db, then, stretches);
+        // MID differs and is asked again as of ten days before and of its first day, the same here.
+        expect(requests).toBe(6);
+        // Each is asked who had the ticker on its last day in the index.
+        expect(asked).toContain('AAA 2024-06-04 2024-06-06 raw 2024-06-06');
+        expect(asked).toContain('OLD 2024-06-04 2024-06-05 raw 2024-06-05');
+        expect(asked).toContain('BIG 2024-06-06 2024-06-14 raw 2024-06-14');
+        const of = (s: string) => checks.find((c) => c.symbol === s)!;
+        expect(of('AAA')).toMatchObject({ by: 'both', held: 3, same: 3, price: 0 });
+        expect(of('OLD')).toMatchObject({ by: 'instrument', heldAs: 'BIG', held: 2, same: 2 });
+        expect(checks.filter(isOff).map((c) => c.symbol)).toEqual(['MID']);
+        expect(of('MID')).toMatchObject({
+          price: 9,
+          firstOff: '2024-06-04',
+          lastOff: '2024-06-14',
+        });
+        const twins = await findTwins(db, '2024-06-04');
+        expect(twins).toMatchObject([{ days: 9, first: '2024-06-04', last: '2024-06-14' }]);
+        expect([twins[0]!.a, twins[0]!.b].sort()).toEqual(['BIG', 'MID']);
+        const text = stretchText(checks, twins).join('\n');
+        expect(text).toContain('5 membership stretches, 5 comparisons: 1 differ');
+        expect(text).toContain('MID sp500 2024-06-04 to 2024-06-14, held as MID (by both): 9 days');
+        expect(stretchCsv(checks).trim().split('\n')).toHaveLength(6);
+        throw new Error('rolled back');
+      })
+      .catch((e: Error) => expect(e.message).toBe('rolled back'));
+  });
+
+  it("writes a former member's own bars in order, asked as of its last day (N877)", async () => {
+    const asked: string[] = [];
+    const files = { daily: [] as string[], minutes: [] as string[] };
+    const { requests } = await memberBars(
+      {
+        dailyBars: (symbols, from, to, adjustment, on) => {
+          asked.push(`1Day ${adjustment} ${on}`);
+          return daily.dailyBars(symbols, from, to, adjustment);
+        },
+        intradayBars: (symbols, timeframe, start, end, onPage, adjustment, on) => {
+          asked.push(`${timeframe} ${start} ${end} ${adjustment} ${on}`);
+          return intraday.intradayBars(symbols, timeframe, start, end, onPage, adjustment);
+        },
+      },
+      [{ ticker: 'AAA', last: '2024-06-12', name: 'A' }],
+      '2024-03-08',
+      {
+        daily: (l) => void files.daily.push(...l),
+        minutes: (l) => void files.minutes.push(...l),
+      },
+    );
+    expect(requests).toBe(5);
+    expect(asked).toEqual([
+      '1Day raw 2024-06-12',
+      '1Day split 2024-06-12',
+      '1Day all 2024-06-12',
+      '1Min 2024-03-08T05:00:00.000Z 2024-06-07T03:59:59.000Z raw 2024-06-12',
+      '1Min 2024-06-07T04:00:00.000Z 2024-06-13T03:59:59.000Z raw 2024-06-12',
+    ]);
+    expect(files.daily).toHaveLength(21);
+    expect(files.daily[0]).toBe('AAA,2024-06-04,raw,1208.55,1208.55,1208.55,1208.55,1000');
+    expect(files.daily[7]).toBe('AAA,2024-06-04,split,120.85,120.85,120.85,120.85,10000');
+    expect(files.minutes).toHaveLength(28);
+    // 12:00 UTC is 8:00 in New York in June.
+    expect(files.minutes[0]).toBe('AAA,2024-06-04,480,1208.55,1000');
+    expect(files.minutes.at(-1)).toBe('AAA,2024-06-12,575,121.25,1000');
+    expect(FORMER_MEMBERS.map((m) => m.ticker)).toEqual(
+      [...FORMER_MEMBERS.map((m) => m.ticker)].sort(),
+    );
+  });
+
+  it('counts days only one side has, and volumes apart from prices (N877)', () => {
+    const b = (day: string, c: number, v = 100) => ({
+      t: `${day}T04:00:00Z`,
+      o: 1,
+      h: 9,
+      l: 1,
+      c,
+      v,
+      n: 1,
+      vw: 1,
+    });
+    const held = [b('2024-06-04', 5), b('2024-06-05', 5, 101), b('2024-06-06', 6)].map((x) => ({
+      day: x.t.slice(0, 10),
+      t: x.t,
+      o: '1',
+      h: '9.00',
+      l: '1',
+      c: String(x.c),
+      v: String(x.v),
+    }));
+    expect(
+      compareStretch(held, [[b('2024-06-04', 4), b('2024-06-05', 5), b('2024-06-07', 6)]]),
+    ).toEqual({
+      held: 3,
+      asked: 3,
+      same: 0,
+      price: 1,
+      volume: 1,
+      onlyHeld: 1,
+      onlyAsked: 1,
+      firstOff: '2024-06-04',
+      lastOff: '2024-06-07',
+      worst: 0.25,
+    });
   });
 
   it('checks a sample every night, and asks again until what differed matches', async () => {

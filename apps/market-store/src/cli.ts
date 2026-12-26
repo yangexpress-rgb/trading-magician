@@ -1,7 +1,9 @@
 #!/usr/bin/env -S npx tsx
-import { writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { gzipSync } from 'node:zlib';
 import { addDays, nyDate } from '@tm/domain';
 import { COMPARE_SAMPLE, ROUNDING_CANDIDATES, runCompare } from './compare';
 import {
@@ -70,6 +72,16 @@ import {
   type GapRow,
 } from './report';
 import { must } from './util';
+import {
+  checkStretches,
+  findTwins,
+  FORMER_MEMBERS,
+  isOff,
+  memberBars,
+  memberStretches,
+  stretchCsv,
+  stretchText,
+} from './companies';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
 import {
   mismatchCsv,
@@ -144,7 +156,16 @@ import { scopeInstruments } from './universe';
  *   compare --explain --symbols A --from D --to D
  *                                  those days' bars as kept, as worked out and as Alpaca has them
  *                                  now, raw and adjusted, and the events around them (at most 31
- *                                  days and 5 symbols)
+ *                                  days and 5 symbols). With --ticker-on D, or - for no renames,
+ *                                  also the raw bars of the company that had the ticker that day
+ *                                  (N877)
+ *   compare --companies [--from D] [--symbols A,B]
+ *                                  every stay of a member in the S&P 500 or the Nasdaq-100 since
+ *                                  D (2016-01-04): Alpaca's raw daily bars of the company that had
+ *                                  the ticker on the stay's last day against the stored ones, and
+ *                                  the members held twice; ends with 2 if one differs (N877).
+ *                                  With --export DIR instead: the own bars of the former members
+ *                                  found so, daily and by the minute, in files; stores nothing
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -340,7 +361,12 @@ async function compareWide(
 async function compareExplain(
   e: Env,
   sql: Sql,
-  input: { symbols: string[] | undefined; from: string | undefined; to: string | undefined },
+  input: {
+    symbols: string[] | undefined;
+    from: string | undefined;
+    to: string | undefined;
+    tickerOn: string | undefined;
+  },
 ): Promise<number> {
   const now = new Date();
   const asOf = nyDate(now);
@@ -351,7 +377,7 @@ async function compareExplain(
     ? scope.filter((i) => input.symbols?.includes(i.symbol))
     : scope;
   const name = join(logDir(e.home), `compare-explain-${now.toISOString().replace(/[:.]/g, '')}`);
-  const { from, to } = input;
+  const { from, to, tickerOn } = input;
   if (from || to) {
     if (!from || !to || !input.symbols?.length)
       throw new Error('Days need --symbols, --from and --to');
@@ -362,7 +388,9 @@ async function compareExplain(
       const vendor = await vendorFor(e, true);
       const found = [];
       for (const i of instruments)
-        found.push(await explainDays(sql, vendor, i, { from, to, asOf }));
+        found.push(
+          await explainDays(sql, vendor, i, { from, to, asOf, ...(tickerOn ? { tickerOn } : {}) }),
+        );
       return found;
     });
     const text = daysCsv({
@@ -378,6 +406,59 @@ async function compareExplain(
   await writeFile(`${name}.csv`, explainedCsv(rows), { mode: 0o600 });
   for (const line of explainedText(rows)) out(line);
   out(`Every figure: ${name}.csv`);
+  return 0;
+}
+
+/** `compare --companies` (N877): are the members' bars those of the member? Only reads. */
+async function compareCompanies(
+  e: Env,
+  sql: Sql,
+  input: { symbols: string[] | undefined; from: string },
+): Promise<number> {
+  const now = new Date();
+  const name = join(logDir(e.home), `compare-companies-${now.toISOString().replace(/[:.]/g, '')}`);
+  const stretches = await memberStretches(sql, input.from, lastFinalDay(now), input.symbols);
+  if (!stretches.length) throw new Error('No membership stretch in those days');
+  const bars = ['index,ticker,asked_on,day,open,high,low,close,volume'];
+  const { checks, requests } = await withRunLock(sql, async () =>
+    checkStretches(sql, await vendorFor(e, true), stretches, (s, asked, found) => {
+      if (found.some(isOff))
+        for (const b of asked)
+          bars.push([s.group, s.symbol, s.to, b.t.slice(0, 10), b.o, b.h, b.l, b.c, b.v].join(','));
+    }),
+  );
+  const twins = await findTwins(sql, input.from);
+  await writeFile(`${name}.csv`, stretchCsv(checks), { mode: 0o600 });
+  await writeFile(`${name}-bars.csv`, `${bars.join('\n')}\n`, { mode: 0o600 });
+  for (const line of stretchText(checks, twins)) out(line);
+  out(
+    `${requests} requests. Every stretch: ${name}.csv; Alpaca's bars where they differ: ${name}-bars.csv`,
+  );
+  return checks.some(isOff) ? 2 : 0;
+}
+
+/** `compare --companies --export DIR` (N877): the former members' own bars in files, for trials. */
+async function exportCompanies(e: Env, sql: Sql, dir: string, from: string): Promise<number> {
+  const daily = ['ticker,day,adjustment,open,high,low,close,volume'];
+  const minutes = ['ticker,day,minute,close,volume'];
+  const { requests } = await withRunLock(sql, async () =>
+    memberBars(await vendorFor(e, true), FORMER_MEMBERS, from, {
+      daily: (lines) => void lines.forEach((l) => daily.push(l)),
+      minutes: (lines) => void lines.forEach((l) => minutes.push(l)),
+    }),
+  );
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  for (const [name, lines] of [
+    ['members-daily.csv', daily],
+    ['members-minutes.csv.gz', minutes],
+  ] as const) {
+    const text = `${lines.join('\n')}\n`;
+    const body = name.endsWith('.gz') ? gzipSync(text) : Buffer.from(text);
+    await writeFile(join(dir, name), body, { mode: 0o600, flag: 'wx' });
+    const sha = createHash('sha256').update(body).digest('hex');
+    out(`${join(dir, name)}: ${lines.length - 1} bars, sha256 ${sha}`);
+  }
+  out(`${requests} requests; nothing was stored.`);
   return 0;
 }
 
@@ -860,12 +941,21 @@ async function main(argv: string[]): Promise<number> {
             refit: f.has('refit'),
           }),
         );
+      if (f.has('companies'))
+        return withStore(e, (sql) => {
+          const from = date(f.str('from'), 'from') ?? '2016-01-04';
+          const dir = f.str('export');
+          return dir === undefined
+            ? compareCompanies(e, sql, { symbols: list(f.str('symbols')), from })
+            : exportCompanies(e, sql, resolve(dir), from);
+        });
       if (f.has('explain'))
         return withStore(e, (sql) =>
           compareExplain(e, sql, {
             symbols: list(f.str('symbols')),
             from: date(f.str('from'), 'from'),
             to: date(f.str('to'), 'to'),
+            tickerOn: f.str('ticker-on') === '-' ? '-' : date(f.str('ticker-on'), 'ticker-on'),
           }),
         );
       const symbols =

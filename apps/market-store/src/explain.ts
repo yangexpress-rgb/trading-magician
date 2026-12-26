@@ -230,7 +230,8 @@ export interface DayBar {
   symbol: string;
   day: string;
   adjustment: Adjustment;
-  source: 'kept' | 'worked out' | 'alpaca now';
+  /** `alpaca by day`: asked for the company behind the ticker on a day (N877). */
+  source: 'kept' | 'worked out' | 'alpaca now' | 'alpaca by day';
   bar: VendorBar;
 }
 
@@ -250,7 +251,7 @@ export async function explainDays(
   sql: Sql,
   vendor: Pick<MarketDataVendor, 'dailyBars'> | null,
   instrument: ScopeInstrument,
-  window: { from: string; to: string; asOf: string },
+  window: { from: string; to: string; asOf: string; tickerOn?: string },
 ): Promise<{ bars: DayBar[]; events: NearEvent[] }> {
   const { symbol, instrumentId } = instrument;
   const { bars: held, events } = await heldBars(sql, instrumentId);
@@ -274,6 +275,17 @@ export async function explainDays(
       for (const b of now.data.get(symbol) ?? [])
         add('alpaca now', dayOf.get(b.t) ?? b.t.slice(0, 10), b);
     }
+  }
+  if (vendor && window.tickerOn) {
+    const then = await vendor.dailyBars([symbol], window.from, window.to, 'raw', window.tickerOn);
+    for (const b of then.data.get(symbol) ?? [])
+      bars.push({
+        symbol,
+        day: dayOf.get(b.t) ?? b.t.slice(0, 10),
+        adjustment: 'raw',
+        source: 'alpaca by day',
+        bar: b,
+      });
   }
   const listed = await sql<{ ex: string; text: string }[]>`
     SELECT a.ex_date::text AS ex,
