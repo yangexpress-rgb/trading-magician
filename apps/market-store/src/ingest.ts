@@ -1,5 +1,6 @@
 import { addDays, nyDate } from '@tm/domain';
 import type { Adjustment, VendorBar } from './adjust';
+import { madeWorse, type MadeWorse } from './compare-wide';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import {
   computeFactors,
@@ -554,6 +555,8 @@ export interface RecomputeResult {
   /** Prices of Alpaca's split-and-dividend bars, and those the factors reproduce. */
   prices: number;
   reproduced: number;
+  /** Stocks that keep the factors they had, as the new ones fit Alpaca's daily bars worse (N875). */
+  keptFormer: MadeWorse[];
 }
 
 /** An instrument's daily bars with both of Alpaca's adjusted versions, for days that have all three. */
@@ -716,6 +719,9 @@ export async function refitEvents(
  * Recomputes each instrument's factors from its raw closes and actions, corrected where Alpaca's
  * own adjusted bars show another factor (`served.ts`); a changed set gets a new set number and a
  * dated readjustment row.
+ *
+ * Every stock with a changed set is checked on all its daily bars first (N875): readers use a stored
+ * set at once, so one that fits Alpaca's bars worse than the present one is not stored.
  */
 export async function recomputeFactors(
   sql: Sql,
@@ -738,15 +744,37 @@ export async function recomputeFactors(
   let prices = 0;
   let reproduced = 0;
   let corrected = 0;
-  for await (const { id, current, before, read } of workedOut(sql, ids, input)) {
+  const all: (WorkedOut & { digest: string })[] = [];
+  for await (const w of workedOut(sql, ids, input))
+    all.push({ ...w, digest: factorDigest(w.read.rows) });
+  const changedIds = all.filter((w) => w.current?.digest !== w.digest).map((w) => w.id);
+  const holders = changedIds.length
+    ? await sql<{ id: string; holder: string; symbol: string }[]>`
+        SELECT i.instrument_id AS id, h.instrument_id AS holder, h.symbol
+          FROM store.instrument i
+          JOIN store.instrument h ON h.instrument_id = coalesce(i.ticker_of, i.instrument_id)
+         WHERE i.instrument_id IN ${sql(changedIds)} ORDER BY h.symbol`
+    : [];
+  const keptFormer = await madeWorse(
+    sql,
+    [...new Map(holders.map((h) => [h.holder, h])).values()].map((h) => ({
+      instrumentId: Number(h.holder),
+      symbol: h.symbol,
+    })),
+    input.asOf,
+    new Map(all.map((w) => [w.id, w.read.rows])),
+  );
+  // A ticker's owners are adjusted as one series, so they keep their sets together.
+  const kept = new Set(keptFormer.map((k) => k.instrumentId));
+  const keeps = new Set(holders.filter((h) => kept.has(Number(h.holder))).map((h) => Number(h.id)));
+  for (const { id, current, before, read, digest } of all) {
     const { rows } = read;
     prices += read.prices;
     reproduced += read.after;
     if (read.corrected) corrected += 1;
     unpriced += rows.filter((r) => r.status === 'unpriced').length;
     served += rows.filter((r) => r.status === 'vendor_adjusted').length;
-    const digest = factorDigest(rows);
-    if (current?.digest === digest) continue;
+    if (current?.digest === digest || keeps.has(id)) continue;
     const setNo = (current?.set_no ?? 0) + 1;
     const changes = factorChanges(before, rows);
     await sql.begin(async (tx) => {
@@ -810,8 +838,13 @@ export async function recomputeFactors(
       `Factors reproduce ${reproduced} of ${prices} of Alpaca's adjusted prices; ` +
         `its bars corrected ${corrected} instruments.`,
     );
-  return { instruments: ids.length, readjusted, unpriced, served, prices, reproduced };
+  for (const k of keptFormer) log(keptText(k));
+  return { instruments: ids.length, readjusted, unpriced, served, prices, reproduced, keptFormer };
 }
+
+export const keptText = (k: MadeWorse) =>
+  `${k.symbol} keeps its former factors: with the new ones ${k.after} daily bars would differ from ` +
+  `Alpaca's, with these ${k.before} do.`;
 
 export async function loadFactorRows(sql: Sql, id: number, setNo: number): Promise<FactorRow[]> {
   const rows = await sql<

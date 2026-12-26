@@ -1,15 +1,41 @@
 import { tradingDays, type BarRequest } from '@tm/domain';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { VendorBar } from '../src/adjust';
 import type { Instrument, UniverseSource } from '../src/cloud';
 import { checkDaily } from '../src/compare-wide';
+import { recomputeFactors } from '../src/ingest';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { createStoreHistory } from '../src/read';
 import { gapList } from '../src/report';
-import { backfillDaily, backfillMinute, updateNightly, type RunContext } from '../src/run';
+import {
+  backfillDaily,
+  backfillMinute,
+  checkEveryStock,
+  updateNightly,
+  type RunContext,
+} from '../src/run';
 import { checkTickers, splitReusedTickers } from '../src/tickers';
+import type * as served from '../src/served';
 import { scopeInstruments } from '../src/universe';
 import type { IntradayVendor, MarketDataVendor, VendorAction, VendorListing } from '../src/vendor';
+
+/** When on, every set of factors worked out is wrong by a half, as a fault in the code would be. */
+const fault = vi.hoisted(() => ({ on: false }));
+vi.mock('../src/served', async (original) => {
+  const real = await original<typeof served>();
+  return {
+    ...real,
+    rowsAsServed: (input: Parameters<typeof real.rowsAsServed>[0]) => {
+      const read = real.rowsAsServed(input);
+      if (!fault.on) return read;
+      const half = (x: string) => String(Number(x) / 2);
+      return {
+        ...read,
+        rows: read.rows.map((r) => ({ ...r, splitRatio: half(r.splitRatio) })),
+      };
+    },
+  };
+});
 
 /**
  * A ticker two companies had (N837), on a real Postgres against a stand-in for Alpaca that, like
@@ -305,6 +331,9 @@ describe.skipIf(!server)('a ticker two companies had (N837)', () => {
     const r = await splitReusedTickers(ctx());
     expect(r.splits).toHaveLength(1);
     expect(r.splits[0]).toMatchObject({ symbol: 'REUSE', first: FIRST, dailyBars: 34, actions: 2 });
+    // Every stock was checked before the version ended (N875).
+    expect(r.everyStock).toMatchObject({ stocks: 3, open: [] });
+    expect(r.keptFormer).toEqual([]);
     for (const table of ['store.bar_1d_raw', 'store.auction_1d_raw', 'store.intraday_day']) {
       const rows = await held(table);
       expect(
@@ -430,5 +459,58 @@ describe.skipIf(!server)('a ticker two companies had (N837)', () => {
       { former: false, ex: '2024-06-10', ratio: '0.5' },
       { former: false, ex: '2024-06-17', ratio: '0.5' },
     ]);
+  });
+
+  it('stores no factors that fit the bars worse than the ones held, and says so (N875)', async () => {
+    const sets = async () =>
+      (
+        await sql<{ id: string; n: number }[]>`
+          SELECT instrument_id AS id, set_no AS n FROM store.factor_set
+           WHERE is_current ORDER BY instrument_id`
+      ).map((r) => [r.id, r.n]);
+    const before = await sets();
+    const fine = await checkEveryStock(ctx());
+    expect(fine.stocks).toBe(3);
+    expect(fine.open).toEqual([]);
+
+    fault.on = true;
+    now = new Date('2024-06-19T03:00:00Z');
+    for (const s of ['REUSE', 'HALT', 'SPY']) raw[s]!.push(bar('2024-06-18', 100));
+    const lines: string[] = [];
+    const night = await updateNightly({ ...ctx(), log: (l) => lines.push(l) });
+    fault.on = false;
+    // Both companies' sets stay as they were; the update names the stock and fails for it.
+    expect(night.factors.keptFormer).toMatchObject([{ symbol: 'REUSE', before: 0 }]);
+    expect(night.factors.keptFormer[0]!.after).toBeGreaterThan(20);
+    expect(night.errors.join()).toContain('REUSE keeps its former factors');
+    expect(lines.join('\n')).toContain('REUSE keeps its former factors');
+    expect(await sets()).toEqual(before);
+    // Every stock is in the night's daily check, and what readers use is right.
+    expect(night.prices.check.daily.stocks).toBe(3);
+    // (The stand-in answers 5-minute requests with minutes: that part is not looked at here.)
+    expect(night.prices.check.differences.filter((d) => d.series === '1d')).toEqual([]);
+    expect((await checkEveryStock(ctx())).open).toEqual([]);
+  });
+
+  it('takes new factors that fit better than wrong ones held, and finds those (N875)', async () => {
+    await sql`UPDATE store.factor f SET split_ratio = f.split_ratio * 2
+      FROM store.factor_set s, store.instrument i
+     WHERE s.instrument_id = f.instrument_id AND s.set_no = f.set_no AND s.is_current
+       AND i.instrument_id = f.instrument_id AND i.symbol = 'REUSE' AND f.split_ratio <> 1`;
+    await sql`UPDATE store.factor_set SET digest = 'wrong' WHERE is_current`;
+    const lines: string[] = [];
+    const wrong = await checkEveryStock({ ...ctx(), log: (l) => lines.push(l) });
+    expect(wrong.open).toMatchObject([{ symbol: 'REUSE' }]);
+    expect(lines.join('\n')).toContain('DIFFERS from Alpaca: REUSE (');
+    const [v] = await sql<{ v: number }[]>`
+      SELECT max(version)::int AS v FROM store.store_version`;
+    const r = await recomputeFactors(sql, {
+      version: v!.v,
+      vendor: 'alpaca',
+      feed: 'sip',
+      asOf: '2024-06-18',
+    });
+    expect(r.keptFormer).toEqual([]);
+    expect((await checkEveryStock(ctx())).open).toEqual([]);
   });
 });

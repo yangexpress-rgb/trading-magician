@@ -27,7 +27,7 @@ import type { IntradayVendor } from './vendor';
  *    rounded by the same code) against Alpaca's own adjusted 5Min bars, asked now.
  *
  * `compare --wide` runs both over the whole store and a fixed choice of stocks; the nightly update
- * runs them on a sample that moves every night. Prices and volume must be equal to the last digit.
+ * runs the daily one on every stock (N875) and the other on a sample that moves. Prices and volume must be equal to the last digit.
  * VWAP and trade counts are counted apart: no back test reads them. So are 5-minute bars outside
  * the regular session, which the app never uses. It reads; it writes nothing to the store.
  */
@@ -41,8 +41,7 @@ export const WIDE_STOCKS = 60;
 /** Of those, stocks with prices under $1 and from $1 to $10, as far as the store holds them. */
 export const WIDE_BELOW_1 = 15;
 export const WIDE_BELOW_10 = 20;
-/** The nightly sample: stocks checked on daily bars, and of those on 5-minute bars. */
-export const NIGHTLY_DAILY = 200;
+/** The nightly sample: stocks checked on 5-minute bars. The daily check takes every stock (N875). */
 export const NIGHTLY_FIVE = 20;
 /** Days after a split on which the nightly check always includes the stock. */
 export const SPLIT_FOLLOW_DAYS = 7;
@@ -339,6 +338,52 @@ export async function checkDaily(
     }
   }
   return tally.done();
+}
+
+/** The stocks with a difference that is not known, and on how many bars. */
+export function openBars(r: Pick<SeriesResult, 'mismatches'>): Map<string, number> {
+  const seen = new Map<string, Set<string>>();
+  for (const m of r.mismatches) {
+    if (m.known) continue;
+    const bars = seen.get(m.symbol) ?? new Set();
+    seen.set(m.symbol, bars.add(`${m.t}|${m.adjustment}`));
+  }
+  return new Map([...seen].map(([symbol, bars]) => [symbol, bars.size]));
+}
+
+/** A stock that new factors would take further from Alpaca's bars than the ones it has. */
+export interface MadeWorse extends ScopeInstrument {
+  /** Bars that differ with the factors it has, and with the new ones. */
+  before: number;
+  after: number;
+}
+
+/** Stocks per check, so no list of differing figures reaches `MISMATCHES_MAX`. */
+const GUARD_BATCH = 10;
+
+/**
+ * The stocks whose daily bars would differ from Alpaca's on more days with `factors` than with the
+ * stored ones (N875). `factors` holds every owner's of these stocks' tickers. It writes nothing.
+ */
+export async function madeWorse(
+  sql: Sql,
+  stocks: readonly ScopeInstrument[],
+  asOf: string,
+  factors: ReadonlyMap<number, readonly EventFactors[]>,
+): Promise<MadeWorse[]> {
+  const out: MadeWorse[] = [];
+  for (let at = 0; at < stocks.length; at += GUARD_BATCH) {
+    const batch = stocks.slice(at, at + GUARD_BATCH);
+    const after = openBars(await checkDaily(sql, batch, asOf, factors));
+    const off = batch.filter((s) => after.has(s.symbol));
+    if (!off.length) continue;
+    const before = openBars(await checkDaily(sql, off, asOf));
+    for (const s of off) {
+      const counts = { before: before.get(s.symbol) ?? 0, after: after.get(s.symbol) ?? 0 };
+      if (counts.after > counts.before) out.push({ ...s, ...counts });
+    }
+  }
+  return out;
 }
 
 /** The days whose bars an adjustment changes. */
@@ -681,7 +726,7 @@ export interface NightlyResult {
 }
 
 /**
- * The nightly check: the next `NIGHTLY_DAILY` stocks on daily bars and the next `NIGHTLY_FIVE` on
+ * The nightly check: every stock on daily bars (N875) and the next `NIGHTLY_FIVE` on
  * one 5-minute session each, a different one every time round. Always with them: every stock with a
  * split in the last week, and whatever differed at the last check, so the app's alert ends only
  * when that very stock matches again. A tie, and what `ACCEPTED` names, is counted apart: no factor
@@ -707,21 +752,10 @@ export async function nightlyPriceCheck(
   const bySymbol = new Map(instruments.map((i) => [i.symbol, i]));
   const splits = await splitsBetween(sql, addDays(input.to, -SPLIT_FOLLOW_DAYS), input.to);
   const before = input.previous?.check.differences ?? [];
-  const one = (list: readonly ScopeInstrument[]) => [
-    ...new Map(list.map((i) => [i.instrumentId, i])).values(),
-  ];
   const held = (symbols: readonly string[]) =>
     symbols.flatMap((s) => bySymbol.get(s) ?? []) as ScopeInstrument[];
 
-  const daily = await checkDaily(
-    sql,
-    one([
-      ...splits,
-      ...held(before.filter((d) => d.series === '1d').map((d) => d.symbol)),
-      ...tonights(order, NIGHTLY_DAILY, night),
-    ]),
-    input.asOf,
-  );
+  const daily = await checkDaily(sql, instruments, input.asOf);
   let five: SeriesResult | null = null;
   let failed: string | null = null;
   let samples: FiveMinuteSample[] = [];
