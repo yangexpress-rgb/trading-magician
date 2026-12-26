@@ -340,7 +340,7 @@ def test_members_only_one_source_prices_are_named_and_are_the_whole_difference(m
 
     def files(t: int, r: np.ndarray) -> np.ndarray:
         a = flat(101, 101, 108, 99)
-        a[:, 40] = [103, 103, 104, 97]
+        a[:, 40] = [103, 103, 104, 95]  # an index path with a range
         a[2] = np.nan
         if t == 2:
             a[0, -6:] = np.nan
@@ -348,7 +348,7 @@ def test_members_only_one_source_prices_are_named_and_are_the_whole_difference(m
 
     def store(t: int, r: np.ndarray) -> np.ndarray:
         a = flat(101, 101, 108, 99)
-        a[:, 40] = [103, 103, 104, 97]
+        a[:, 40] = [103, 103, 104, 95]  # an index path with a range
         a[1] = np.nan
         return a[r]
 
