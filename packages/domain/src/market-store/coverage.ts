@@ -108,6 +108,16 @@ export const MarketStorePriceCheck = z.object({
   /** Bars that differ, in both sizes together. */
   differing: z.number().int().min(0),
   differences: z.array(MarketStorePriceDifference).max(MARKET_STORE_DIFFERENCES_MAX),
+  /**
+   * Differences that are known and count in neither figure above (N865): bars where a price lies on
+   * a half and Alpaca rounded the other way, and bars of Alpaca's looked into and accepted.
+   */
+  known: z
+    .object({
+      ties: z.number().int().min(0),
+      accepted: z.array(z.object({ symbol: text(40).min(1), day, why: text(200) })).max(20),
+    })
+    .optional(),
   /** Why the check, or its 5-minute part, could not be made. */
   failed: text(300).nullable(),
 });

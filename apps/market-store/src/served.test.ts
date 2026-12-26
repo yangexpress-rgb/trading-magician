@@ -215,10 +215,61 @@ describe('factors as Alpaca applied them (N852)', () => {
       [dividend(C, '0.4')],
       first.rows,
     );
-    expect(later.rows.slice(0, 2).map((r) => r.dividendFactor)).toEqual(
-      first.rows.map((r) => r.dividendFactor),
-    );
+    // Bars rounded at another level tell a factor a digit better, and no more than that.
+    expect(later.after).toBe(later.prices);
+    for (const [i, r] of first.rows.entries())
+      expect(Number(later.rows[i]!.dividendFactor) / Number(r.dividendFactor)).toBeCloseTo(1, 6);
     expect(later.rows[2]).toMatchObject({ exDate: C, status: 'ok' });
+  });
+
+  describe('the last ties (N865)', () => {
+    const off = new Decimal(1).plus('4e-7');
+    const applied = (): Applied[] => [
+      { day: A, rest: (c) => paid('0.41')(c).div(off) },
+      { day: B, rest: (c) => paid('0.52')(c).times(off) },
+      { day: C, rest: paid('0.55') },
+    ];
+    const listed = [dividend(A, '0.41'), dividend(B, '0.52'), dividend(C, '0.55')];
+
+    it('take the one constant that gives every price, for their own days alone', () => {
+      const m = market(361, applied());
+      const plain = computeFactors(m.closes, listed, LAST);
+      const r = read(m, listed);
+      expect(r).toMatchObject({ corrected: true, after: r.prices });
+      expect(r.rows.map((x) => x.status)).toEqual(['vendor_adjusted', 'vendor_adjusted', 'ok']);
+      expect(error(m, r.rows)).toBeLessThan(4e-7);
+      // The days before the older dividend keep the constant they had.
+      expect(
+        new Decimal(r.rows[0]!.cumAll).div(plain[0]!.cumAll).minus(1).abs().toNumber(),
+      ).toBeLessThan(2e-7);
+      expect(read(m, listed, r.rows).rows).toEqual(r.rows);
+    });
+
+    it('take a split ratio as Alpaca’s volumes show it', () => {
+      const ratio = new Decimal('0.7843137255');
+      const m = market(61, [{ day: B, split: ratio }]);
+      const days = m.days.map((d, i): ServedDay => {
+        const shares = 40_000_003 + i * 7_919;
+        const { split } = m.by[i]!;
+        return { ...d, volume: [shares, new Decimal(shares).div(split).floor().toNumber()] };
+      });
+      const actions = [act('forward_split', B, { oldRate: '1', newRate: '1.275' })];
+      const [row] = read({ ...m, days }, actions).rows;
+      expect(row!.status).toBe('vendor_adjusted');
+      const off = new Decimal(row!.splitRatio).div(ratio).minus(1).abs().toNumber();
+      expect(off).toBeLessThan(5e-10);
+      for (const { volume } of days.filter((d) => d.day < B))
+        expect(new Decimal(volume![0]).div(row!.splitRatio).floor().toNumber()).toBe(volume![1]);
+      // Without the volumes the prices bear the listed ratio out.
+      expect(read(m, actions).rows).toMatchObject([{ status: 'ok' }]);
+    });
+
+    it('leave a price that no constant near gives', () => {
+      const m = market(90, [{ day: B, rest: paid('0.5') }]);
+      const d = m.days[40]!;
+      m.days[40] = { ...d, all: d.all.map((x) => cents(x + 0.05)) };
+      expect(read(m, [dividend(B, '0.5')]).rows).toMatchObject([{ status: 'ok' }]);
+    });
   });
 
   it('gives way to the listed event when the list catches up', () => {

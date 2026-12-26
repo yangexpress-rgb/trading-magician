@@ -105,3 +105,16 @@ export function differenceText(d: MarketStorePriceDifference): string {
   const how = d.adjustment === 'all' ? 'split and dividend adjusted' : 'split-adjusted';
   return `${d.symbol} · ${size}, ${how}: ${count(d.bars)} ${d.bars === 1 ? 'bar' : 'bars'}, the first on ${d.first.slice(0, 10)}`;
 }
+
+/** What differs for a known reason and raises no alert, one line each (N865). */
+export function knownDifferenceTexts(p: MarketStorePriceCheck): string[] {
+  const { ties = 0, accepted = [] } = p.known ?? {};
+  return [
+    ...(ties > 0
+      ? [
+          `${count(ties)} ${ties === 1 ? 'bar' : 'bars'} with a price exactly between two values, which Alpaca rounded the other way`,
+        ]
+      : []),
+    ...accepted.map((a) => `${a.symbol} on ${a.day}: ${a.why}`),
+  ];
+}

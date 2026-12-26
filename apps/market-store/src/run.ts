@@ -836,16 +836,19 @@ async function nightlyPrices(
       read: ctx.read ?? { rounding: { priceDecimals: null, roundVolume: true } },
       previous,
     });
-    const { daily, fiveMinute, differing, failed } = r.check;
+    const { daily, fiveMinute, failed } = r.check;
     ctx.log(
       `Price check: daily bars ${daily.reproduced}/${daily.bars} as Alpaca's over ${daily.stocks} stocks; ` +
         (fiveMinute
           ? `5-minute bars ${fiveMinute.reproduced}/${fiveMinute.bars} over ${fiveMinute.stocks} stocks.`
           : `no 5-minute bars compared${failed ? ` (${failed})` : ''}.`),
     );
-    for (const m of r.mismatches.slice(0, PRICE_LINES_MAX)) ctx.log(`  DIFFERS ${mismatchText(m)}`);
-    if (differing && r.mismatches.length > PRICE_LINES_MAX)
-      ctx.log(`  and ${r.mismatches.length - PRICE_LINES_MAX} more figures.`);
+    // What counts first, then what is known (N865).
+    const lines = [...r.mismatches].sort((a, b) => Number(!!a.known) - Number(!!b.known));
+    for (const m of lines.slice(0, PRICE_LINES_MAX))
+      ctx.log(`  ${m.known ? 'KNOWN' : 'DIFFERS'} ${mismatchText(m)}`);
+    if (lines.length > PRICE_LINES_MAX)
+      ctx.log(`  and ${lines.length - PRICE_LINES_MAX} more figures.`);
     return { check: r.check, again: r.again };
   } catch (e) {
     const failed = message(e).slice(0, 300);
