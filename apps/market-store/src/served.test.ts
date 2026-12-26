@@ -215,10 +215,61 @@ describe('factors as Alpaca applied them (N852)', () => {
       [dividend(C, '0.4')],
       first.rows,
     );
-    expect(later.rows.slice(0, 2).map((r) => r.dividendFactor)).toEqual(
-      first.rows.map((r) => r.dividendFactor),
-    );
+    // Bars rounded at another level tell a factor a digit better, and no more than that.
+    expect(later.after).toBe(later.prices);
+    for (const [i, r] of first.rows.entries())
+      expect(Number(later.rows[i]!.dividendFactor) / Number(r.dividendFactor)).toBeCloseTo(1, 6);
     expect(later.rows[2]).toMatchObject({ exDate: C, status: 'ok' });
+  });
+
+  describe('the last ties (N865)', () => {
+    const off = new Decimal(1).plus('4e-7');
+    const applied = (): Applied[] => [
+      { day: A, rest: (c) => paid('0.41')(c).div(off) },
+      { day: B, rest: (c) => paid('0.52')(c).times(off) },
+      { day: C, rest: paid('0.55') },
+    ];
+    const listed = [dividend(A, '0.41'), dividend(B, '0.52'), dividend(C, '0.55')];
+
+    it('take the one constant that gives every price, for their own days alone', () => {
+      const m = market(361, applied());
+      const plain = computeFactors(m.closes, listed, LAST);
+      const r = read(m, listed);
+      expect(r).toMatchObject({ corrected: true, after: r.prices });
+      expect(r.rows.map((x) => x.status)).toEqual(['vendor_adjusted', 'vendor_adjusted', 'ok']);
+      expect(error(m, r.rows)).toBeLessThan(4e-7);
+      // The days before the older dividend keep the constant they had.
+      expect(
+        new Decimal(r.rows[0]!.cumAll).div(plain[0]!.cumAll).minus(1).abs().toNumber(),
+      ).toBeLessThan(2e-7);
+      expect(read(m, listed, r.rows).rows).toEqual(r.rows);
+    });
+
+    it('take a split ratio as Alpaca’s volumes show it', () => {
+      const ratio = new Decimal('0.7843137255');
+      const m = market(61, [{ day: B, split: ratio }]);
+      const days = m.days.map((d, i): ServedDay => {
+        const shares = 40_000_003 + i * 7_919;
+        const { split } = m.by[i]!;
+        return { ...d, volume: [shares, new Decimal(shares).div(split).floor().toNumber()] };
+      });
+      const actions = [act('forward_split', B, { oldRate: '1', newRate: '1.275' })];
+      const [row] = read({ ...m, days }, actions).rows;
+      expect(row!.status).toBe('vendor_adjusted');
+      const off = new Decimal(row!.splitRatio).div(ratio).minus(1).abs().toNumber();
+      expect(off).toBeLessThan(5e-10);
+      for (const { volume } of days.filter((d) => d.day < B))
+        expect(new Decimal(volume![0]).div(row!.splitRatio).floor().toNumber()).toBe(volume![1]);
+      // Without the volumes the prices bear the listed ratio out.
+      expect(read(m, actions).rows).toMatchObject([{ status: 'ok' }]);
+    });
+
+    it('leave a price that no constant near gives', () => {
+      const m = market(90, [{ day: B, rest: paid('0.5') }]);
+      const d = m.days[40]!;
+      m.days[40] = { ...d, all: d.all.map((x) => cents(x + 0.05)) };
+      expect(read(m, [dividend(B, '0.5')]).rows).toMatchObject([{ status: 'ok' }]);
+    });
   });
 
   it('gives way to the listed event when the list catches up', () => {
@@ -235,6 +286,70 @@ describe('factors as Alpaca applied them (N852)', () => {
     const rows = read(m, actions, [], '2024-07-01').rows;
     expect(rows.map((r) => r.status)).toEqual(['ok', 'ok']);
     expect(Number(rows[1]!.dividendFactor)).toBeLessThan(1);
+  });
+
+  describe('events after the last bar of a stock that has ended (N859)', () => {
+    const ENDED = '2024-12-25';
+    const split = (day: string, oldRate: string, newRate: string) =>
+      act('reverse_split', day, { oldRate, newRate });
+    /** The market's bars with everything multiplied by `f` too, as Alpaca does for a later event. */
+    const times = (m: ReturnType<typeof market>, f: Decimal): ReturnType<typeof market> => ({
+      ...m,
+      by: m.by.map((x) => ({ ...x, all: x.all.times(f) })),
+      days: m.days.map((d, i) => ({
+        ...d,
+        all: d.raw.map((x) => alpacaPrice(x, m.by[i]!.split, m.by[i]!.all.times(f))),
+      })),
+    });
+    /** How many of Alpaca's prices the rows give, read the way the store serves them. */
+    const reproduced = (m: ReturnType<typeof market>, rows: FactorRow[]) => {
+      const by = multipliers(
+        m.days.map((d) => d.day),
+        rows,
+        ENDED,
+      );
+      const px = (x: number, i: number, which: 'split' | 'all') => {
+        const f = by[i]!;
+        return f[which].eq(1) ? x : alpacaPrice(x, f.split, f[which], f.shares);
+      };
+      return m.days.flatMap((d, i) =>
+        d.raw.flatMap((x, k) => [px(x, i, 'split') === d.split[k], px(x, i, 'all') === d.all[k]]),
+      );
+    };
+    const base = () => market(61, [{ day: B, rest: paid('0.35') }]);
+    const close = (m: ReturnType<typeof market>) => new Decimal(m.closes.at(-1)!.c);
+
+    it.each([
+      ['a last dividend', [dividend('2024-07-01', '0.67')]],
+      ['two of them', [dividend('2024-07-01', '0.67'), dividend('2024-08-01', '0.2')]],
+      ['a 1-for-50 split of the next company', [split('2024-07-02', '50', '1')]],
+    ])('%s that Alpaca left out changes nothing', (_, late) => {
+      const m = base();
+      const actions = [dividend(B, '0.35'), ...late];
+      const first = read(m, actions, [], ENDED);
+      expect(new Set(reproduced(m, first.rows))).toEqual(new Set([true]));
+      expect(first.after).toBe(first.prices);
+      expect(read(m, actions, first.rows, ENDED).rows).toEqual(first.rows);
+    });
+
+    it('one that Alpaca applied stays, also where it took another close', () => {
+      const m = base();
+      const actions = [dividend(B, '0.35'), dividend('2024-07-01', '0.67')];
+      const exact = times(m, paid('0.67')(close(m)));
+      expect(read(exact, actions, [], ENDED).rows.at(-1)).toMatchObject({ status: 'ok' });
+      const other = times(m, paid('0.67')(close(m).minus('0.8')));
+      const { rows } = read(other, actions, [], ENDED);
+      expect(new Set(reproduced(other, rows))).toEqual(new Set([true]));
+      expect(rows.at(-1)).toMatchObject({ exDate: '2024-07-01', status: 'vendor_adjusted' });
+    });
+
+    it('finds what Alpaca applied beside a listed event of the same day', () => {
+      const m = base();
+      const actions = [dividend(B, '0.35'), dividend('2024-07-01', '0.25')];
+      const both = times(m, paid('0.3962')(close(m)));
+      const { rows } = read(both, actions, [], ENDED);
+      expect(new Set(reproduced(both, rows))).toEqual(new Set([true]));
+    });
   });
 
   it('starts from what a ticker’s later company is multiplied by', () => {

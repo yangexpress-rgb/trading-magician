@@ -34,6 +34,8 @@ may be kept.
    _Amended 2026-12-24 (N834):_ every stock and ETF the app lists is in scope, in a group or not
    (about 2,220 symbols with the former members), since a strategy may name any of them. The
    indices' daily histories, which Alpaca does not serve, are copied from Railway.
+   _Amended 2026-12-25 (N866):_ nine former or context tickers that only Pattern Lab reads are in
+   scope too, so its readers can take every member's bars from here.
    _Amended 2026-12-24 (N837):_ a ticker that a second company took over is two instruments, cut at
    the gap between them, so no series an ML or research reader takes joins two companies. Alpaca's
    own records decide it, never the gap alone. Back tests ask by ticker and still get the ticker's
@@ -48,6 +50,11 @@ may be kept.
    and dividends under former tickers were missing, and Alpaca's list and its own bars disagree for
    some events. The arithmetic stands wherever it gives Alpaca's prices; elsewhere the factor is read
    from the served bars. Former tickers' actions are fetched and counted.
+   _Amended 2026-12-25 (N859):_ that includes events dated after the last bar of a stock that stopped
+   trading. The store applied them unchecked, which put 14 ended stocks off by their last dividend
+   or by a later company's split.
+   _Amended 2026-12-26 (N865):_ the arithmetic no longer stands where it misses a figure by a tie: a
+   stretch takes the one constant that gives all of Alpaca's prices and volumes in it.
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
    _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside
@@ -86,12 +93,22 @@ may be kept.
    pages); the Studio mirrors it nightly. Non-bar inputs that live in Core (earnings, filings,
    option signals, rates, short interest, group membership) are mirrored and versioned in P1.
 8. **Seals** from 2025 onward apply in the ML and research readers, not in the store or back tests.
+   _Amended 2026-12-25 (N866):_ these readers take daily prices from Alpaca's own adjusted bars, as
+   back tests do (N823), not from raw prices times factors, and treat them as Pattern Lab treats its
+   own download. They switch by a command that first compares every stock they read and refuses
+   unless every open and close is equal. The owner accepted one exception the same day: the opens of
+   2021-10-25 in 41 stocks, which Alpaca corrected after Pattern Lab's download.
 9. **No silent fallback.** A back test set to run on the Studio waits and says the Studio is
    offline; moving back to Railway is the owner's switch. A parity gate (summary, every trade and
    data versions identical) comes before any switch.
    _Amended 2026-12-24 (N836):_ a run the Studio's store can't serve yet (option legs, hourly or
    5-minute bars) goes to Railway when it is queued, whatever the setting, and says so. That is
    decided by what the run reads, never by the Studio being offline: any other run still waits.
+   _Amended 2026-12-26 (N862):_ 5-minute runs are served by the Studio, after four pairs with no
+   difference; one that reads 5-minute bars before 2020-01-02 still goes to Railway.
+   _Amended 2026-12-26 (N864):_ hourly runs too, on the same terms.
+   _Amended 2026-12-26 (N868):_ the Studio runs several back tests side by side, each in its own
+   process; the store keeps one writer at a time.
    _Amended 2026-12-25 (N851):_ a run that lacks data while another writer holds the store (a
    download or the nightly update) goes to Railway too, with a note on the run, instead of failing.
 10. **Order and stops:** this ADR, then P1 (store and daily updater), P3a (daily back tests from the

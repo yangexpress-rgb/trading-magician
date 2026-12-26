@@ -21,6 +21,11 @@ import { syncUniverse } from './universe';
 
 /** How long a fetch waits for a backfill or nightly update that is writing. */
 export const FETCH_LOCK_WAIT_MS = 60_000;
+/**
+ * How long it waits when the writer is another back test's own fetch (N868): back tests run side
+ * by side, those fetches are short, and the run then stays on the Studio.
+ */
+export const FETCH_QUEUE_WAIT_MS = 15 * 60_000;
 
 interface Lacking extends LackingBars {
   indices: string[];
@@ -43,10 +48,20 @@ export interface OnDemandOptions {
   fiveMinute?: 'aggregate' | 'stored';
   now?: () => Date;
   waitMs?: number;
+  /** The longest wait behind other back tests' fetches (N868). */
+  queueMs?: number;
   /** The option contracts and bars an options back test reads (N846). */
   optionNeeds?: readonly OptionNeed[];
   /** Told each thing the fetch brought, in words with the days, for the run's record (N836). */
   onFetched?: (what: string) => void;
+}
+
+/** Whether the store's newest version is a back test's fetch still under way. */
+async function fetchUnderWay(sql: Sql): Promise<boolean> {
+  const [row] = await sql<{ fetching: boolean }[]>`
+    SELECT status = 'running' AND coalesce(detail->>'dataset', '') = 'on-demand' AS fetching
+      FROM store.store_version ORDER BY version DESC LIMIT 1`;
+  return row?.fetching ?? false;
 }
 
 async function lacking(
@@ -131,6 +146,10 @@ export async function fetchLacking(
       sql,
       () => fetchNow(ctx, requests, options),
       options.waitMs ?? FETCH_LOCK_WAIT_MS,
+      {
+        worthWaiting: () => fetchUnderWay(sql),
+        longestMs: options.queueMs ?? FETCH_QUEUE_WAIT_MS,
+      },
     );
   } catch (e) {
     return `The Mac Studio's market store lacks data for this run and could not fetch it: ${message(e)}`;

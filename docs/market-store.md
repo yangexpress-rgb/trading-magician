@@ -83,6 +83,16 @@ recompute compares the factors with Alpaca's own adjusted daily bars (`served.ts
 - A single day that fits nothing around it moves no factor. A correction is used only when it
   reproduces more of Alpaca's prices than the arithmetic did, and it stays as it is while the bars
   agree with it.
+- Events after the last bar of a stock that stopped trading are judged by its bars too (N859):
+  Alpaca leaves out some last dividends, and splits of a company that took the ticker over later.
+  One it left out counts as 1.
+- **The last ties (N865).** The arithmetic can be right to one part in ten million and still leave a
+  price on the wrong side of a half cent. So where a stretch between two ex-dates has a figure left
+  over, volumes included, the event after it takes the factor that gives them all (at most one part
+  in ten thousand away), and the next older event takes the difference back where its own days need
+  the old constant. A factor taken before stays while none does better. A dividend is divided out in
+  binary floating point, as a split is. Measured on the whole store on 2026-12-25: 645 differing
+  daily bars become 4, three of SNT on an exact half and CCEP's one.
 
 An event without a price that no served bar tells anything about stays `unpriced`, its factor 1. The
 update's log says how many of Alpaca's adjusted prices the factors reproduce.
@@ -105,7 +115,9 @@ decimals from $10, three from $1, four below; a price no event changes keeps its
 Adjusted volume is whole shares with the fraction cut off, minute by minute for bars built from
 1-minute bars (N852). A
 split leaves many exact half cents, and Alpaca works them out in binary floating point (raw ÷ the
-split, × 100, rounded, ÷ 100), so a few go down: 1208.55 / 10 is 120.85. Measured on Alpaca's own
+split, × 100, rounded, ÷ 100), so a few go down: 1208.55 / 10 is 120.85. Before several splits it
+multiplies their ratios in floating point first and divides once, and it rounds a price even where
+the splits cancel each other out (N859; GP, SQQQ, SDS, UVXY and SVXY, 2026-12-25). Measured on Alpaca's own
 bars: SPY's 5-minute bars (12,336 changed prices, read 2026-12-24) and the daily bars of SNDK, NFLX
 and GME before their splits (read 2026-12-25). `compare` prints how many bars the rule reproduces
 ("rounded as Alpaca does"), and its report lists the ones it doesn't. Railway changes nothing in
@@ -418,6 +430,35 @@ of its bars, the largest price difference in percent and when. A missing factor 
 percents, a rounding difference as hundredths of one (N855). Exit code 0 means all equal, 2 means a difference or a
 sampled stock the store does not hold. It changes nothing in the store.
 
+`compare --wide --refit` runs the daily part with every factor worked out anew by the version that
+runs it, in memory. So a change to the factors is measured on every stock before it is installed. It
+writes nothing to the store and asks Alpaca nothing.
+
+**Known differences raise no alert (N865).** Two kinds are counted apart, in the file (`known`), in the
+nightly log and on Admin › Market data store: a **tie**, where the price before rounding lies on a half
+(within 0.05 of a unit) and Alpaca shows the other neighbour, and a bar of Alpaca's that was looked
+into and **accepted** by name in `compare-wide.ts` (CCEP on 2017-04-06, where Alpaca counts one
+dividend twice). No factor changes either, so an alert for them would never end. Everything else
+still opens the alert until it matches.
+
+**Why a figure differs (N861).** Two commands show what the store works a daily figure out from. Both
+only read the store.
+
+```bash
+pnpm --filter @tm/market-store cli compare --explain                       # every differing daily figure
+pnpm --filter @tm/market-store cli compare --explain --symbols CCEP --from 2017-04-03 --to 2017-04-11
+```
+
+- **Without days** (no request) `compare-explain-<time>.csv` lists each differing figure with the raw
+  figure, the factor, the result before rounding, its distance from the nearest value that rounds to
+  Alpaca's (in units of the last digit, and as a part of the factor), and what Alpaca's own bars between
+  the same two events say about the factor: how many prices the store's factor gives, how many the best
+  one gives, and the range where that best holds. A price is called a tie when the factor that gives
+  Alpaca's price lies in that range; every other one is printed.
+- **With days** (at most 31 days and 5 symbols; three requests a symbol) it shows those bars raw and
+  adjusted: as kept, as worked out, and as Alpaca has them now, with the events listed around them and
+  the factor used for each.
+
 **Every night** the update runs both checks on a sample that moves: 200 stocks on daily bars and 20 of
 them on 5-minute bars, plus every stock that split in the last 7 days and every stock that differed
 the night before. The counts go to Admin › Market data store. While any bar differs, the rule "Market
@@ -456,13 +497,22 @@ tm-companion backtest-store ~/tm-market-store/apps/market-store/src/bar-store.ts
 
 (The path must be absolute; `~` is expanded by the shell.) With no store module set, or a store with no finished version, the companion claims no back test and runs wait. Whether back tests run on Railway or the Studio is the owner's choice in Settings › Local research storage.
 
+**Several back tests run side by side (N868).** The companion fills as many slots as the computer
+carries, each back test in a process of its own, and claims the next waiting one as soon as one ends.
+On the Mac Studio (18 cores, 64 GB) that is 6. `tm-companion backtest-slots` shows the number;
+`backtest-slots <1 to 12>` sets it and `backtest-slots auto` works it out again (restart
+`tm-companion run` to apply). The number is a third of the cores or one for each 10 GB of memory,
+whichever is fewer, and at most 6. Every run reads the store as it stood in one version, so runs
+beside it change nothing in its result. All of them stop and go back to the queue when an outlook
+window opens. Fetches into the store still take turns, under the one request cap.
+
 **What the store lacks is fetched before the run (N834).** The runner gives the store every series
 the run will read. For what it lacks, the store opens a version of its own (`detail.dataset` =
 `on-demand`), fetches it once within the request cap and outside the outlook windows, and the run
 then starts and reads only the store. It fetches the whole daily history of an instrument, the
 minute bars of the run's months, or the index histories; a symbol it does not know first has the
 app's list read again. It waits up to a minute for an update or backfill that is writing (10 minutes
-before N851). If something can't be had, the run does not start, and its message says what and why.
+before N851), and up to 15 minutes when the writer is another back test's own fetch (N868). If something can't be had, the run does not start, and its message says what and why.
 Minute bars fetched for one run do not start the nightly minute update; only `backfill-minute` does.
 
 **A busy store sends the run to Railway (N851).** When that wait ends with the other writer still at
@@ -480,12 +530,13 @@ of an index ends as early as the old one, the run goes on and says where the ind
 data-through day is the day its own stocks were read through. What was read for a run, with the days,
 is recorded on it (`store_fetched`) and shown beside where it ran; a failure names the missing days.
 
-**What goes to Railway while the setting is the Mac Studio (N836).** A run with option legs, or one
-that reads hourly or 5-minute bars, is marked `railway_only` when it is queued, and only Railway
-claims it. It shows "Ran on: Railway staging worker" and why it went there. Every other run still
-waits for the Studio, with no fallback. 5-minute runs join the Studio once a 5-minute pair matches
-and the minute bars are filled, and hourly runs likewise (N844); until then an admin can pin one of
-either to the Studio for a pair. The same holds for a run with option legs (N846): pinned, it reads
+**What goes to Railway while the setting is the Mac Studio (N836).** A run with option legs
+is marked `railway_only` when it is queued, and only Railway claims it. It
+shows "Ran on: Railway staging worker" and why it went there. Every other run still waits for the
+Studio, with no fallback. 5-minute runs joined the Studio on 2026-12-26 (N862) and hourly ones after them
+(N864), once their pairs matched and the minute bars were filled; one that reads such bars from
+before 2020-01-02, its warm-up included, still goes to Railway. Until its pairs match, an admin can
+pin a run with option legs to the Studio (N846): pinned, it reads
 contracts, their daily bars and the first 30 minutes' prices from the store, which first fetches what
 it lacks of the underlyings the run trades.
 
@@ -517,10 +568,15 @@ every reader keeps reading `lab.bar` exactly as before.
   close, volume; raw close and raw volume), keyed by the lab's instrument ids: the app's id where
   the store has it, else the symbol the lab priced it under (former members and context tickers
   have local ids in the lab). A stock's zero-volume day is no bar, as in `lab.ts`; an instrument
-  `lab.bar_state` keeps split-only stays split-only. Adjusted prices are computed exactly as the
-  store computes them (a port of `factors.ts`/`adjust.ts` at 40 digits, half-up, then the store's
-  `priceDecimals`), checked against golden cases that `src/ml-fixtures.test.ts` holds equal to the
-  store's own code. A symbol the store lacks is refused, never answered empty. Intraday bars are
+  `lab.bar_state` keeps split-only stays split-only. Adjusted prices are Alpaca's own adjusted
+  bars as the store holds them (N866; `store.bar_1d_adj`), with what the companion does to them:
+  spin-offs scaled out (`lab-spinoff.ts`), a former member cut 100 days after it left, a ticker's
+  earlier company dropped, a member priced under several tickers joined (`lab-former.ts`). A day
+  held raw without its adjusted bar is refused. Intraday bars are still raw bars times factors (a
+  port of `factors.ts`/`adjust.ts` at 40 digits, half-up, then the store's `priceDecimals`), checked
+  against golden cases that `src/ml-fixtures.test.ts` holds equal to the store's own code. The
+  universe holds the few former tickers only Pattern Lab reads (BHI, CBS, CDAY, COG, LB, PSKY, TSO,
+  XLC, XLRE). A symbol the store lacks is refused, never answered empty. Intraday bars are
   read once the store holds them (migration 2, N818), sealed by their New York day.
 - **The 2025 seals are in the readers** (ADR 0223 decision 8). Every read names its purpose, and
   the window is cut before the query runs:
@@ -546,44 +602,39 @@ every reader keeps reading `lab.bar` exactly as before.
 
 ### Before switching: the parity check (on the Studio)
 
-From the companion's checkout, with the store running (`pnpm --filter @tm/market-store cli start`
-in `~/tm-market-store`) and the companion's research database address in `DATABASE_URL` (the one
-the companion passes its `lab` jobs):
+With the store running, from the companion's checkout:
 
 ```sh
-cd "<companion checkout>/apps/ml-trainer"
-python -m lab.bars status
-python -m lab.bars compare --symbols SPY,QQQ,AAPL,KO,NVDA,GE,MMM --out ~/tm-lab-bars-compare-sample.json
-python -m lab.bars compare --out ~/tm-lab-bars-compare-all.json
+tm-companion lab-bars status
+tm-companion lab-bars compare --symbols SPY,QQQ,AAPL,KO,NVDA,GE,MMM --out ~/tm-lab-bars-compare-sample.json
+tm-companion lab-bars compare --out ~/tm-lab-bars-compare-all.json
 ```
 
-`compare` changes nothing in either database. Per instrument it reports the days held by one
-side only, raw closes that differ (a vendor correction, not an adjustment), adjusted closes beyond
-one unit of the store's rounding, and at each of the store's ex-dates the factor `lab.bar`
-implies beside the store's: **same**, **not applied in lab.bar** (an ex-date after `lab.bar`'s
-download), or **differs** (a re-adjustment, e.g. a corrected dividend or a spin-off `lab.ts`
-scaled as a split), with the store's dated re-adjustments since. Expected: every instrument
-"identical", "identical within rounding" or "explained by re-adjustments"; anything "unexplained"
-is looked at before switching. It prints no prices; the JSON file holds days, counts and factors.
+`compare` changes nothing in either database. It compares every figure of every day exactly, and
+per instrument says **identical**, **prices identical, volume differs**, **explained by
+re-adjustments** (at the store's ex-dates the factor `lab.bar` implies is **not applied in lab.bar**
+or **differs**), **unexplained differences** or **not in the store**, with the days only one side
+holds. The first lines count the verdicts and the days that differ per figure. It prints no prices;
+the JSON file holds days, counts and factors.
 
 ### Switching (the owner's go, after the parity check)
 
-The switch is `lab-bars.json` in the companion's folder
-(`~/Library/Application Support/Trading Magician Companion/lab-bars.json`). Research only:
-
 ```sh
-printf '{"bar_source": "market_store", "outlook_bar_source": "lab"}\n' \
-  > ~/Library/Application\ Support/Trading\ Magician\ Companion/lab-bars.json
+tm-companion lab-bars switch store   # research readers only
+tm-companion lab-bars switch lab     # back to lab.bar
 ```
 
-The outlook runs as well, only once their own parity check is accepted:
+`switch store` first compares every instrument the research readers ask for (the stocks with ML
+feature rows as index members). It switches only when each is in the store, holds the same days and
+has the same open and close, the two figures those readers use; otherwise it says "Not switched",
+names what differs and changes nothing. `--accept-opens 2021-10-25:41` is the
+owner's one exception (2026-12-25): opens may differ on that day alone, in at most 41 stocks, each
+listed; Alpaca corrected them after Pattern Lab's download. The setting is `lab-bars.json` in the companion's folder
+(`~/Library/Application Support/Trading Magician Companion/lab-bars.json`). The command never
+touches the outlook runs' own setting (`outlook_bar_source`), which stays `lab` until their own
+parity check is accepted.
 
-```sh
-printf '{"bar_source": "market_store", "outlook_bar_source": "market_store"}\n' \
-  > ~/Library/Application\ Support/Trading\ Magician\ Companion/lab-bars.json
-```
-
-Back to `lab.bar`: delete the file. The store's address comes from its own settings (port) and
+Without the file every reader is on `lab.bar`. The store's address comes from its own settings (port) and
 its Keychain password `tm-market-store-postgres`, read with `security` and never printed;
 `TM_MARKET_STORE_DSN` overrides both. The store must be running when a switched reader runs (the
 nightly LaunchAgent stops an instance it started itself), so start it, or keep the outlook on

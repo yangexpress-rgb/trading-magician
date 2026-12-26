@@ -6,6 +6,7 @@ import {
   gapText,
   gapsText,
   isBehind,
+  knownDifferenceTexts,
   knownText,
   sourceText,
   studioContact,
@@ -18,6 +19,28 @@ describe('Market data store words (N816)', () => {
     expect(studioContact(null, now)).toBe('never');
     expect(studioContact('2026-12-24T11:30:00Z', now)).toBe('online');
     expect(studioContact('2026-12-24T11:20:00Z', now)).toBe('offline');
+  });
+
+  it('names what differs for a known reason (N865)', () => {
+    const none = { stocks: 0, bars: 0, reproduced: 0, adjustedBars: 0 };
+    const check = {
+      checkedAt: '2026-12-26T03:20:00Z',
+      daily: none,
+      fiveMinute: null,
+      differing: 0,
+      differences: [],
+      failed: null,
+    };
+    expect(knownDifferenceTexts(check)).toEqual([]);
+    expect(
+      knownDifferenceTexts({
+        ...check,
+        known: { ties: 1, accepted: [{ symbol: 'CCEP', day: '2017-04-06', why: 'counted twice' }] },
+      }),
+    ).toEqual([
+      '1 bar with a price exactly between two values, which Alpaca rounded the other way',
+      'CCEP on 2017-04-06: counted twice',
+    ]);
   });
 
   it('counts and samples gaps', () => {

@@ -98,18 +98,30 @@ export function gitCommit(cwd: string): Promise<string | null> {
   });
 }
 
-/** Runs `fn` as the store's only writer; `waitMs` waits that long for another to finish. */
-export async function withRunLock<T>(sql: Sql, fn: () => Promise<T>, waitMs = 0): Promise<T> {
+/**
+ * Runs `fn` as the store's only writer; `waitMs` waits that long for another to finish.
+ * `worthWaiting`, asked when that time is up, may keep it waiting, to `longestMs` at most (N868).
+ */
+export async function withRunLock<T>(
+  sql: Sql,
+  fn: () => Promise<T>,
+  waitMs = 0,
+  longer?: { worthWaiting: () => Promise<boolean>; longestMs: number },
+): Promise<T> {
   const reserved = await sql.reserve();
   try {
-    const giveUp = Date.now() + waitMs;
+    const from = Date.now();
     for (;;) {
       const [r] = await reserved<{ ok: boolean }[]>`
         SELECT pg_try_advisory_lock(${RUN_LOCK}) AS ok`;
       if (r?.ok) break;
-      if (Date.now() >= giveUp)
+      const waited = Date.now() - from;
+      if (
+        waited >= waitMs &&
+        !(longer && waited < longer.longestMs && (await longer.worthWaiting()))
+      )
         throw new Error(`${STORE_BUSY_TEXT}. Start it again when that has ended.`);
-      await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, waitMs)));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, waitMs)));
     }
     try {
       return await fn();
@@ -836,16 +848,19 @@ async function nightlyPrices(
       read: ctx.read ?? { rounding: { priceDecimals: null, roundVolume: true } },
       previous,
     });
-    const { daily, fiveMinute, differing, failed } = r.check;
+    const { daily, fiveMinute, failed } = r.check;
     ctx.log(
       `Price check: daily bars ${daily.reproduced}/${daily.bars} as Alpaca's over ${daily.stocks} stocks; ` +
         (fiveMinute
           ? `5-minute bars ${fiveMinute.reproduced}/${fiveMinute.bars} over ${fiveMinute.stocks} stocks.`
           : `no 5-minute bars compared${failed ? ` (${failed})` : ''}.`),
     );
-    for (const m of r.mismatches.slice(0, PRICE_LINES_MAX)) ctx.log(`  DIFFERS ${mismatchText(m)}`);
-    if (differing && r.mismatches.length > PRICE_LINES_MAX)
-      ctx.log(`  and ${r.mismatches.length - PRICE_LINES_MAX} more figures.`);
+    // What counts first, then what is known (N865).
+    const lines = [...r.mismatches].sort((a, b) => Number(!!a.known) - Number(!!b.known));
+    for (const m of lines.slice(0, PRICE_LINES_MAX))
+      ctx.log(`  ${m.known ? 'KNOWN' : 'DIFFERS'} ${mismatchText(m)}`);
+    if (lines.length > PRICE_LINES_MAX)
+      ctx.log(`  and ${lines.length - PRICE_LINES_MAX} more figures.`);
     return { check: r.check, again: r.again };
   } catch (e) {
     const failed = message(e).slice(0, 300);

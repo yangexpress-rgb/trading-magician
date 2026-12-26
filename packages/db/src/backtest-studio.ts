@@ -33,11 +33,16 @@ export const STUDIO_MAX_ATTEMPTS = 2;
 export const STUDIO_OFFLINE_AFTER_MS = LAB_HOST_OFFLINE_AFTER_MS;
 
 /**
- * The bar sizes the Studio's store serves to every back test (N836). Its 1-minute bars, which
- * 5-minute and hourly ones are built from, are not backfilled yet: add each size here once
- * `backfill-minute` is done and that size's pairs match Railway's.
+ * The bar sizes the Studio's store serves to every back test (N836). 5-minute bars since N862:
+ * the 1-minute bars they are built from are filled, and their pairs match Railway's; hourly ones,
+ * built from the same minutes, since N864.
  */
-export const STUDIO_BARS: readonly BarInterval[] = ['1d'];
+export const STUDIO_BARS: readonly BarInterval[] = ['1d', '1h', '5m'];
+/**
+ * The first day the store's 1-minute bars are filled from (`backfill-minute`, N818). A run that
+ * reads 5-minute or hourly bars before it goes to Railway (N862).
+ */
+export const STUDIO_MINUTES_FROM = '2020-01-02';
 /**
  * The sizes a run pinned to the Studio may read (N824): 5-minute and hourly (N844) bars too,
  * whose minutes the store then fetches for that run alone (N834), so pairs can be compared
@@ -54,13 +59,21 @@ export const STUDIO_OPTIONS = false;
 
 /** Whether the Studio serves everything a run reads (N836); `pinned` when an admin pins it there. */
 export const studioServes = (
-  run: { optionsLegs: boolean; intervals: Iterable<BarInterval> },
+  run: {
+    optionsLegs: boolean;
+    /** Each series the run reads: its bar size and the first day read, warm-up included. */
+    series: readonly { interval: BarInterval; from: string }[];
+  },
   pinned = false,
 ): boolean => {
   const bars = pinned ? STUDIO_PINNED_BARS : STUDIO_BARS;
   return (
     (pinned || STUDIO_OPTIONS || !run.optionsLegs) &&
-    [...run.intervals].every((i) => bars.includes(i))
+    run.series.every(
+      (s) =>
+        bars.includes(s.interval) &&
+        (pinned || s.interval === '1d' || s.from >= STUDIO_MINUTES_FROM),
+    )
   );
 };
 

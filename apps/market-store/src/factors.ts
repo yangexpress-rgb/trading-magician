@@ -265,6 +265,17 @@ export interface EventFactors {
   status: FactorStatus;
 }
 
+/** What a day's bars are multiplied by. */
+export interface Multiplier {
+  split: Dec;
+  all: Dec;
+  /**
+   * The shares one share became, as Alpaca works it out (N859): each split's own ratio in binary
+   * floating point, multiplied together, the newest first. Null when no split follows the day.
+   */
+  shares: number | null;
+}
+
 /**
  * Cumulative multipliers for each bar day from per-event factors, counting
  * only ex-dates on or before `asOf`. Returns per-day [split, all] multipliers.
@@ -273,15 +284,18 @@ export function multipliers(
   days: readonly string[],
   events: readonly EventFactors[],
   asOf: string,
-): { split: Dec; all: Dec }[] {
+): Multiplier[] {
   const live = events
     .filter((e) => e.exDate <= asOf && e.status !== 'pending')
     .sort((a, b) => (a.exDate < b.exDate ? -1 : 1));
   // Suffix products: suffix[i] = product over live[i..], built newest first.
   const sSplit: Dec[] = [ONE];
   const sAll: Dec[] = [ONE];
+  const sShares: (number | null)[] = [null];
   for (const e of [...live].reverse()) {
     const s = new D(e.splitRatio);
+    const shares = sShares[0] ?? null;
+    sShares.unshift(s.eq(1) ? shares : (shares ?? 1) * ONE.div(s).toNumber());
     sSplit.unshift((sSplit[0] ?? ONE).times(s));
     sAll.unshift(
       (sAll[0] ?? ONE).times(s).times(new D(e.dividendFactor)).times(new D(e.spinoffFactor)),
@@ -296,7 +310,7 @@ export function multipliers(
       if ((live[mid]?.exDate ?? '') > day) hi = mid;
       else lo = mid + 1;
     }
-    return { split: sSplit[lo] ?? ONE, all: sAll[lo] ?? ONE };
+    return { split: sSplit[lo] ?? ONE, all: sAll[lo] ?? ONE, shares: sShares[lo] ?? null };
   });
 }
 

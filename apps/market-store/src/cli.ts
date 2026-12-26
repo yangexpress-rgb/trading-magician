@@ -2,7 +2,7 @@
 import { writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { nyDate } from '@tm/domain';
+import { addDays, nyDate } from '@tm/domain';
 import { COMPARE_SAMPLE, ROUNDING_CANDIDATES, runCompare } from './compare';
 import {
   companionHome,
@@ -79,6 +79,9 @@ import {
   runWide,
   type SeriesResult,
 } from './compare-wide';
+import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
+import { ALPACA_VENDOR } from './alpaca';
+import { refitEvents } from './ingest';
 import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
 import { findGaps, type TickerGap } from './ticker-gaps';
@@ -132,6 +135,16 @@ import { scopeInstruments } from './universe';
  *                                  prices under $1 and under $10 (N849). Every difference goes to
  *                                  a file; --offline asks Alpaca nothing (daily bars only). The
  *                                  nightly update checks a sample that moves every night
+ *   compare --wide --refit         the daily part with every factor worked out anew by this version,
+ *                                  before it is installed (N865). Writes nothing, asks nothing
+ *   compare --explain [--symbols A,B]
+ *                                  what each differing daily figure is worked out from: raw figure,
+ *                                  factor, the result before rounding, how far it is from Alpaca's,
+ *                                  and how well Alpaca's bars tell the factor (N861). No request
+ *   compare --explain --symbols A --from D --to D
+ *                                  those days' bars as kept, as worked out and as Alpaca has them
+ *                                  now, raw and adjusted, and the events around them (at most 31
+ *                                  days and 5 symbols)
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -246,9 +259,17 @@ async function ask(question: string): Promise<string> {
 }
 
 /** `compare --wide` (N849): the counts here, every differing figure in a file beside the report. */
-async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> {
+async function compareWide(
+  e: Env,
+  sql: Sql,
+  { offline, refit }: { offline: boolean; refit: boolean },
+): Promise<number> {
   const now = new Date();
   const instruments = await scopeInstruments(sql);
+  const factors = refit
+    ? await refitEvents(sql, { vendor: ALPACA_VENDOR, asOf: nyDate(now) })
+    : undefined;
+  if (factors) out(`Factors worked out anew for ${factors.size} instruments; none is stored.`);
   const run = async () =>
     runWide(
       sql,
@@ -258,6 +279,7 @@ async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> 
         asOf: nyDate(now),
         to: lastFinalDay(now),
         minuteFrom: e.settings.minuteFrom,
+        ...(factors ? { factors } : {}),
         read: {
           rounding: {
             priceDecimals: e.settings.priceDecimals,
@@ -312,6 +334,51 @@ async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> 
     `Report: ${name}.json; every stock that differs: ${name}-stocks.csv; the figures: ${name}.csv`,
   );
   return mismatches.length || report.fiveMinute?.notHeld.length ? 2 : 0;
+}
+
+/** `compare --explain` (N861): what differing daily figures are worked out from; only reads. */
+async function compareExplain(
+  e: Env,
+  sql: Sql,
+  input: { symbols: string[] | undefined; from: string | undefined; to: string | undefined },
+): Promise<number> {
+  const now = new Date();
+  const asOf = nyDate(now);
+  const scope = await scopeInstruments(sql);
+  const unknown = input.symbols?.filter((s) => !scope.some((i) => i.symbol === s)) ?? [];
+  if (unknown.length) throw new Error(`Not in the store: ${unknown.join(', ')}`);
+  const instruments = input.symbols
+    ? scope.filter((i) => input.symbols?.includes(i.symbol))
+    : scope;
+  const name = join(logDir(e.home), `compare-explain-${now.toISOString().replace(/[:.]/g, '')}`);
+  const { from, to } = input;
+  if (from || to) {
+    if (!from || !to || !input.symbols?.length)
+      throw new Error('Days need --symbols, --from and --to');
+    if (to < from || addDays(from, 31) < to || instruments.length > 5)
+      throw new Error('At most 31 days and 5 symbols');
+    // Alone on the request allowance, as `compare --wide` is.
+    const parts = await withRunLock(sql, async () => {
+      const vendor = await vendorFor(e, true);
+      const found = [];
+      for (const i of instruments)
+        found.push(await explainDays(sql, vendor, i, { from, to, asOf }));
+      return found;
+    });
+    const text = daysCsv({
+      bars: parts.flatMap((p) => p.bars),
+      events: parts.flatMap((p) => p.events),
+    });
+    await writeFile(`${name}.csv`, text, { mode: 0o600 });
+    out(text.trimEnd());
+    out(`File: ${name}.csv`);
+    return 0;
+  }
+  const rows = await explainDaily(sql, instruments, asOf);
+  await writeFile(`${name}.csv`, explainedCsv(rows), { mode: 0o600 });
+  for (const line of explainedText(rows)) out(line);
+  out(`Every figure: ${name}.csv`);
+  return 0;
 }
 
 const dayCount = (n: number) => `${n} trading ${n === 1 ? 'day' : 'days'}`;
@@ -776,7 +843,21 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'compare': {
       const e = await env();
-      if (f.has('wide')) return withStore(e, (sql) => compareWide(e, sql, f.has('offline')));
+      if (f.has('wide'))
+        return withStore(e, (sql) =>
+          compareWide(e, sql, {
+            offline: f.has('offline') || f.has('refit'),
+            refit: f.has('refit'),
+          }),
+        );
+      if (f.has('explain'))
+        return withStore(e, (sql) =>
+          compareExplain(e, sql, {
+            symbols: list(f.str('symbols')),
+            from: date(f.str('from'), 'from'),
+            to: date(f.str('to'), 'to'),
+          }),
+        );
       const symbols =
         f
           .str('symbols')

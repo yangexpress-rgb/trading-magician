@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable, Sequence
 from zoneinfo import ZoneInfo
 
+from . import spinoff
 from .adjust import Adjustment, EventFactors, RawBar, Rounding, adjust_bars
 
 NY = ZoneInfo("America/New_York")
+#: The first day the lab holds (lab.ts LAB_FROM).
+LAB_FROM = "2016-01-04"
 
 
 class NotInStoreError(LookupError):
@@ -28,11 +31,22 @@ class NotInStoreError(LookupError):
 
 
 class NotHeldError(LookupError):
-    """Intraday bars the store has not been filled with for part of the range (read.ts NotHeldError)."""
+    """Bars the store has not been filled with for part of the range (read.ts NotHeldError)."""
 
 
 class StoreNotReadyError(RuntimeError):
     """The store has no finished version yet: nothing is read from it."""
+
+
+@dataclass(frozen=True)
+class Segment:
+    """One ticker's stretch of a member's bars and how it joins the next (lab-former.ts LabPriceSegment)."""
+
+    ticker: str
+    #: The first day the next segment's ticker is read (none on the last one).
+    until: str | None = None
+    #: ``continue``, ``flat`` or the cash paid per share on the join day.
+    join: str | float = "continue"
 
 
 @dataclass(frozen=True)
@@ -50,6 +64,13 @@ class Ref:
     #: ticker): only such an id is looked up by symbol. An app id the store lacks is refused, so
     #: a reused ticker never stands in for a delisted company.
     local: bool = False
+    #: The first day the lab has the instrument as an index member (a stock's bars before a long gap
+    #: that ends as it joined are another company's: lab-listing.ts rule 2).
+    member_from: str | None = None
+    #: The last day the lab keeps of a former member (100 days after it left: lab-former.ts).
+    cut_after: str | None = None
+    #: A former member priced under other tickers, stretch by stretch (lab-former.ts LAB_PRICE_SOURCES).
+    segments: tuple[Segment, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -109,8 +130,74 @@ class LabBarSource:
         return out, {"source": "lab"}
 
 
+def _scaled(b: LabBar, price: float, volume: float) -> LabBar:
+    if price == 1 and volume == 1:
+        return b
+    return replace(b, open=b.open * price, high=b.high * price, low=b.low * price, close=b.close * price, volume=b.volume * volume)
+
+
+def joined(stretches: list[list[LabBar]], segments: Sequence[Segment]) -> list[LabBar]:
+    """One series from a member's stretches, each scaled to join the next (lab-former.ts stitchSegments)."""
+    for i in range(len(stretches) - 2, -1, -1):
+        if not stretches[i] or not stretches[i + 1]:
+            continue
+        b, a, join = stretches[i][-1], stretches[i + 1][0], segments[i].join
+        m = 1.0
+        if join == "flat":
+            m = a.close / b.close
+        elif a.close_raw and b.close_raw:
+            m = a.close / a.close_raw / (b.close / b.close_raw)
+            if isinstance(join, float):
+                m *= (b.close_raw - join) / b.close_raw
+        stretches[i] = [_scaled(x, m, 1 / m if join == "flat" else 1.0) for x in stretches[i]]
+    return [b for part in stretches for b in part]
+
+
+#: lab-listing.ts LISTING_GAP_DAYS and LISTING_JOIN_SLACK_DAYS.
+GAP_DAYS, JOIN_SLACK_DAYS = 60, 30
+
+
+def real_start(days: Sequence[str], member_from: str | None) -> str | None:
+    """The first day after a gap of more than 60 days that ends by 30 days after joining (lab-listing.ts)."""
+    if not member_from:
+        return None
+    limit = dt.date.fromisoformat(member_from) + dt.timedelta(days=JOIN_SLACK_DAYS)
+    start = None
+    for before, day in zip(days, days[1:]):
+        d = dt.date.fromisoformat(day)
+        if d > limit:
+            break
+        if (d - dt.date.fromisoformat(before)).days > GAP_DAYS:
+            start = day
+    return start
+
+
+def as_lab_ts(ref: Ref, bars: list[LabBar]) -> list[LabBar]:
+    """The bars lab.ts keeps of a history, as it keeps them (storeBars): a former member's end 100
+    days after it left; a stock's zero-volume bar is no bar (market context keeps it); bars before
+    a long gap that ends as it joined are another company's; spin-offs adjusted as splits are
+    repaired. A window that ends before a later break or join leaves its bars on the scale of its
+    own last day, which changes no return."""
+    if ref.cut_after:
+        bars = [b for b in bars if b.day <= ref.cut_after]
+    if not ref.market:
+        bars = [b for b in bars if b.volume > 0]
+        if start := real_start([b.day for b in bars], ref.member_from):
+            bars = [b for b in bars if b.day >= start]
+    found = spinoff.breaks([b.close for b in bars], [b.close_raw for b in bars])
+    if not found:
+        return bars
+    price, volume = spinoff.scales(len(bars), found)
+    return [_scaled(b, p, v) for b, p, v in zip(bars, price, volume)]
+
+
 class MarketStoreSource:
-    """The Studio's market store (apps/market-store): raw bars x the current factor set."""
+    """The Studio's market store (apps/market-store).
+
+    Daily bars are Alpaca's own adjusted ones as the store keeps them (``store.bar_1d_adj``, N866),
+    which is what back tests read and what lab.ts downloads, with lab.ts's repair of spin-offs
+    adjusted as splits. Intraday bars are raw bars x the current factor set.
+    """
 
     name = "market_store"
 
@@ -131,12 +218,27 @@ class MarketStoreSource:
         return int(row[0]), row[1]
 
     def resolve(self, refs: Sequence[Ref]) -> dict[str, int]:
-        """lab id -> store instrument: the app's id where the store has it, else the symbol."""
+        """lab id -> store instrument: the app's id where the store has it, else the symbol.
+
+        A member read under several tickers stands under its last one here (``_parts`` has them all)."""
+        return {i: parts[-1][0] for i, parts in self._parts(refs).items()}
+
+    def _parts(self, refs: Sequence[Ref]) -> dict[str, list[tuple[int, Segment]]]:
+        """lab id -> the store instruments its bars come from, in order, each with its stretch."""
+        single = [r for r in refs if not r.segments]
+        tickers = sorted({g.ticker for r in refs for g in r.segments})
+        found = self._resolve([*single, *(Ref(f"ticker:{t}", t, local=True) for t in tickers)])
+        return {
+            r.id: [(found[f"ticker:{g.ticker}"], g) for g in r.segments] if r.segments else [(found[r.id], Segment(r.symbol or ""))]
+            for r in refs
+        }
+
+    def _resolve(self, refs: Sequence[Ref]) -> dict[str, int]:
         ids = sorted({r.id for r in refs})
         out: dict[str, int] = {}
         for app_id, sid in self.conn.execute(
             "select app_instrument_id::text, instrument_id from store.instrument "
-            "where app_instrument_id = any(%s::text[]::uuid[])",
+            "where app_instrument_id::text = any(%s)",
             (ids,),
         ).fetchall():
             out[app_id] = int(sid)
@@ -221,34 +323,55 @@ class MarketStoreSource:
         return out
 
     # -- reads (called by lab.bars after the seals) ----------------------------------------
-    def _raw_daily(self, store_ids: Sequence[int], first: str, last: str) -> dict[int, list[RawBar]]:
-        out: dict[int, list[RawBar]] = defaultdict(list)
-        for sid, day, t, o, h, lo, c, v, n, vw in self.conn.execute(
-            """select instrument_id, day::text, t, o::text, h::text, l::text, c::text, v::text, n::text, vw::text
-                 from store.bar_1d_raw
+    def _raw_daily(self, store_ids: Sequence[int], first: str, last: str) -> dict[int, list[tuple[str, float, float]]]:
+        """Day, close and volume as traded."""
+        out: dict[int, list[tuple[str, float, float]]] = defaultdict(list)
+        for sid, day, c, v in self.conn.execute(
+            """select instrument_id, day::text, c::text, v::text from store.bar_1d_raw
                 where instrument_id = any(%s) and day between %s::date and %s::date
                 order by instrument_id, day""",
             (sorted(set(store_ids)), first, last),
         ).fetchall():
-            out[int(sid)].append(RawBar(day, t, o, h, lo, c, v, n, vw))
+            out[int(sid)].append((day, float(c), float(v)))
+        return out
+
+    def _served_daily(
+        self, store_ids: Sequence[int], adjustment: Adjustment, first: str, last: str
+    ) -> dict[int, dict[str, tuple[float, float, float, float, float]]]:
+        """Day -> open, high, low, close, volume as Alpaca adjusts them (``all`` or ``split``)."""
+        out: dict[int, dict[str, tuple[float, float, float, float, float]]] = defaultdict(dict)
+        for sid, day, *bar in self.conn.execute(
+            """select instrument_id, day::text, o::text, h::text, l::text, c::text, v::text from store.bar_1d_adj
+                where instrument_id = any(%s) and adjustment = %s and day between %s::date and %s::date""",
+            (sorted(set(store_ids)), adjustment, first, last),
+        ).fetchall():
+            o, h, lo, c, v = map(float, bar)
+            out[int(sid)][day] = (o, h, lo, c, v)
         return out
 
     def _daily(self, refs: Sequence[Ref], first: str, last: str) -> tuple[list[LabBar], dict[str, Any]]:
         version, through = self.version()
-        sid = self.resolve(refs)
-        raw = self._raw_daily(list(sid.values()), first, last)
-        events = self.events(sid.values())
+        parts = self._parts(refs)
+        raw = self._raw_daily([sid for p in parts.values() for sid, _ in p], first, last)
+        served = {
+            a: self._served_daily([sid for r in refs if r.adjustment == a for sid, _ in parts[r.id]], a, first, last)
+            for a in {r.adjustment for r in refs}
+        }
         out: list[LabBar] = []
         for r in sorted(refs, key=lambda x: x.id):
-            bars = raw.get(sid[r.id], [])
-            if not r.market:
-                # A stock's zero-volume bar is no bar (lab-listing.ts rule 1); market context is kept.
-                bars = [b for b in bars if float(b.v) > 0]
-            adj = adjust_bars(bars, events.get(sid[r.id], []), r.adjustment, self.as_of, self.rounding)
-            for b, a in zip(bars, adj):
-                out.append(LabBar(r.id, b.day, a.o, a.h, a.l, a.c, a.v, float(b.c), float(b.v)))
-        return out, {"source": "market_store", "store_version": version, "data_through": through, "as_of": self.as_of,
-                     "store_ids": {k: v for k, v in sid.items()}}
+            stretches = []
+            for k, (sid, segment) in enumerate(parts[r.id]):
+                since = parts[r.id][k - 1][1].until if k else None
+                days = [d for d in raw.get(sid, []) if (not since or d[0] >= since) and (not segment.until or d[0] < segment.until)]
+                adjusted = served[r.adjustment].get(sid, {})
+                lacking = [d for d, _, _ in days if d not in adjusted]
+                if lacking:
+                    raise NotHeldError(f"The market store holds {segment.ticker or r.id} on {len(lacking)} days without Alpaca's "
+                                       f"adjusted bar (first {lacking[0]})")
+                stretches.append([LabBar(r.id, d, *adjusted[d], c_raw, v_raw) for d, c_raw, v_raw in days])
+            out.extend(as_lab_ts(r, joined(stretches, [g for _, g in parts[r.id]])))
+        return out, {"source": "market_store", "store_version": version, "data_through": through,
+                     "store_ids": {i: p[-1][0] for i, p in parts.items()}}
 
     def has_intraday(self, timeframe: str) -> bool:
         table = {"1Min": "store.bar_1m_raw", "5Min": "store.bar_5m_raw"}[timeframe]

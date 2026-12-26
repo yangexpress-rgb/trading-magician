@@ -6,7 +6,8 @@ import { must } from './util';
 /**
  * Scope (b) (ADR 0223): every index and group member past and present, plus
  * every stock and ETF the app lists (N834: a symbol added by name is listed as
- * a stock whatever it is, TQQQ among them, and a strategy may name any), from the cloud through the companion's API. Members
+ * a stock whatever it is, TQQQ among them, and a strategy may name any), from the cloud through the companion's API,
+ * and the few former tickers Pattern Lab reads (LAB_TICKERS). Members
  * the app has no instrument for (delisted former members) are kept by symbol
  * alone; a later app listing of the same symbol is attached to that row.
  *
@@ -16,6 +17,29 @@ import { must } from './util';
 
 export const CLOUD_VENDOR = 'tm-cloud';
 export const CLOUD_FEED = 'companion-api';
+
+export interface LabTicker {
+  symbol: string;
+  assetClass: 'stock' | 'etf';
+}
+
+/**
+ * Tickers Pattern Lab reads that neither the app nor a membership period names (N866): the group
+ * files name some former members by a later ticker, while Alpaca keeps the years before under the
+ * ticker of their day (the companion's LAB_PRICE_SOURCES), and three are read for context. With them
+ * the ML and research readers can take every member's bars from here.
+ */
+export const LAB_TICKERS: readonly LabTicker[] = [
+  { symbol: 'BHI', assetClass: 'stock' },
+  { symbol: 'CBS', assetClass: 'stock' },
+  { symbol: 'CDAY', assetClass: 'stock' },
+  { symbol: 'COG', assetClass: 'stock' },
+  { symbol: 'LB', assetClass: 'stock' },
+  { symbol: 'PSKY', assetClass: 'stock' },
+  { symbol: 'TSO', assetClass: 'stock' },
+  { symbol: 'XLC', assetClass: 'etf' },
+  { symbol: 'XLRE', assetClass: 'etf' },
+];
 
 export interface UniverseEntry {
   appInstrumentId: string | null;
@@ -29,6 +53,7 @@ export interface UniverseEntry {
 export function buildUniverse(
   instruments: readonly Instrument[],
   periods: readonly MembershipPeriod[],
+  labTickers: readonly LabTicker[] = [],
 ): UniverseEntry[] {
   const byId = new Map(instruments.map((i) => [i.id, i]));
   const out = new Map<string, UniverseEntry>();
@@ -75,6 +100,12 @@ export function buildUniverse(
       etf ? 'etf' : out.has(i.id) ? null : 'app',
     );
   }
+  for (const t of labTickers)
+    add(
+      `sym:${t.symbol}`,
+      { appInstrumentId: null, symbol: t.symbol, assetClass: t.assetClass, name: null, groups: [] },
+      'lab',
+    );
   // A symbol-only member whose symbol the app lists is the same instrument.
   const listed = new Set([...out.values()].filter((e) => e.appInstrumentId).map((e) => e.symbol));
   for (const [key, e] of out) if (!e.appInstrumentId && listed.has(e.symbol)) out.delete(key);
@@ -95,7 +126,7 @@ export async function syncUniverse(
   input: { version: number; today: string; scopeFrom: string },
 ): Promise<SyncedUniverse> {
   const [instruments, periods] = await Promise.all([source.allInstruments(), source.membership()]);
-  const entries = buildUniverse(instruments, periods);
+  const entries = buildUniverse(instruments, periods, source.labTickers);
   const batch = await openBatch(sql, {
     version: input.version,
     vendor: CLOUD_VENDOR,

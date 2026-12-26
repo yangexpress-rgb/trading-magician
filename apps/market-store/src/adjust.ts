@@ -56,11 +56,24 @@ export interface Rounding {
  * raw ÷ the shares one became, × 100, rounded, ÷ 100. Most go up; some fall just short and go down
  * (1208.55 / 10 is 120.85, not 120.86). So this is plain arithmetic on purpose: decimal arithmetic
  * gives the other cent.
+ *
+ * `shares` is what one share became over all later splits (`Multiplier.shares`, N859): Alpaca
+ * multiplies the splits' ratios in floating point as well, and divides once. After two 1-for-5
+ * reverse splits that is 0.2 × 0.2 = 0.04000000000000001, and 34.375 is 859.37, not 859.38.
+ *
+ * Dividends are divided out the same way (N865). Measured on 9.2 million daily bars on 2026-12-25:
+ * multiplying by the factor in decimals left seven prices of AKR, FBRT and MIDD one unit too high,
+ * dividing leaves none of them and makes no other price wrong.
  */
-export function alpacaPrice(raw: number, split: Decimal, all: Decimal): number {
+export function alpacaPrice(
+  raw: number,
+  split: Decimal,
+  all: Decimal,
+  shares: number | null = null,
+): number {
   const x = all.eq(split)
-    ? raw / new FactorDecimal(1).div(split).toNumber()
-    : new FactorDecimal(raw).times(all).toNumber();
+    ? raw / (shares ?? new FactorDecimal(1).div(split).toNumber())
+    : raw / new FactorDecimal(1).div(all).toNumber();
   const unit = x >= 10 ? 100 : x >= 1 ? 1_000 : 10_000;
   return Math.round(x * unit) / unit;
 }
@@ -72,7 +85,7 @@ export function alpacaPrice(raw: number, split: Decimal, all: Decimal): number {
  * cut off each minute (`minuteShares`). A ratio such as 1/3 leaves the last digits short of a whole
  * share, hence the millionth.
  */
-const wholeShares = (v: Decimal) => v.plus('0.000001').floor();
+export const wholeShares = (v: Decimal) => v.plus('0.000001').floor();
 
 /**
  * The adjusted volume of bars built from 1-minute bars, by the bar's start, for the days where
@@ -142,28 +155,30 @@ export function adjustBars(
     asOf,
   );
   const mode = rounding.mode ?? Decimal.ROUND_HALF_UP;
-  const price = (s: string, m: Decimal, split: Decimal) => {
-    if (rounding.asAlpaca) return m.eq(1) ? num(s) : alpacaPrice(num(s), split, m);
+  const price = (s: string, m: Decimal, split: Decimal, shares: number | null) => {
+    // Splits that cancel each other out still make a bar an adjusted one (N859).
+    if (rounding.asAlpaca)
+      return m.eq(1) && shares === null ? num(s) : alpacaPrice(num(s), split, m, shares);
     const v = new FactorDecimal(s).times(m);
     return rounding.priceDecimals === null
       ? v.toNumber()
       : v.toDecimalPlaces(rounding.priceDecimals, mode).toNumber();
   };
   return bars.map((b, i) => {
-    const { split, all } = must(mults[i], 'multiplier');
+    const { split, all, shares } = must(mults[i], 'multiplier');
     const m = adjustment === 'split' ? split : all;
     // Volume follows share counts: splits only, whatever the price adjustment.
     const vol = new FactorDecimal(b.v).div(split);
     const whole = () => (rounding.asAlpaca ? wholeShares(vol) : vol.toDecimalPlaces(0, mode));
     return {
-      c: price(b.c, m, split),
-      h: price(b.h, m, split),
-      l: price(b.l, m, split),
+      c: price(b.c, m, split, shares),
+      h: price(b.h, m, split, shares),
+      l: price(b.l, m, split, shares),
       n: b.n === null ? undefined : num(b.n),
-      o: price(b.o, m, split),
+      o: price(b.o, m, split, shares),
       t: b.t,
       v: rounding.roundVolume ? whole().toNumber() : vol.toNumber(),
-      vw: b.vw === null ? undefined : price(b.vw, m, split),
+      vw: b.vw === null ? undefined : price(b.vw, m, split, shares),
     };
   });
 }

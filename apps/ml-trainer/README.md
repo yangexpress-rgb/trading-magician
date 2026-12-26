@@ -67,5 +67,6 @@ from 2025-01-02 reaches a sealed purpose (`lab/bars/seals.py` lists the rules an
 come from). The switch is `lab-bars.json` in the companion's folder (`TM_LAB_BARS_SETTINGS`
 overrides the path), default `lab.bar` for everything; `bar_source` moves the research readers,
 `outlook_bar_source` alone moves the outlook runs. `python -m lab.bars status` shows it;
-`python -m lab.bars compare` checks the two sources against each other. Steps on the Studio:
+`python -m lab.bars compare` checks the two sources against each other, and `python -m lab.bars
+switch store` moves the research readers only when their opens and closes are equal (N866). Steps on the Studio:
 `docs/market-store.md`. The reader tests need `ML_TEST_DATABASE_URL` like the other database tests.

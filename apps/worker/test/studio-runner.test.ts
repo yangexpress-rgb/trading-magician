@@ -330,7 +330,7 @@ describe('a back test on the Mac Studio equals the worker’s (N817)', () => {
       expect(await waiting()).toBe('studio');
 
       const runner = studio();
-      expect(await runner.pass()).toEqual({ claimed: onStudio.id });
+      expect(await runner.pass()).toEqual({ claimed: [onStudio.id], running: [onStudio.id] });
       await runner.settle();
       expect(runner.last).toEqual({ runId: onStudio.id, outcome: 'completed' });
 
@@ -351,7 +351,7 @@ describe('a back test on the Mac Studio equals the worker’s (N817)', () => {
       expect(got.result.equity.length).toBeGreaterThan(100);
       if (_name === 'a daily stock strategy') expect(got.trades.length).toBeGreaterThan(0);
       // Nothing else is waiting.
-      expect(await runner.pass()).toEqual({ claimed: null });
+      expect(await runner.pass()).toMatchObject({ claimed: [] });
     },
     60_000,
   );
@@ -456,7 +456,7 @@ describe('an options back test on the Mac Studio equals the worker’s (N846)', 
       where id = ${onStudio.id}`;
     expect(await processNextRun(worker)).toBe('idle');
     const runner = studio({ bars, optionsHistory: () => history });
-    expect(await runner.pass()).toEqual({ claimed: onStudio.id });
+    expect(await runner.pass()).toEqual({ claimed: [onStudio.id], running: [onStudio.id] });
     await runner.settle();
     expect(runner.last).toEqual({ runId: onStudio.id, outcome: 'completed' });
 

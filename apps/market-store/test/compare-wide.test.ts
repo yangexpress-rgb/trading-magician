@@ -12,6 +12,14 @@ import {
   summarise,
   tonights,
 } from '../src/compare-wide';
+import {
+  daysCsv,
+  explainDaily,
+  explainDays,
+  explainedCsv,
+  explainedText,
+  isTie,
+} from '../src/explain';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { lastPriceCheck } from '../src/report';
 import {
@@ -101,7 +109,7 @@ const STOCKS: Record<string, { before: number; from: number; ratio: number }> = 
 const SERVED: Record<string, number> = { AAA: 120.85, LOW: 1.335 };
 /** Added to every 5-minute close of this stock when Alpaca is asked for adjusted bars. */
 let fault: { symbol: string; by: number } | null = null;
-let dailyFault: { symbol: string; by: number } | null = null;
+let dailyFault: { symbol: string; by: number; before?: string } | null = null;
 
 const bar = (symbol: string, day: string, at: string, adjustment: Adjustment): VendorBar => {
   const s = STOCKS[symbol]!;
@@ -159,7 +167,9 @@ const daily: MarketDataVendor = {
           s,
           DAYS.filter((d) => d >= from && d <= to).map((d) => {
             const b = bar(s, d, '04:00', adjustment);
-            return adjustment !== 'raw' && dailyFault?.symbol === s
+            return adjustment !== 'raw' &&
+              dailyFault?.symbol === s &&
+              d < (dailyFault.before ?? '9999')
               ? { ...b, c: b.c + dailyFault.by }
               : b;
           }),
@@ -324,6 +334,69 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       .catch((e: Error) => expect(e.message).toBe('rolled back'));
   });
 
+  it('shows what a differing figure is worked out from, and whether it is a tie (N861)', async () => {
+    await sql
+      .begin(async (tx) => {
+        const change = (symbol: string, day: string, set: string) =>
+          tx.unsafe(`UPDATE store.bar_1d_adj SET ${set} WHERE adjustment = 'all' AND day = '${day}'
+            AND instrument_id = (SELECT instrument_id FROM store.instrument WHERE symbol = '${symbol}')`);
+        // The other cent of an exact half, prices 17 cents off, and one share too few.
+        await change('AAA', '2024-06-05', 'c = 120.86');
+        await change('MID', '2024-06-06', 'o = o + 0.17');
+        await change('LOW', '2024-06-07', 'v = v - 1');
+        const db = tx as unknown as Sql;
+        const rows = await explainDaily(db, await scopeInstruments(db), '2024-06-14');
+        expect(rows).toHaveLength(3);
+        const [tie, off, volume] = ['AAA', 'MID', 'LOW'].map((x) =>
+          rows.find((r) => r.symbol === x)!,
+        );
+        expect(tie).toMatchObject({
+          day: '2024-06-05',
+          field: 'c',
+          raw: 1208.55,
+          factor: '0.1',
+          unrounded: '120.855',
+          stretch: { from: '2024-06-04', to: '2024-06-07', figures: 16 },
+        });
+        expect(tie!.distance).toBeLessThan(1e-9);
+        expect(isTie(tie!)).toBe(true);
+        expect(off).toMatchObject({ raw: 5.125, factor: '1', unrounded: '5.125' });
+        expect(off!.distance).toBeCloseTo(169.5, 6);
+        expect(isTie(off!)).toBe(false);
+        expect(volume).toMatchObject({ field: 'v', raw: 1000, store: 250, alpaca: 249 });
+        expect(volume!.stretch).toMatchObject({ figures: 4, ours: 3, best: 3 });
+        const text = explainedText(rows).join('\n');
+        expect(text).toContain('2 prices and 1 volumes differ');
+        expect(text).toContain('Ties: 1 of the prices.');
+        expect(text).toContain('NOT A TIE MID all 2024-06-06 o: Alpaca 5.295, store 5.125');
+        expect(explainedCsv(rows).trim().split('\n')).toHaveLength(4);
+        throw new Error('rolled back');
+      })
+      .catch((e: Error) => expect(e.message).toBe('rolled back'));
+  });
+
+  it('shows a few days from every side, with the events around them (N861)', async () => {
+    const aaa = (await scopeInstruments(sql)).find((i) => i.symbol === 'AAA')!;
+    const window = { from: '2024-06-06', to: '2024-06-10', asOf: '2024-06-14' };
+    const found = await explainDays(sql, daily, aaa, window);
+    const closes = (adjustment: Adjustment, source: string) =>
+      found.bars
+        .filter((b) => b.adjustment === adjustment && b.source === source)
+        .map((b) => [b.day, b.bar.c]);
+    const adjusted = [
+      ['2024-06-06', 120.85],
+      ['2024-06-07', 120.85],
+      ['2024-06-10', 121.25],
+    ];
+    expect(closes('raw', 'kept').map(([, c]) => c)).toEqual([1208.55, 1208.55, 121.25]);
+    for (const source of ['kept', 'worked out', 'alpaca now'])
+      expect(closes('all', source)).toEqual(adjusted);
+    expect(found.events).toHaveLength(1);
+    expect(found.events[0]).toMatchObject({ exDate: SPLIT_DAY });
+    expect(found.events[0]!.listed).toContain('AAA forward_split');
+    expect(daysCsv(found).trim().split('\n')).toHaveLength(1 + 3 * 8 + 1);
+  });
+
   it('checks a sample every night, and asks again until what differed matches', async () => {
     sent.length = 0;
     await updateNightly(ctx());
@@ -367,6 +440,22 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     fault = null;
     await updateNightly(ctx());
     expect(sent.at(-1)!.prices).toMatchObject({ differing: 0, differences: [], failed: null });
+  });
+
+  it('counts a price on a half apart, and raises nothing for it (N865)', async () => {
+    // 1208.55 ÷ 10 is 120.855: served as 120.85, here for once as 120.86 on the close.
+    dailyFault = { symbol: 'AAA', by: 0.01, before: SPLIT_DAY };
+    log.length = 0;
+    await updateNightly(ctx());
+    dailyFault = null;
+    expect(sent.at(-1)!.prices).toMatchObject({
+      daily: { bars: 72, reproduced: 64 },
+      differing: 0,
+      differences: [],
+      known: { ties: 8, accepted: [] },
+    });
+    expect(log.filter((l) => l.startsWith('  KNOWN AAA 1d'))).toHaveLength(8);
+    expect(log.some((l) => l.startsWith('  DIFFERS'))).toBe(false);
   });
 
   it('finds a daily bar the factors no longer explain', async () => {

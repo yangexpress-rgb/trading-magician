@@ -1,9 +1,10 @@
 """The ML and research readers on the market store, with the 2025 seals (N819, ADR 0223 decision 8).
 
-- The Python adjustment equals the store's own (the golden cases the store's TS test also checks).
+- Daily bars are the store's copies of Alpaca's own adjusted bars, with lab.ts's spin-off repair.
+- The Python adjustment (intraday bars) equals the store's own (the golden cases the store's TS test also checks).
 - The seal rules, purpose by purpose, and the one-time holdout opening.
 - Against a throwaway Postgres (ML_TEST_DATABASE_URL): a store built from the store's own
-  migration 1 and a lab laid out like the ML host's, read through every public reader path;
+  migrations 1, 3, 4 and 6 and a lab laid out like the ML host's, read through every public reader path;
   sealed rows never come back and never leave the database; the switch moves the research
   readers only; compare explains a dividend lab.bar has not applied.
 """
@@ -15,6 +16,7 @@ import json
 import os
 import secrets
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -23,6 +25,8 @@ from lab import bars as lb
 from lab.bars import adjust as ad
 from lab.bars import seals as sl
 from lab.bars import settings as st
+from lab.bars import sources as sr
+from lab.bars import spinoff as sp
 from lab.bars.compare import compare_instrument, run_compare
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -163,10 +167,11 @@ def test_compare_explains_a_dividend_lab_bar_has_not_applied() -> None:
     raw = [50.0, 51.0, 49.0, 49.5]
     store = [lbar("x", d, round(r * (0.98 if d < "2024-03-05" else 1), 4), r) for d, r in zip(days, raw)]
     lab = [lbar("x", d, r, r) for d, r in zip(days, raw)]  # downloaded before the ex-date
-    rep = compare_instrument(ref, lab, store, ev, "2024-03-06", 4)
+    rep = compare_instrument(ref, lab, store, ev, "2024-03-06")
     assert rep.verdict == "explained by re-adjustments"
     assert [(e.ex_date, e.verdict) for e in rep.events] == [("2024-03-05", "not_in_lab")]
-    assert rep.adjusted_differs == 2 and not rep.unexplained_days
+    assert rep.differs["close"] == {"days": 2, "first": "2024-03-01", "last": "2024-03-04", "largest": pytest.approx(1 / 0.98 - 1)}
+    assert not rep.unexplained_days
     assert "not applied in lab.bar" in rep.summary()
 
 
@@ -177,13 +182,76 @@ def test_compare_names_a_changed_factor_and_what_it_cannot_explain() -> None:
     raw = [50.0, 51.0, 49.0, 49.5]
     store = [lbar("x", d, round(r * (0.98 if d < "2024-03-05" else 1), 4), r) for d, r in zip(days, raw)]
     lab = [lbar("x", d, r * (0.97 if d < "2024-03-05" else 1), r) for d, r in zip(days, raw)]
-    rep = compare_instrument(ref, lab, store, ev, "2024-03-06", 4)
+    rep = compare_instrument(ref, lab, store, ev, "2024-03-06")
     assert [(e.verdict, round(e.lab_factor, 4)) for e in rep.events] == [("differs", 0.97)]
     assert rep.verdict == "explained by re-adjustments"
     lab[3] = lbar("x", days[3], 52.0, 52.0)  # a vendor correction of the raw close
-    rep = compare_instrument(ref, lab, store, ev, "2024-03-06", 4)
-    assert rep.verdict == "unexplained differences" and rep.first_raw_differs == "2024-03-06"
+    rep = compare_instrument(ref, lab, store, ev, "2024-03-06")
+    assert rep.verdict == "unexplained differences" and rep.differs["close_raw"]["first"] == "2024-03-06"
     assert "52" not in rep.summary()  # no prices in the report
+
+
+def test_compare_is_exact_and_tells_volume_from_prices() -> None:
+    ref = lb.Ref("x", "XX")
+    row = lb.LabBar("x", "2024-03-01", 50.0, 51.0, 49.0, 50.5, 1000.0, 50.5, 1000.0)
+    same = compare_instrument(ref, [row], [row], [], "2024-03-06")
+    assert (same.verdict, same.differs) == ("identical", {})
+    late = replace(row, volume=800.0, volume_raw=800.0)
+    rep = compare_instrument(ref, [late], [row], [], "2024-03-06")
+    assert rep.verdict == "prices identical, volume differs" and rep.differs["volume_raw"]["largest"] == pytest.approx(0.2)
+    # One cent on a high alone is a difference no factor explains.
+    assert compare_instrument(ref, [replace(row, high=51.01)], [row], [], "2024-03-06").verdict == "unexplained differences"
+
+
+def test_compare_allows_for_the_rounding_of_the_two_prices_in_a_factor() -> None:
+    # A dividend's factor from closes of about $1, a tenth of a cent each: off by up to 5e-4, and still the same one.
+    ref = lb.Ref("x", "XX")
+    ev = [ad.EventFactors("2024-03-05", "1", "0.98", "1", "ok"), ad.EventFactors("2024-03-06", "1", "0.99", "1", "ok")]
+    days = ["2024-03-01", "2024-03-04", "2024-03-05", "2024-03-06"]
+    raw = [1.337, 1.371, 1.313, 1.297]
+    store = [lbar("x", d, round(r * m, 3), r) for d, r, m in zip(days, raw, (0.98 * 0.99, 0.98 * 0.99, 0.99, 1))]
+    lab = [lbar("x", d, round(r * m, 3), r) for d, r, m in zip(days, raw, (0.98, 0.98, 1, 1))]
+    rep = compare_instrument(ref, lab, store, ev, "2024-03-06")
+    assert [(e.ex_date, e.verdict) for e in rep.events] == [("2024-03-05", "same"), ("2024-03-06", "not_in_lab")]
+    assert rep.verdict == "explained by re-adjustments"
+
+
+def test_the_spinoff_repair_is_lab_ts_s() -> None:
+    # As apps/companion/test/lab.test.ts: a whole multiple on a day the raw close hardly moves.
+    raw = [50.0, 51.0, 47.4, 48.0]
+    closes = [300.0, 306.0, 47.4, 48.0]  # every earlier price times 6
+    (b,) = sp.breaks(closes, raw)
+    assert (b.index, b.price_factor, b.volume_factor) == (2, 47.4 / 306.0, 6.0)
+    price, volume = sp.scales(4, [b])
+    assert price == [47.4 / 306.0, 47.4 / 306.0, 1.0, 1.0] and volume == [6.0, 6.0, 1.0, 1.0]
+    assert sp.breaks([100.0, 20.0], [100.0, 20.0]) == []  # a crash moves both
+    assert sp.breaks([100.0, 10.0], [100.0, 10.0]) == []  # a real split's raw move
+    assert sp.breaks([250.0, 50.0], [50.0, None]) == []
+    assert sp.breaks([125.0, 47.0], [50.0, 47.0]) == []  # 2.5 times: no whole multiple
+
+
+def test_members_under_several_tickers_join_as_lab_ts_joins_them() -> None:
+    def bar(day: str, close: float, raw: float) -> lb.LabBar:
+        return lb.LabBar("x", day, close, close, close, close, 100.0, raw, 100.0)
+
+    old, new = [bar("2017-06-30", 40.0, 50.0)], [bar("2017-07-05", 30.0, 33.0)]
+    for join, m, volume in (("continue", 30 / 33 / (40 / 50), 100.0), (17.5, 30 / 33 / (40 / 50) * ((50 - 17.5) / 50), 100.0),
+                            ("flat", 30 / 40, 100 * (1 / (30 / 40)))):
+        got = sr.joined([list(old), list(new)], [lb.Segment("BHI", "2017-07-05", join), lb.Segment("BKR")])
+        assert (got[0].close, got[0].volume, got[0].close_raw) == (40.0 * m, volume, 50.0), join
+        assert got[1] == new[0]
+    assert sr.joined([[], list(new)], [lb.Segment("BHI", "2017-07-05"), lb.Segment("BKR")]) == new
+
+
+def test_a_history_ends_and_starts_where_lab_ts_ends_and_starts_it() -> None:
+    days = ["2016-01-04", "2016-01-05", "2016-06-01", "2016-06-02", "2017-01-03"]
+    bars = [lbar("x", d, 10.0, 10.0) for d in days]
+    kept = lambda **k: [b.day for b in sr.as_lab_ts(lb.Ref("x", "XX", **k), bars)]  # noqa: E731
+    assert kept() == days
+    assert kept(cut_after="2016-06-01") == days[:3]
+    assert kept(member_from="2016-05-15") == days[2:]  # another company until January, and this one joined in May
+    assert kept(member_from="2016-01-04") == days  # a gap long after it joined is its own
+    assert kept(member_from="2016-05-15", market=True) == days
 
 
 # ---------------------------------------------------------------------------
@@ -213,8 +281,9 @@ create table lab.bar_state (instrument_id uuid, bar_size text, status text, upda
   adjustment text not null default 'split_and_dividend', primary key (instrument_id, bar_size));
 create table lab.bar_rebase (instrument_id uuid, bar_size text, found_at timestamptz);
 create table lab.ml_instrument (instrument_id uuid primary key, symbol text, role text);
+create table lab.ml_feature (instrument_id uuid, day date, primary key (instrument_id, day));
 create table lab.membership (group_id text, symbol text, instrument_id uuid, from_date date, to_date date);
-create table lab.former_member (symbol text primary key, instrument_id uuid, status text);
+create table lab.former_member (symbol text primary key, instrument_id uuid, status text, member_to date, source text);
 create table lab.context_symbol (symbol text primary key, instrument_id uuid);
 """
 
@@ -256,6 +325,8 @@ def build_store(c) -> None:
             c.execute(f"insert into store.bar_1d_raw (instrument_id, day, symbol, t, o, h, l, c, v, n, vw, vendor, feed, fetched_at, batch_id) "
                       f"values (%s, %s, %s, %s, %s, %s, %s, %s, %s, 10, %s, {tag})",
                       (sid, d, sym, f"{d}T05:00:00Z", RAW[d], RAW[d], RAW[d], RAW[d], v, RAW[d], BATCH))
+            for adjustment in ("split", "all"):
+                served(c, sid, sym, d, store_close(d, adjustment), float(v) * (1 if d >= SPLIT else 2), adjustment)
         c.execute(f"insert into store.factor_set (instrument_id, set_no, digest, vendor, feed, fetched_at, batch_id) values (%s, 1, 'd', {tag})", (sid, BATCH))
         for ex, s, dv in ((SPLIT, "0.5", "1"), (DIVIDEND, "1", "0.99")):
             c.execute(f"insert into store.factor (instrument_id, set_no, ex_date, split_ratio, dividend_factor, spinoff_factor, cum_split, cum_all, status, action_ids, vendor, feed, fetched_at, batch_id) "
@@ -264,14 +335,21 @@ def build_store(c) -> None:
                   f"values (%s, 1, %s, 'new dividend', '[]', '[]', {tag})", (sid, DIVIDEND, BATCH))
 
 
+def served(c, sid: int, symbol: str, day: str, px: float, volume: float, adjustment: str = "all") -> None:
+    """A daily bar as Alpaca adjusts it, the way the store keeps it."""
+    c.execute("insert into store.bar_1d_adj (instrument_id, adjustment, day, symbol, t, o, h, l, c, v, n, vw, vendor, feed, fetched_at, batch_id, version) "
+              "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 10, %s, 'alpaca', 'sip', now(), %s, 1)",
+              (sid, adjustment, day, symbol, f"{day}T05:00:00Z", px, px, px, px, volume, px, BATCH))
+
+
 def store_close(day: str, adjustment: str = "all") -> float:
-    """The store's adjusted close, worked out by hand: raw x 0.5 before the split x 0.99 before the dividend, half up."""
+    """Alpaca's adjusted close, worked out by hand: raw x 0.5 before the split x 0.99 before the dividend, to the cent."""
     from decimal import ROUND_HALF_UP, Decimal
 
     m = Decimal(1) if day >= SPLIT else Decimal("0.5")
     if adjustment == "all" and day < DIVIDEND:
         m *= Decimal("0.99")
-    return float((Decimal(RAW[day]) * m).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+    return float((Decimal(RAW[day]) * m).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
 def build_lab(c) -> None:
@@ -415,6 +493,7 @@ def reused_ticker(c, symbol: str, app: str, member: tuple[str, str | None]) -> t
         sid, px = (former, "10") if d <= "2024-12-26" else (holder, "90")
         c.execute(f"insert into store.bar_1d_raw (instrument_id, day, symbol, t, o, h, l, c, v, n, vw, vendor, feed, fetched_at, batch_id) "
                   f"values (%s, %s, %s, %s, %s, %s, %s, %s, 1000, 10, %s, {tag})", (sid, d, symbol, f"{d}T05:00:00Z", px, px, px, px, px, BATCH))
+        served(c, sid, symbol, d, float(px), 1000)
     c.execute(f"insert into store.membership_period (group_id, symbol, app_instrument_id, from_date, to_date, vendor, feed, fetched_at, batch_id) "
               f"values ('sp500', %s, %s, %s, %s, {tag})", (symbol, app, *member, BATCH))
     return holder, former
@@ -577,3 +656,101 @@ def test_the_compare_command_prints_per_symbol_lines_and_writes_json(dbs, tmp_pa
     assert json.loads(out.read_text())["instruments"] == 1
     assert main(["status"]) == 0
     assert "outlook runs and their research (lake, context closes): lab" in capsys.readouterr().out
+
+
+@needs_db
+def test_the_switch_moves_the_readers_only_on_an_exact_match(dbs, tmp_path: Path, monkeypatch, capsys) -> None:
+    import psycopg
+    from lab.bars.__main__ import main
+
+    lab_url, store_url = dbs
+    settings = tmp_path / "lab-bars.json"
+    write_settings(tmp_path, monkeypatch, store_url, outlook_bar_source="lab")
+    monkeypatch.setenv("DATABASE_URL", lab_url)
+    before = settings.read_text()
+    assert main(["switch", "store"]) == 3  # no instrument read by research: nothing to compare
+    with psycopg.connect(lab_url, autocommit=True) as lc:
+        lc.execute("insert into lab.ml_feature values (%s, '2024-12-20'), (%s, '2024-12-20')", (U_AAA, U_SPY))  # SPY is context: not read
+        # lab.bar has not applied the last dividend: one close differs, and nothing moves.
+        assert main(["switch", "store"]) == 3
+        out = capsys.readouterr().out
+        assert "AAA: close differs on" in out and "Not switched" in out and settings.read_text() == before
+        for d in DAYS:
+            px = store_close(d)
+            lc.execute("update lab.bar set open = %s, high = %s, low = %s, close = %s where instrument_id = %s and day = %s", (px, px, px, px, U_AAA, d))
+        # A volume read too early is reported by compare; the research readers read opens and closes.
+        lc.execute("update lab.bar set volume = 1 where instrument_id = %s and day = '2025-01-07'", (U_AAA,))
+        assert main(["switch", "store", "--out", str(tmp_path / "r.json")]) == 0
+        assert json.loads((tmp_path / "r.json").read_text())["verdicts"] == {"prices identical, volume differs": 1}
+        assert json.loads(settings.read_text()) == {"bar_source": "market_store", "outlook_bar_source": "lab"}
+        lc.execute("delete from lab.bar where instrument_id = %s and day = '2025-01-07'", (U_AAA,))
+        assert main(["switch", "store"]) == 3 and "1 only in the store" in capsys.readouterr().out
+        assert main(["switch", "store", "--accept-opens", "2024-12-20:5"]) == 3  # the exception covers opens alone
+        lc.execute("insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume, close_raw, volume_raw) "
+                   "select instrument_id, bar_size, '2025-01-07', %s, %s, %s, %s, volume, close_raw, volume_raw from lab.bar "
+                   "where instrument_id = %s and day = '2025-01-06'", (*[store_close("2025-01-07")] * 4, U_AAA))
+        assert main(["switch", "lab"]) == 0
+        # The owner's exception: opens that differ on one named day only, in at most so many instruments.
+        lc.execute("update lab.bar set open = open + 0.01 where instrument_id = %s and day = '2024-12-20'", (U_AAA,))
+        assert main(["switch", "store"]) == 3
+        assert main(["switch", "store", "--accept-opens", "2024-12-20:0"]) == 3
+        assert main(["switch", "store", "--accept-opens", "2024-12-23:5"]) == 3
+        capsys.readouterr()
+        assert main(["switch", "store", "--accept-opens", "2024-12-20:1"]) == 0
+        assert "Opens that differ on 2024-12-20 only (1, at most 1 accepted): AAA" in capsys.readouterr().out
+        lc.execute("update lab.bar set open = open + 0.01 where instrument_id = %s and day = '2024-12-23'", (U_AAA,))
+        assert main(["switch", "store", "--accept-opens", "2024-12-20:1"]) == 3  # a second day: refused
+    assert main(["switch", "lab"]) == 0
+    assert json.loads(settings.read_text()) == {"bar_source": "lab", "outlook_bar_source": "lab"}
+
+
+@needs_db
+def test_a_day_without_alpacas_adjusted_bar_is_refused(dbs) -> None:
+    import psycopg
+
+    _, store_url = dbs
+    with psycopg.connect(store_url, autocommit=True) as sc:
+        sc.execute("delete from store.bar_1d_adj where symbol = 'AAA' and adjustment = 'all' and day = '2024-12-23'")
+        src = lb.MarketStoreSource(sc, ad.Rounding(), AS_OF)
+        with pytest.raises(lb.NotHeldError, match="AAA on 1 days without Alpaca's adjusted bar"):
+            lb.read_daily(src, "train", [lb.Ref(U_AAA, "AAA")], "2024-12-20", "2024-12-31")
+        split = lb.read_daily(src, "train", [lb.Ref(U_AAA, "AAA", adjustment="split")], "2024-12-20", "2024-12-31")
+        assert {r.day: r.close for r in split.rows}["2024-12-23"] == store_close("2024-12-23", "split")
+
+
+@needs_db
+def test_a_spinoff_adjusted_as_a_split_reads_as_lab_ts_repairs_it(dbs) -> None:
+    import psycopg
+
+    _, store_url = dbs
+    with psycopg.connect(store_url, autocommit=True) as sc:
+        # Alpaca multiplied every price before 2024-12-30 by 6; the raw close moves by a dollar.
+        sc.execute("update store.bar_1d_adj set o = o * 6, h = h * 6, l = l * 6, c = c * 6 where symbol = 'SPY' and day < '2024-12-30' and day >= %s", (SPLIT,))
+        src = lb.MarketStoreSource(sc, ad.Rounding(), AS_OF)
+        rows = lb.read_daily(src, "train", [lb.Ref(U_SPY, "SPY", market=True)], SPLIT, "2024-12-31").rows
+    by = {r.day: r for r in rows}
+    after = store_close("2024-12-30")
+    assert by["2024-12-27"].close == pytest.approx(after, rel=1e-12) and by["2024-12-27"].volume == 6000.0
+    assert (by["2024-12-30"].close, by["2024-12-30"].volume) == (after, 1000.0)
+
+
+@needs_db
+def test_a_former_member_is_read_by_its_tickers_and_cut_after_it_left(dbs) -> None:
+    import psycopg
+
+    lab_url, store_url = dbs
+    source = json.dumps([{"ticker": "OLDCO", "until": "2024-12-30"}, {"ticker": "TLT"}])
+    with psycopg.connect(lab_url, autocommit=True) as lc, psycopg.connect(store_url, autocommit=True) as sc:
+        lc.execute("update lab.former_member set member_to = '2024-09-22', source = %s where symbol = 'OLDCO'", (source,))
+        (ref,) = lb.lab_refs(lc, [U_OLD])
+        assert (ref.cut_after, ref.member_from) == ("2024-12-31", "2016-01-04")
+        assert ref.segments == (lb.Segment("OLDCO", "2024-12-30"), lb.Segment("TLT"))
+        sc.execute("update store.bar_1d_adj set c = c * 2 where symbol = 'TLT'")  # the later ticker on another scale
+        rows = lb.read_daily(lb.MarketStoreSource(sc, ad.Rounding(), AS_OF), "evaluate", [ref], "2024-12-20", "2025-01-01").rows
+        assert [r.day for r in rows] == [d for d in DAYS if d <= "2024-12-31"]
+        by = {r.day: r.close for r in rows}
+        assert by["2024-12-30"] == 2 * store_close("2024-12-30")
+        assert by["2024-12-27"] == pytest.approx(2 * store_close("2024-12-27"), rel=1e-4)
+        lc.execute("update lab.former_member set source = %s where symbol = 'OLDCO'", (json.dumps([{"ticker": "GONE"}]),))
+        with pytest.raises(lb.NotInStoreError, match="GONE"):
+            lb.read_daily(lb.MarketStoreSource(sc, ad.Rounding(), AS_OF), "train", lb.lab_refs(lc, [U_OLD]), "2024-12-20", "2024-12-31")
