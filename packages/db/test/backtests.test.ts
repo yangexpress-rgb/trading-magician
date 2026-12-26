@@ -545,7 +545,13 @@ describe('the queue', () => {
     definition.trade = { kind: 'group', universe: { type: 'builtin', id: 'sp500' } };
     const s = await asA((tx) => createStrategy(tx, userA, { name: 'An index', definition }));
     const { versionId } = await asA((tx) => pinDraftVersion(tx, userA, s.id));
-    const stored = async (from: string, to: string, more: object = {}, runNote?: string) => {
+    const stored = async (
+      from: string,
+      to: string,
+      more: object = {},
+      runNote?: string,
+      createdAt = '2026-12-10T15:00:00Z',
+    ) => {
       const [row] = await asA((tx) =>
         tx
           .insert(backtestRuns)
@@ -560,6 +566,7 @@ describe('the queue', () => {
             dataSource: 'demo',
             createdBy: userA,
             runNote: runNote ?? null,
+            createdAt: new Date(createdAt),
           })
           .returning({ id: backtestRuns.id }),
       );
@@ -568,6 +575,8 @@ describe('the queue', () => {
     const five = await stored('2021-12-24', '2026-12-23', {}, 'An older note.');
     const recent = await stored('2026-10-10', '2026-12-15');
     const clean = await stored('2024-06-03', '2025-06-02', { symbols: ['AAPL', 'DD'] });
+    // Before the dated list, a run read the members of its own day.
+    const early = await stored('2021-12-24', '2026-11-20', {}, undefined, '2026-11-20T15:00:00Z');
     await t.ownerSql.unsafe(
       readFileSync(new URL('../migrations/0202_member_prices_noted.sql', import.meta.url), 'utf8'),
     );
@@ -579,6 +588,7 @@ describe('the queue', () => {
     );
     expect(await note(recent)).toContain('counted twice: SATS. That');
     expect(await note(clean)).toBeNull();
+    expect(await note(early)).toBeNull();
   });
 
   it('keeps which runner ran it and its commit after the run ends, the last claim winning (N812)', async () => {

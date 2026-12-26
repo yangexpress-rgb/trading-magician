@@ -2,8 +2,12 @@
 -- corrected. Until then these members had no bars on the days below, another company's bars, or
 -- were in the index twice. The results stay as they are; the note names the stocks a run could
 -- meet: an index member's stretch that the run's window, or the year of prices before it, reaches.
--- The runs are those stored when this migration runs, right before the first corrected version.
-WITH stretch ("group", symbol, first_day, last_day) AS (
+-- The runs are those stored when this migration runs, right before the first corrected version, and
+-- after an index's dated list came into use (N324, N765): earlier runs read the list of their day,
+-- whose members were all under their present tickers.
+WITH dated ("group", since) AS (
+  VALUES ('sp500', '2026-11-23T14:49:29Z'::timestamptz), ('ndx', '2026-12-18T01:18:53Z'::timestamptz)
+), stretch ("group", symbol, first_day, last_day) AS (
   VALUES
     ('sp500', 'AABA', '2016-01-04', '2017-06-16'),
     ('sp500', 'ANDV', '2016-01-04', '2017-07-31'),
@@ -35,9 +39,15 @@ WITH stretch ("group", symbol, first_day, last_day) AS (
   SELECT r."id", string_agg(DISTINCT s.symbol, ', ' ORDER BY s.symbol) AS symbols
     FROM "backtest_run" AS r
     JOIN "strategy_version" AS v ON v."id" = r."version_id"
-    JOIN stretch AS s ON s."group" = v."definition" #>> '{trade,universe,id}'
+   CROSS JOIN LATERAL (
+         -- The first two schema versions kept the group in Entry's selection.
+         SELECT coalesce(v."definition" #> '{trade,universe}',
+                         v."definition" #> '{entry,selection,universe}') AS universe) AS u
+    JOIN dated AS d ON d."group" = u.universe->>'id'
+    JOIN stretch AS s ON s."group" = d."group"
    WHERE r."status" = 'completed'
-     AND v."definition" #>> '{trade,universe,type}' = 'builtin'
+     AND u.universe->>'type' = 'builtin'
+     AND r."created_at" >= d.since
      AND s.first_day <= r."inputs"->>'to'
      AND s.last_day >= to_char((r."inputs"->>'from')::date - 366, 'YYYY-MM-DD')
      AND (r."inputs"->'symbols' IS NULL OR r."inputs"->'symbols' ? s.symbol)
