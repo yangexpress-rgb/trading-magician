@@ -335,23 +335,37 @@ def test_a_day_off_the_feature_tables_level_names_the_members_behind_it() -> Non
     assert moved["members"] == [] and moved["rebuilt_bp"] == moved["difference_bp"]  # the source has changed since the table
 
 
-def test_members_only_one_source_prices_are_counted_by_name() -> None:
-    lk = lake(["2019-01-02", "2019-01-03", "2019-01-04"], [[100, 100, 100]] * 3)
+def test_members_only_one_source_prices_are_named_and_are_the_whole_difference(monkeypatch, tmp_path) -> None:
+    lk = lake(["2019-01-02", "2019-01-03", "2019-01-04"], [[100, 100, 100], [100, 100, 100], [100, 110, 110], [100, 100, 100]])
 
     def files(t: int, r: np.ndarray) -> np.ndarray:
-        a = flat(101, 101, 101)
+        a = flat(101, 101, 108, 99)
+        a[:, 40] = [103, 103, 104, 97]
         a[2] = np.nan
         if t == 2:
             a[0, -6:] = np.nan
         return a[r]
 
     def store(t: int, r: np.ndarray) -> np.ndarray:
-        a = flat(101, 101, 101)
+        a = flat(101, 101, 108, 99)
+        a[:, 40] = [103, 103, 104, 97]
         a[1] = np.nan
         return a[r]
 
     got = pm.one_sided(lk, store, files, "2019-01-01", "2019-12-31")
-    assert got == {"store": ["S2: 2 days, 2019-01-03 to 2019-01-04", "S0: 1 days, 2019-01-04 to 2019-01-04"], "files": ["S1: 2 days, 2019-01-03 to 2019-01-04"]}
+    assert got == {
+        "store": ["S2: 2 days, 2019-01-03 to 2019-01-04; from the day's close: median 1.82%, largest 1.82%",
+                  "S0: 1 days, 2019-01-04 to 2019-01-04; from the day's close: median 1.00%, largest 1.00%"],
+        "files": ["S1: 2 days, 2019-01-03 to 2019-01-04; from the day's close: median 1.00%, largest 1.00%"]}
+    monkeypatch.setattr(pm, "file_price", lambda lake_, folder: files)
+    c = pm.files_check(lk, store, pm.day_rows(lk, store), tmp_path)
+    assert c["breadth_up"]["over_1bp"] == 1 and c["day_move"]["over_1bp"] == 2 and c["members_only_in"] == got
+    same = c["over_the_members_both_price"]
+    assert all(v["over_1bp"] == 0 and v["days"] == 2 for v in same.values()) and set(same) == {*pm.DAY_COLUMNS, *pm.BREADTH_COLUMNS, "weight"}
+    # A price that differs between the sources is not covered by the names: it stays in the last comparison.
+    other = lambda t, r: np.where(np.arange(4)[r][:, None] == 3, 90.0, files(t, r))
+    monkeypatch.setattr(pm, "file_price", lambda lake_, folder: other)
+    assert pm.files_check(lk, store, pm.day_rows(lk, store), tmp_path)["over_the_members_both_price"]["day_move"]["over_1bp"] == 2
 
 
 def test_the_minute_files_give_the_same_marks(tmp_path, monkeypatch) -> None:

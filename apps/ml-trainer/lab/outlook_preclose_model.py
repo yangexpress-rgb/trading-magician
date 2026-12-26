@@ -239,18 +239,22 @@ def file_price(lake: ol.Lake, folder: Path) -> Any:
     n = (CUT - mk.OPEN_MINUTE) // mk.MARK_MINUTES
     files = {d.day: d for d in vp.manifests(folder)}
 
-    def price(t: int, rows: np.ndarray) -> np.ndarray:
-        close = np.full((len(rows), n), np.nan)
+    kept: dict[int, dict[str, np.ndarray]] = {}  # each day's file is read once
+
+    def marks_of(t: int) -> dict[str, np.ndarray]:
         d = files.get(str(lake.days[t]))
-        bars = vp.read_day(d) if d else {}
-        cut = cut_of(lake.dates[t])
-        for j, k in enumerate(rows):
-            b = bars.get(lake.symbol_on(int(k), t))
-            if b is None:
-                continue
+        cut, out = cut_of(lake.dates[t]), {}
+        for symbol, b in (vp.read_day(d) if d else {}).items():
             sel = (b.minute >= mk.OPEN_MINUTE) & (b.minute < cut)
-            close[j, (b.minute[sel] - mk.OPEN_MINUTE) // mk.MARK_MINUTES] = b.close[sel]  # in time order: the last one stays
-        return close
+            out[symbol] = np.full(n, np.nan)
+            out[symbol][(b.minute[sel] - mk.OPEN_MINUTE) // mk.MARK_MINUTES] = b.close[sel]  # in time order: the last one stays
+        return out
+
+    def price(t: int, rows: np.ndarray) -> np.ndarray:
+        if t not in kept:
+            kept[t] = marks_of(t)
+        blank = np.full(n, np.nan)
+        return np.array([kept[t].get(lake.symbol_on(int(k), t), blank) for k in rows]).reshape(len(rows), n)
 
     return price
 
@@ -283,15 +287,27 @@ def company_check(lake: ol.Lake, price: Any, limit: float = 0.15) -> list[str]:
 
 
 def files_check(lake: ol.Lake, price: Any, rows: list[dict[str, Any]], folder: Path) -> dict[str, Any]:
-    """The S&P 500's columns of 2016-2019 from the store against the same from the minute files."""
+    """The S&P 500's columns of 2016-2019 from the store against the same from the minute files: with each
+    source's own members, the members only one of them prices, and again over the members both price. If
+    the last comparison is clean, the named members are the whole difference of the first."""
     from lab.vp.definitions import FIRST_TEST_TO
 
-    spx = {r["day"]: r for r in rows if r["index"] == "spx"}
     files = file_price(lake, folder)
-    theirs = [r for r in day_rows(lake, files, FIRST_DAY, FIRST_TEST_TO) if r["index"] == "spx" and r["weight"] > 0]
-    pairs = [(spx[r["day"]], r) for r in theirs if r["day"] in spx]
-    return {**{c: _gap([a[c] for a, _ in pairs], [b[c] for _, b in pairs]) for c in (*DAY_COLUMNS, *BREADTH_COLUMNS, "weight")},
-            "members_only_in": one_sided(lake, price, files, FIRST_DAY, FIRST_TEST_TO)}
+    columns = (*DAY_COLUMNS, *BREADTH_COLUMNS, "weight")
+
+    def gaps_of(a: list[dict[str, Any]], b: list[dict[str, Any]]) -> dict[str, Any]:
+        mine = {r["day"]: r for r in a if r["index"] == "spx"}
+        pairs = [(mine[r["day"]], r) for r in b if r["index"] == "spx" and r["day"] in mine and r["weight"] > 0]
+        return {c: _gap([x[c] for x, _ in pairs], [y[c] for _, y in pairs]) for c in columns}
+
+    def common(source: Any) -> Any:
+        def both(t: int, ks: np.ndarray) -> np.ndarray:
+            return np.where((held(lake, price, t, ks) & held(lake, files, t, ks))[:, None], source(t, ks), np.nan)
+
+        return both
+
+    return {**gaps_of(rows, day_rows(lake, files, FIRST_DAY, FIRST_TEST_TO)), "members_only_in": one_sided(lake, price, files, FIRST_DAY, FIRST_TEST_TO),
+            "over_the_members_both_price": gaps_of(day_rows(lake, common(price), FIRST_DAY, FIRST_TEST_TO), day_rows(lake, common(files), FIRST_DAY, FIRST_TEST_TO))}
 
 
 def outcome_check(data: disc.Data, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -352,20 +368,32 @@ def explain_0935(lake: ol.Lake, price: Any, data: disc.Data, rows: list[dict[str
     return out
 
 
+def held(lake: ol.Lake, price: Any, t: int, rows: np.ndarray) -> np.ndarray:
+    """Which of ``rows`` a source prices on day ``t`` by the rule of ``day_columns``: a price in the first
+    five minutes and one in the last 30 before the cut."""
+    n = (cut_of(lake.dates[t]) - mk.OPEN_MINUTE) // mk.MARK_MINUTES
+    p = price(t, rows)
+    return np.isfinite(p[:, 0]) & np.isfinite(p[:, n - STALE_MARKS : n]).any(1)
+
+
 def one_sided(lake: ol.Lake, price: Any, other: Any, first: str, last: str) -> dict[str, list[str]]:
-    """The S&P 500 members one source prices and the other does not, by the rule of ``day_columns``, with
-    their number of days: what stands behind the differences of ``files_check``."""
-    n_of = {t: (cut_of(d) - mk.OPEN_MINUTE) // mk.MARK_MINUTES for t, d in enumerate(lake.dates)}
-    only: dict[str, dict[str, list[str]]] = {"store": {}, "files": {}}
+    """The S&P 500 members only one source prices, with their days and how far that source's last price
+    before the cut is from the same day's official close, which comes from neither: a wrong company would
+    be far off day after day."""
+    only: dict[str, dict[str, list[tuple[str, float]]]] = {"store": {}, "files": {}}
     for t in range(1, len(lake.dates)):
         if not first <= str(lake.dates[t]) <= last:
             continue
         ks = np.flatnonzero(lake.member["spx"][:, t] & np.isfinite(prior_close(lake, t)))
-        here, there = (np.isfinite(p[:, 0]) & np.isfinite(p[:, n_of[t] - STALE_MARKS : n_of[t]]).any(1) for p in (price(t, ks), other(t, ks)))
-        for name, m in (("store", here & ~there), ("files", there & ~here)):
+        here, there = held(lake, price, t, ks), held(lake, other, t, ks)
+        n = (cut_of(lake.dates[t]) - mk.OPEN_MINUTE) // mk.MARK_MINUTES
+        for name, source, m in (("store", price, here & ~there), ("files", other, there & ~here)):
             for k in ks[m]:
-                only[name].setdefault(lake.symbol_on(int(k), t), []).append(str(lake.dates[t]))
-    return {name: [f"{sym}: {len(v)} days, {v[0]} to {v[-1]}" for sym, v in sorted(got.items(), key=lambda x: (-len(x[1]), x[0]))]
+                p = source(t, np.array([k]))[0, :n]
+                off = abs(p[np.isfinite(p)][-1] / lake.R[k, t] - 1)
+                only[name].setdefault(lake.symbol_on(int(k), t), []).append((str(lake.dates[t]), float(off)))
+    return {name: [f"{sym}: {len(v)} days, {v[0][0]} to {v[-1][0]}; from the day's close: median {100 * np.nanmedian([x for _, x in v]):.2f}%, "
+                   f"largest {100 * np.nanmax([x for _, x in v]):.2f}%" for sym, v in sorted(got.items(), key=lambda x: (-len(x[1]), x[0]))]
             for name, got in only.items()}
 
 
