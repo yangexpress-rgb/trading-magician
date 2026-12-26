@@ -395,7 +395,10 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
 - `backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]` lists each
   underlying's contracts once (expired, then active) and fetches bars by underlying and expiry
   month, resumable the same way (`store.option_progress`). `--without-opening` leaves out the
-  opening 30-minute bars (options back tests then could not fill as Railway does).
+  opening 30-minute bars (options back tests then could not fill as Railway does). A name Alpaca
+  lists no options for, such as a former ticker (BK, now BNY), is left out and named at the end, and
+  the others go on (N869); the nightly update does the same. A back test on such a name still says
+  that the store does not hold its options.
 - `mirror-chains [--full]` pulls through the companion's fetch queue with its pairing token (the
   owner is a platform admin; the request is admin-only).
 - `update` (and so the nightly LaunchAgent) now also extends each N818 dataset **once its backfill

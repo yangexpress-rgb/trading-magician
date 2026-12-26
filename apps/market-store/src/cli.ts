@@ -543,6 +543,10 @@ async function main(argv: string[]): Promise<number> {
           ...(to ? { to } : {}),
           withoutOpening: f.has('without-opening'),
         });
+        if (r.refused.length)
+          out(
+            `Alpaca lists no options under ${r.refused.length} of the names, which were left out: ${r.refused.join(', ')}.`,
+          );
         out(`Store version ${r.version} done.`);
         return 0;
       });
