@@ -435,7 +435,10 @@ export async function startBacktest(
     definition: machine ? machineCarrier(machine) : (rules as StrategyDefinition),
     ...(machine ? { machine } : {}),
   });
-  const reads = { optionsLegs, intervals: new Set(plans.map((p) => p.spec.interval)) };
+  const reads = {
+    optionsLegs,
+    series: plans.map((p) => ({ interval: p.spec.interval, from: p.from })),
+  };
   if (options.pinnedRunner && !studioServes(reads, true)) {
     throw new StrategyError(
       'invalid_state',
