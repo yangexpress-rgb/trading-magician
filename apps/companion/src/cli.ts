@@ -1125,7 +1125,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook inputs build --precommit FILE --daily FILE --minutes FILE --shares FILE\n' +
         '                   [--ticker T ...] [--remove TICKER:FROM:TO ...] [--period INDEX:TICKER:FROM:TO ...]\n' +
         '       tm-companion ml-outlook inputs check --refit DIR\n' +
-        '       tm-companion ml-outlook inputs use --version <corrected-1|stored>\n' +
+        '       tm-companion ml-outlook inputs use --version <corrected-1|stored> [--accept-sides WHO]\n' +
         '       tm-companion ml-outlook inputs <show|table>\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]\n' +

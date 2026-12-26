@@ -130,3 +130,8 @@ Limitations:
 2. **Stage 0 used 36 tests.** Its steps 4 and 5 ran with the 36-test family, because K4 was decided in
    the same verification run. BH over 36 is slightly stricter than over 32, and no seed came near the
    allowed 3.
+3. **DD before 2017-09-01 is Dow Chemical (found 2026-12-26).** The feed gave Dow Chemical's bars for
+   the ticker DD, so the minute files hold them under DD from 2016-01-04 to 2017-08-31, and old
+   DuPont is not in the study for that stretch. Every DD row before 2017-09-01 is Dow's. The effect on
+   the 32 tests is not measured, and is not to be unless the study is reopened (reviewer, 2026-12-26).
+   The result and its files stay as published.
