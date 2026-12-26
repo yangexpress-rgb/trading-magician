@@ -100,6 +100,15 @@ describe('adjusted prices as Alpaca rounds them (N843)', () => {
     }
   });
 
+  // The wide check of 2026-12-25: exact halves after a dividend (N865).
+  it.each([
+    ['AKR', '0.98958333333333333', 19.68, 19.47],
+    ['FBRT', '0.94642857142857143', 9.1, 8.612],
+    ['MIDD', '0.80440848214285714', 89.6, 72.07],
+  ])('%s: a dividend is divided out as a split is', (_, factor, raw, alpaca) => {
+    expect(alpacaPrice(raw, new FactorDecimal(1), new FactorDecimal(factor))).toBe(alpaca);
+  });
+
   it('rounds a dividend’s factor to the cent and leaves later bars their own decimals', () => {
     // SPY, 2026-06-24 13:20 New York, and what Alpaca answered (N836).
     const bars = [

@@ -364,6 +364,8 @@ export interface StoreReadOptions {
    * records), not the newest values. Without it the newest values are read.
    */
   asOfVersion?: () => number | null;
+  /** Intraday prices as they are before rounding: how the price check tells a tie (N865). */
+  unrounded?: boolean;
 }
 
 /** The split ratio that applies to a bar's New York day. */
@@ -486,7 +488,8 @@ export function storeTransport(
         // N843: Railway reads Alpaca's own adjusted bars, so these are rounded as Alpaca rounds.
         const bars = adjustBars(stored, mine, adjustment, asOf, {
           ...options.rounding,
-          asAlpaca: true,
+          ...(options.unrounded ? { priceDecimals: null } : {}),
+          asAlpaca: !options.unrounded,
         });
         rows.forEach((row, k) => {
           const v = shares.get(row.ts);

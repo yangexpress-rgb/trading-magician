@@ -10,7 +10,7 @@ import {
   type FactorRow,
 } from './factors';
 import { holderIndex, ownerOn, tickerOwners, withFormers } from './owners';
-import { rowsAsServed, type ServedDay } from './served';
+import { rowsAsServed, type ServedDay, type ServedRead } from './served';
 import type { ScopeInstrument } from './universe';
 import type { MarketDataVendor } from './vendor';
 
@@ -560,7 +560,7 @@ async function servedDays(sql: Sql, id: number): Promise<ServedDay[]> {
   return sql<ServedDay[]>`
     SELECT b.day::text AS day, ARRAY[b.o, b.h, b.l, b.c]::float8[] AS raw,
            ARRAY[s.o, s.h, s.l, s.c]::float8[] AS split,
-           ARRAY[a.o, a.h, a.l, a.c]::float8[] AS "all"
+           ARRAY[a.o, a.h, a.l, a.c]::float8[] AS "all", ARRAY[b.v, s.v]::float8[] AS volume
       FROM store.bar_1d_raw b
       JOIN store.bar_1d_adj s
         ON s.instrument_id = b.instrument_id AND s.day = b.day AND s.adjustment = 'split'
@@ -640,34 +640,25 @@ async function newestOwnerFirst(sql: Sql, ids: readonly number[]) {
   return [...[...wanted].map((id) => ({ id, after: null })), ...out];
 }
 
-/**
- * Recomputes each instrument's factors from its raw closes and actions, corrected where Alpaca's
- * own adjusted bars show another factor (`served.ts`); a changed set gets a new set number and a
- * dated readjustment row.
- */
-export async function recomputeFactors(
+const allInstruments = async (sql: Sql) =>
+  (await sql<{ id: string }[]>`SELECT instrument_id AS id FROM store.instrument`).map((r) =>
+    Number(r.id),
+  );
+
+interface WorkedOut {
+  id: number;
+  current: { set_no: number; digest: string } | undefined;
+  /** The rows of the current set, and those the store's data give now. */
+  before: FactorRow[];
+  read: ServedRead;
+}
+
+/** Each instrument's factors worked out anew, a ticker's newest owner first. Writes nothing. */
+async function* workedOut(
   sql: Sql,
-  input: { version: number; vendor: string; feed: string; asOf: string; instrumentIds?: number[] },
-  log: (line: string) => void = () => {},
-): Promise<RecomputeResult> {
-  const ids = input.instrumentIds?.length
-    ? [...new Set(withFormers(await tickerOwners(sql, input.instrumentIds), input.instrumentIds))]
-    : (await sql<{ id: string }[]>`SELECT instrument_id AS id FROM store.instrument`).map((r) =>
-        Number(r.id),
-      );
-  const batch = await openBatch(sql, {
-    version: input.version,
-    vendor: input.vendor,
-    feed: input.feed,
-    endpoint: 'derive:factors',
-    request: { instruments: ids.length, asOf: input.asOf },
-  });
-  let readjusted = 0;
-  let unpriced = 0;
-  let served = 0;
-  let prices = 0;
-  let reproduced = 0;
-  let corrected = 0;
+  ids: readonly number[],
+  input: { vendor: string; asOf: string },
+): AsyncGenerator<WorkedOut> {
   // What each instrument's own factors multiply its oldest bars by, with its ticker's later owners'.
   const whole = new Map<number, { split: number; all: number }>();
   for (const { id, after } of await newestOwnerFirst(sql, ids)) {
@@ -687,14 +678,56 @@ export async function recomputeFactors(
       asOf: input.asOf,
       base,
     });
+    whole.set(id, {
+      split: base.split * Number(read.rows[0]?.cumSplit ?? 1),
+      all: base.all * Number(read.rows[0]?.cumAll ?? 1),
+    });
+    yield { id, current, before, read };
+  }
+}
+
+/** The factors every instrument would have if they were worked out now (`compare --wide --refit`). */
+export async function refitEvents(
+  sql: Sql,
+  input: { vendor: string; asOf: string },
+): Promise<Map<number, FactorRow[]>> {
+  const out = new Map<number, FactorRow[]>();
+  const ids = await allInstruments(sql);
+  for await (const { id, read } of workedOut(sql, ids, input)) out.set(id, read.rows);
+  return out;
+}
+
+/**
+ * Recomputes each instrument's factors from its raw closes and actions, corrected where Alpaca's
+ * own adjusted bars show another factor (`served.ts`); a changed set gets a new set number and a
+ * dated readjustment row.
+ */
+export async function recomputeFactors(
+  sql: Sql,
+  input: { version: number; vendor: string; feed: string; asOf: string; instrumentIds?: number[] },
+  log: (line: string) => void = () => {},
+): Promise<RecomputeResult> {
+  const ids = input.instrumentIds?.length
+    ? [...new Set(withFormers(await tickerOwners(sql, input.instrumentIds), input.instrumentIds))]
+    : await allInstruments(sql);
+  const batch = await openBatch(sql, {
+    version: input.version,
+    vendor: input.vendor,
+    feed: input.feed,
+    endpoint: 'derive:factors',
+    request: { instruments: ids.length, asOf: input.asOf },
+  });
+  let readjusted = 0;
+  let unpriced = 0;
+  let served = 0;
+  let prices = 0;
+  let reproduced = 0;
+  let corrected = 0;
+  for await (const { id, current, before, read } of workedOut(sql, ids, input)) {
     const { rows } = read;
     prices += read.prices;
     reproduced += read.after;
     if (read.corrected) corrected += 1;
-    whole.set(id, {
-      split: base.split * Number(rows[0]?.cumSplit ?? 1),
-      all: base.all * Number(rows[0]?.cumAll ?? 1),
-    });
     unpriced += rows.filter((r) => r.status === 'unpriced').length;
     served += rows.filter((r) => r.status === 'vendor_adjusted').length;
     const digest = factorDigest(rows);

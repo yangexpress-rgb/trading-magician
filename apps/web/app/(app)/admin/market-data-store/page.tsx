@@ -12,6 +12,7 @@ import {
   gapText,
   gapsText,
   isBehind,
+  knownDifferenceTexts,
   knownText,
   priceCountText,
   sourceText,
@@ -142,6 +143,16 @@ export default async function MarketDataStorePage() {
                 <li key={`${d.symbol}-${d.series}-${d.adjustment}`}>{differenceText(d)}</li>
               ))}
             </ul>
+          )}
+          {knownDifferenceTexts(prices).length > 0 && (
+            <div className="mt-3 text-sm text-ink-muted">
+              <p>Known differences, no notification:</p>
+              <ul className="text-content">
+                {knownDifferenceTexts(prices).map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+            </div>
           )}
         </Card>
       )}
