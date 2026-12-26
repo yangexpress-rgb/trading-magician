@@ -49,3 +49,12 @@ with and without one evening's reads. The ML host still fetches the publishers' 
 files at night and early in the morning, without a snapshot. The 09:10 run waits until 09:20 for a late
 official close and then goes out without it, naming what it left out (reading 64). Three runs a day
 remain, and stored evening snapshots stay.
+
+## Amendment 2026-12-26 (N891)
+
+The owner adopted the outlook's fit on corrected members. It is a version beside the stored one, with
+its own names for the table, the models, the fit before the close and the month's baselines, and one
+small file says which of the two the live runs read (reading 68). We chose this over replacing the
+stored files because past rows name the files they came from, and because going back is then one
+command. A version that is not whole gives no number instead of falling back, so no row can be made
+from other inputs than its record says.

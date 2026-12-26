@@ -26,12 +26,15 @@ import os
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from lab import outlook as ol
+
+if TYPE_CHECKING:
+    from lab import outlook_inputs as oi
 
 NOT_READY = 3
 #: Probabilities are kept off 0 and 1 so a log loss is always finite.
@@ -69,9 +72,10 @@ def month_end_before(day: dt.date) -> dt.date:
     return day.replace(day=1) - dt.timedelta(days=1)
 
 
-def version_name(day: dt.date) -> str:
-    """One version a month and code version, e.g. ``baselines-2026-12-c3``."""
-    return f"baselines-{day:%Y-%m}-c{ol.CODE_VERSION.rsplit(' ', 1)[-1]}"
+def version_name(day: dt.date, suffix: str = "") -> str:
+    """One version a month and code version, e.g. ``baselines-2026-12-c3``; ``suffix`` names other
+    inputs than the stored ones (reading 68)."""
+    return f"baselines-{day:%Y-%m}-c{ol.CODE_VERSION.rsplit(' ', 1)[-1]}{suffix}"
 
 
 # ---------------------------------------------------------------------------
@@ -413,6 +417,7 @@ def snapshot(
     quoted: dict[str, set[dt.date]] | None = None,
     all_premarket: Callable[[], dict[dt.date, dict[str, tuple[int, float | None, float | None]]]] | None = None,
     late: bool = False,
+    suffix: str = "",
 ) -> dict[str, Any]:
     """One snapshot for the session ``day``: what is sent, the version behind it and the
     full feature vector, so the day can be replayed (section 10b). ``premarket`` need hold the
@@ -431,7 +436,7 @@ def snapshot(
         raise NotReady(f"No pre-market summaries for {day} yet")
     context = {index: index_context(lake, index, series, events, prior, quoted, late) for index in ol.INDEXES}
     through = month_end_before(day)
-    name = version_name(day)
+    name = version_name(day, suffix)
 
     def fit() -> dict[str, Any]:
         # The first run of a month (or of a code version): every day's row, then the fit.
@@ -544,11 +549,11 @@ class ModelWithheld(Exception):
     """The model's numbers are left out of this snapshot, for the reason given."""
 
 
-def live_model_file(home: Path) -> tuple[Path | None, str | None]:
+def live_model_file(home: Path, folder: Path | None = None) -> tuple[Path | None, str | None]:
     """The one live model file (``ml-outlook live-model`` writes it), or why there is none to use."""
     from lab import outlook_live_model as lm
 
-    files = sorted(lm.live_dir(home).glob("live-*.json"))
+    files = sorted((folder or lm.live_dir(home)).glob("live-*.json"))
     if not files:
         return None, "no live model file yet (ml-outlook live-model has not run)"
     if len(files) > 1:
@@ -669,6 +674,7 @@ def reconcile_stage(conn: Any, home: Path, events_by_kind: Path | None, day: dt.
     import hashlib
 
     from lab import outlook_features as of
+    from lab import outlook_inputs as oi
     from lab import outlook_live_model as lm
 
     got = conn.execute("select features from lab.outlook_snapshot where day = %s and snapshot = %s", (day, kind)).fetchone()
@@ -680,30 +686,37 @@ def reconcile_stage(conn: Any, home: Path, events_by_kind: Path | None, day: dt.
     missing = [n.upper() for n in ("spx", "ndx", "vix") if prior not in published.get(n, {})]
     if missing:
         raise NotReady(f"the publishers' {' and '.join(missing)} close for {prior} is not in yet")
-    path = lm.live_dir(home) / model["file"]
+    # The inputs the snapshot was made with, whatever is in force since (reading 68).
+    v = oi.named(home, model.get("inputs"))
+    path = v.model_dir / model["file"]
     body = path.read_bytes() if path.exists() else b""
     if hashlib.sha256(body).hexdigest() != model.get("sha256"):
         return {"ready": True, "result": None, "reason": f"{model['file']} is no longer the file the snapshot used"}
-    inp = of.load_inputs(conn, of.load_events(events_by_kind), prior, next_day=day)
+    inp = oi.load_inputs(conn, v, of.load_events(events_by_kind), prior, next_day=day)
     result = lm.reconcile(json.loads(body), frozen, of.build(inp, only=day), day)
     return {"ready": True, "result": clean(result), "reason": None}
 
 
 def model_numbers(conn: Any, home: Path, events_by_kind: Path | None, day: dt.date, prior: dt.date,
-                  kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None, dict[str, Any]]:
+                  kind: str, v: oi.InputSet | None = None) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None, dict[str, Any]]:
     """The live model file and its numbers for this snapshot, or why they are withheld. Never
     raises: the baselines go out whatever happens here."""
     import hashlib
     import signal
     import time
 
-    path, reason = live_model_file(home)
+    path, reason = live_model_file(home, v.model_dir if v else None)
     if path is None:
         return None, None, reason, {}
+    try:
+        if v:
+            v.check(path.name)
+    except NotReady as e:
+        return None, None, str(e), {}
     body = path.read_bytes()
     doc = json.loads(body)
     meta: dict[str, Any] = {"file": path.name, "sha256": hashlib.sha256(body).hexdigest(),
-                            "precommit_sha256": doc.get("precommit_sha256")}
+                            "precommit_sha256": doc.get("precommit_sha256"), **(v.meta if v else {})}
     if kind == "preopen":
         reason = earnings_refresh_reason(conn, day)
         if reason:
@@ -719,8 +732,8 @@ def model_numbers(conn: Any, home: Path, events_by_kind: Path | None, day: dt.da
         from lab import outlook_features as of
         from lab import outlook_live_model as lm
 
-        ever = lm.fit_missing_cached(home, doc, meta["sha256"])
-        built = lm.live_row(lm.live_inputs(conn, of.load_events(events_by_kind), day, prior), day)
+        ever = lm.fit_missing_cached(home, doc, meta["sha256"], v=v)
+        built = lm.live_row(lm.live_inputs(conn, of.load_events(events_by_kind), day, prior, v), day)
         numbers = lm.live_numbers(doc, built, day, kind, ever)
         return doc, numbers, None, {**meta, "seconds": round(time.time() - t0, 1)}
     except ModelWithheld as e:
@@ -851,8 +864,16 @@ def main(argv: list[str] | None = None) -> int:
                 quoted = ol.load_quote_days(conn, names)
                 # Nothing after the prior close is read, except the session's own pre-market summaries.
                 from lab import outlook_features as of
+                from lab import outlook_inputs as oi
 
-                lake = of.filed_counts_only(ol.load_lake(conn, a.prior, next_day=day))
+                # The stored inputs, or the corrected version taken into use (reading 68).
+                v = oi.in_force(Path(a.home))
+                lake, fix = oi.load_lake(conn, v, a.prior, day)
+
+                def every_day() -> dict[dt.date, dict[str, tuple[int, float | None, float | None]]]:
+                    held = ol.load_premarket(conn, a.day)
+                    return {d: fix.premarket_of(d, rows) for d, rows in held.items()} if fix else held
+
                 # The scheduled FOMC, CPI and NFP days as the feature table reads them, when given;
                 # an unscheduled move was not known at the prior close.
                 events = (
@@ -860,13 +881,13 @@ def main(argv: list[str] | None = None) -> int:
                     if a.events_by_kind
                     else ol.load_event_days(Path(a.events) if a.events else None)
                 )
-                versions = Path(a.versions) if a.versions else ol.outlook_dir(Path(a.home)) / "versions"
+                versions = Path(a.versions) if a.versions else v.versions_dir
                 result = snapshot(
                     lake, series, premarket, events, day, prior, a.snapshot, versions, dt.datetime.now(dt.timezone.utc), quoted,
-                    all_premarket=lambda: ol.load_premarket(conn, a.day), late=a.late,
+                    all_premarket=every_day, late=a.late, suffix=v.suffix,
                 )
                 kinds = Path(a.events_by_kind) if a.events_by_kind else None
-                doc, numbers, withheld, meta = model_numbers(conn, Path(a.home), kinds, day, prior, a.snapshot)
+                doc, numbers, withheld, meta = model_numbers(conn, Path(a.home), kinds, day, prior, a.snapshot, v)
                 result = with_model(result, doc, numbers, withheld, rule_record(conn, day, a.snapshot) if doc else {}, meta)
     except NotReady as wait:
         out.write_text(json.dumps({"ready": False, "reason": str(wait)}))

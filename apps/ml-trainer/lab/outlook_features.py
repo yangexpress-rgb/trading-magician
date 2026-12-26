@@ -317,8 +317,8 @@ def load_inputs(
     publisher, else the app's quote, else the rebuilt close, marked on the record (reading 11).
 
     Earnings come from ``lab.earnings_release``; a store without it stops the build unless
-    ``earnings`` is off, and then the earnings columns are empty, never zero. ``correct`` is for
-    trials on corrected bars only (``ol.load_lake``)."""
+    ``earnings`` is off, and then the earnings columns are empty, never zero. ``correct`` puts
+    corrected member bars in the lake (``ol.load_lake``; ``outlook_inputs.load_inputs``)."""
     lake = filed_counts_only(ol.load_lake(conn, str(through) if through else None, next_day=next_day, **({"correct": correct} if correct else {})))
     closed: dict[str, list[dt.date]] = {}
     series = ol.load_series(conn, SERIES, quotes=quotes, closed=closed)
@@ -1360,7 +1360,9 @@ def _parquet(b: Built, path: Path) -> None:
     pq.write_table(pa.concat_tables(tables), path)
 
 
-def write(b: Built, out_dir: Path, through: dt.date | None, history: Built | None = None, notes: dict[str, Any] | None = None) -> dict[str, Any]:
+def write(b: Built, out_dir: Path, through: dt.date | None, history: Built | None = None, notes: dict[str, Any] | None = None,
+          version: str = FEATURE_VERSION) -> dict[str, Any]:
+    """``version``: the name of a table of the same columns built on other inputs (reading 68)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     _parquet(b, out_dir / "features.parquet")
     years = sorted({d.year for d in b.days})
@@ -1371,7 +1373,7 @@ def write(b: Built, out_dir: Path, through: dt.date | None, history: Built | Non
             name: {str(y): round(float(np.isnan(v[yr == y]).mean()), 4) for y in years} for name, v in cols.items()
         }
     manifest = {
-        "feature_version": FEATURE_VERSION,
+        "feature_version": version,
         "built_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "through": str(through or b.days[-1]),
         "sessions": len(b.days),

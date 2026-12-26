@@ -40,6 +40,7 @@ from lab.outlook_live import NOT_READY, NotReady, clean, clip, logistic_fit, log
 
 if TYPE_CHECKING:
     from lab import outlook_discovery as disc
+    from lab import outlook_inputs as oi
 
 CODE_VERSION = "index-outlook-preclose 1"
 LABEL = "co"
@@ -197,9 +198,14 @@ def summary(doc: dict[str, Any]) -> list[str]:
 # The live number
 
 
-def read_fit(home: Path) -> tuple[dict[str, Any], str]:
-    """The one fit file and its hash; without exactly one, or with a changed one, no number."""
-    files = sorted(preclose_dir(home).glob("preclose-*.json"))
+def read_fit(home: Path, v: oi.InputSet | None = None) -> tuple[dict[str, Any], str]:
+    """The one fit file and its hash; without exactly one, or with a changed one, no number.
+    ``v``: the inputs in force (reading 68)."""
+    from lab import outlook_inputs as oi
+
+    v = v or oi.InputSet(home)
+    mine = oi.PRECLOSE_CODE if v.version else CODE_VERSION
+    files = sorted(v.preclose_dir.glob("preclose-*.json"))
     if not files:
         raise NotReady("No pre-close fit on this computer yet (ml-outlook preclose-fit has not run)")
     if len(files) > 1:
@@ -209,8 +215,9 @@ def read_fit(home: Path) -> tuple[dict[str, Any], str]:
     if files[0].name != f"preclose-{sha[:12]}.json":
         raise NotReady(f"{files[0].name} is not the file it was: its hash is {sha[:12]}")
     doc = json.loads(body)
-    if doc.get("code_version") != CODE_VERSION:
-        raise NotReady(f"{files[0].name} was made by {doc.get('code_version')}, not {CODE_VERSION}")
+    if doc.get("code_version") != mine:
+        raise NotReady(f"{files[0].name} was made by {doc.get('code_version')}, not {mine}")
+    v.check(files[0].name)
     return doc, sha
 
 
@@ -225,7 +232,8 @@ def live(doc: dict[str, Any], sha: str, vix: dict[dt.date, float], day: dt.date,
     missing = [str(d) for d, v in ((newest, level), (before, earlier)) if v is None or not math.isfinite(v)]
     # The change as the table's ``vol_vix_chg_1`` has it: a ratio less one, not points.
     x = None if missing or level is None or earlier is None else [level, level / earlier - 1]
-    version = f"preclose-1-{sha[:12]}"
+    code = doc["code_version"]
+    version = f"preclose-{code.rsplit(' ', 1)[-1]}-{sha[:12]}"
     indexes, features = [], {}
     for index in ol.INDEXES:
         ix = doc["indexes"][index]
@@ -266,10 +274,10 @@ def live(doc: dict[str, Any], sha: str, vix: dict[dt.date, float], day: dt.date,
                 "snapshot": "preclose",
                 "frozenAt": at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond // 1000:03d}Z",
                 "version": version,
-                "codeVersion": CODE_VERSION,
+                "codeVersion": code,
                 "indexes": indexes,
             },
-            "version": {"version": version, "code_version": CODE_VERSION, "fit_through": doc["fit_through"], "sha256": sha, "fit": doc},
+            "version": {"version": version, "code_version": code, "fit_through": doc["fit_through"], "sha256": sha, "fit": doc},
             "features": features,
             "context": {"prior": str(prior), "vix_day": str(newest), "vix": level},
         }
@@ -301,7 +309,9 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
-        doc, sha = read_fit(home)
+        from lab import outlook_inputs as oi
+
+        doc, sha = read_fit(home, oi.in_force(home))
         with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
             vix = ol.load_series(conn, ("vix",))["vix"]
         result = live(doc, sha, vix, dt.date.fromisoformat(a.day), dt.date.fromisoformat(a.prior), dt.datetime.now(dt.timezone.utc))

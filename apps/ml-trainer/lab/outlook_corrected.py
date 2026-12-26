@@ -2,7 +2,8 @@
 reviewer, 2026-12-26).
 
     python -m lab.outlook_corrected --home H --events F --precommit FILE --daily FILE [--minutes FILE]
-        [--shares FILE] [--ticker T ...] [--remove TICKER:FROM:TO ...] --out FOLDER [--sessions 60]
+        [--shares FILE] [--ticker T ...] [--remove TICKER:FROM:TO ...]
+        [--period INDEX:TICKER:FROM:TO ...] --out FOLDER [--sessions 60]
 
 The feed links a ticker's history to the company that holds it today, so DD before 2017-09-01 was
 Dow Chemical, and old DuPont had no prices. This builds the feature table twice from the store as it
@@ -66,6 +67,8 @@ class Corrections:
     remove: list[tuple[str, dt.date, dt.date]] = field(default_factory=list)
     #: ticker -> share counts by the day they were filed, for members the store has none (or another company's) for
     shares: dict[str, list[tuple[dt.date, float]]] = field(default_factory=dict)
+    #: (index, ticker, first day, first day out) of members the store's member list lacks altogether
+    periods: list[tuple[str, str, dt.date, dt.date | None]] = field(default_factory=list)
     #: Filled below. Member days replaced or added, by ticker, and those of them left without a price.
     replaced: dict[str, list[dt.date]] = field(default_factory=lambda: defaultdict(list))
     unpriced: dict[str, list[dt.date]] = field(default_factory=lambda: defaultdict(list))
@@ -130,7 +133,7 @@ class Corrections:
         """The lake with a row for each member the store has no prices for.
 
         ``unpriced``: (index, ticker, first day, first day out) of the member list's periods without an
-        instrument. Such a member needs share counts too; one without them stays absent and is named."""
+        instrument; ``self.periods`` are added to them. Such a member needs share counts too; one without them stays absent and is named."""
         dates, N, T = lake.dates, len(lake.ids), len(lake.days)
         SH, SRC = lake.SH.copy(), lake.SRC.copy()
 
@@ -146,7 +149,7 @@ class Corrections:
                 SH[k, cut], SRC[k, cut] = sh[cut], src[cut]
         new: list[tuple[str, np.ndarray, dict[str, np.ndarray], tuple[np.ndarray, np.ndarray]]] = []
         for ticker in self.missing():
-            periods = [(i, a, b) for i, s, a, b in unpriced if s == ticker and a <= max(self.daily[ticker])]
+            periods = [(i, a, b) for i, s, a, b in dict.fromkeys([*unpriced, *self.periods]) if s == ticker and a <= max(self.daily[ticker])]
             on = {i: np.array([any(j == i and a <= d and (b is None or d < b) for j, a, b in periods) for d in dates]) for i in lake.member}
             if periods and all(a > dates[-1] for _, a, _ in periods):
                 self.after_the_end.append(ticker)
@@ -265,8 +268,15 @@ def day_of(value: Any) -> dt.date:
     return value if type(value) is dt.date else dt.date.fromisoformat(str(value)[:10])
 
 
+def parse_period(spec: str) -> tuple[str, str, dt.date, dt.date | None]:
+    index, ticker, start, end = spec.split(":")
+    if index not in ol.INDEXES:
+        raise SystemExit(f"{spec}: the index is one of {', '.join(ol.INDEXES)}")
+    return index, ticker, dt.date.fromisoformat(start), dt.date.fromisoformat(end) if end else None
+
+
 def read_corrections(daily: Path, minutes: Path | None = None, remove: list[str] | None = None, shares: Path | None = None,
-                     tickers: list[str] | None = None) -> Corrections:
+                     tickers: list[str] | None = None, periods: list[str] | None = None) -> Corrections:
     """The files' rows, of ``tickers`` alone when given (a file may also hold members the store has right)."""
     c = Corrections()
     parts: dict[tuple[str, dt.date], dict[str, tuple[float, float]]] = defaultdict(dict)
@@ -296,6 +306,7 @@ def read_corrections(daily: Path, minutes: Path | None = None, remove: list[str]
             len({t // 5 for t in early}), closes[early[-1]] if early else None, closes[opening[-1]] if opening else None)
     for r in rows_of(shares) if shares else []:
         c.shares.setdefault(str(r["ticker"]), []).append((day_of(r["filed"]), float(r["shares"])))
+    c.periods = [parse_period(s) for s in periods or []]
     for spec in remove or []:
         ticker, start, end = spec.split(":")
         c.remove.append((ticker, dt.date.fromisoformat(start), dt.date.fromisoformat(end)))
@@ -539,6 +550,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--shares", help="Share counts for members the store has none for: ticker, filed (day), shares, source")
     p.add_argument("--ticker", action="append", default=[], help="Take only this ticker from the files (repeat); without it, every one")
     p.add_argument("--remove", action="append", default=[], help="TICKER:FROM:TO, a membership that must not count (TO is the first day out)")
+    p.add_argument("--period", action="append", default=[], help="INDEX:TICKER:FROM:TO, a member the store's list lacks (TO is the first day out)")
     p.add_argument("--sessions", type=int, default=60)
     p.add_argument("--out", required=True, help="An empty folder for every file of the trial")
     a = p.parse_args(argv)
@@ -555,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("a trial never writes beside the live files; choose a folder outside lab/ml/outlook")
     daily, minutes = Path(a.daily).expanduser(), Path(a.minutes).expanduser() if a.minutes else None
     shares = Path(a.shares).expanduser() if a.shares else None
-    fix = read_corrections(daily, minutes, a.remove, shares, a.ticker)
+    fix = read_corrections(daily, minutes, a.remove, shares, a.ticker, a.period)
     precommit = Path(a.precommit).expanduser()
     pc_sha = sha_of(precommit)
     v1 = ol.outlook_dir(home) / "features" / "v1" / "manifest.json"
