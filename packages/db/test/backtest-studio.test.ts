@@ -279,28 +279,25 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
     expect((await as(member, (tx) => getBacktest(tx, wheel.id))).claimedUnder).toBe('studio');
   });
 
-  it('sends hourly runs to Railway while the setting is the Studio (N836)', async () => {
-    await setRunsOn('studio');
-    const run = await queueRun(readingBars('1h'), SHORT);
-    expect(run.inputs.interval).toBe('1h');
-    expect(run.waitingFor).toBeNull();
-    expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
-    expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(run.id);
-  });
-
-  it('runs 5-minute back tests on the Studio, from the first day its minutes are filled (N862)', async () => {
-    await setRunsOn('studio');
-    const run = await queueRun(readingBars('5m'), SHORT);
-    expect(run.inputs.interval).toBe('5m');
-    expect(run.waitingFor).toBe('studio');
-    expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
-    expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(run.id);
-    // Its warm-up reaches back before 2020-01-02, which the store does not hold.
-    const early = await queueRun(readingBars('5m'), { from: '2020-01-03', to: '2020-01-31' });
-    expect(early.waitingFor).toBeNull();
-    expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
-    expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(early.id);
-  });
+  it.each([
+    ['5m', { from: '2020-01-03', to: '2020-01-31' }],
+    ['1h', { from: '2020-01-03', to: '2020-03-31' }],
+  ] as const)(
+    'runs %s back tests on the Studio, from the first day its minutes are filled (N862, N864)',
+    async (interval, before) => {
+      await setRunsOn('studio');
+      const run = await queueRun(readingBars(interval), SHORT);
+      expect(run.inputs.interval).toBe(interval);
+      expect(run.waitingFor).toBe('studio');
+      expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+      expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(run.id);
+      // Its warm-up reaches back before 2020-01-02, which the store does not hold.
+      const early = await queueRun(readingBars(interval), before);
+      expect(early.waitingFor).toBeNull();
+      expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
+      expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(early.id);
+    },
+  );
 
   it('pins hourly and 5-minute runs to the Studio (N836, N844)', async () => {
     const pin = async (interval: '1h' | '5m') => {
