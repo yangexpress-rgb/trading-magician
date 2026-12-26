@@ -51,11 +51,11 @@ export const STUDIO_MINUTES_FROM = '2020-01-02';
 export const STUDIO_PINNED_BARS: readonly BarInterval[] = ['1d', '1h', '5m'];
 
 /**
- * Whether every back test with option legs runs on the Studio (N846): not until its store's
- * options are filled (`backfill-options`) and pairs match Railway's. A pinned one may, and the
- * store then fetches the contracts and bars it needs.
+ * Whether every back test with option legs runs on the Studio: yes since N867, with its store's
+ * options filled (`backfill-options`) and the running strategies' pairs equal to Railway's. When
+ * false, only a pinned one does (N846).
  */
-export const STUDIO_OPTIONS = false;
+export const STUDIO_OPTIONS: boolean = true;
 
 /** Whether the Studio serves everything a run reads (N836); `pinned` when an admin pins it there. */
 export const studioServes = (
