@@ -290,7 +290,7 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
     dailyBars: bars,
     optionsFeed: ALPACA_OPTIONS_FEED,
 
-    async intradayBars(symbols, timeframe, start, end, onPage, adjustment = 'raw') {
+    async intradayBars(symbols, timeframe, start, end, onPage, adjustment = 'raw', tickerOn) {
       let requests = 0;
       for (let at = 0; at < symbols.length; at += BAR_BATCH) {
         const batch = symbols.slice(at, at + BAR_BATCH);
@@ -306,6 +306,7 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
             end,
             adjustment,
             feed: ALPACA_FEED,
+            ...(tickerOn ? { asof: tickerOn } : {}),
             limit: BAR_PAGE,
             sort: 'asc',
             page_token: token,

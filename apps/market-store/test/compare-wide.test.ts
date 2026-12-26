@@ -23,8 +23,10 @@ import {
 import {
   checkStretches,
   compareStretch,
+  FORMER_MEMBERS,
   findTwins,
   isOff,
+  memberBars,
   memberStretches,
   stretchCsv,
   stretchText,
@@ -457,7 +459,8 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
         };
         const stretches = await memberStretches(db, '2024-06-04', '2024-06-14');
         const { checks, requests } = await checkStretches(db, then, stretches);
-        expect(requests).toBe(5);
+        // MID differs and is asked again as of ten days before and of its first day, the same here.
+        expect(requests).toBe(6);
         // Each is asked who had the ticker on its last day in the index.
         expect(asked).toContain('AAA 2024-06-04 2024-06-06 raw 2024-06-06');
         expect(asked).toContain('OLD 2024-06-04 2024-06-05 raw 2024-06-05');
@@ -483,6 +486,47 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       .catch((e: Error) => expect(e.message).toBe('rolled back'));
   });
 
+  it("writes a former member's own bars in order, asked as of its last day (N877)", async () => {
+    const asked: string[] = [];
+    const files = { daily: [] as string[], minutes: [] as string[] };
+    const { requests } = await memberBars(
+      {
+        dailyBars: (symbols, from, to, adjustment, on) => {
+          asked.push(`1Day ${adjustment} ${on}`);
+          return daily.dailyBars(symbols, from, to, adjustment);
+        },
+        intradayBars: (symbols, timeframe, start, end, onPage, adjustment, on) => {
+          asked.push(`${timeframe} ${start} ${end} ${adjustment} ${on}`);
+          return intraday.intradayBars(symbols, timeframe, start, end, onPage, adjustment);
+        },
+      },
+      [{ ticker: 'AAA', last: '2024-06-12', name: 'A' }],
+      '2024-03-08',
+      {
+        daily: (l) => void files.daily.push(...l),
+        minutes: (l) => void files.minutes.push(...l),
+      },
+    );
+    expect(requests).toBe(5);
+    expect(asked).toEqual([
+      '1Day raw 2024-06-12',
+      '1Day split 2024-06-12',
+      '1Day all 2024-06-12',
+      '1Min 2024-03-08T05:00:00.000Z 2024-06-07T03:59:59.000Z raw 2024-06-12',
+      '1Min 2024-06-07T04:00:00.000Z 2024-06-13T03:59:59.000Z raw 2024-06-12',
+    ]);
+    expect(files.daily).toHaveLength(21);
+    expect(files.daily[0]).toBe('AAA,2024-06-04,raw,1208.55,1208.55,1208.55,1208.55,1000');
+    expect(files.daily[7]).toBe('AAA,2024-06-04,split,120.85,120.85,120.85,120.85,10000');
+    expect(files.minutes).toHaveLength(28);
+    // 12:00 UTC is 8:00 in New York in June.
+    expect(files.minutes[0]).toBe('AAA,2024-06-04,480,1208.55,1000');
+    expect(files.minutes.at(-1)).toBe('AAA,2024-06-12,575,121.25,1000');
+    expect(FORMER_MEMBERS.map((m) => m.ticker)).toEqual(
+      [...FORMER_MEMBERS.map((m) => m.ticker)].sort(),
+    );
+  });
+
   it('counts days only one side has, and volumes apart from prices (N877)', () => {
     const b = (day: string, c: number, v = 100) => ({
       t: `${day}T04:00:00Z`,
@@ -504,7 +548,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       v: String(x.v),
     }));
     expect(
-      compareStretch(held, [b('2024-06-04', 4), b('2024-06-05', 5), b('2024-06-07', 6)]),
+      compareStretch(held, [[b('2024-06-04', 4), b('2024-06-05', 5), b('2024-06-07', 6)]]),
     ).toEqual({
       held: 3,
       asked: 3,

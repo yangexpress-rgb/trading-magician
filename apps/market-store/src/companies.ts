@@ -1,15 +1,18 @@
-import { addDays } from '@tm/domain';
+import { addDays, nyDate } from '@tm/domain';
 import type { VendorBar } from './adjust';
 import type { Sql } from './db';
+import { nyDayStart } from './intraday';
 import { ownerOn, tickerOwners, withFormers, type TickerOwners } from './owners';
-import type { MarketDataVendor } from './vendor';
+import type { IntradayVendor, MarketDataVendor } from './vendor';
 
 /**
  * Whether an index member's bars are that member's (N877): `compare --companies`. Alpaca joins a
  * company's days under all its tickers and answers a ticker with the company that has it today. A
  * ticker that changed hands in a merger so gives the other company's days (DD before 2017-09-01 is
  * Dow Chemical, not DuPont), and every check that asks by ticker agrees with itself. This one asks
- * for each membership stretch as of a day inside it, and compares with what the store holds.
+ * for each membership stretch as of its last day, and compares with what the store holds. Where that
+ * differs it asks again as of ten days before and of the first day: index lists are a few days off,
+ * and a company may have taken a new form under the same ticker. A bar that one of them gives is right.
  *
  * It reads the store and writes nothing to it.
  */
@@ -19,7 +22,7 @@ export interface MemberStretch {
   group: string;
   symbol: string;
   from: string;
-  /** The last day as a member; Alpaca is asked who had the ticker on it. */
+  /** The last day as a member; Alpaca is asked who had the ticker on it, first of all. */
   to: string;
   /** The app's instrument for the member; null when the app has none for that company. */
   appInstrumentId: string | null;
@@ -98,10 +101,12 @@ interface HeldBar {
 
 const PRICES = ['o', 'h', 'l', 'c'] as const;
 
-/** One stretch's stored bars against Alpaca's of the company that had the ticker (pure). */
+const samePrices = (b: HeldBar, x: VendorBar) => PRICES.every((f) => Number(b[f]) === x[f]);
+
+/** One stretch's stored bars against Alpaca's answers, one per day it was asked as of (pure). */
 export function compareStretch(
   held: readonly HeldBar[],
-  asked: readonly VendorBar[],
+  answers: readonly (readonly VendorBar[])[],
 ): Pick<
   StretchCheck,
   | 'held'
@@ -115,7 +120,9 @@ export function compareStretch(
   | 'lastOff'
   | 'worst'
 > {
-  const theirs = new Map(asked.map((b) => [b.t, b]));
+  const theirs = new Map<string, VendorBar[]>();
+  for (const b of answers.flat()) theirs.set(b.t, [...(theirs.get(b.t) ?? []), b]);
+  const asked = theirs.size;
   const off: string[] = [];
   let same = 0;
   let price = 0;
@@ -123,24 +130,26 @@ export function compareStretch(
   let onlyHeld = 0;
   let worst = 0;
   for (const b of held) {
-    const other = theirs.get(b.t);
+    const given = theirs.get(b.t);
     theirs.delete(b.t);
-    if (!other) onlyHeld += 1;
-    else if (PRICES.some((f) => Number(b[f]) !== other[f])) {
-      price += 1;
-      worst = Math.max(worst, Math.abs(Number(b.c) / other.c - 1));
-    } else if (Number(b.v) !== other.v) volume += 1;
-    else {
+    const priced = given?.filter((x) => samePrices(b, x)) ?? [];
+    if (priced.some((x) => x.v === Number(b.v))) {
       same += 1;
       continue;
     }
     off.push(b.day);
+    if (!given) onlyHeld += 1;
+    else if (priced.length) volume += 1;
+    else {
+      price += 1;
+      worst = Math.max(worst, Math.min(...given.map((x) => Math.abs(Number(b.c) / x.c - 1))));
+    }
   }
   for (const t of theirs.keys()) off.push(t.slice(0, 10));
   off.sort();
   return {
     held: held.length,
-    asked: asked.length,
+    asked,
     same,
     price,
     volume,
@@ -154,6 +163,8 @@ export function compareStretch(
 
 /** Requests under way at a time; the store's allowance paces them. */
 const AT_ONCE = 8;
+/** How long before a stretch's end the second question lies. */
+const EARLIER_DAYS = 10;
 
 /** Every stretch, asked as of its last day and compared with what each reader would get. */
 export async function checkStretches(
@@ -170,26 +181,35 @@ export async function checkStretches(
   const work = async () => {
     for (let k = next++; k < stretches.length; k = next++) {
       const s = stretches[k] as MemberStretch;
-      const got = await vendor.dailyBars([s.symbol], s.from, s.to, 'raw', s.to);
-      requests += got.requests;
-      const bars = (got.data.get(s.symbol) ?? []).filter((b) => b.t.slice(0, 10) <= s.to);
-      const checks: StretchCheck[] = [];
-      for (const h of await holdersOf(sql, s))
-        checks.push({
-          ...s,
-          ...h,
-          ...compareStretch(await heldBars(sql, owners, h.instrumentId, s), bars),
-        });
-      if (!checks.length)
-        checks.push({
-          ...s,
-          instrumentId: null,
-          heldAs: null,
-          by: null,
-          ...compareStretch([], bars),
-        });
+      const ask = async (on: string) => {
+        const got = await vendor.dailyBars([s.symbol], s.from, s.to, 'raw', on);
+        requests += got.requests;
+        return (got.data.get(s.symbol) ?? []).filter((b) => b.t.slice(0, 10) <= s.to);
+      };
+      const holders = await holdersOf(sql, s);
+      const held = await Promise.all(holders.map((h) => heldBars(sql, owners, h.instrumentId, s)));
+      const compare = (answers: VendorBar[][]): StretchCheck[] =>
+        holders.length
+          ? holders.map((h, i) => ({ ...s, ...h, ...compareStretch(held[i] ?? [], answers) }))
+          : [
+              {
+                ...s,
+                instrumentId: null,
+                heldAs: null,
+                by: null,
+                ...compareStretch([], answers),
+              },
+            ];
+      const answers = [await ask(s.to)];
+      let checks = compare(answers);
+      const earlier = addDays(s.to, -EARLIER_DAYS);
+      for (const on of new Set([earlier > s.from ? earlier : s.from, s.from])) {
+        if (!checks.some(isOff)) break;
+        answers.push(await ask(on));
+        checks = compare(answers);
+      }
       out[k] = checks;
-      onStretch(s, bars, checks);
+      onStretch(s, answers[0] ?? [], checks);
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, work));
@@ -317,4 +337,116 @@ export function stretchText(checks: readonly StretchCheck[], twins: readonly Twi
     `${twins.length} pairs of members hold the same bars:`,
     ...twins.map((t) => `  ${t.a} and ${t.b}: ${t.days} days, ${t.first} to ${t.last}`),
   ];
+}
+
+/** A former member whose own bars Alpaca gives only for its ticker as of a day. */
+export interface FormerMember {
+  /** The ticker in the member list. */
+  ticker: string;
+  /** The last trading day under it, also the day Alpaca is asked as of. */
+  last: string;
+  name: string;
+}
+
+/**
+ * The stays the sweep of 2026-12-26 found to hold another company's bars, or none. For a company
+ * that changed its ticker while a member (CBS, VIAC, PARA) each ticker has an entry of its own.
+ */
+export const FORMER_MEMBERS: readonly FormerMember[] = [
+  { ticker: 'ANDV', last: '2018-09-28', name: 'Andeavor, before August 2017 Tesoro' },
+  { ticker: 'CBS', last: '2019-12-04', name: 'CBS Corporation' },
+  { ticker: 'CDAY', last: '2024-01-31', name: 'Ceridian HCM, now Dayforce' },
+  { ticker: 'COG', last: '2021-10-01', name: 'Cabot Oil & Gas, now Coterra Energy' },
+  { ticker: 'DD', last: '2017-08-31', name: 'E. I. du Pont de Nemours' },
+  { ticker: 'LB', last: '2021-08-02', name: 'L Brands, now Bath & Body Works' },
+  { ticker: 'PARA', last: '2025-08-06', name: 'Paramount Global' },
+  { ticker: 'SATS', last: '2026-06-23', name: 'EchoStar' },
+  { ticker: 'SNDK', last: '2016-05-11', name: 'SanDisk, bought by Western Digital in 2016' },
+  { ticker: 'STI', last: '2019-12-06', name: 'SunTrust Banks' },
+  { ticker: 'TE', last: '2016-06-30', name: 'TECO Energy' },
+  { ticker: 'VIAC', last: '2022-02-16', name: 'ViacomCBS' },
+];
+
+const NY_TIME = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+/** Minutes after midnight in New York. */
+const nyMinute = (t: string): number => {
+  const [h, m] = NY_TIME.format(new Date(t)).split(':');
+  return Number(h) * 60 + Number(m);
+};
+
+/**
+ * The bars of `members` from `from` to each one's last day, for a trial on a copy: daily bars raw,
+ * split-adjusted and fully adjusted, and 1-minute raw bars. Lines go out in order; nothing is stored.
+ */
+export async function memberBars(
+  vendor: Pick<MarketDataVendor, 'dailyBars'> & Pick<IntradayVendor, 'intradayBars'>,
+  members: readonly FormerMember[],
+  from: string,
+  write: { daily: (lines: string[]) => void; minutes: (lines: string[]) => void },
+): Promise<{ requests: number }> {
+  let requests = 0;
+  const jobs: { minutes: boolean; run: () => Promise<string[]> }[] = [];
+  for (const m of members) {
+    for (const adjustment of ['raw', 'split', 'all'] as const)
+      jobs.push({
+        minutes: false,
+        run: async () => {
+          const got = await vendor.dailyBars([m.ticker], from, m.last, adjustment, m.last);
+          requests += got.requests;
+          return (got.data.get(m.ticker) ?? [])
+            .filter((b) => b.t.slice(0, 10) <= m.last)
+            .map((b) =>
+              [m.ticker, b.t.slice(0, 10), adjustment, b.o, b.h, b.l, b.c, b.v].join(','),
+            );
+        },
+      });
+    // A quarter a request series, so that the requests of one stock run side by side.
+    for (let start = from; start <= m.last;) {
+      const next = addDays(start, 91);
+      const first = start;
+      const end = next <= m.last ? next : addDays(m.last, 1);
+      jobs.push({
+        minutes: true,
+        run: async () => {
+          const lines: string[] = [];
+          const to = new Date(Date.parse(nyDayStart(end)) - 1_000).toISOString();
+          const got = await vendor.intradayBars(
+            [m.ticker],
+            '1Min',
+            nyDayStart(first),
+            to,
+            async (page) => {
+              for (const b of page.get(m.ticker) ?? [])
+                lines.push([m.ticker, nyDate(b.t), nyMinute(b.t), b.c, b.v].join(','));
+            },
+            'raw',
+            m.last,
+          );
+          requests += got.requests;
+          return lines;
+        },
+      });
+      start = end;
+    }
+  }
+  const done: (string[] | undefined)[] = [];
+  let next = 0;
+  let written = 0;
+  const work = async () => {
+    for (let k = next++; k < jobs.length; k = next++) {
+      done[k] = await (jobs[k] as (typeof jobs)[number]).run();
+      for (let lines = done[written]; lines; lines = done[written]) {
+        (jobs[written]?.minutes ? write.minutes : write.daily)(lines);
+        done[written] = [];
+        written += 1;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, work));
+  return { requests };
 }

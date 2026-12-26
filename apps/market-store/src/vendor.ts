@@ -100,6 +100,8 @@ export interface IntradayVendor {
     onPage: (bars: Map<string, VendorBar[]>) => Promise<void>,
     /** Raw unless asked otherwise: only raw bars are stored, adjusted ones are compared (N849). */
     adjustment?: Adjustment,
+    /** The company that had the ticker on this day, as for daily bars (N877). */
+    tickerOn?: string,
   ): Promise<{ requests: number }>;
 }
 

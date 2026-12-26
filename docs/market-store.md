@@ -479,7 +479,10 @@ day, and compares all its raw daily bars with what the store holds: under the ap
 member and under today's holder of the ticker. It prints each stay that differs, and each pair of
 members that hold the same bars, which is one company held twice (CCE and CCEP in early 2016). A check
 that asks by ticker cannot see such a fault, because Alpaca gives it the same answer the store got. It
-takes one request a stay, only reads, and ends with 2 when a stay differs.
+takes one request a stay, only reads, and ends with 2 when a stay differs. A stay that differs is asked
+for twice more, as of ten days before its end and of its first day, since the lists are a few days off.
+With `--export DIR` it writes the own bars of the former members the first run found (`FORMER_MEMBERS`),
+daily and by the minute, to files for trials on copies; it stores nothing.
 
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every
