@@ -1,4 +1,4 @@
-import { shownDecimal, PCT_DECIMALS, shownPct } from '@tm/domain';
+import { nyDate, shownDecimal, PCT_DECIMALS, shownPct } from '@tm/domain';
 import type { BacktestRunStatusDto, BacktestRunSummaryDto, BacktestTradeDto } from '@tm/contracts';
 import {
   BACKTEST_INTERVAL_NAMES,
@@ -13,6 +13,7 @@ import {
   type RunOutcome,
   type RunFailure,
   type DataQuality,
+  type StoredMarketComparison,
 } from '@tm/backtest';
 import type { StartBacktestRequest } from '@tm/contracts';
 import type { BarInterval } from '@tm/domain';
@@ -348,10 +349,16 @@ export function activeRunText(
   return `Running the back test — ${p.done.toLocaleString('en-US')} of ${p.total.toLocaleString('en-US')} bars simulated (${shownPct(pct)}%)`;
 }
 
-export function linePath(values: readonly number[], width: number, height: number): ChartGeometry {
+export function linePath(
+  values: readonly number[],
+  width: number,
+  height: number,
+  /** Values that share the scale, such as a second line's. */
+  beside: readonly number[] = [],
+): ChartGeometry {
   if (values.length === 0) return { path: '', min: 0, max: 0 };
-  let min = Math.min(...values);
-  let max = Math.max(...values);
+  let min = Math.min(...values, ...beside);
+  let max = Math.max(...values, ...beside);
   if (min === max) {
     min -= 1;
     max += 1;
@@ -367,7 +374,30 @@ export function linePath(values: readonly number[], width: number, height: numbe
       return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
     })
     .join(' ');
-  return { path, min: Math.min(...values), max: Math.max(...values) };
+  return {
+    path,
+    min: Math.min(...values, ...beside),
+    max: Math.max(...values, ...beside),
+  };
+}
+
+/**
+ * SPY bought and held with the run's capital (N883) at each of the equity curve's times: the day's
+ * value, or the last one before it. Null when the run has none.
+ */
+export function spyLine(
+  vsMarket: StoredMarketComparison | null | undefined,
+  times: readonly string[],
+): number[] | null {
+  const line = vsMarket && 'window' in vsMarket ? vsMarket.window.line : undefined;
+  const first = line?.[0];
+  if (!line || !first) return null;
+  let i = 0;
+  return times.map((time) => {
+    const day = nyDate(time);
+    while (i + 1 < line.length && (line[i + 1] as [string, number])[0] <= day) i += 1;
+    return (line[i] as [string, number])[1];
+  });
 }
 
 /** Thins a long series to at most `limit` points, keeping the first and last. */

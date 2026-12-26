@@ -50,6 +50,7 @@ function run(
     dataThrough: null,
     waitingFor: null,
     runNote: null,
+    vsMarket: null,
     storeFetched: null,
     failure: null,
     provenance: {

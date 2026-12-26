@@ -8,6 +8,7 @@ export * from './inputs';
 export * from './market';
 export * from './metrics';
 export * from './results';
+export * from './against-market';
 export * from './options-coverage';
 export * from './options';
 export * from './options-history';
