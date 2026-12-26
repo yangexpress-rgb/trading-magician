@@ -314,6 +314,76 @@ def test_the_store_is_held_to_the_feature_tables_0935_level_through_2021_only() 
     assert c[2018]["over_1bp"] == 0 and c[2019]["over_1bp"] == c[2019]["days"] and max(c) == 2021
 
 
+def test_a_day_off_the_feature_tables_level_names_the_members_behind_it() -> None:
+    sessions = ["2021-10-22", "2021-10-25", "2022-01-03"]
+    lk = lake(sessions, [[100, 100, 100]] * 4)
+    ours = lambda t, r: flat(101, 102, 100, 100)[r]
+    rows = pm.day_rows(lk, ours)
+    theirs = {"S0": (0, None, 101.0), "S1": (0, None, 98.0), "S2": (0, None, 100.0)}  # another price for S1, none for S3
+    label = float(np.mean([0.01, -0.02, 0.0]))
+    frame = d.Frame(lk.days[1:], {}, {"co": np.array([label, 5.0])}, 0)  # 2022 is as far off as it can be and never looked at
+    why = pm.explain_0935(lk, ours, d.Data({i: frame for i in ol.INDEXES}, {}, {}), rows, lambda day: theirs)
+    assert [(w["index"], w["day"]) for w in why] == [("spx", "2021-10-25"), ("ndx", "2021-10-25")]
+    w = why[0]
+    assert w["difference_bp"] == pytest.approx(1e4 * (0.0075 - label), abs=0.01) and w["rebuilt_bp"] == 0
+    assert (w["only_store"], w["only_table"]) == (1, 0)
+    assert w["members"][0].startswith("S1 ") and "price +4.08%" in w["members"][0]
+    assert any(x.startswith("S3 ") and "only in the minute store" in x for x in w["members"])
+    assert sum(float(x.split()[1]) for x in w["members"]) == pytest.approx(w["difference_bp"], abs=0.03)
+    same = {f"S{k}": (0, None, p) for k, p in enumerate((101.0, 102.0, 100.0, 100.0))}
+    moved = pm.explain_0935(lk, ours, d.Data({i: frame for i in ol.INDEXES}, {}, {}), rows, lambda day: same)[0]
+    assert moved["members"] == [] and moved["rebuilt_bp"] == moved["difference_bp"]  # the source has changed since the table
+
+
+def test_members_only_one_source_prices_are_named_and_are_the_whole_difference(monkeypatch, tmp_path) -> None:
+    lk = lake(["2019-01-02", "2019-01-03", "2019-01-04"], [[100, 100, 100], [100, 100, 100], [100, 110, 110], [100, 100, 100]])
+
+    def files(t: int, r: np.ndarray) -> np.ndarray:
+        a = flat(101, 101, 108, 99)
+        a[:, 40] = [103, 103, 104, 95]  # an index path with a range
+        a[2] = np.nan
+        if t == 2:
+            a[0, -6:] = np.nan
+        return a[r]
+
+    def store(t: int, r: np.ndarray) -> np.ndarray:
+        a = flat(101, 101, 108, 99)
+        a[:, 40] = [103, 103, 104, 95]  # an index path with a range
+        a[1] = np.nan
+        return a[r]
+
+    got = pm.one_sided(lk, store, files, "2019-01-01", "2019-12-31")
+    assert got == {
+        "store": ["S2: 2 days, 2019-01-03 to 2019-01-04; from the day's close: median 1.82%, largest 1.82%",
+                  "S0: 1 days, 2019-01-04 to 2019-01-04; from the day's close: median 1.00%, largest 1.00%"],
+        "files": ["S1: 2 days, 2019-01-03 to 2019-01-04; from the day's close: median 1.00%, largest 1.00%"]}
+    monkeypatch.setattr(pm, "file_price", lambda lake_, folder: files)
+    c = pm.files_check(lk, store, pm.day_rows(lk, store), tmp_path)
+    assert c["breadth_up"]["over_1bp"] == 1 and c["day_move"]["over_1bp"] == 2 and c["members_only_in"] == got
+    same = c["over_the_members_both_price"]
+    assert all(v["over_1bp"] == 0 and v["days"] == 2 for v in same.values()) and set(same) == {*pm.DAY_COLUMNS, *pm.BREADTH_COLUMNS, "weight"}
+    # A price that differs between the sources is not covered by the names: it stays in the last comparison.
+    other = lambda t, r: np.where(np.arange(4)[r][:, None] == 3, 90.0, files(t, r))
+    monkeypatch.setattr(pm, "file_price", lambda lake_, folder: other)
+    assert pm.files_check(lk, store, pm.day_rows(lk, store), tmp_path)["over_the_members_both_price"]["day_move"]["over_1bp"] == 2
+
+
+def test_a_tickers_prices_are_held_to_what_the_company_filed(monkeypatch) -> None:
+    lk = lake(["2016-01-04", "2016-01-05", "2016-06-30"], [[100] * 3, [100] * 3, [100] * 3, [100] * 3])
+    monkeypatch.setattr(pm, "FILED_PRICES", (("S0", "2016-01-01", "2016-03-31", 50.0, 60.0), ("S1", "2016-06-30", "2016-06-30", 50.0, 50.0),
+                                             ("S2", "2017-01-01", "2017-01-31", 1.0, 2.0)))
+
+    def price(t: int, r: np.ndarray) -> np.ndarray:
+        a = flat(50.5, 75, 9, 9)
+        a[0, 40] = 60
+        return a[r]
+
+    assert pm.filed_check(lk, price) == [
+        "S0 2016-01-01 to 2016-03-31: 1 days, lowest +1.0% and highest +0.0% from the filed ones",
+        "S1 2016-06-30: last price before the cut +50.0% from the filed close",
+        "S2 2017-01-01 to 2017-01-31: no prices"]
+
+
 def test_the_minute_files_give_the_same_marks(tmp_path, monkeypatch) -> None:
     from lab.vp import events, store
 
