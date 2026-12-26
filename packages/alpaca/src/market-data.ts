@@ -20,6 +20,7 @@ import {
   AlpacaAuthError,
   AlpacaRateLimitError,
   AlpacaRequestError,
+  BarsNotHeldError,
   AlpacaUnavailableError,
   type AlpacaClient,
 } from './client';
@@ -171,19 +172,29 @@ export async function checkAlpacaData(client: AlpacaClient): Promise<AlpacaCheck
   }
 }
 
+/**
+ * Hourly bars are asked as 30-minute bars and joined by clock hour (N847): Alpaca's own hourly
+ * bar at 9:00 holds the trades from 9:00 to 9:30, before the market opens, so its open, high,
+ * low and volume are not the 9:30 to 10:00 session's.
+ */
 const TIMEFRAMES: Partial<Record<BarInterval, string>> = {
   '5m': '5Min',
-  '1h': '1Hour',
+  '1h': '30Min',
   '1d': '1Day',
 };
-const STEP_MS: Partial<Record<BarInterval, number>> = { '5m': 5 * 60_000, '1h': 3_600_000 };
+const STEP_MS = 5 * 60_000;
 const ADJUSTMENTS: Record<PriceAdjustment, string> = {
   none: 'raw',
   split_only: 'split',
   split_and_dividend: 'all',
 };
 const HOUR = 3_600_000;
-const MAX_PAGES = 200;
+/** Pages one request may take, before it is refused: bars are never left out silently (N847). */
+const MAX_PAGES = 1000;
+const tooManyPages = () =>
+  new UnsupportedBarRequestError(
+    'Alpaca sent more bars than one request may read; ask for fewer days',
+  );
 /** Symbols in one multi-symbol bars request (ADR 0087); a day of 5-minute bars for 100 fits one page. */
 export const BATCH_SYMBOLS = 100;
 
@@ -243,10 +254,10 @@ export function createAlpacaHistory(
       );
       for (const [symbol, bars] of Object.entries(result.bars ?? {}))
         raw.set(symbol, [...(raw.get(symbol) ?? []), ...(bars ?? [])]);
-      if (!result.next_page_token) break;
+      if (!result.next_page_token) return raw;
       pageToken = result.next_page_token;
     }
-    return raw;
+    throw tooManyPages();
   };
 
   /**
@@ -258,11 +269,11 @@ export function createAlpacaHistory(
     req: BarRequest,
     symbols: readonly string[],
     adjusted: Map<string, AlpacaBar[]>,
-  ): Promise<Map<string, Map<string, number>> | undefined> => {
+  ): Promise<Auctions | undefined> => {
     if (!options.openingAuctions) return undefined;
     try {
       const auctions = await fetchOpeningAuctions(client, symbols, req.from, req.to, call);
-      if (req.adjustment === 'none') return auctions;
+      if (req.adjustment === 'none') return { opens: auctions };
       const unadjusted = await fetchRaw({ ...req, adjustment: 'none' }, symbols);
       const out = new Map<string, Map<string, number>>();
       for (const [symbol, byDate] of auctions) {
@@ -281,15 +292,20 @@ export function createAlpacaHistory(
         }
         out.set(symbol, opens);
       }
-      return out;
+      return { opens: out };
     } catch (e) {
       if (e instanceof AlpacaRateLimitError) throw e;
       // Not on the plan (403) or not answered: the first trade stays the open, and the run says so.
       return undefined;
     }
   };
-  const opensFor = (opens: Map<string, Map<string, number>> | undefined, symbol: string) =>
-    options.openingAuctions ? { opens: opens?.get(symbol), asked: opens !== undefined } : undefined;
+  const opensFor = (auctions: Auctions | undefined, symbol: string) =>
+    options.openingAuctions
+      ? {
+          opens: auctions?.opens.get(symbol),
+          asked: auctions !== undefined,
+        }
+      : undefined;
   const getBars = async (req: BarRequest): Promise<BarSeries> => {
     const problem = requestProblem(req);
     if (problem) throw problem;
@@ -303,6 +319,7 @@ export function createAlpacaHistory(
           client.data<AlpacaBarsPage>('/v2/stocks/bars', barsQuery(req, req.symbol, token)),
         );
       } catch (e) {
+        if (e instanceof BarsNotHeldError) throw new UnsupportedBarRequestError(e.message);
         if (isNotFound(e)) {
           throw new UnsupportedBarRequestError(`Alpaca has no bars for ${req.symbol}`);
         }
@@ -310,6 +327,7 @@ export function createAlpacaHistory(
       }
       raw.push(...(result.bars[req.symbol] ?? []));
       if (!result.next_page_token) break;
+      if (page === MAX_PAGES - 1) throw tooManyPages();
       pageToken = result.next_page_token;
     }
     const opens = await auctionOpens(req, [req.symbol], new Map([[req.symbol, raw]]));
@@ -356,6 +374,8 @@ export function createAlpacaHistory(
               for (const [symbol, bars] of Object.entries(result.bars ?? {}))
                 raw.set(symbol, [...(raw.get(symbol) ?? []), ...(bars ?? [])]);
               if (!result.next_page_token) break;
+              // Read one symbol at a time below, each with pages of its own.
+              if (page === MAX_PAGES - 1) throw tooManyPages();
               pageToken = result.next_page_token;
             }
           } catch (e) {
@@ -374,7 +394,7 @@ export function createAlpacaHistory(
             }
             continue;
           }
-          let opens: Map<string, Map<string, number>> | undefined;
+          let opens: Auctions | undefined;
           try {
             opens = await auctionOpens(first, symbols, raw);
           } catch (e) {
@@ -391,6 +411,11 @@ export function createAlpacaHistory(
       return out;
     },
   };
+}
+
+/** Each symbol's official opens by date. */
+interface Auctions {
+  opens: Map<string, Map<string, number>>;
 }
 
 /** Why Alpaca can't answer a request, before asking. */
@@ -435,7 +460,10 @@ function toSeries(
   req: BarRequest,
   raw: readonly AlpacaBar[],
   cutoff: number,
-  auction?: { opens: Map<string, number> | undefined; asked: boolean },
+  auction?: {
+    opens: Map<string, number> | undefined;
+    asked: boolean;
+  },
 ): BarSeries {
   const warnings: string[] = [];
   if (auction) warnings.push(auction.asked ? AUCTION_OPENS_WARNING : AUCTION_OPENS_MISSING_WARNING);
@@ -461,11 +489,23 @@ function toSeries(
       from = open;
       to = close;
     } else {
-      from = Math.max(start, open);
-      to = Math.min(start + (STEP_MS[req.interval] ?? HOUR), close);
-      if (from >= to) continue;
+      // A bar that starts before the open holds trades from before it: never the session's.
+      if (start < open || start >= close) continue;
+      // Hourly: the clock hour this half hour is in, within the session (N847).
+      const step = req.interval === '1h' ? HOUR : STEP_MS;
+      const bucket = Math.floor(start / step) * step;
+      from = Math.max(bucket, open);
+      to = Math.min(bucket + step, close);
     }
     if (to > cutoff) continue;
+    const last = bars.at(-1);
+    if (req.interval === '1h' && last && Date.parse(last.start) === from) {
+      last.high = Decimal.max(last.high, b.h);
+      last.low = Decimal.min(last.low, b.l);
+      last.close = new Decimal(b.c);
+      last.volume = last.volume.plus(b.v);
+      continue;
+    }
     let o = b.o;
     let h = b.h;
     let l = b.l;

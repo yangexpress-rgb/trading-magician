@@ -21,13 +21,12 @@ import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import { expectedLastDay } from './lab';
 import {
-  fetchIndexQuoteCloses,
   fetchIndexSeries,
   indexSeriesMissing,
+  LAB_INDEX_SERIES,
+  officialSeriesMissing,
   type FetchText,
-  type IndexQuotesRead,
 } from './lab-index';
-import { fetchAfterHoursDay, LAB_AFTERHOURS_SCHEMA } from './lab-afterhours';
 import { refreshRecentReleases, type SecRead } from './lab-earnings';
 import { fetchPremarketDay, LAB_PREMARKET_SCHEMA, PREMARKET_CUTOFF } from './lab-premarket';
 import { fetchVx, recentVxContracts } from './lab-vx';
@@ -241,21 +240,6 @@ const nyClock = new Intl.DateTimeFormat('en-GB', {
 });
 
 /**
- * Where a pre-open run's pre-market summaries end, New York time: 09:05 for a
- * run on time; a late run uses the 5-minute bars finished by its own start,
- * never past the 09:30 open (owner, 2026-12-18).
- */
-export function premarketCutoff(day: string, now: Date): string {
-  const open = regularSession(day)?.open;
-  if (!open) return PREMARKET_CUTOFF;
-  const minutesBeforeOpen = Math.ceil((Date.parse(open) - now.getTime()) / 300_000) * 5;
-  // On time (09:10 to 09:15) the cut is the usual 09:05, as on every day of the history.
-  if (minutesBeforeOpen >= 20) return PREMARKET_CUTOFF;
-  const at = 9 * 60 + 30 - Math.max(0, minutesBeforeOpen);
-  return `${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}`;
-}
-
-/**
  * When a snapshot is due: 21:30 New York, twelve hours after the prior session's open (half
  * days too; owner, 2026-12-18), or 09:10, twenty minutes before the session's open, or ten
  * minutes before the prior session's close (15:50, 12:50 on a half day; reading 62).
@@ -291,8 +275,8 @@ export function runTiming(kind: OutlookSnapshot, session: OutlookSession, now: D
     due,
     lateMinutes: Math.max(0, Math.round((now.getTime() - dueAt) / 60_000)),
     afterOpen: open ? now.getTime() >= Date.parse(open) : false,
-    // Pre-open only: where the pre-market summaries it read end.
-    ...(kind === 'preopen' ? { premarketCutoff: premarketCutoff(session.day, now) } : {}),
+    // Pre-open only: where the pre-market summaries it read end, however late it ran (reading 63).
+    ...(kind === 'preopen' ? { premarketCutoff: PREMARKET_CUTOFF } : {}),
   };
 }
 
@@ -371,7 +355,7 @@ export function pythonOutlookStage(o: {
               stage,
               ...session,
               ...(a.snapshot ? ['--snapshot', a.snapshot] : []),
-              ...(stage === 'outcome' && a.late ? ['--late'] : []),
+              ...(stage !== 'reconcile' && a.late ? ['--late'] : []),
               '--events',
               events,
               '--events-by-kind',
@@ -396,17 +380,24 @@ export function pythonOutlookStage(o: {
   };
 }
 
-/** The closes the evening snapshot needs on the day itself: the two indexes and the VIX. */
-export const OUTLOOK_QUOTE_SERIES = ['spx', 'ndx', 'vix'] as const;
+/** The two spreads are read as dated the session before the prior close (reading 5). */
+const SPREAD_SERIES = ['baa10y', 't10y2y'];
 
-/** The members' after-hours are read once the window ends: 20:00 New York, 630 minutes after the open. */
-export const AFTERHOURS_READ_AFTER_OPEN_MIN = 630;
-/**
- * The evening's SEC refresh counts once started from 21:25 New York (715 minutes after the open,
- * five before the 21:30 freeze): the features count the evening's releases out by 21:25, one cut
- * on both sides as the pre-open's 09:05 (outlook-model 4, reading 52).
- */
-export const EVENING_REFRESH_AFTER_OPEN_MIN = 715;
+/** The index series whose newest value the pre-open run for `session` reads is not held yet. */
+export async function preopenFilesMissing(
+  sql: postgres.Sql,
+  session: OutlookSession,
+): Promise<string[]> {
+  const closes = LAB_INDEX_SERIES.map((s) => s.series).filter((s) => !SPREAD_SERIES.includes(s));
+  return [
+    ...(await officialSeriesMissing(sql, session.prior, closes)),
+    ...(await officialSeriesMissing(sql, priorTradingDay(session.prior), SPREAD_SERIES)),
+  ];
+}
+
+/** The prior closes a snapshot looks for before it starts: the two indexes and the VIX. */
+export const OUTLOOK_CLOSE_SERIES = ['spx', 'ndx', 'vix'] as const;
+
 /**
  * A run's read of a VIX futures file gives up after 10 seconds (owner's review of PR 736): it
  * comes after everything time-bound, and a slow Cboe answer only leaves the newest day for later.
@@ -414,46 +405,15 @@ export const EVENING_REFRESH_AFTER_OPEN_MIN = 715;
 export const OUTLOOK_VX_TIMEOUT_MS = 10_000;
 
 /**
- * Takes a session's closing values of SPX, NDX and the VIX from the app's quotes, for whichever
- * is not held (reading 29): the publishers post them hours later. The app is asked only on the
- * day itself. Every one still missing after the read is logged with its reason. The clock asks
- * from 31 minutes to four hours after the close (reading 59).
- */
-export async function readClosingQuotes(
-  sql: postgres.Sql,
-  cloud: { ask: <T>(kind: 'index_quotes', request: unknown) => Promise<T> },
-  day: string,
-  now: Date,
-  log?: (line: string) => void,
-): Promise<void> {
-  const missing = await indexSeriesMissing(sql, day, OUTLOOK_QUOTE_SERIES);
-  if (!missing.length || nyDate(now) !== day) return;
-  const taken = await fetchIndexQuoteCloses(
-    sql,
-    () => cloud.ask<IndexQuotesRead>('index_quotes', {}),
-    log ? { log } : {},
-  );
-  const not = missing.flatMap((series) => {
-    const read = taken.find((t) => t.series === series);
-    if (!read) return [`${series}: no quote in the answer`];
-    return read.status === 'not_taken' ? [`${series}: ${read.reason}`] : [];
-  });
-  if (not.length) log?.(`index outlook: closing quotes not taken: ${not.join('; ')}`);
-}
-
-/**
- * Brings in what a run reads before it starts: the publishers' daily files;
- * for the evening snapshot the prior close's after-hours bars and the members'
- * releases; for the pre-open snapshot and the outcome the session's own
- * pre-market and 09:30 bars. The VIX futures files come last on the two
- * snapshots (after the pre-market read on the pre-open, so they never move its
- * cut-off) and not at all on the outcome. A failure here is logged, not
- * thrown: the stage itself says what is missing.
+ * Brings in what a run reads before it starts: the publishers' daily files and
+ * the session's own pre-market and 09:30 bars; for the pre-open snapshot also the
+ * members' releases and, last, the VIX futures files, which the outcome does not
+ * read. A failure here is logged, not thrown: the stage itself says what is missing.
  */
 export interface PrepareOptions {
   /**
-   * A dry run (`ml-outlook <evening|preopen> --dry-run`): reads again what is already held
-   * (the evening's after-hours, the releases refreshed after the cut), to time every step.
+   * A dry run (`ml-outlook preopen --dry-run`): reads again what is already held
+   * (the releases refreshed after the cut), to time every step.
    */
   again?: boolean;
   /** Told each step's name and seconds, failed or not. */
@@ -464,7 +424,7 @@ export interface PrepareOptions {
 
 export function outlookPrepare(
   sql: postgres.Sql,
-  cloud: { ask: <T>(kind: 'lab_symbol_bars' | 'index_quotes', request: unknown) => Promise<T> },
+  cloud: { ask: <T>(kind: 'lab_symbol_bars', request: unknown) => Promise<T> },
   log?: (line: string) => void,
   /** The SEC reader (the owner's contact): the pre-open run refreshes the members' releases first. */
   sec?: SecRead,
@@ -505,67 +465,32 @@ export function outlookPrepare(
       : refreshRecentReleases(sql, sec, now, { doneAfter: cut, ...(log ? { log } : {}) });
   return async (kind: OutlookSnapshot | 'outcome', session: OutlookSession, now: Date) => {
     // The pre-close number reads VIX closes held since the day before: nothing is fetched for it.
-    if (kind === 'preclose') return;
-    await attempt('reading the index files', async () => {
-      const results = await fetchIndexSeries(sql, {
-        ...(fetchText ? { fetchText } : {}),
-        ...(log ? { log } : {}),
-        ...(options.fredKey ? { fredKey: options.fredKey } : {}),
-      });
-      const failed = results.filter((r) => r.error).map((r) => `${r.series}: ${r.error}`);
-      if (failed.length) log?.(`index outlook: index files not read: ${failed.join('; ')}`);
-    });
-    if (kind === 'close') {
-      // The clock has held them since the afternoon; this asks only for one still missing.
-      await attempt(`reading ${session.prior}'s closing quotes`, () =>
-        readClosingQuotes(sql, cloud, session.prior, now, log),
-      );
-      const open = regularSession(session.prior)?.open;
-      // The releases first: the after-hours read confirms a large move by a release out by 21:25
-      // (owner, 2026-12-19), as the history does.
-      const cut = open
-        ? new Date(Date.parse(open) + EVENING_REFRESH_AFTER_OPEN_MIN * 60_000)
-        : undefined;
-      if (sec && cut && now >= cut)
-        await attempt(`refreshing the members' earnings releases`, () => refresh(sec, now, cut));
-      const ahFrom = open
-        ? new Date(Date.parse(open) + AFTERHOURS_READ_AFTER_OPEN_MIN * 60_000)
-        : undefined;
-      if (ahFrom && now >= ahFrom)
-        await attempt(`reading ${session.prior}'s after-hours bars`, async () => {
-          for (const statement of LAB_AFTERHOURS_SCHEMA) await sql.unsafe(statement);
-          const [held] = await sql<{ n: number }[]>`
-            select count(*)::int as n from lab.afterhours_day
-             where day = ${session.prior}::date and with_bars > 0
-               and fetched_at >= ${ahFrom.toISOString()}::timestamptz`;
-          if ((held?.n ?? 0) > 0 && !options.again) return;
-          const r = await fetchAfterHoursDay(
-            sql,
-            (request) => cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request),
-            session.prior,
-          );
-          // Not read before 95% of the members' closes are in: the day stays not held, so the
-          // evening's after-hours columns are missing (listed by the stage), never 0.
-          log?.(
-            r.reason
-              ? `index outlook: ${session.prior}'s after-hours not read: ${r.reason}`
-              : `index outlook: ${session.prior}: ${r.withBars}/${r.members} members traded after the close, ${r.closePrints} closing print(s) left out`,
-          );
+    // The evening snapshot stopped (reading 64): nothing is fetched for one either.
+    if (kind === 'preclose' || kind === 'close') return;
+    // The pre-open run reads only the files still missing: the clock fetched the others in the
+    // evening and early in the morning (reading 64).
+    const only =
+      kind === 'preopen' && !options.again ? await preopenFilesMissing(sql, session) : undefined;
+    if (!only || only.length)
+      await attempt('reading the index files', async () => {
+        const results = await fetchIndexSeries(sql, {
+          ...(only ? { only } : {}),
+          ...(fetchText ? { fetchText } : {}),
+          ...(log ? { log } : {}),
+          ...(options.fredKey ? { fredKey: options.fredKey } : {}),
         });
-      await readVx(now);
-      return;
-    }
+        const failed = results.filter((r) => r.error).map((r) => `${r.series}: ${r.error}`);
+        if (failed.length) log?.(`index outlook: index files not read: ${failed.join('; ')}`);
+      });
     await attempt(`reading ${session.day}'s pre-market bars`, async () => {
       for (const statement of LAB_PREMARKET_SCHEMA) await sql.unsafe(statement);
-      const cutoff = kind === 'preopen' ? premarketCutoff(session.day, now) : PREMARKET_CUTOFF;
       const r = await fetchPremarketDay(
         sql,
         (request) => cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request),
         session.day,
-        cutoff,
       );
       log?.(
-        `index outlook: ${session.day}: ${r.withBars}/${r.members} members traded before ${cutoff}`,
+        `index outlook: ${session.day}: ${r.withBars}/${r.members} members traded before ${PREMARKET_CUTOFF}`,
       );
     });
     if (kind === 'preopen' && sec) {
@@ -593,7 +518,7 @@ export interface DryRunReport {
   /** Due time + preparation + stage: when the live run would have frozen the snapshot. */
   wouldFreezeAt: string;
   wouldFreezeAtNewYork: string;
-  /** Pre-open only: the pre-market cut the run reads (set at its start, as on a live run). */
+  /** Pre-open only: the pre-market cut the run reads. */
   premarketCutoff?: string;
 }
 
@@ -641,7 +566,7 @@ export async function outlookDryRun(
       second: '2-digit',
       hour12: false,
     }).format(frozen),
-    ...(kind === 'preopen' ? { premarketCutoff: premarketCutoff(session.day, due) } : {}),
+    ...(kind === 'preopen' ? { premarketCutoff: PREMARKET_CUTOFF } : {}),
   };
 }
 
@@ -683,8 +608,9 @@ const snapshotKey = (day: string, kind: OutlookSnapshot) => `outlook:${day}:${ki
  * Freezes one snapshot: computes it, writes it to the record, then sends it.
  * A session's snapshot is frozen once; a second run sends the stored one again
  * (the same push, by its key) and changes nothing. A run at or after the
- * session's open is too late and is noted as missed; the pre-close one must
- * also be done before the prior session's close, when its period starts.
+ * session's open is too late and is noted as missed, and so is one that is only
+ * done by then (reading 63); for the pre-close one the prior session's close
+ * counts, when its period starts.
  */
 export async function freezeSnapshot(
   deps: OutlookDeps,
@@ -692,8 +618,9 @@ export async function freezeSnapshot(
   options: {
     day?: string;
     /**
-     * Set by the clock. True: the evening snapshot waits for both indexes' own closes (a quote
-     * or the file) instead of taking the member rebuild. Either value: no stage run without the VIX.
+     * Set by the clock. True: wait for the prior closes of both indexes and the VIX. False: go
+     * ahead without them: the member rebuild stands in for an index, and what reads the VIX is
+     * left out and named (reading 64). Left out: only the VIX close is waited for, by the stage.
      */
     waitForCloses?: boolean;
   } = {},
@@ -719,37 +646,30 @@ export async function freezeSnapshot(
     await noteMissed(sql, day, kind, reason);
     return { status: 'late', day, reason };
   };
+  const periodStart = `at or after ${kind === 'preclose' ? `the close of ${session.prior}` : "the session's open"}`;
   if (now.getTime() >= deadline)
-    return missed(
-      `The run started at ${timing.ranAtNewYork} New York time, at or after ${kind === 'preclose' ? `the close of ${session.prior}` : "the session's open"}`,
-    );
+    return missed(`The run started at ${timing.ranAtNewYork} New York time, ${periodStart}`);
   await deps.prepare?.(kind, session, now);
+  let late = false;
   if (options.waitForCloses !== undefined) {
-    // The clock's runs: known before the stage starts. The VIX has no stand-in; with
-    // waitForCloses the snapshot holds out for the indexes' own closes.
-    const missing = await indexSeriesMissing(sql, session.prior, OUTLOOK_QUOTE_SERIES);
-    if (missing.includes('vix'))
-      return {
-        status: 'not_ready',
-        day,
-        reason: `The VIX close for ${session.prior} has not arrived`,
-      };
+    const missing = await indexSeriesMissing(sql, session.prior, OUTLOOK_CLOSE_SERIES);
     if (options.waitForCloses && missing.length)
       return {
         status: 'not_ready',
         day,
         reason: `Waiting for the ${missing.map((m) => m.toUpperCase()).join(' and ')} close for ${session.prior}`,
       };
+    late = missing.includes('vix');
   }
-  const result = await deps.stage('snapshot', { ...session, snapshot: kind });
+  const result = await deps.stage('snapshot', {
+    ...session,
+    snapshot: kind,
+    ...(late ? { late } : {}),
+  });
   if (!result.ready) return { status: 'not_ready', day, reason: result.reason };
-  if (kind === 'preclose') {
-    const done = (deps.now ?? (() => new Date()))();
-    if (done.getTime() >= deadline)
-      return missed(
-        `The run finished at ${nyClock.format(done)} New York time, at or after the close of ${session.prior}`,
-      );
-  }
+  const done = (deps.now ?? (() => new Date()))();
+  if (done.getTime() >= deadline)
+    return missed(`The run finished at ${nyClock.format(done)} New York time, ${periodStart}`);
   const push = OutlookSnapshotPush.parse(result.push);
   const version = result.version as {
     version: string;

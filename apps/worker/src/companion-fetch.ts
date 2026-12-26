@@ -12,12 +12,14 @@ import {
   outlookCallsSince,
   loadEventData,
   loadOptionSignals,
+  readCoreMirrorPage,
   type Database,
   type FetchAnswerer,
   type FetchAnswers,
   type FetchRequest,
   type AlpacaProbeAnswer,
-  type IndexQuotesAnswer,
+  type BacktestClaimAnswer,
+  type IndexHistoryReader,
   type LabSymbolBarsAnswer,
   type TrackbSipAnswer,
 } from '@tm/db';
@@ -51,15 +53,22 @@ export interface CompanionFetchDeps {
   /** Pattern Lab's bars by ticker (N745) through the admin's Alpaca key; absent when there is none. */
   labSymbolBars?:
     ((request: FetchRequest<'lab_symbol_bars'>) => Promise<LabSymbolBarsAnswer>) | undefined;
-  /**
-   * The indices strip's Cboe quotes read now (N795, ADR 0216); throws when they are switched off.
-   * Absent: the request is refused.
-   */
-  indexQuotes?: (() => Promise<IndexQuotesAnswer>) | undefined;
+  /** The indices' daily histories for the Studio's store (N834), as the index feed holds them. */
+  indexHistory?: IndexHistoryReader | undefined;
   /** The fixed, read-only Alpaca coverage check through the admin's key (outlook-model 4). */
   alpacaProbe?: ((check?: 'first' | 'second') => Promise<AlpacaProbeAnswer>) | undefined;
   /** Whether the person may use the admin's key: a platform admin. */
   isAdmin?: ((userId: string) => Promise<boolean>) | undefined;
+  /**
+   * N817: hands the Mac Studio its next back test with the run's work package
+   * (studio-backtests.ts). Absent: the request is refused.
+   */
+  studioBacktests?:
+    | ((
+        connectionId: string,
+        request: FetchRequest<'backtest_claim'>,
+      ) => Promise<BacktestClaimAnswer>)
+    | undefined;
 }
 
 export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer {
@@ -157,16 +166,32 @@ export function companionFetchAnswerer(deps: CompanionFetchDeps): FetchAnswerer 
           throw new Error('Only a platform admin may ask for the pre-open calls');
         return outlookCallsSince(deps.db, (request as FetchRequest<'index_outlook_calls'>).from);
       case 'index_quotes':
-        // The same terms as the strip (ADR 0146): staging and the owner's own research only.
-        if (!deps.indexQuotes) throw new Error('The index quotes are not set up on this server');
-        if (!(await deps.isAdmin?.(userId)))
-          throw new Error('Only a platform admin may ask for the index quotes');
-        return deps.indexQuotes();
+        // An installed companion still asks; it goes on with the publishers' files (N833).
+        throw new Error("Cboe's delayed quotes are no longer read (ADR 0218)");
       case 'alpaca_probe':
         if (!deps.alpacaProbe) throw new Error('No Alpaca key is available for the check');
         if (!(await deps.isAdmin?.(userId)))
           throw new Error('Only a platform admin may run the Alpaca check');
         return deps.alpacaProbe((request as FetchRequest<'alpaca_probe'>).check);
+      case 'core_mirror':
+        // The admin's mirror of Core's inputs for the Studio's store (ADR 0223, N816).
+        if (!(await deps.isAdmin?.(userId)))
+          throw new Error('Only a platform admin may mirror Core’s data');
+        // Recorded option chains (N818) live in the Research Store.
+        return readCoreMirrorPage(deps.db, request as FetchRequest<'core_mirror'>, {
+          research: deps.research,
+          indexHistory: deps.indexHistory,
+        });
+      case 'backtest_claim':
+        if (!context) throw new Error('The asking computer is unknown');
+        if (!deps.studioBacktests)
+          throw new Error('This server does not hand back tests to the Mac Studio');
+        // The claim itself answers only the ML host's pairing, and only while back tests run
+        // on the Studio (claim_studio_backtest_run).
+        return deps.studioBacktests(
+          context.connectionId,
+          request as FetchRequest<'backtest_claim'>,
+        );
       default:
         throw new Error(`Unknown request kind ${kind}`);
     }

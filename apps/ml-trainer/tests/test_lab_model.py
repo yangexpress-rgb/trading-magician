@@ -258,7 +258,7 @@ V2_RANK = ("ml_v2-rank-xs5-sp500", "ml_v2-rank-xs10-sp500")
 V2_EVENT = ("ml_v2-event-hit10-sp500", "ml_v2-event-fwd5-sp500")
 
 
-def fake_bars(store_url, data):
+def fake_bars(store_url, data, grant=None):
     """Bars for the fixture: a random walk per instrument on the full calendar."""
     from lab import model_v2 as v2
 

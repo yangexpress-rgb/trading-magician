@@ -269,6 +269,35 @@ def filed_counts_only(lake: ol.Lake) -> ol.Lake:
     return replace(lake, SH=SH)
 
 
+def context_closes(conn: Any) -> list[tuple[str, dt.date, float]]:
+    """The cross-asset context tickers' daily closes (lab.context_symbol) from DATA_FROM.
+
+    lab.bar unless ``outlook_bar_source: market_store`` (N819): the outlook runs never follow
+    ``bar_source``."""
+    from lab import bars as lb  # noqa: PLC0415
+
+    settings = lb.load_settings()
+    if settings.source_for("outlook") != "market_store":
+        return conn.execute(
+            "select c.symbol, b.day, b.close from lab.context_symbol c join lab.bar b on b.instrument_id = c.instrument_id "
+            "and b.bar_size = '1d' where c.symbol = any(%s) and b.day >= %s::date",
+            (list(CROSS_ASSET), ol.DATA_FROM),
+        ).fetchall()
+    ids = dict(conn.execute(
+        "select instrument_id::text, symbol from lab.context_symbol where symbol = any(%s)", (list(CROSS_ASSET),)
+    ).fetchall())
+    if not ids:
+        return []
+    source, store_conn = lb.open_source("outlook", conn, settings)
+    try:
+        rows = lb.read_lab_shape(source, "live", lb.lab_refs(conn, sorted(ids)), ol.DATA_FROM, lb.sources.ny_today(), ("day", "close"),
+                                 grant=lb.live_grant(settings.outlook_bar_source))
+    finally:
+        if store_conn is not None:
+            store_conn.close()
+    return [(ids[i], d, c) for i, d, c in rows]
+
+
 def load_inputs(
     conn: Any,
     events: dict[str, set[dt.date]],
@@ -293,11 +322,7 @@ def load_inputs(
     series = ol.load_series(conn, SERIES, quotes=quotes, closed=closed)
     premarket = ol.load_premarket(conn, str(next_day or through) if (next_day or through) else None)
     etf: dict[str, dict[dt.date, float]] = {s: {} for s in CROSS_ASSET}
-    for sym, d, c in conn.execute(
-        "select c.symbol, b.day, b.close from lab.context_symbol c join lab.bar b on b.instrument_id = c.instrument_id "
-        "and b.bar_size = '1d' where c.symbol = any(%s) and b.day >= %s::date",
-        (list(CROSS_ASSET), ol.DATA_FROM),
-    ).fetchall():
+    for sym, d, c in context_closes(conn):
         etf[sym][d] = float(c)
     sector = {
         i: (a, b, c)

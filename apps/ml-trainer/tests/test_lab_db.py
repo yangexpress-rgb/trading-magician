@@ -19,6 +19,8 @@ import numpy as np
 import psycopg
 import pytest
 
+from lab import db as lab_db
+
 URL = os.environ.get("ML_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not URL, reason="ML_TEST_DATABASE_URL is not set")
 ROOT = Path(__file__).resolve().parents[1]
@@ -147,3 +149,55 @@ def test_runs_end_to_end(store_url: str, tmp_path: Path):
                   is distinct from (b.fold, b.control, b.rule, b.levels, b.train, b.test)"""
         assert c.execute(differ).fetchone() == (0,)
         assert c.execute("select count(*) from lab.benchmark_trial").fetchone() == (n,)
+
+
+def test_an_unfinished_store_is_not_read(store_url: str, tmp_path: Path):
+    """While features or ranks are being worked out again, the run ends with the wait code (N842)."""
+    spec = {"id": "run-1", "objective": {"searchFrom": "2016-01-04", "searchTo": "2018-12-31"}}
+    go = [sys.executable, "-m", "lab", "--run-id", "run-1", "--out", str(tmp_path / "r.json")]
+    env = {**os.environ, "DATABASE_URL": store_url}
+
+    def run(*more: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([*go, *more], cwd=ROOT, env=env, capture_output=True, text=True)
+
+    with psycopg.connect(store_url, autocommit=True) as c:
+        c.execute(DDL)
+        c.execute("insert into lab.run values ('run-1', 1, %s, 'running')", (json.dumps(spec),))
+        c.execute("create table lab.bar_state (instrument_id uuid, bar_size text, features_stale boolean)")
+        c.execute("create table lab.rank_state (bar_size text, version int, members text)")
+        c.execute("insert into lab.bar_state values (%s, '1d', true)", (uid(1),))
+        c.execute("insert into lab.rank_state values ('1d', 1, 'm')")
+        for more in ((), ("--lockbox", json.dumps({"from": "2025-01-02", "to": "2025-03-01", "atoms": []}))):
+            marked = run(*more)
+            assert marked.returncode == 75, marked.stderr
+            assert "features are being worked out again" in marked.stdout
+        c.execute("update lab.bar_state set features_stale = false")
+        c.execute("delete from lab.rank_state")
+        unranked = run()
+        assert unranked.returncode == 75 and "ranks are being worked out again" in unranked.stdout
+        # Corrected last days (N854), in a store whose schema has those marks.
+        c.execute("insert into lab.rank_state values ('1d', 1, 'm')")
+        c.execute("alter table lab.bar_state add column features_from date")
+        c.execute("alter table lab.rank_state add column redo_from date")
+        for table, column in (("bar_state", "features_from"), ("rank_state", "redo_from")):
+            c.execute(f"update lab.{table} set {column} = '2026-12-22'")
+            corrected = run()
+            assert corrected.returncode == 75 and "being worked out again" in corrected.stdout
+            c.execute(f"update lab.{table} set {column} = null")
+        # Finished: it reads on, and stops only because this store has no labels.
+        finished = run()
+        assert finished.returncode == 1 and "No labelled member rows" in finished.stderr
+
+
+def test_everything_is_read_from_one_view(store_url: str):
+    """What the companion commits while a run reads is not seen halfway through (N842)."""
+    with psycopg.connect(store_url, autocommit=True) as c, psycopg.connect(store_url, autocommit=True) as other:
+        c.execute(DDL)
+        c.execute("insert into lab.market values ('1d', 1, '2016-01-04', '{1}')")
+        with lab_db.finished_store(c):
+            before = c.execute("select v from lab.market").fetchone()
+            other.execute("update lab.market set v = '{2}'")
+            assert c.execute("select v from lab.market").fetchone() == before
+            with pytest.raises(psycopg.errors.ReadOnlySqlTransaction), c.transaction():
+                c.execute("delete from lab.market")
+        assert c.execute("select v from lab.market").fetchone() == ([2.0],)

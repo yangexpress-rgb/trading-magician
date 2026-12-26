@@ -41,3 +41,11 @@ when neither the close nor the day's VIX close exists.
   Between the two, the overnight cell says that there is no 3:55 PM run yet.
 - A new fit is a new decision: the fit command refuses to write beside an existing file.
 - The ML host has a fourth time a day to be awake and online for, and is watched around it (N810).
+
+## Amendment 2026-12-24 (N832)
+
+The owner stopped the evening run (decision 5) from 2026-12-28, after the 09:10 run came out the same
+with and without one evening's reads. The ML host still fetches the publishers' SPX, NDX, VIX and SKEW
+files at night and early in the morning, without a snapshot. The 09:10 run waits until 09:20 for a late
+official close and then goes out without it, naming what it left out (reading 64). Three runs a day
+remain, and stored evening snapshots stay.

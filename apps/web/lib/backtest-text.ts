@@ -229,6 +229,66 @@ export function failureText(f: RunFailure): string {
   return `Cause: ${f.causeText}. ${f.retryText}.`;
 }
 
+/**
+ * N812: which runner ran a back test and the code commit it ran, in one line. Runs from before
+ * N812 (or a claimed run not yet named) say so rather than guess. N820: when the Studio's
+ * companion is not the engine's checkout, both commits: the engine's first (what parity
+ * compares), then the runner's.
+ */
+export function ranOnText(
+  run: Pick<BacktestRunSummaryDto, 'ranOn' | 'ranCommit'> &
+    Partial<
+      Pick<
+        BacktestRunSummaryDto,
+        'runnerCommit' | 'claimedUnder' | 'storeVersion' | 'dataThrough' | 'storeFetched'
+      >
+    >,
+): string {
+  if (!run.ranOn) return 'Ran on: not recorded';
+  const short = (c: string | null | undefined) => (c ? c.slice(0, 8) : 'not known');
+  const twoCommits = !!run.runnerCommit && run.runnerCommit !== run.ranCommit;
+  const line = twoCommits
+    ? `Ran on: ${run.ranOn}, engine ${short(run.ranCommit)} · runner ${short(run.runnerCommit)}`
+    : `Ran on: ${run.ranOn}, commit ${short(run.ranCommit)}`;
+  // N836: the setting said the Mac Studio, and the run went to Railway all the same.
+  if (run.claimedUnder === 'studio' && !run.storeVersion && run.ranOn !== 'Mac Studio')
+    return `${line} · sent there because the Mac Studio's store doesn't have the data this run reads`;
+  // N817 (ADR 0223, decision 5): a Studio run names the market store it read.
+  if (!run.storeVersion) return line;
+  return `${line} · market store version ${run.storeVersion}, data through ${
+    run.dataThrough ? formatDay(run.dataThrough) : 'not known'
+  }${run.storeFetched ? ` · read for this run before it started: ${run.storeFetched}` : ''}`;
+}
+
+/**
+ * N848: when the back tests began to read hourly bars that hold nothing traded before 9:30 (N847,
+ * PR 816 on staging). Hourly runs made before it keep their results, and their page says this.
+ */
+export const HOURLY_BARS_FIXED_AT = new Date('2026-12-25T15:20:00Z');
+
+export const EARLY_HOURLY_BARS_TEXT =
+  "Run before Dec 25, 2026, when hourly bars were corrected: each day's first bar also held trades from 9:00 to 9:30, before the open, so some orders may have filled at a price from before the open. The result is kept as it was. Run it again to compare.";
+
+/** The note on a finished hourly run from before the correction, else null. */
+export function earlyHourlyBarsNote(
+  run: Pick<BacktestRunSummaryDto, 'createdAt' | 'status'> & { inputs: { interval: string } },
+): string | null {
+  return run.status === 'completed' &&
+    run.inputs.interval === '1h' &&
+    new Date(run.createdAt).getTime() < HOURLY_BARS_FIXED_AT.getTime()
+    ? EARLY_HOURLY_BARS_TEXT
+    : null;
+}
+
+/**
+ * N817: why a queued run waits while back tests run on the Mac Studio. The same words as
+ * BACKTEST_WAITING_TEXT in @tm/db, which agents read.
+ */
+export const WAITING_TEXT: Record<NonNullable<BacktestRunSummaryDto['waitingFor']>, string> = {
+  studio: 'Waiting for the Mac Studio',
+  studio_offline: 'The Mac Studio is offline; this run waits until it is back',
+};
+
 /** N783: where a run's capital came from, in words. */
 export const CAPITAL_SOURCE_WORDS: Record<NonNullable<BacktestInputs['capitalSource']>, string> = {
   override: 'typed for this run only',
@@ -268,9 +328,12 @@ export interface ChartGeometry {
  * the queue, or its stage and how many bars it has simulated.
  */
 export function activeRunText(
-  run: Pick<BacktestRunSummaryDto, 'status' | 'queuePosition' | 'progress'>,
+  run: Pick<BacktestRunSummaryDto, 'status' | 'queuePosition' | 'progress'> &
+    Partial<Pick<BacktestRunSummaryDto, 'waitingFor'>>,
 ): string {
   if (run.status === 'queued') {
+    // N817: while back tests run on the Mac Studio, the run waits for it, and says so.
+    if (run.waitingFor) return WAITING_TEXT[run.waitingFor];
     const n = run.queuePosition;
     if (n === null || n === undefined) return 'Waiting for a worker…';
     return n <= 1

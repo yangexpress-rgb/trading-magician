@@ -5,10 +5,8 @@ import {
   cboeHistoryPath,
   FRED_CSV_URL,
   fredSeriesQuery,
-  nyDate,
   parseCboeHistory,
   parseFredValues,
-  regularSession,
 } from '@tm/domain';
 import type postgres from 'postgres';
 
@@ -27,10 +25,11 @@ import type postgres from 'postgres';
  *
  * The publishers post a session's row hours after its close (Cboe's SPX and
  * VIX files around 21:15 New York, FRED's Nasdaq-100 near midnight), too late
- * for the 16:30 snapshot. So after the close the session's SPX, NDX and VIX
- * closes are first taken from the app's index quotes (`fetchIndexQuoteCloses`,
- * reading 29, N795) and held with source `quote`; the publisher's row replaces
- * the value and the source when it arrives, and `first_value` keeps the quote.
+ * for anything run that evening. From 2026-12-18 to 2026-12-24 a session's SPX, NDX
+ * and VIX closes were first taken from the app's index quotes and held with
+ * source `quote` (reading 29, N795); the app no longer reads them (reading 64).
+ * Those rows stay: the publisher's row replaced the value and the source when it
+ * arrived, and `first_value` keeps the quote.
  */
 
 export const LAB_INDEX_SCHEMA = [
@@ -275,40 +274,6 @@ export async function fetchIndexSeries(
   return out;
 }
 
-/** The app's quote symbols and the series their closes are held under. */
-export const LAB_QUOTE_SERIES: Readonly<Record<string, string>> = {
-  SPX: 'spx',
-  NDX: 'ndx',
-  VIX: 'vix',
-};
-
-/**
- * When a quote counts as a session's close (reading 29). Cboe's quotes run 15
- * minutes late and the VIX trades to 15 minutes after the stock close, so a
- * read is final only from 31 minutes after the close; the VIX trades again in
- * the evening, so a read later than four hours after the close, or a value
- * struck more than 75 minutes after it, is not taken.
- */
-export const QUOTE_CLOSE_RULE = {
-  readFromMin: 31,
-  readToMin: 240,
-  struckFromMin: -5,
-  struckToMin: 75,
-} as const;
-
-export interface IndexQuoteRead {
-  symbol: string;
-  last: number | null;
-  prevClose: number | null;
-  lastTradeAt: string | null;
-  error: string | null;
-}
-
-export interface IndexQuotesRead {
-  fetchedAt: string;
-  quotes: IndexQuoteRead[];
-}
-
 /** The app's Alpaca coverage check (outlook-model 4), as the `alpaca_probe` request answers it. */
 export interface AlpacaCheckRead {
   ranAt: string;
@@ -334,87 +299,6 @@ export async function writeAlpacaCheck(home: string, answer: AlpacaCheckRead): P
   return file;
 }
 
-/** Whether one quote is the close of the session `fetchedAt` falls on, and if not, why. */
-export function quoteClose(
-  quote: IndexQuoteRead,
-  fetchedAt: string,
-): { day: string; value: number } | { reason: string } {
-  const day = nyDate(new Date(fetchedAt));
-  const session = regularSession(day);
-  if (!session) return { reason: `${day} is not a trading day` };
-  if (quote.error || quote.last === null || !quote.lastTradeAt)
-    return { reason: quote.error ?? 'no value in the quote' };
-  const close = Date.parse(session.close);
-  const readMin = (Date.parse(fetchedAt) - close) / 60_000;
-  const rule = QUOTE_CLOSE_RULE;
-  if (readMin < rule.readFromMin)
-    return { reason: `read ${Math.floor(readMin)} minutes after the close, too early to be final` };
-  if (readMin > rule.readToMin)
-    return { reason: `read ${Math.floor(readMin)} minutes after the close, too late` };
-  const struckMin = (Date.parse(quote.lastTradeAt) - close) / 60_000;
-  if (!(struckMin >= rule.struckFromMin && struckMin <= rule.struckToMin))
-    return { reason: `its value was struck at ${quote.lastTradeAt}, not at the close` };
-  if (!(quote.last > 0)) return { reason: 'its value is not positive' };
-  return { day, value: quote.last };
-}
-
-export interface IndexQuoteCloseResult {
-  series: string;
-  day: string | null;
-  value: number | null;
-  /** stored: held from now on; held: a value was already there; else the reason it was not taken. */
-  status: 'stored' | 'held' | 'not_taken';
-  reason?: string;
-  lastTradeAt: string | null;
-}
-
-/**
- * Asks the app for its index quotes and holds those that are the finished
- * session's closes (reading 29). Never replaces a value already held: the
- * publisher's row, once there, stands.
- */
-export async function fetchIndexQuoteCloses(
-  sql: postgres.Sql,
-  ask: () => Promise<IndexQuotesRead>,
-  options: { log?: (line: string) => void } = {},
-): Promise<IndexQuoteCloseResult[]> {
-  for (const statement of LAB_INDEX_SCHEMA) await sql.unsafe(statement);
-  const read = await ask();
-  const out: IndexQuoteCloseResult[] = [];
-  for (const quote of read.quotes) {
-    const series = LAB_QUOTE_SERIES[quote.symbol];
-    if (!series) continue;
-    const taken = quoteClose(quote, read.fetchedAt);
-    if ('reason' in taken) {
-      out.push({
-        series,
-        day: null,
-        value: null,
-        status: 'not_taken',
-        reason: taken.reason,
-        lastTradeAt: quote.lastTradeAt,
-      });
-      continue;
-    }
-    const put = await sql`
-      insert into lab.index_series (series, day, value, first_value, source)
-      values (${series}, ${taken.day}::date, ${taken.value}, ${taken.value}, 'quote')
-      on conflict (series, day) do nothing returning day`;
-    if (put.length)
-      options.log?.(
-        `${series} ${taken.day}: close ${taken.value} taken from the app's quote (struck ${quote.lastTradeAt})`,
-      );
-    out.push({
-      series,
-      day: taken.day,
-      value: taken.value,
-      status: put.length ? 'stored' : 'held',
-      lastTradeAt: quote.lastTradeAt,
-    });
-  }
-  return out;
-}
-
 /** The series among `names` with no value for `day` yet. */
 export async function indexSeriesMissing(
   sql: postgres.Sql,
@@ -424,6 +308,20 @@ export async function indexSeriesMissing(
   for (const statement of LAB_INDEX_SCHEMA) await sql.unsafe(statement);
   const held = await sql<{ series: string }[]>`
     select series from lab.index_series where day = ${day}::date and series = any(${[...names]})`;
+  const have = new Set(held.map((r) => r.series));
+  return names.filter((n) => !have.has(n));
+}
+
+/** The series among `names` without the publisher's own row for `day` (a quote does not count). */
+export async function officialSeriesMissing(
+  sql: postgres.Sql,
+  day: string,
+  names: readonly string[],
+): Promise<string[]> {
+  for (const statement of LAB_INDEX_SCHEMA) await sql.unsafe(statement);
+  const held = await sql<{ series: string }[]>`
+    select series from lab.index_series
+     where day = ${day}::date and series = any(${[...names]}) and source <> 'quote'`;
   const have = new Set(held.map((r) => r.series));
   return names.filter((n) => !have.has(n));
 }

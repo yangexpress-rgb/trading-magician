@@ -308,7 +308,7 @@ test('shows the indices strip with a time or date on every figure (N524)', async
   for (const symbol of ['SPX', 'NDX', 'VIX']) {
     const row = strip.locator(`tr[data-symbol="${symbol}"]`);
     await expect(row.getByTestId('strip-as-of')).toHaveText(
-      /^(15-min delayed · \d{1,2}:\d{2}\s?[AP]M|Close · \w{3}, \w{3} \d{1,2}|Quotes unavailable — last close shown · .+)$/,
+      /^(Close · \w{3}, \w{3} \d{1,2}|Estimate unavailable — last close shown · .+)$/,
     );
     // The 52-week range as a bar with the last value marked (N549).
     await expect(row.getByTestId('range-52')).toHaveAttribute('data-at', /^[01]\.\d{3}$/);

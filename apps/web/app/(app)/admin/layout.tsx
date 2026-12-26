@@ -16,6 +16,8 @@ const SECTIONS = [
   { href: '/admin/ask-ai', label: 'Ask AI' },
   // Moved from Settings (N792, Yong 2026-12-18).
   { href: '/admin/ai-agents', label: 'AI agents' },
+  // The Mac Studio's market-data store, read-only (ADR 0223, N816).
+  { href: '/admin/market-data-store', label: 'Market data store' },
 ];
 
 /** The admin page (ADR 0037). Anyone who is not an admin gets a 404. */

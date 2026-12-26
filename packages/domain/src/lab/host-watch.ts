@@ -12,15 +12,13 @@ export const HOST_WATCH = {
   precloseBeforeCloseMin: 10,
   /** The outcome: 31 minutes after the close, 4:31 PM or 1:31 PM on a half day. */
   outcomeAfterCloseMin: 31,
-  /** The evening snapshot: 9:30 PM, 12 hours after the open, half days too. */
-  eveningAfterOpenMin: 720,
   /** The host is judged from this long before a run ... */
   beforeMin: 30,
   /** ... to this long after it was due. */
   afterMin: 20,
 } as const;
 
-export type HostRun = 'preopen' | 'preclose' | 'outcome' | 'evening';
+export type HostRun = 'preopen' | 'preclose' | 'outcome';
 
 export interface WatchedRun {
   run: HostRun;
@@ -40,7 +38,6 @@ export function hostRuns(day: string): WatchedRun[] {
     { run: 'preopen', at: at(session.open, -HOST_WATCH.preopenBeforeOpenMin) },
     { run: 'preclose', at: at(session.close, -HOST_WATCH.precloseBeforeCloseMin) },
     { run: 'outcome', at: at(session.close, HOST_WATCH.outcomeAfterCloseMin) },
-    { run: 'evening', at: at(session.open, HOST_WATCH.eveningAfterOpenMin) },
   ];
 }
 

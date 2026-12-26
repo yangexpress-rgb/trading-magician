@@ -41,6 +41,41 @@ reuses all of that instead of a second agent.
    closes, adjusted and as traded, with their ratio, so a trigger can be explained later (owner,
    2026-12-21). It is only added to and stays on the host (vendor prices); the log line gives the
    symbol, the days and the ratios.
+   _Amended 2026-12-25 (N839):_ a history downloaded again after a dividend has its library
+   features worked out again, and every day is ranked again. The first design kept them because a
+   dividend scales every earlier price by one factor, but the feed rounds the scaled prices to the
+   cent, so ratios between days moved by about 1e-4 and the no look-ahead check, whose tolerance is
+   1e-5 and stays so, found stored rows that no longer matched (172 of 3,000 sampled on the ML
+   host, 2026-12-24; none held future data). The old rows stay readable, marked in
+   `lab.bar_state.features_stale`, until one transaction replaces them; ranks and market context are
+   replaced in one transaction too. The `ml_v1` store (ADR 0210) keeps its rows on a dividend.
+   Rows made stale before this version are not repaired by it: each is replaced at that stock's
+   next dividend, and a stock that pays none any more would stay stale.
+   _Amended 2026-12-25 (N840):_ so the version is installed together with a one-time repair.
+   `tm-companion lab-features repair` compares every stored row with its bars at the check's 1e-5 and
+   marks the stocks that differ; the next lab passes replace their features and rank every day again.
+   It runs only when someone types it. `lab-features check` does the same comparison and only reads.
+   _Amended 2026-12-25 (N854):_ an ordinary evening's read also corrects the last days' bars. A bar
+   read soon after the close can hold part of the day's volume, and VIX can post after its day was
+   ranked, so that day's market row held the close before. On the ML host 619 of the 666 stocks the
+   check named differed only on such days, from 2026-12-16. The first corrected day is now kept in
+   `lab.bar_state.features_from`; that day and every later one are worked out again, and ranks and
+   market context from the same day (`lab.rank_state.redo_from`). The newest day stays provisional
+   until the next evening. `ml_v1` rows are replaced for such days too, and the rows before kept,
+   since N856 (ADR 0210, item 11).
+   _Amended 2026-12-25 (N857):_ the newest day no longer stays provisional overnight (owner,
+   2026-12-25). After-hours trades count in a daily bar's volume and Alpaca's extended session ends
+   at 20:00 New York, so the first read soon after the close, which the outlook's 16:31 outcome
+   needs, holds part of the day. From 20:15 the first pass asks for every instrument's last ten days
+   again (`lab.bar_state.settled_for` keeps that it was done), and what it corrects is worked out
+   again as above, the Parquet files and the daily summary with it. It never starts inside the
+   outlook's windows, whose runs read these bars. A computer that was off at 20:15 does it on its
+   first pass after, before the next close; otherwise the next evening's read brings the day in.
+   Alpaca publishes no time at which a daily bar is final, and its staff write of corrections around
+   3:00 for some days, so later reads can still change a bar. Each held bar a read changes is kept
+   in `lab.bar_correction`, before and after, with whether it had been read as final: that measures
+   whether 20:15 is late enough. `tm-companion lab-corrections` prints it, per day (N860). `ml_v1` label rows never change, so a row that would end on the
+   newest day waits for its second read.
 3. **Checks (D2).** Each pass records seven checks the page shows: no rows after the last closed
    session, bar sanity (NYSE sessions only, in order, low > 0, low ≤ open and close ≤ high,
    volume ≥ 0), no look-ahead (features recomputed from bars cut at sampled days equal the stored
@@ -58,7 +93,8 @@ reuses all of that instead of a second agent.
    (SPY, QQQ, VIX). Every column that the app's registry can express is defined as that measure,
    held equal to it by a parity test at 1e-9 (`packages/backtest/src/lab-parity.test.ts`), so a
    pattern found on it can become a strategy condition without translation (F4). Stored as
-   `real[]` per symbol and day with a column manifest; history is computed once, then appended.
+   `real[]` per symbol and day with a column manifest; history is computed once, then appended
+   (and computed again when the bars are downloaded again, N839).
 5. **Artifacts (N740, A1–A4).** The host pushes a `lab_status` artifact (zod `LabStatusPush`)
    through the companion inbox when its content changes and at least every 6 hours (O316). The
    worker applies it into the Research Store table `lab_artifact`: immutable (update trigger),

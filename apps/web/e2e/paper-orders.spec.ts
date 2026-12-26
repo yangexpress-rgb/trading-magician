@@ -376,15 +376,29 @@ test('start on paper, watch Entry fill live, read its timeline, cancel, stop and
       .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
   ).toEqual([]);
 
-  // Stopping offers closing as a separate choice; the close is the person's order.
+  // N828: a run holding positions names them in the Stop dialog, with the close choice
+  // beside the list (unticked); the close is the person's order. On a phone sheet the
+  // list and the choice show without scrolling.
   await page.goto(`/strategy-lab/${buyer.id}`);
-  await page
+  const stopButton = page
     .getByRole('region', { name: 'Execution', exact: true })
-    .getByRole('button', { name: 'Stop execution' })
-    .click();
+    .getByRole('button', { name: 'Stop execution' });
   const stop = page.getByRole('dialog', { name: 'Stop execution?' });
-  await stop.getByLabel("Close this strategy's positions with market orders").check();
-  await stop.getByRole('button', { name: 'Stop execution' }).click();
+  const held = stop.getByTestId('stop-positions');
+  const close = held.getByLabel('Sell to close now (market order)');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await stopButton.click();
+  await expect(held).toContainText('This strategy holds 1 open position');
+  await expect(held).toContainText('Long 20 × DEMO-A');
+  await expect(held).toContainText('nothing manages it');
+  await expect(close).not.toBeChecked();
+  await expect(close).toBeInViewport();
+  await expect(stop.getByRole('button', { name: 'Stop, leave it open' })).toBeInViewport();
+  await stop.getByRole('button', { name: 'Cancel' }).click();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await stopButton.click();
+  await close.check();
+  await stop.getByRole('button', { name: 'Stop and close' }).click();
   await expect(page.getByText('Status: Off')).toBeVisible();
 
   // A fresh load honours the link's filters (Execution brief Step 0): notifications and

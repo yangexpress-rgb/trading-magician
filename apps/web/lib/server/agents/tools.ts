@@ -69,6 +69,7 @@ import {
   type ValidationResult,
   initialCapitalSchema,
 } from '@tm/domain';
+import { earlyHourlyBarsNote } from '@/lib/backtest-text';
 import {
   describeCondition,
   describeIssueLocation,
@@ -372,7 +373,7 @@ const listBacktestsTool = tool({
   name: 'list_backtests',
   title: 'List back tests',
   description:
-    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words. A failed run has failure: cause (stopped_responding, data or engine), causeText, attempts, retried and retryText. Each run has provenance: where its data came from (key, vendor, feed, adjustment, from, to, label). supersededBy names the later run with the same rules and inputs, whose figures stand in place of this one\'s; null for the run to read. atOnce gives how many of the person’s back tests are waiting or running and how many may be at once. Each run gives dataVersionCount; the data versions themselves (one per series read, thousands for a group run) only with includeDataVersions, or from get_backtest.',
+    'A strategy\'s back test runs, newest first, with status and headline metrics. Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words. A failed run has failure: cause (stopped_responding, data or engine), causeText, attempts, retried and retryText. Each run has provenance: where its data came from (key, vendor, feed, adjustment, from, to, label). supersededBy names the later run with the same rules and inputs, whose figures stand in place of this one\'s; null for the run to read. atOnce gives how many of the person’s back tests are waiting or running and how many may be at once. Each run gives dataVersionCount; the data versions themselves (one per series read, thousands for a group run) only with includeDataVersions, or from get_backtest. Each run has ranOn, the runner that ran it (such as "Railway staging worker" or "Mac Studio"), and ranCommit, the code commit it ran; both are null for a queued run and for runs from before they were recorded (N812). ranCommit is the commit of the back-test engine that ran the simulation, the one to compare runs by; on the Mac Studio, runnerCommit is the commit of the companion that claimed and ran it, when that differs (else null; always null on Railway) (N820). claimedUnder is the "Back tests run on" setting the run was claimed under (railway or studio). A run on the Mac Studio also has storeVersion and dataThrough: the market store version it read its bars from and the last day its stocks were read through; storeFetched says what the store read for this run before it started, with the days, or null when it held everything (N836). While back tests run on the Mac Studio, a queued run has waitingFor: studio (waiting for the Mac Studio) or studio_offline (the Mac Studio has not been in contact for 35 minutes; the run waits until it is back); else null (N817). Options runs, and hourly and 5-minute ones that read days before 2020, go to Railway even then, because the Mac Studio\'s store does not serve all their data yet: ranOn says so, with claimedUnder studio (N836, N862, N864). runNote is a correction to what a run recorded, such as a wrong commit, or why a run the Mac Studio had taken was sent to Railway (its store was busy, N851); null for nearly every run.',
   scope: 'read',
   input: z.object({
     strategy: strategyRef,
@@ -417,7 +418,7 @@ const getBacktestTool = tool({
   name: 'get_backtest',
   title: 'Get a back test',
   description:
-    'A back test run: status (a failed run has failure: its cause — stopped_responding, data or engine — and whether it was retried), inputs (inputs.capitalSource: where its capital came from — override, strategy, allocation, account or default), metrics (metrics.perTrade: closed trades, average return per trade on its entry value, expectancy in $ and %, median hold in days; metrics.stoppedBars, only when the run closed a stock at its last price because its bars stop: each stock with its last bar day, and the result with those shares at zero; dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), supersededBy (the later run with the same rules and inputs, whose figures stand in place of this one\'s; else null), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. An options process run (metrics.cycles 0) reads by its own cycles under process: each sale of a block with its legs, net and the Entry check lines of the decision that started it, and process.skipped, the days it did not enter, with the reason and readings for each day. A queued or running run has no cycles yet: call again until status is completed.',
+    'A back test run: status (a failed run has failure: its cause — stopped_responding, data or engine — and whether it was retried), inputs (inputs.capitalSource: where its capital came from — override, strategy, allocation, account or default), metrics (metrics.perTrade: closed trades, average return per trade on its entry value, expectancy in $ and %, median hold in days; metrics.stoppedBars, only when the run closed a stock at its last price because its bars stop: each stock with its last bar day, and the result with those shares at zero; dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), supersededBy (the later run with the same rules and inputs, whose figures stand in place of this one\'s; else null), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. An options process run (metrics.cycles 0) reads by its own cycles under process: each sale of a block with its legs, net and the Entry check lines of the decision that started it, and process.skipped, the days it did not enter, with the reason and readings for each day. A queued or running run has no cycles yet: call again until status is completed. Each run has ranOn, the runner that ran it (such as "Railway staging worker" or "Mac Studio"), and ranCommit, the code commit it ran; both are null for a queued run and for runs from before they were recorded (N812). ranCommit is the commit of the back-test engine that ran the simulation, the one to compare runs by; on the Mac Studio, runnerCommit is the commit of the companion that claimed and ran it, when that differs (else null; always null on Railway) (N820). claimedUnder is the "Back tests run on" setting the run was claimed under (railway or studio). A run on the Mac Studio also has storeVersion and dataThrough: the market store version it read its bars from and the last day its stocks were read through; storeFetched says what the store read for this run before it started, with the days, or null when it held everything (N836). While back tests run on the Mac Studio, a queued run has waitingFor: studio (waiting for the Mac Studio) or studio_offline (the Mac Studio has not been in contact for 35 minutes; the run waits until it is back); else null (N817). Options runs, and hourly and 5-minute ones that read days before 2020, go to Railway even then, because the Mac Studio\'s store does not serve all their data yet: ranOn says so, with claimedUnder studio (N836, N862, N864). runNote is a correction to what a run recorded, such as a wrong commit, or why a run the Mac Studio had taken was sent to Railway (its store was busy, N851); null for nearly every run.',
   scope: 'read',
   input: z.object({
     runId: z.uuid(),
@@ -429,7 +430,12 @@ const getBacktestTool = tool({
       const run = asJson<BacktestRunDto>(await getBacktest(t, a.runId));
       const { result, ...base } = run;
       // N634: a run before the SIP switch says so in words too.
-      const summary = base.dataEra === 'iex' ? { ...base, dataNote: IEX_ERA_TEXT } : base;
+      // N848: and an hourly run from before the first bar of the day was corrected.
+      const notes = [
+        base.dataEra === 'iex' ? IEX_ERA_TEXT : null,
+        earlyHourlyBarsNote(base),
+      ].filter((n) => n !== null);
+      const summary = notes.length ? { ...base, dataNote: notes.join(' ') } : base;
       if (!result) return { ...summary, cycles: { total: 0, items: [] } };
       // N766: read from the full result, so a run from before it was stored has it too.
       const outcome = run.metrics ? runOutcome({ ...result, metrics: run.metrics }) : null;
@@ -796,6 +802,12 @@ const runBacktestTool = tool({
         .max(600)
         .optional()
         .describe('Group strategies: test only these members'),
+      runner: z
+        .literal('studio')
+        .optional()
+        .describe(
+          'Platform admins only: run on the Mac Studio whatever the "Back tests run on" setting says (parity runs); the Mac Studio\'s store then fetches the option contracts or minute bars it lacks. Refused for anyone else',
+        ),
     },
     {
       error: (issue) =>
@@ -841,7 +853,14 @@ const runBacktestTool = tool({
         );
       }
       const run = asJson<BacktestRunDto>(
-        await queueBacktest(t, ctx.userId, id, parsed.data, ctx.now()),
+        await queueBacktest(
+          t,
+          ctx.userId,
+          id,
+          parsed.data,
+          ctx.now(),
+          a.runner ? { pinnedRunner: a.runner } : {},
+        ),
       );
       return {
         runId: run.id,

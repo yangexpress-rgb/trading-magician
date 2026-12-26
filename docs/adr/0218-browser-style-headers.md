@@ -72,3 +72,20 @@ named the app in its User-Agent and carried no browser headers.
    turn it off (`INDEX_QUOTES=off`).
 
 The reviewer asked for the second Cboe request the same evening. Cboe's delayed quotes are the one reader left that names a browser.
+
+## Amendment 2026-12-24 (N833)
+
+The owner chose to turn Cboe's delayed quotes off, on 2026-12-24.
+
+1. **No reader names a browser any more.** The address, the browser headers and the `INDEX_QUOTES`
+   and `INDEX_QUOTE_URL` settings are removed from the code, so no setting can start the read again.
+   The test that lists the readers has no exception left except the Playwright configuration, and
+   fails if any source file names the delayed-quotes address.
+2. **The indices strip** shows SPX and NDX as estimates from SPY and QQQ in the session ("Estimate
+   from SPY") and each index's last close otherwise. The VIX shows its last close all day: nothing
+   stands in for it. The estimate's correction and its accuracy line (N695) needed the quotes and
+   go with them, and so does today's range for the three.
+3. **The index outlook** no longer gets closing quotes. The worker refuses the ML host's
+   `index_quotes` request with the reason, and the host goes on with what it already did when the
+   quotes were missing: the publishers' files, then the member rebuild for SPX and NDX. The evening
+   snapshot has stopped, and a late VIX close is left out of the 09:10 run (ADR 0222, N832).

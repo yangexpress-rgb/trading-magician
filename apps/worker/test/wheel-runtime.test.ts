@@ -733,6 +733,54 @@ describe('the Wheel on paper', LIFECYCLE, () => {
     expect(after?.state).not.toBe('ready');
   });
 
+  it('holds an options close asked for after hours until the open, with one note (N827)', async () => {
+    // 10:31 AM New York, after the Wheel's 10:00 decision.
+    clock = Date.parse('2026-11-10T15:31:00Z');
+    const price = await ztstaPrice();
+    const atm = Math.round(price.toNumber());
+    listAndQuote(addDays(nyDate(now()), 10), atm, fair(atm), { fillAtMid: true });
+    const s = await start(
+      'Wheel ZTSTA evening close',
+      wheelOn(price, { strikeRule: { type: 'atm' }, expiryRule: { targetDte: 10, minDte: 1 } }),
+      capitalFor(price),
+    );
+    await pass();
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+    expect((await entries(s.id)).map((r) => r.state)).toEqual(['filled']);
+
+    // 6:30 PM New York: Stop, then Close. Alpaca would refuse an option market order now.
+    clock = Date.parse('2026-11-10T23:30:00Z');
+    await stop(s.id);
+    const run = await runOf(s.id);
+    await as((tx) => closePositions(tx, userId, { runtimeId: run.id }));
+    for (let i = 0; i < 3; i++) {
+      clock += 5_000;
+      await pass();
+    }
+    const [close] = (await intents(s.id)).filter((r) => r.phase === 'flatten');
+    expect(close?.state).toBe('ready');
+    const notes = await as((tx) =>
+      tx
+        .select({ payload: schema.orderEvents.payload })
+        .from(schema.orderEvents)
+        .where(eq(schema.orderEvents.intentId, close!.id)),
+    );
+    expect(
+      notes.filter((n) => (n.payload as { kind?: string }).kind === 'held_for_open'),
+    ).toHaveLength(1);
+
+    // The next open: it is sent.
+    clock = Date.parse('2026-11-11T14:31:00Z');
+    await pass();
+    const sent = (await intents(s.id)).find((r) => r.id === close!.id);
+    expect(sent?.state).not.toBe('ready');
+    await fake.tick();
+    clock += 5_000;
+    await pass();
+  });
+
   it('refuses to start a set that allows undefined risk (N560, ADR 0154)', async () => {
     clock = Date.parse('2026-11-03T14:31:00Z');
     const price = await ztstaPrice();

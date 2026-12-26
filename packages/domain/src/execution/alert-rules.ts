@@ -24,6 +24,8 @@ export const RULE_READINGS = [
   'storage_pct',
   'ml_rows_drop_pct',
   'ml_host_silent_min',
+  'alpaca_key_refused_pct',
+  'store_bars_differing',
   'sit_out_spread_days',
   'sit_out_iv_days',
   'rebalance_stuck',
@@ -53,6 +55,10 @@ export type ReadingSource =
   | 'lab_status'
   /** Around each scheduled index-outlook run of a trading day (system, admin only; N810). */
   | 'lab_host'
+  /** Each minute, from the worker's count of each Alpaca key's requests (system, admin only; N826). */
+  | 'alpaca_traffic'
+  /** When the Mac Studio's market store reports its nightly price check (system, admin only; N849). */
+  | 'market_store'
   /** At each options decision day of a run. */
   | 'run_options'
   /** At each rebalance step of a state-machine run. */
@@ -64,7 +70,7 @@ export type ReadingSource =
   | 'account_feeds'
   | 'account_loss';
 
-export type ReadingUnit = 'pct' | 'usd' | 'days' | 'minutes' | 'flag';
+export type ReadingUnit = 'pct' | 'usd' | 'days' | 'minutes' | 'bars' | 'flag';
 
 export interface ReadingInfo {
   /** Short name, as in "85% invested". */
@@ -157,6 +163,22 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     lead: 'the time since the ML host last contacted the app is',
     detail:
       'Minutes since the ML host last contacted the app: any call from its Local Companion counts. It asks for work every 5 minutes, so a longer silence means that it is off, asleep, offline or not logged in.',
+  },
+  alpaca_key_refused_pct: {
+    name: 'of requests refused for the key',
+    unit: 'pct',
+    source: 'alpaca_traffic',
+    lead: 'the share of the key’s requests Alpaca refused is',
+    detail:
+      'Requests refused for the key: of the requests the app made with one Alpaca key in the last minute, the share Alpaca refused as unauthorised (401 or 403). A key regenerated at Alpaca, or deleted there, is refused on every request until the new key is saved in the app.',
+  },
+  store_bars_differing: {
+    name: 'different from Alpaca’s',
+    unit: 'bars',
+    source: 'market_store',
+    lead: 'the store’s bars that differ from Alpaca’s are',
+    detail:
+      'Bars different from Alpaca’s: in the nightly check of the Mac Studio’s market store, the adjusted daily and 5-minute bars of the night’s stocks whose price or volume is not exactly Alpaca’s. A stock that differed is checked again every night until it matches.',
   },
   sit_out_spread_days: {
     name: 'days sat out as too wide',
@@ -434,6 +456,32 @@ export const SEED_RULES: readonly SeedRule[] = [
     adminOnly: true,
     returnNotice: 'The ML host is checking in again',
     definition: notifyOnly('ml_host_silent_min', 'gt', '15'),
+  },
+  {
+    key: 'alpaca_key_refused',
+    name: 'Alpaca key refused',
+    description:
+      'Alpaca is refusing an Alpaca key the app uses, so whatever reads or trades with it fails: prices, bars, the screener, orders. This happens when the key is regenerated or deleted at Alpaca; save the new key on the platform or feed that holds it.',
+    scope: 'system',
+    watches: 'Watches every Alpaca key the worker uses, every minute (admin only).',
+    inventory: 'N826',
+    notificationKind: 'disconnect',
+    adminOnly: true,
+    returnNotice: 'Alpaca accepts the key again, or it is no longer used',
+    definition: notifyOnly('alpaca_key_refused_pct', 'gt', '50'),
+  },
+  {
+    key: 'store_bars_differ',
+    name: 'Market store prices differ from Alpaca',
+    description:
+      'The nightly check found bars on the Mac Studio whose adjusted price or volume is not the one Alpaca gives. Back tests that ran there on those stocks may differ from the same run on Railway. Admin › Market data store lists the stocks.',
+    scope: 'system',
+    watches: 'Watches the Mac Studio’s market store, after its nightly update (admin only).',
+    inventory: 'N849',
+    notificationKind: 'lab_alert',
+    adminOnly: true,
+    returnNotice: 'The market store’s prices match Alpaca’s again',
+    definition: notifyOnly('store_bars_differing', 'gt', '0'),
   },
   {
     key: 'options_sit_out_spread',
@@ -789,6 +837,10 @@ export function readingValueText(reading: RuleReading, v: string): string {
     }
     case 'minutes':
       return `${Math.floor(Number(v)).toLocaleString('en-US')} min`;
+    case 'bars': {
+      const n = Math.floor(Number(v));
+      return `${n.toLocaleString('en-US')} ${n === 1 ? 'bar' : 'bars'}`;
+    }
     case 'flag':
       return new Decimal(v).gte(1) ? 'yes' : 'no';
   }
@@ -831,6 +883,7 @@ function shownReading(r: RuleReading, v: string): string {
       return `${readingValueText(r, v)} ${info.name}`;
     case 'usd':
     case 'minutes':
+    case 'bars':
       return `${readingValueText(r, v)} ${info.name}`;
     case 'days':
       return `${readingValueText(r, v)} ${info.name.replace(/^days /, '')}`;

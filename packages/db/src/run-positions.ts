@@ -10,6 +10,7 @@ import Decimal from 'decimal.js';
 import { fillFeeWithBrokerFees } from './broker-fees';
 import type { Transaction } from './client';
 import { loadLedger } from './performance';
+import { lastCloseAttempts, type CloseAttempt } from './order-views';
 import { latestMarks, positionPrice } from './latest-marks';
 import {
   bookValuations,
@@ -378,6 +379,8 @@ export interface RetainedRun {
   startedAt: string;
   stoppedAt: string | null;
   positions: RunPositions;
+  /** N827: the latest close asked for per instrument id, with its outcome. */
+  closes: Record<string, CloseAttempt>;
 }
 
 /**
@@ -405,6 +408,10 @@ export async function retainedRuns(tx: Transaction, strategyId: string): Promise
     tx,
     stopped.map((r) => r.id),
   );
+  const closes = await lastCloseAttempts(
+    tx,
+    stopped.map((r) => r.id),
+  );
   const out: RetainedRun[] = [];
   for (const r of stopped) {
     if ((held.get(r.id)?.holdings.length ?? 0) === 0) continue;
@@ -415,6 +422,11 @@ export async function retainedRuns(tx: Transaction, strategyId: string): Promise
       startedAt: r.startedAt.toISOString(),
       stoppedAt: r.stoppedAt ? r.stoppedAt.toISOString() : null,
       positions: await runPositions(tx, r.id),
+      closes: Object.fromEntries(
+        [...closes]
+          .filter(([k]) => k.startsWith(`${r.id}:`))
+          .map(([k, v]) => [k.slice(r.id.length + 1), v]),
+      ),
     });
   }
   return out;

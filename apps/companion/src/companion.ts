@@ -19,10 +19,14 @@ import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
 import { fetchIndexSeries } from './lab-index';
-import { outlookPrepare, readClosingQuotes, pythonOutlookStage } from './lab-outlook';
+import { outlookPrepare, pythonOutlookStage } from './lab-outlook';
 import { secReader } from './lab-earnings';
 import { runOutlookClock } from './lab-outlook-clock';
 import { backupOutlookRecord } from './outlook-backup';
+import { BACKTEST_JOB, BACKTESTS_EVERY_MS, StudioBacktests } from './backtest-runner';
+import { forkExecutor } from './backtest-child';
+import { barStoreModule, loadBarStore } from './backtest-store';
+import { companionCommit } from './commit';
 
 /** The companion's version, sent with each hello. */
 export const COMPANION_VERSION = '0.4.0';
@@ -63,6 +67,10 @@ export function companionJobs(
   mlBackup?: () => Promise<MlBackupResult>,
   /** Pattern Lab's daily summary, built after the Parquet files (lab-summary.ts). */
   mlSummary?: MlSummaryJob,
+  /** N817: back tests on the Mac Studio, when a market store is set up on this computer. */
+  backtests?: StudioBacktests,
+  /** N817: the code commit this companion runs, sent with each hello. */
+  commit: string | null = null,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -72,7 +80,11 @@ export function companionJobs(
       name: 'hello',
       everyMs: HELLO_EVERY_MS,
       run: async () => {
-        const reply = await client.hello({ version: COMPANION_VERSION, platform: platformName() });
+        const reply = await client.hello({
+          version: COMPANION_VERSION,
+          platform: platformName(),
+          ...(commit ? { commit } : {}),
+        });
         return { seenAt: reply.seenAt };
       },
     },
@@ -218,6 +230,17 @@ export function companionJobs(
         }
       },
     },
+    ...(backtests
+      ? [
+          {
+            // N817: one back test at a time from the queue, in the background, clear of the
+            // index outlook's windows (backtest-runner.ts).
+            name: BACKTEST_JOB,
+            everyMs: BACKTESTS_EVERY_MS,
+            run: () => backtests.pass(),
+          },
+        ]
+      : []),
     {
       // ML (ADR 0117): mirror the cloud's runs, train locally, push what is new.
       name: 'ml',
@@ -357,6 +380,29 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             ),
         }
       : undefined;
+    // N817: back tests on the Mac Studio, read from the market store module the owner set.
+    const commit = companionCommit();
+    const storeModule = barStoreModule(options.config.barStoreModule);
+    const openStore =
+      storeModule && !options.labExecutor && !options.trainer
+        ? await loadBarStore(storeModule).catch((error: unknown) => {
+            // A wrong path must not stop the companion: it then runs no back tests.
+            options.log(`back tests: off, the market store module did not load: ${String(error)}`);
+            return undefined;
+          })
+        : undefined;
+    const backtests =
+      storeModule && openStore
+        ? new StudioBacktests({
+            client,
+            cloud,
+            openStore,
+            execute: forkExecutor({ storeModule }),
+            engineCommit: () => companionCommit(),
+            commit,
+            log: options.log,
+          })
+        : undefined;
     const labRuns = new LabRuns(store.sql, client, cloud, labExecutor, {
       log: options.log,
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
@@ -401,12 +447,12 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                   ...(options.config.fredApiKey ? { fredKey: options.config.fredApiKey } : {}),
                 },
               ),
-              closingQuotes: (day, now) =>
-                readClosingQuotes(store.sql, outlookCloud, day, now, options.log),
-              // The publishers' files while the finished session waits for its official closes,
+              // The publishers' files ahead of the pre-open run and while a finished session waits
+              // for its official closes,
               // with the owner's FRED key when saved.
-              readFiles: (sql) =>
+              readFiles: (sql, only) =>
                 fetchIndexSeries(sql, {
+                  ...(only ? { only } : {}),
                   ...(options.config.fredApiKey ? { fredKey: options.config.fredApiKey } : {}),
                 }),
               log: options.log,
@@ -429,6 +475,8 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
           mlExport,
           mlBackup,
           mlSummary,
+          backtests,
+          commit,
         ),
         options.signal,
         {
@@ -438,6 +486,8 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
         },
       );
     } finally {
+      // A back test still running goes back to the queue, to run again later.
+      await backtests?.shutdown().catch(() => undefined);
       // The store closes only after the clock's last look has finished.
       stopClock();
       options.signal.removeEventListener('abort', stopClock);

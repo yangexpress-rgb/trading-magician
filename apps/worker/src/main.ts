@@ -58,7 +58,7 @@ import { fakeCboeOptionsFetch } from './options/cboe-options-fake';
 import { alpacaChainSource } from './options/alpaca-chain';
 import { alpacaUnderlyingSpot } from './options/underlying-spot';
 import { optionsFeedProvider } from './options/feed';
-import { resolveOptionsAlpacaKey } from './options/app-key';
+import { resolveOptionsAlpacaKey, startAppKeyReload, type AppKeyHolder } from './options/app-key';
 import { startLiveChainLoop, type LiveChainLoop } from './options/live-chain';
 import { startOptionsLoop, type OptionsLoop } from './options/loop';
 import { marketInputs } from './options/market-inputs';
@@ -94,7 +94,6 @@ import { cnnClient } from './sentiment/cnn';
 import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
 import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
 import { startIndexLoop, type IndexLoop } from './indices/job';
-import { indexQuotesReader } from './indices/quote';
 import { runAlpacaProbe } from './alpaca-probe';
 import { alpacaEtfPrices } from './indices/etf-prices';
 import { startMarketListLoop, type MarketListLoop } from './market-lists/job';
@@ -124,8 +123,11 @@ import { startCompanionFetchLoop, type CompanionFetchLoop } from './companion-fe
 import { fetchLabSymbolBars, fetchSipPage } from './trackb-sip';
 import { startPatternSnapshotLoop, type PatternSnapshotLoop } from './patterns/loop';
 import { startLabHostWatchLoop, type LabHostWatchLoop } from './lab-host-watch';
+import { startAlpacaKeyWatch } from './alpaca-key-watch';
 import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
+import { backtestRunner } from './runner-name';
+import { claimForStudio } from './studio-backtests';
 
 const env = loadWorkerEnv();
 const reporter = createErrorReporter({
@@ -155,6 +157,7 @@ let screens: StockScreenLoop | undefined;
 let watchQuotes: WatchQuoteLoop | undefined;
 let trafficLog: TrafficLog | undefined;
 let alpacaStreams: AlpacaStreams | undefined;
+let appKeyReload: AppKeyHolder | undefined;
 let marketLists: MarketListLoop | undefined;
 let corporateActionsLoop: CorporateActionLoop | undefined;
 let companies: CompanyReportLoop | undefined;
@@ -286,8 +289,17 @@ if (databaseUrl) {
     },
     'back-test slots',
   );
+  // N812: the name and commit each back test records as "ran on".
+  const runner = backtestRunner(env);
+  if (runner.named) logger.info({ ranOn: runner.name, commit: runner.commit }, 'back-test runner');
+  else
+    logger.warn(
+      { ranOn: runner.name, commit: runner.commit },
+      'RUNNER_NAME is not set: back tests record a fallback name',
+    );
   loop = startBacktestLoops({
     slots: slots.slots,
+    runner: { name: runner.name, commit: runner.commit },
     // N774: each run's heartbeat thread opens its own connection with this address.
     databaseUrl,
     optionsHistory: () => optionsHistory,
@@ -445,7 +457,19 @@ if (databaseUrl) {
   });
   // Watch list prices (N292, ADR 0101), only while someone has their list open.
   // What the worker asks Alpaca for, once a minute.
-  trafficLog = startTrafficLog({ logger, streams: alpacaStreams });
+  // N826: a key Alpaca refuses is told to the admin in the app, not only logged.
+  const keyWatch = databaseUrl
+    ? startAlpacaKeyWatch({
+        core: db,
+        logger,
+        appKey: () => appKeyReload?.current().keyId.slice(-4),
+      })
+    : undefined;
+  trafficLog = startTrafficLog({
+    logger,
+    streams: alpacaStreams,
+    onKeys: keyWatch ? (keys) => keyWatch.minute(keys) : undefined,
+  });
   watchQuotes = startWatchQuoteLoop({
     db,
     providers,
@@ -474,10 +498,25 @@ if (databaseUrl) {
           privateKey: credentialKey,
           logger,
         });
+    // N826: the stored key is looked up again every minute, so a key replaced in the app is
+    // used from the next request on, without a restart.
+    if (resolved)
+      appKeyReload = startAppKeyReload({
+        initial: resolved,
+        resolve: () =>
+          resolveOptionsAlpacaKey({
+            db,
+            env: { keyId: env.OPTIONS_ALPACA_KEY_ID, secretKey: env.OPTIONS_ALPACA_SECRET_KEY },
+            privateKey: credentialKey,
+            logger,
+          }),
+        logger,
+      });
+    const reload = appKeyReload;
     const appKey = env.ALPACA_FAKE
       ? new FakeAlpaca({ now: () => new Date() }).credentials
-      : resolved
-        ? { keyId: resolved.keyId, secretKey: resolved.secretKey }
+      : reload
+        ? () => reload.current()
         : undefined;
     if (resolved?.source === 'admin_feed')
       logger.info("options data uses the platform admin's Alpaca paper feed key");
@@ -790,12 +829,29 @@ if (databaseUrl) {
         )(sipClient)
       : undefined,
     isAdmin: (userId) => isOptionsKeyAdmin(db, userId),
-    // The ML host's after-close read of the strip's quotes (N795); INDEX_QUOTES=off refuses it.
-    indexQuotes: indexQuotesReader({
-      quotes: env.INDEX_QUOTES === 'on',
-      fetch: cboeFetch,
-      quoteUrl: env.INDEX_QUOTE_URL,
-    }),
+    // N817: the Mac Studio's back tests, packaged from Core as the back-test loop does.
+    studioBacktests: (connectionId, request) =>
+      claimForStudio(
+        {
+          db,
+          logger,
+          resolveUniverse: (userId, group, range) =>
+            resolveBuiltinUniverse({
+              db,
+              userId,
+              group,
+              ...(range ? { range } : {}),
+              providers,
+              privateKey: credentialKey,
+              now: () => new Date(),
+            }),
+          fundamentals: companyFilings,
+        },
+        connectionId,
+        request,
+      ),
+    // The Studio's store copies the index histories Railway's back tests read (N834).
+    indexHistory: (providerId) => cboe.fullHistory(providerId, now?.() ?? new Date()),
     patternMembers: async () => {
       const owner = (await db.transaction((tx) => sharedFeedOwner(tx))) ?? '';
       return {
@@ -925,21 +981,17 @@ if (databaseUrl) {
   } else {
     logger.info('fear & greed: not read (ADR 0218); stored days stay');
   }
-  // The indices strip (ADR 0146): Cboe's delayed quotes for SPX, NDX and the VIX,
-  // shared by everyone. INDEX_QUOTES=off stops every quote request. Live SPX/NDX
-  // estimates from SPY/QQQ on the app's key (N687); INDEX_ESTIMATES=off, the fake or
-  // no key sends none.
+  // The indices strip (ADR 0146): daily figures for SPX, NDX and the VIX, shared by
+  // everyone. Live SPX/NDX estimates from SPY/QQQ on the app's key (N687);
+  // INDEX_ESTIMATES=off, the fake or no key sends none.
   const estimates = env.INDEX_ESTIMATES === 'on' && !env.ALPACA_FAKE && !!sipClient;
   indexStrip = startIndexLoop({
     db,
     cboe,
-    quotes: env.INDEX_QUOTES === 'on',
-    fetch: cboeFetch,
-    quoteUrl: env.INDEX_QUOTE_URL,
     etfs: estimates && sipClient ? alpacaEtfPrices(sipClient) : undefined,
     logger,
   });
-  logger.info({ quotes: env.INDEX_QUOTES, estimates }, 'index strip job started');
+  logger.info({ estimates }, 'index strip job started');
   if (env.PRICE_RANGES === 'on') {
     // 52-week lows and highs (N290, ADR 0099), through the sharing admin's feeds.
     let groupsResolvedOn = '';
@@ -1009,6 +1061,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     trafficLog?.flush();
     trafficLog?.stop();
     alpacaStreams?.stop();
+    appKeyReload?.stop();
     // Finish the current run (or give up its lease to lapse), then exit.
     void (async () => {
       await Promise.all([

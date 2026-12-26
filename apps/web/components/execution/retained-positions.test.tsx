@@ -27,7 +27,8 @@ const put: PositionLine = {
   unrealizedPct: '-50.99',
   pctOfEquity: null,
 };
-const run = (lines: PositionLine[]): RetainedRun => ({
+const run = (lines: PositionLine[], closes: RetainedRun['closes'] = {}): RetainedRun => ({
+  closes,
   runtimeId: 'r1',
   accountName: 'Alpaca paper ••••5899',
   accountMode: 'paper',
@@ -67,6 +68,42 @@ describe('RetainedPositions (N725)', () => {
   it('says when a retained contract is past its expiry', () => {
     const t = text([run([put])], Date.parse('2026-12-29T15:00:00Z'));
     expect(t).toContain('Past expiry');
+  });
+
+  it('names a failed close with its reason and time, not "stopped without closing" (N827)', () => {
+    const t = text([
+      run([put], {
+        'i-put': {
+          intentId: 'o1',
+          state: 'failed',
+          reason: 'options market orders are only allowed during market hours',
+          requestedAt: '2026-12-24T04:28:55Z',
+          endedAt: '2026-12-24T04:29:02Z',
+          heldForOpen: false,
+        },
+      }),
+    ]);
+    expect(t).not.toContain('stopped without closing');
+    expect(t).toContain('A close was asked for');
+    expect(t).toContain(
+      'Your close failed Dec 23, 2026, 11:29 PM ET: options market orders are only allowed during market hours. It is still open.',
+    );
+  });
+
+  it('says a close held for the open waits for the market (N827)', () => {
+    const t = text([
+      run([put], {
+        'i-put': {
+          intentId: 'o1',
+          state: 'ready',
+          reason: null,
+          requestedAt: '2026-12-24T04:28:55Z',
+          endedAt: null,
+          heldForOpen: true,
+        },
+      }),
+    ]);
+    expect(t).toContain('waits for the market to open');
   });
 
   it('renders nothing when no stopped run kept anything', () => {

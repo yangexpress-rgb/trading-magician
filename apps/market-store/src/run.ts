@@ -1,0 +1,959 @@
+import { execFile } from 'node:child_process';
+import {
+  addDays,
+  nyDate,
+  STORE_BUSY_TEXT,
+  type MarketStoreActivity,
+  type MarketStorePriceCount,
+} from '@tm/domain';
+import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
+import { mismatchText, nightlyPriceCheck } from './compare-wide';
+import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
+import { closeVersion, openVersion, type Sql } from './db';
+import {
+  adoptFormerTickers,
+  ingestAuctions,
+  ingestCorporateActions,
+  ingestDailyBars,
+  ingestListings,
+  recomputeFactors,
+  lineageRow,
+} from './ingest';
+import {
+  ingestIntraday,
+  intradayThrough,
+  MINUTE_FROM,
+  type IntradayCounts,
+  type IntradaySeries,
+} from './intraday';
+import { indicesBehind, pullIndexHistories } from './index-history';
+import { pullChainMirror } from './mirror';
+import type { StoreReadOptions } from './read';
+import { coveragePush, lastPriceCheck, type StoredPriceCheck } from './report';
+import {
+  ingestOptionBars,
+  listAll,
+  optionThrough,
+  storeOptionUnderlyings,
+  type OptionBarSeries,
+} from './options-store';
+import { unsettledGaps } from './ticker-gaps';
+import { scopeInstruments, syncUniverse, type ScopeInstrument } from './universe';
+import type { IntradayVendor, MarketDataVendor, OptionsVendor } from './vendor';
+
+/**
+ * The backfill and the nightly update (ADR 0223, P1). Both are idempotent:
+ * a vendor row already held is rewritten only when the vendor's numbers
+ * changed (and counted as changed), so a stopped run is simply run again.
+ * Only one of them runs at a time (a session advisory lock).
+ */
+
+export { lastFinalDay, nyHHMM } from './coverage';
+
+const RUN_LOCK = 822_301;
+/** Sessions re-read every night, for the vendor's late corrections. */
+export const REFETCH_DAYS = 7;
+/** Corporate actions re-read every night: recent ones, and announced ones ahead. */
+export const ACTIONS_BACK_DAYS = 30;
+/** An instrument whose newest bar is older than this has stopped trading. */
+export const STALE_DAYS = 31;
+export const ACTIONS_AHEAD_DAYS = 90;
+
+export interface RunContext {
+  sql: Sql;
+  vendor: MarketDataVendor;
+  universe: UniverseSource | null;
+  now: () => Date;
+  log: (line: string) => void;
+  scopeFrom: string;
+  commit: string | null;
+  /** N818: the intraday and options side of the vendor (the Alpaca adapter is all three). */
+  intraday?: IntradayVendor;
+  options?: OptionsVendor;
+  /** N818: the cloud's recorded option chains (core_mirror through the companion's fetch). */
+  chains?: ChainMirrorSource | null;
+  /** N834: the indices' daily histories, from the cloud the same way. */
+  indices?: IndexMirrorSource | null;
+  /** N835: returns outside an outlook window, waits inside one (the copies from Railway). */
+  quiet?: () => Promise<void>;
+  /** N835: where the coverage summary goes after an update or a daily backfill. */
+  coverage?: CoverageSink | null;
+  /** N849: how the store's bars are served, so the price check reads what a back test reads. */
+  read?: StoreReadOptions;
+  /** First day of 1-minute bars (default 2020-01-02). */
+  minuteFrom?: string;
+  /** Units fetched side by side in the intraday and options passes (default 1). */
+  concurrency?: number;
+}
+
+/** How often the chain mirror pulls everything instead of what changed (core_mirror's advice). */
+export const CHAIN_FULL_EVERY_DAYS = 7;
+
+/** The checkout's commit, for the store version's record. */
+export function gitCommit(cwd: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile('git', ['rev-parse', '--short=8', 'HEAD'], { cwd, timeout: 10_000 }, (e, out) =>
+      resolve(e ? null : out.trim() || null),
+    );
+  });
+}
+
+/** Runs `fn` as the store's only writer; `waitMs` waits that long for another to finish. */
+export async function withRunLock<T>(sql: Sql, fn: () => Promise<T>, waitMs = 0): Promise<T> {
+  const reserved = await sql.reserve();
+  try {
+    const giveUp = Date.now() + waitMs;
+    for (;;) {
+      const [r] = await reserved<{ ok: boolean }[]>`
+        SELECT pg_try_advisory_lock(${RUN_LOCK}) AS ok`;
+      if (r?.ok) break;
+      if (Date.now() >= giveUp)
+        throw new Error(`${STORE_BUSY_TEXT}. Start it again when that has ended.`);
+      await new Promise((resolve) => setTimeout(resolve, Math.min(5_000, waitMs)));
+    }
+    try {
+      return await fn();
+    } finally {
+      await reserved`SELECT pg_advisory_unlock(${RUN_LOCK})`;
+    }
+  } finally {
+    reserved.release();
+  }
+}
+
+export interface BackfillInput {
+  from?: string;
+  to?: string;
+  symbols?: string[];
+}
+
+export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) {
+  return withRunLock(ctx.sql, async () => {
+    const from = input.from ?? ctx.scopeFrom;
+    const to = input.to ?? lastFinalDay(ctx.now());
+    const today = nyDate(ctx.now());
+    const version = await openVersion(
+      ctx.sql,
+      'backfill',
+      { from, to, symbols: input.symbols ?? 'scope' },
+      ctx.commit,
+    );
+    ctx.log(`Backfill ${from} to ${to}, store version ${version}.`);
+    try {
+      if (!input.symbols?.length && ctx.universe) {
+        const u = await syncUniverse(ctx.sql, ctx.universe, {
+          version,
+          today,
+          scopeFrom: ctx.scopeFrom,
+        });
+        ctx.log(`Universe: ${u.instruments} instruments (${u.added} new), ${u.periods} periods.`);
+      }
+      const instruments = await scopeInstruments(ctx.sql, input.symbols);
+      if (instruments.length === 0)
+        throw new Error('No instruments in scope: sync the universe first.');
+      await ingestListings(ctx.sql, ctx.vendor, instruments, version, ctx.log).catch((e: unknown) =>
+        ctx.log(`Listings were not read (${e instanceof Error ? e.message : String(e)}).`),
+      );
+      const bars = await ingestDailyBars(
+        ctx.sql,
+        ctx.vendor,
+        instruments,
+        { from, to },
+        version,
+        ctx.log,
+      );
+      const adjusted = await ingestAdjusted(ctx, instruments, { from, to }, version);
+      const auctions = await ingestAuctions(
+        ctx.sql,
+        ctx.vendor,
+        instruments,
+        { from, to },
+        version,
+        ctx.log,
+      );
+      const actions = await ingestActions(
+        ctx,
+        instruments,
+        { from, to: addDays(today, ACTIONS_AHEAD_DAYS) },
+        version,
+      );
+      const factors = await recomputeFactors(
+        ctx.sql,
+        { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: today },
+        ctx.log,
+      );
+      const coverage = await refreshCoverage(ctx.sql, {
+        version,
+        vendor: ctx.vendor.vendor,
+        feed: ctx.vendor.feed,
+        scopeFrom: ctx.scopeFrom,
+        through: to,
+        ...(input.symbols?.length ? { instrumentIds: instruments.map((i) => i.instrumentId) } : {}),
+      });
+      const detail = {
+        bars,
+        adjusted,
+        auctions,
+        actions: { requests: actions.requests, rows: actions.actions },
+        factors,
+        coverage,
+      };
+      await closeVersion(ctx.sql, version, 'done', detail);
+      ctx.log(
+        `Backfill done: ${bars.inserted} bars new, ${bars.changed} changed; ${coverage.misses} misses, ` +
+          `${coverage.withGaps} with gaps.`,
+      );
+      await publishCoverage(ctx);
+      return { version, ...detail };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', {
+        error: e instanceof Error ? e.message : String(e),
+      }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+/**
+ * Instruments new to the store: their whole daily history, adjusted bars, auctions and corporate
+ * actions. Factors and coverage are the caller's; the coverage row marks the history complete.
+ */
+export async function readWholeHistory(
+  ctx: RunContext,
+  fresh: readonly ScopeInstrument[],
+  days: { today: string; to: string },
+  version: number,
+): Promise<void> {
+  const range = { from: ctx.scopeFrom, to: days.to };
+  await ingestDailyBars(ctx.sql, ctx.vendor, fresh, range, version, ctx.log);
+  await ingestAdjusted(ctx, fresh, range, version);
+  await ingestAuctions(ctx.sql, ctx.vendor, fresh, range, version, ctx.log);
+  await ingestActions(
+    ctx,
+    fresh,
+    { from: ctx.scopeFrom, to: addDays(days.today, ACTIONS_AHEAD_DAYS) },
+    version,
+  );
+}
+
+/**
+ * The days since these held instruments were last read, up to `days.to` (N836): bars, adjusted
+ * bars (an instrument Alpaca re-adjusted meanwhile is read whole), auctions and actions, as the
+ * nightly update reads them, for only the instruments a back test needs now.
+ */
+export async function readRecentDays(
+  ctx: RunContext,
+  known: readonly ScopeInstrument[],
+  days: { readThrough: string; today: string; to: string },
+  version: number,
+): Promise<void> {
+  const range = { from: addDays(days.readThrough, -REFETCH_DAYS), to: days.to };
+  await ingestDailyBars(ctx.sql, ctx.vendor, known, range, version, ctx.log);
+  await ingestAdjusted(ctx, known, range, version, ctx.scopeFrom);
+  await ingestAuctions(ctx.sql, ctx.vendor, known, range, version, ctx.log);
+  await ingestActions(
+    ctx,
+    known,
+    {
+      from: addDays(days.readThrough, -ACTIONS_BACK_DAYS),
+      to: addDays(days.today, ACTIONS_AHEAD_DAYS),
+    },
+    version,
+  );
+}
+
+/**
+ * Alpaca's split-adjusted and split-and-dividend daily bars as served (N823), over `range`.
+ * With `wholeFrom`, an instrument with a held day answered differently has been re-adjusted
+ * by Alpaca since it was read: its whole adjusted history, from `wholeFrom`, is read again so
+ * no day keeps an older adjustment.
+ */
+async function ingestAdjusted(
+  ctx: RunContext,
+  instruments: readonly ScopeInstrument[],
+  range: { from: string; to: string },
+  version: number,
+  wholeFrom?: string,
+) {
+  const out = { requests: 0, inserted: 0, changed: 0, readjusted: 0 };
+  for (const adjustment of ['split', 'all'] as const) {
+    const r = await ingestDailyBars(
+      ctx.sql,
+      ctx.vendor,
+      instruments,
+      range,
+      version,
+      ctx.log,
+      adjustment,
+    );
+    out.requests += r.requests;
+    out.inserted += r.inserted;
+    out.changed += r.changed;
+    const moved = instruments.filter((i) => r.changedIds?.has(i.instrumentId));
+    if (wholeFrom && moved.length) {
+      ctx.log(
+        `${moved.length} instruments re-adjusted by Alpaca (${adjustment}): ` +
+          `${moved.map((i) => i.symbol).join(', ')}; reading their whole history again.`,
+      );
+      const again = await ingestDailyBars(
+        ctx.sql,
+        ctx.vendor,
+        moved,
+        { from: wholeFrom, to: range.to },
+        version,
+        ctx.log,
+        adjustment,
+      );
+      out.requests += again.requests;
+      out.changed += again.changed;
+      out.readjusted += moved.length;
+    }
+  }
+  return out;
+}
+
+/**
+ * The tickers whose corporate actions belong to these instruments: the current one and the
+ * earlier ones its history came from. A later ticker the old one was renamed to (N822) is left
+ * out: the instrument's bars are read under its own ticker, whose Alpaca series ends at the
+ * rename and is not adjusted for what the successor does afterwards.
+ */
+async function symbolsWithHistory(sql: Sql, ids: readonly number[]): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const rows = await sql<{ symbol: string }[]>`
+    SELECT symbol FROM store.instrument WHERE instrument_id IN ${sql(ids as number[])}
+    UNION SELECT h.symbol FROM store.symbol_history h
+      JOIN store.instrument i ON i.instrument_id = h.instrument_id
+     WHERE h.instrument_id IN ${sql(ids as number[])} AND ${lineageRow(sql)}
+    ORDER BY symbol`;
+  return rows.map((r) => r.symbol);
+}
+
+/**
+ * The corporate actions of these instruments over `range`; a former ticker the list names for the
+ * first time is read whole (N852).
+ */
+async function ingestActions(
+  ctx: RunContext,
+  instruments: readonly ScopeInstrument[],
+  range: { from: string; to: string },
+  version: number,
+) {
+  const ids = instruments.map((i) => i.instrumentId);
+  const symbols = await symbolsWithHistory(ctx.sql, ids);
+  const read = await ingestCorporateActions(ctx.sql, ctx.vendor, symbols, range, version, ctx.log);
+  const former = await adoptFormerTickers(
+    ctx.sql,
+    ctx.vendor,
+    ids,
+    { from: ctx.scopeFrom, to: range.to, today: nyDate(ctx.now()) },
+    version,
+    ctx.log,
+  );
+  return {
+    requests: read.requests + former.requests,
+    actions: read.actions + former.actions,
+    renames: former.renames,
+  };
+}
+
+/**
+ * Sends the coverage summary to the app's page (N835). A summary that cannot
+ * be sent fails nothing: the reason is logged and returned.
+ */
+export async function publishCoverage(
+  ctx: RunContext,
+  activity: MarketStoreActivity | null = null,
+): Promise<string | null> {
+  if (!ctx.coverage) return null;
+  try {
+    await ctx.coverage.publish(
+      await coveragePush(ctx.sql, { now: ctx.now(), commit: ctx.commit, activity }),
+    );
+    ctx.log(
+      activity
+        ? `Told the app how far the download is (${activity.done}/${activity.total}).`
+        : 'Coverage summary sent to the app.',
+    );
+    return null;
+  } catch (e) {
+    ctx.log(`The coverage summary was not sent (${message(e)}).`);
+    return `coverage summary: ${message(e)}`;
+  }
+}
+
+/** How often a long download tells the app how far it is (N850). */
+export const ACTIVITY_EVERY_MS = 15 * 60_000;
+
+/**
+ * Tells the app that a long download is running (N850): as it starts, every 15 minutes, and that
+ * it ended. A message that cannot be sent never holds or stops the download.
+ */
+function activityReports(ctx: RunContext, what: string) {
+  const startedAt = ctx.now().toISOString();
+  let last: number | null = null;
+  let sending: Promise<unknown> | null = null;
+  return {
+    progress(done: number, total: number): void {
+      const now = ctx.now().getTime();
+      if (sending || (last !== null && now - last < ACTIVITY_EVERY_MS)) return;
+      last = now;
+      sending = publishCoverage(ctx, { what, startedAt, done, total }).finally(() => {
+        sending = null;
+      });
+    },
+    async ended(): Promise<void> {
+      await sending;
+      await publishCoverage(ctx);
+    },
+  };
+}
+
+export async function updateNightly(ctx: RunContext) {
+  return withRunLock(ctx.sql, async () => {
+    const today = nyDate(ctx.now());
+    const to = lastFinalDay(ctx.now());
+    const version = await openVersion(ctx.sql, 'update', { to }, ctx.commit);
+    ctx.log(`Nightly update through ${to}, store version ${version}.`);
+    // Parts that failed without failing the update: recorded, and told by the exit code (N835).
+    const errors: string[] = [];
+    try {
+      if (ctx.universe) {
+        try {
+          const u = await syncUniverse(ctx.sql, ctx.universe, {
+            version,
+            today,
+            scopeFrom: ctx.scopeFrom,
+          });
+          ctx.log(`Universe: ${u.instruments} instruments (${u.added} new, ${u.renamed} renamed).`);
+        } catch (e) {
+          errors.push(`universe: ${message(e)}`);
+          ctx.log(
+            `The universe was not refreshed (${e instanceof Error ? e.message : String(e)}); ` +
+              'yesterday’s list is used.',
+          );
+        }
+      }
+      const all = await scopeInstruments(ctx.sql);
+      await ingestListings(ctx.sql, ctx.vendor, all, version, ctx.log).catch((e: unknown) => {
+        errors.push(`listings: ${message(e)}`);
+        ctx.log(`Listings were not read (${message(e)}).`);
+      });
+      // Held: its history was read to the end, which its coverage row says (N834). One whose first
+      // read was cut short has bars but no row, and is read again whole.
+      const held = new Map(
+        (
+          await ctx.sql<{ id: string; last: string }[]>`
+            SELECT b.instrument_id AS id, max(b.day)::text AS last FROM store.bar_1d_raw b
+             WHERE EXISTS (SELECT 1 FROM store.coverage c
+                            WHERE c.instrument_id = b.instrument_id AND c.series = 'bar_1d')
+             GROUP BY b.instrument_id`
+        ).map((r) => [Number(r.id), r.last]),
+      );
+      const fresh = all.filter((i) => !held.has(i.instrumentId));
+      const known = all.filter((i) => held.has(i.instrumentId));
+      // New in scope: their whole history.
+      if (fresh.length) {
+        ctx.log(
+          `${fresh.length} instruments are new in scope; reading them from ${ctx.scopeFrom}.`,
+        );
+        await readWholeHistory(ctx, fresh, { today, to }, version);
+      }
+      // Held: from the oldest recent last day (less a week for corrections) to the last final
+      // day. Instruments that stopped trading over a month ago (delisted) do not pull it back;
+      // they are asked for the same days and simply answer nothing.
+      const recent = [...held.values()].filter((d) => d >= addDays(to, -STALE_DAYS)).sort();
+      const from = addDays(recent[0] && recent[0] < to ? recent[0] : to, -REFETCH_DAYS);
+      const bars = known.length
+        ? await ingestDailyBars(ctx.sql, ctx.vendor, known, { from, to }, version, ctx.log)
+        : null;
+      // Adjusted bars over the same days; an instrument whose held adjusted days came back
+      // different was re-adjusted by Alpaca (a new split or dividend): its whole adjusted history
+      // is read again.
+      const adjusted = known.length
+        ? await ingestAdjusted(ctx, known, { from, to }, version, ctx.scopeFrom)
+        : null;
+      const auctions = known.length
+        ? await ingestAuctions(ctx.sql, ctx.vendor, known, { from, to }, version, ctx.log)
+        : null;
+      const actions = known.length
+        ? await ingestActions(
+            ctx,
+            known,
+            { from: addDays(today, -ACTIONS_BACK_DAYS), to: addDays(today, ACTIONS_AHEAD_DAYS) },
+            version,
+          )
+        : null;
+      // Every instrument, every night: a pending ex-date that has arrived changes the set too.
+      const factors = await recomputeFactors(
+        ctx.sql,
+        { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: today },
+        ctx.log,
+      );
+      const coverage = await refreshCoverage(ctx.sql, {
+        version,
+        vendor: ctx.vendor.vendor,
+        feed: ctx.vendor.feed,
+        scopeFrom: ctx.scopeFrom,
+        through: to,
+      });
+      // A ticker that may have changed hands is told, not split: `tickers --check` asks (N837).
+      const gaps = await unsettledGaps(ctx.sql);
+      if (gaps.length)
+        ctx.log(
+          `Tickers that may have changed hands (no trade for more than 20 sessions, then again): ` +
+            `${gaps.map((g) => `${g.symbol} ${g.first}`).join(', ')}. "tickers --check" asks Alpaca.`,
+        );
+      const extras = await nightlyExtras(ctx, version, { today, to });
+      errors.push(...extras.errors);
+      const prices = await nightlyPrices(ctx, { today, to });
+      if (prices.check.failed) errors.push(`price check: ${prices.check.failed}`);
+      const detail = {
+        fresh: fresh.length,
+        bars,
+        adjusted,
+        auctions,
+        actions: actions && { requests: actions.requests, rows: actions.actions },
+        factors,
+        coverage,
+        ...extras.detail,
+        prices,
+        ...(errors.length ? { errors } : {}),
+      };
+      await closeVersion(ctx.sql, version, 'done', detail);
+      ctx.log(
+        `Update done: ${bars?.inserted ?? 0} bars new, ${bars?.changed ?? 0} changed, ` +
+          `${factors.readjusted} re-adjusted, ${coverage.misses} misses.`,
+      );
+      const unsent = await publishCoverage(ctx);
+      if (unsent) errors.push(unsent);
+      return { version, ...detail, errors };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', {
+        error: e instanceof Error ? e.message : String(e),
+      }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export interface MinuteBackfillInput {
+  from?: string;
+  to?: string;
+  symbols?: string[];
+  /** Which series: 1-minute (default), Alpaca's stored 5Min bars, or both. */
+  series?: IntradaySeries[];
+}
+
+/**
+ * `backfill-minute` (N818): 1-minute bars (and, asked, Alpaca's 5Min bars) of
+ * every instrument in scope from 2020-01-02, by symbol-month, resumable: a
+ * unit already done is not asked again, so a stopped run is simply run again.
+ */
+export async function backfillMinute(ctx: RunContext, input: MinuteBackfillInput = {}) {
+  const vendor = ctx.intraday;
+  if (!vendor) throw new Error('No intraday vendor');
+  return withRunLock(ctx.sql, async () => {
+    const minuteFrom = ctx.minuteFrom ?? MINUTE_FROM;
+    const from = input.from ?? minuteFrom;
+    const to = input.to ?? lastFinalDay(ctx.now());
+    const series = input.series?.length ? input.series : (['bar_1m'] as IntradaySeries[]);
+    const version = await openVersion(
+      ctx.sql,
+      'backfill',
+      { dataset: 'intraday', series, from, to, symbols: input.symbols ?? 'scope' },
+      ctx.commit,
+    );
+    ctx.log(`Minute backfill ${series.join(', ')} ${from} to ${to}, store version ${version}.`);
+    const reports = activityReports(
+      ctx,
+      `${series.map((s) => (s === 'bar_5m' ? '5-minute bars' : '1-minute bars')).join(' and ')} from ${from} to ${to}`,
+    );
+    try {
+      const instruments = await scopeInstruments(ctx.sql, input.symbols);
+      if (instruments.length === 0)
+        throw new Error('No instruments in scope: run backfill-daily first.');
+      const detail: Record<string, unknown> = {};
+      for (const s of series) {
+        detail[s] = await ingestIntraday(
+          ctx.sql,
+          vendor,
+          s,
+          instruments,
+          { from, to },
+          version,
+          { concurrency: ctx.concurrency ?? 1, onProgress: reports.progress },
+          ctx.log,
+        );
+        detail[`${s}_coverage`] = await refreshIntradayCoverage(ctx.sql, {
+          version,
+          vendor: vendor.vendor,
+          feed: vendor.feed,
+          series: s,
+          scopeFrom: minuteFrom,
+          through: to,
+        });
+      }
+      await closeVersion(ctx.sql, version, 'done', detail);
+      return { version, ...detail };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
+      throw e;
+    } finally {
+      await reports.ended();
+    }
+  });
+}
+
+export interface OptionsBackfillInput {
+  underlyings?: string[];
+  to?: string;
+  /** Leave out the session-opening 30-minute bars (the fill VWAP, N664). */
+  withoutOpening?: boolean;
+}
+
+/**
+ * `backfill-options` (N818): contracts of the seed list and the S&P 500
+ * members (expired ones too) and their daily OPRA bars and opening 30-minute
+ * bars from February 2024, by underlying and expiry month, resumable.
+ */
+export async function backfillOptions(ctx: RunContext, input: OptionsBackfillInput = {}) {
+  const vendor = ctx.options;
+  if (!vendor) throw new Error('No options vendor');
+  return withRunLock(ctx.sql, async () => {
+    const today = nyDate(ctx.now());
+    const to = input.to ?? lastFinalDay(ctx.now());
+    const underlyings = input.underlyings?.length
+      ? input.underlyings
+      : await storeOptionUnderlyings(ctx.sql);
+    const version = await openVersion(
+      ctx.sql,
+      'backfill',
+      { dataset: 'options', underlyings: underlyings.length, to },
+      ctx.commit,
+    );
+    ctx.log(
+      `Options backfill: ${underlyings.length} underlyings through ${to}, version ${version}.`,
+    );
+    try {
+      const concurrency = { concurrency: ctx.concurrency ?? 1 };
+      // Those a back test had fetched before (N846), or a stopped backfill, are listed again.
+      const { added, listedAgain } = await listAll(
+        ctx.sql,
+        vendor,
+        underlyings,
+        { today, version },
+        concurrency,
+        ctx.log,
+      );
+      const detail: Record<string, unknown> = { contracts: added, listedAgain };
+      const series: OptionBarSeries[] = input.withoutOpening
+        ? ['option_1d']
+        : ['option_1d', 'option_open30'];
+      for (const s of series) {
+        detail[s] = await ingestOptionBars(
+          ctx.sql,
+          vendor,
+          s,
+          underlyings,
+          { to, version },
+          concurrency,
+          ctx.log,
+        );
+      }
+      await closeVersion(ctx.sql, version, 'done', detail);
+      return { version, ...detail };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+async function minuteBackfillStarted(sql: Sql, series: IntradaySeries): Promise<boolean> {
+  const [row] = await sql<{ ok: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM store.store_version
+      WHERE kind = 'backfill' AND detail->>'dataset' = 'intraday'
+        AND detail->'series' @> ${sql.json([series])}) AS ok`;
+  return row?.ok ?? false;
+}
+
+async function optionsBackfillStarted(sql: Sql): Promise<boolean> {
+  const [row] = await sql<{ ok: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM store.store_version
+      WHERE kind = 'backfill' AND detail->>'dataset' = 'options') AS ok`;
+  return row?.ok ?? false;
+}
+
+/**
+ * The nightly increments of the N818 datasets, after the daily update: a
+ * series is extended only once its backfill has started (a store that never
+ * ran backfill-minute or backfill-options is not filled at night). Held
+ * instruments and underlyings are asked again from a week before the store's
+ * newest day (late corrections); instruments new in scope get their history.
+ * Each part's failure is recorded and does not stop the others.
+ */
+async function nightlyExtras(
+  ctx: RunContext,
+  version: number,
+  input: { today: string; to: string },
+): Promise<{ detail: Record<string, unknown>; errors: string[] }> {
+  const detail: Record<string, unknown> = {};
+  const errors: string[] = [];
+  const concurrency = ctx.concurrency ?? 1;
+  const all = await scopeInstruments(ctx.sql);
+  if (ctx.intraday) {
+    for (const series of ['bar_1m', 'bar_5m'] as IntradaySeries[]) {
+      try {
+        // Started by backfill-minute, not by bars one back test had fetched (N834).
+        const through = (await minuteBackfillStarted(ctx.sql, series))
+          ? await intradayThrough(ctx.sql, series)
+          : null;
+        if (through === null) continue;
+        const refetchFrom = addDays(through < input.to ? through : input.to, -REFETCH_DAYS);
+        const minuteFrom = ctx.minuteFrom ?? MINUTE_FROM;
+        const counts: IntradayCounts = await ingestIntraday(
+          ctx.sql,
+          ctx.intraday,
+          series,
+          all,
+          { from: minuteFrom, to: input.to },
+          version,
+          { refetchFrom, knownOnlyRecent: true, concurrency },
+          ctx.log,
+        );
+        const coverage = await refreshIntradayCoverage(ctx.sql, {
+          version,
+          vendor: ctx.intraday.vendor,
+          feed: ctx.intraday.feed,
+          series,
+          scopeFrom: minuteFrom,
+          through: input.to,
+        });
+        detail[series] = { ...counts, coverage };
+      } catch (e) {
+        errors.push(`${series}: ${message(e)}`);
+        ctx.log(`${series} was not updated (${message(e)}).`);
+      }
+    }
+  }
+  if (ctx.options) {
+    try {
+      // Started by backfill-options, not by contracts one back test had fetched (N846).
+      if (await optionsBackfillStarted(ctx.sql)) {
+        const underlyings = await storeOptionUnderlyings(ctx.sql);
+        const opts = { concurrency };
+        const { added, listedAgain } = await listAll(
+          ctx.sql,
+          ctx.options,
+          underlyings,
+          { today: input.today, version },
+          opts,
+          ctx.log,
+        );
+        const bars: Record<string, unknown> = {};
+        for (const series of ['option_1d', 'option_open30'] as OptionBarSeries[]) {
+          const through = await optionThrough(ctx.sql, series);
+          if (through === null) continue;
+          const refetchFrom = addDays(through < input.to ? through : input.to, -REFETCH_DAYS);
+          bars[series] = await ingestOptionBars(
+            ctx.sql,
+            ctx.options,
+            series,
+            underlyings,
+            { to: input.to, version, refetchFrom, knownOnlyRecent: true },
+            opts,
+            ctx.log,
+          );
+        }
+        detail.options = { added, listedAgain, ...bars };
+      }
+    } catch (e) {
+      errors.push(`options: ${message(e)}`);
+      ctx.log(`Options were not updated (${message(e)}).`);
+    }
+  }
+  if (ctx.indices) {
+    try {
+      const r = await pullIndexHistories(
+        ctx.sql,
+        ctx.indices,
+        { version, quiet: ctx.quiet },
+        ctx.log,
+      );
+      detail.index_history = r;
+      for (const f of r.failed) errors.push(`index_history ${f.symbol}: ${f.error}`);
+    } catch (e) {
+      errors.push(`index_history: ${message(e)}`);
+      ctx.log(`Index histories were not copied (${message(e)}).`);
+    }
+  }
+  if (ctx.chains) {
+    try {
+      const [state] = await ctx.sql<{ last_full_at: Date | null }[]>`
+        SELECT last_full_at FROM store.mirror_state WHERE dataset = 'option_chains'`;
+      const full =
+        !state?.last_full_at ||
+        ctx.now().getTime() - state.last_full_at.getTime() > CHAIN_FULL_EVERY_DAYS * 86_400_000;
+      detail.option_chains = await pullChainMirror(
+        ctx.sql,
+        ctx.chains,
+        { version, full, quiet: ctx.quiet },
+        ctx.log,
+      );
+    } catch (e) {
+      errors.push(`option_chains: ${message(e)}`);
+      ctx.log(`Option chains were not mirrored (${message(e)}).`);
+    }
+  }
+  return { detail, errors };
+}
+
+/** Differing figures a night writes to the store's log, prices included; the rest are counted. */
+const PRICE_LINES_MAX = 100;
+const NO_BARS: MarketStorePriceCount = { stocks: 0, bars: 0, reproduced: 0, adjustedBars: 0 };
+
+/**
+ * The night's price check (N849), on the update's own bars. A check that fails keeps what the last
+ * one found, so a difference is not forgotten, and says why.
+ */
+async function nightlyPrices(
+  ctx: RunContext,
+  days: { today: string; to: string },
+): Promise<StoredPriceCheck> {
+  const previous = await lastPriceCheck(ctx.sql);
+  try {
+    const series = ctx.read?.fiveMinute === 'stored' ? 'bar_5m' : 'bar_1m';
+    const vendor =
+      ctx.intraday && (await minuteBackfillStarted(ctx.sql, series)) ? ctx.intraday : null;
+    const r = await nightlyPriceCheck(ctx.sql, vendor, await scopeInstruments(ctx.sql), {
+      now: ctx.now(),
+      asOf: days.today,
+      to: days.to,
+      ...(ctx.minuteFrom ? { minuteFrom: ctx.minuteFrom } : {}),
+      read: ctx.read ?? { rounding: { priceDecimals: null, roundVolume: true } },
+      previous,
+    });
+    const { daily, fiveMinute, failed } = r.check;
+    ctx.log(
+      `Price check: daily bars ${daily.reproduced}/${daily.bars} as Alpaca's over ${daily.stocks} stocks; ` +
+        (fiveMinute
+          ? `5-minute bars ${fiveMinute.reproduced}/${fiveMinute.bars} over ${fiveMinute.stocks} stocks.`
+          : `no 5-minute bars compared${failed ? ` (${failed})` : ''}.`),
+    );
+    // What counts first, then what is known (N865).
+    const lines = [...r.mismatches].sort((a, b) => Number(!!a.known) - Number(!!b.known));
+    for (const m of lines.slice(0, PRICE_LINES_MAX))
+      ctx.log(`  ${m.known ? 'KNOWN' : 'DIFFERS'} ${mismatchText(m)}`);
+    if (lines.length > PRICE_LINES_MAX)
+      ctx.log(`  and ${lines.length - PRICE_LINES_MAX} more figures.`);
+    return { check: r.check, again: r.again };
+  } catch (e) {
+    const failed = message(e).slice(0, 300);
+    ctx.log(`The price check was not made (${failed}).`);
+    return {
+      check: {
+        ...(previous?.check ?? {
+          checkedAt: ctx.now().toISOString(),
+          daily: NO_BARS,
+          fiveMinute: null,
+          differing: 0,
+          differences: [],
+        }),
+        failed,
+      },
+      again: previous?.again ?? [],
+    };
+  }
+}
+
+/** `mirror-chains`: one pull of Railway's recorded option chains, outside the nightly run. */
+export async function mirrorChains(ctx: RunContext, input: { full?: boolean } = {}) {
+  if (!ctx.chains) throw new Error('No cloud connection for the chain mirror');
+  return withRunLock(ctx.sql, async () => {
+    const version = await openVersion(ctx.sql, 'update', { dataset: 'option_chains' }, ctx.commit);
+    try {
+      const r = await pullChainMirror(
+        ctx.sql,
+        ctx.chains as ChainMirrorSource,
+        { version, full: !!input.full, quiet: ctx.quiet },
+        ctx.log,
+      );
+      await closeVersion(ctx.sql, version, 'done', { option_chains: r });
+      return { version, ...r };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+/** `mirror-indices`: one copy of the indices' daily histories, outside the nightly run (N834). */
+export async function mirrorIndices(ctx: RunContext) {
+  const source = ctx.indices;
+  if (!source) throw new Error('No cloud connection for the index histories');
+  return withRunLock(ctx.sql, async () => {
+    const version = await openVersion(ctx.sql, 'update', { dataset: 'index_history' }, ctx.commit);
+    try {
+      const r = await pullIndexHistories(ctx.sql, source, { version, quiet: ctx.quiet }, ctx.log);
+      await closeVersion(ctx.sql, version, 'done', { index_history: r });
+      return { version, ...r };
+    } catch (e) {
+      await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
+      throw e;
+    }
+  });
+}
+
+/**
+ * The indices to copy again tonight: the update is done, but an index's day had
+ * not been published when it ran (FRED's Nasdaq-100 close comes near midnight).
+ */
+export async function nightlyIndicesDue(sql: Sql, now: Date): Promise<string[]> {
+  const night = nightOf(now);
+  if (!night || !(await tonightsUpdates(sql, night)).some((r) => r.status === 'done')) return [];
+  return indicesBehind(sql, lastFinalDay(now));
+}
+
+/** The nightly run's window: from 22:00 New York until 08:00 the next morning. */
+export const NIGHT_FROM = '22:00';
+export const NIGHT_TO = '08:00';
+/** Failed tries a night before the LaunchAgent stops trying until the next. */
+export const NIGHT_TRIES = 3;
+
+/** The New York date a night belongs to (the evening it started), or null outside the night. */
+export function nightOf(now: Date): string | null {
+  const clock = nyHHMM(now);
+  if (clock >= NIGHT_FROM) return nyDate(now);
+  if (clock < NIGHT_TO) return addDays(nyDate(now), -1);
+  return null;
+}
+
+/** Whole updates started this night; a pull of one mirrored dataset is not one. */
+async function tonightsUpdates(sql: Sql, night: string) {
+  const rows = await sql<{ status: string; started_at: Date }[]>`
+    SELECT status, started_at FROM store.store_version
+    WHERE kind = 'update' AND detail->>'dataset' IS NULL
+      AND started_at > now() - interval '20 hours'`;
+  return rows.filter((r) => nightOf(r.started_at) === night);
+}
+
+/**
+ * Whether the LaunchAgent's tick should run the update now: inside the night,
+ * with no finished update this night and fewer than NIGHT_TRIES failures.
+ * The tick fires every 30 minutes whatever the Mac's own time zone is.
+ */
+export async function nightlyDue(sql: Sql, now: Date): Promise<{ due: boolean; why: string }> {
+  const night = nightOf(now);
+  if (!night) return { due: false, why: 'outside the night (22:00 to 08:00 New York)' };
+  const tonight = await tonightsUpdates(sql, night);
+  if (tonight.some((r) => r.status === 'done'))
+    return { due: false, why: 'tonight’s update is done' };
+  if (tonight.some((r) => r.status === 'running'))
+    return { due: false, why: 'an update is running' };
+  const failed = tonight.filter((r) => r.status === 'failed').length;
+  if (failed >= NIGHT_TRIES) return { due: false, why: `${failed} failed tries tonight` };
+  return { due: true, why: failed ? `retry ${failed + 1}` : 'first try tonight' };
+}

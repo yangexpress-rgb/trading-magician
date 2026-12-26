@@ -255,6 +255,26 @@ def test_job_writes_parquet_by_year_with_manifest(tmp_path):
             cwd=ROOT, env=env, capture_output=True, text=True, check=True,
         )
         assert (out / "ml_v1" / "year=2016" / "data.parquet").stat().st_mtime_ns == before
+        # A row of it is replaced after a corrected bar (N856): written again, once.
+        with psycopg.connect(url, autocommit=True) as c:
+            c.execute(
+                "create table lab.ml_feature_prior (version text, instrument_id uuid, day date, revision int, "
+                "v double precision[], reason text, replaced_at timestamptz default now())"
+            )
+            c.execute("insert into lab.ml_feature_prior select version, instrument_id, day, 1, v, 'test' from lab.ml_feature "
+                      "where instrument_id = %s and day = '2016-12-30'", (uid(0),))
+            c.execute("update lab.ml_feature set v[1] = 7 where instrument_id = %s and day = '2016-12-30'", (uid(0),))
+        for _ in range(2):
+            subprocess.run(
+                [sys.executable, "-m", "lab.features", "--out", str(out)],
+                cwd=ROOT, env=env, capture_output=True, text=True, check=True,
+            )
+        year = json.loads((out / "ml_v1" / "manifest.json").read_text())["years"]["2016"]
+        assert year["revised"]["rows"] == 1 and year["rows"] == 50
+        assert [r["why"] for r in year["rewritten"]] == ["corrected bars"]
+        rows = pq.read_table(out / "ml_v1" / "year=2016" / "data.parquet").to_pylist()
+        mine = [r for r in rows if r["symbol"] == "S00" and str(r["date"]) == "2016-12-30"]
+        assert [r[KEYS[0]] for r in mine] == [7.0]
     finally:
         with psycopg.connect(URL, autocommit=True) as owner:
             owner.execute(f"drop database {name} with (force)")

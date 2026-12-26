@@ -146,8 +146,10 @@ const clip = (s: string) => s.trim().slice(0, 40) || 'unknown';
 export async function companionHello(
   tx: Transaction,
   who: { connectionId: string; userId: string },
-  input: { version: string; platform: string },
+  input: { version: string; platform: string; commit?: string | undefined },
 ): Promise<{ seenAt: string }> {
+  // N817: the code commit it runs, when it says (older companions don't).
+  const commit = input.commit?.trim().slice(0, 64) || null;
   const [row] = await tx
     .insert(researchCompanions)
     .values({
@@ -155,6 +157,7 @@ export async function companionHello(
       userId: who.userId,
       version: clip(input.version),
       platform: clip(input.platform),
+      commit,
       seenAt: sql`now()`,
     })
     .onConflictDoUpdate({
@@ -162,6 +165,7 @@ export async function companionHello(
       set: {
         version: clip(input.version),
         platform: clip(input.platform),
+        ...(input.commit !== undefined ? { commit } : {}),
         seenAt: sql`now()`,
       },
     })

@@ -138,6 +138,14 @@ connectors (`/.well-known/oauth-*`, `/oauth/authorize`, `/api/oauth/*`). Unset, 
 answer that agent connections are off. `APP_URL` must be the public origin: it is the OAuth
 issuer and the endpoint URL agents are given.
 
+### Back test runner name (N812)
+
+Set `RUNNER_NAME` on each worker that runs back tests, for example `Railway staging worker` on
+staging's worker. Every back test records it as "Ran on", with the commit Railway built
+(`RAILWAY_GIT_COMMIT_SHA`), and keeps both after the run ends. Unset, the worker names itself
+`Railway <service> (<environment>)` and logs `RUNNER_NAME is not set`. The local install sets
+`Local install worker` (override with `TM_RUNNER_NAME`).
+
 ### Live trading (off)
 
 Live trading stays off unless `LIVE_TRADING_ENABLED=true` is set on **both** web and worker
@@ -323,7 +331,7 @@ Store migrations and the study backfill.
 | Events recording (`startEventsLoop`)           | EDGAR earnings and deals, the FMP/Finnhub calendar, DTB3 and FRED regime series | Research recording                          |
 | Short interest (`startShortInterestLoop`)      | FINRA short interest                                                            | Research recording                          |
 | Fear & Greed (`startSentimentLoop`)            | CNN Fear & Greed                                                                | Research recording                          |
-| Index strip (`startIndexLoop`)                 | Cboe SPX, NDX and VIX delayed quotes and history                                | Research page and recording                 |
+| Index strip (`startIndexLoop`)                 | SPX, NDX and VIX daily history, live SPX/NDX estimates                          | Research page and recording                 |
 | 52-week ranges (`startPriceRangeLoop`)         | Stored 52-week lows and highs                                                   | Screener and Price charts data              |
 | Group membership sync (`startMembershipSync`)  | Point-in-time S&P 500 membership and its factor-store bars                      | Back tests and factor store                 |
 | ML snapshots (`startMlSnapshotLoop`)           | ML feature snapshots and labels                                                 | ML                                          |

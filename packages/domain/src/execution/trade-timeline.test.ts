@@ -127,3 +127,48 @@ describe('an older set re-priced one leg at a time (S00085-ED Dec 4)', () => {
     ]);
   });
 });
+
+describe('a close that failed when sent (N827, S00387-ED Dec 23)', () => {
+  it('says the close failed, why and when, instead of "waiting to be sent"', () => {
+    const records: TradeRecords = {
+      intents: [
+        {
+          id: 'c83dc30d',
+          cycleId: 'cy1',
+          runtimeId: 'rt1',
+          createdAt: '2026-12-24T04:28:55.133Z',
+          submittedAt: null,
+          filledAt: null,
+          terminalAt: '2026-12-24T04:29:02.388Z',
+          phase: 'flatten',
+          legLabel: 'Close SPY261231P00686000',
+          direction: 'buy',
+          quantity: '1',
+          limitPrice: null,
+          averagePrice: null,
+          filledQuantity: '0',
+          state: 'failed',
+          reason: 'options market orders are only allowed during market hours',
+          riskCode: null,
+          riskText: null,
+          detail: null,
+          groupId: null,
+          source: 'user',
+          closeReason: null,
+          symbol: 'SPY261231P00686000',
+          multiplier: '100',
+        },
+      ],
+      reprices: [],
+      fills: [],
+    };
+    const [t] = cycleTimelines(records);
+    expect(t?.events).toEqual([
+      {
+        kind: 'settled',
+        at: '2026-12-24T04:29:02.388Z',
+        text: 'Your close order failed: options market orders are only allowed during market hours. No order is working at the broker and nothing filled.',
+      },
+    ]);
+  });
+});

@@ -35,6 +35,7 @@ const p = {
   unrealized: '800.79',
   unrealizedPct: '3.95',
   closing: false,
+  lastClose: null,
 } as unknown as PositionDto;
 
 describe('PositionCards', () => {

@@ -120,6 +120,28 @@ describe('valuation queue', () => {
       await claimValuations(t.worker.db, { leaseSeconds: 60, everySeconds: 300, limit: 10 }),
     ).toEqual([]);
   });
+
+  it('does not claim an account that is turned off (N829)', async () => {
+    const reset = { valuationLeaseExpiresAt: null, valuedAt: null };
+    await t.owner.db
+      .update(tradingAccounts)
+      .set({ ...reset, isActive: false })
+      .where(eq(tradingAccounts.id, accountB));
+    await t.owner.db.update(tradingAccounts).set(reset).where(eq(tradingAccounts.id, accountA));
+    try {
+      const claimed = await claimValuations(t.worker.db, {
+        leaseSeconds: 60,
+        everySeconds: 300,
+        limit: 10,
+      });
+      expect(claimed.map((c) => c.accountId)).toEqual([accountA]);
+    } finally {
+      await t.owner.db
+        .update(tradingAccounts)
+        .set({ isActive: true, valuationLeaseExpiresAt: null })
+        .where(eq(tradingAccounts.id, accountB));
+    }
+  });
 });
 
 describe('recordValuation', () => {

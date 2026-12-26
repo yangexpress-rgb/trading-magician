@@ -411,6 +411,14 @@ export function cycleTimelines(
             at: first.terminalAt ?? first.createdAt,
             text: `Canceled before it was sent${first.reason ? `: ${first.reason}` : ''}. Nothing was sent to the broker.`,
           });
+        } else if (rows.every((r) => r.state === 'failed')) {
+          // N827: a send that failed says when and why; never a bare waiting line.
+          const who = first.source === 'user' ? 'Your close order' : 'The order';
+          events.push({
+            kind: 'settled',
+            at: first.terminalAt ?? first.createdAt,
+            text: `${who} failed: ${first.reason?.trim() || 'no reason was recorded'}. No order is working at the broker and nothing filled.`,
+          });
         } else {
           events.push({
             kind: 'waiting',

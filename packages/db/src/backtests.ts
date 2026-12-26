@@ -27,6 +27,7 @@ import {
   provenanceKey,
   runProvenance,
   type Provenance,
+  needsOptionsHistory,
 } from '@tm/backtest';
 import {
   listMembers,
@@ -44,9 +45,17 @@ import {
   normaliseCapital,
 } from '@tm/domain';
 import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
+import { isPlatformAdmin } from './admin';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
 import { assertWithinLimit } from './entitlements';
+import {
+  backtestRunnerStatus,
+  backtestWaitingFor,
+  type BacktestRunsOn,
+  type BacktestWaitingFor,
+  studioServes,
+} from './backtest-studio';
 import {
   backtestPositionPages,
   backtestRuns,
@@ -119,6 +128,37 @@ export interface BacktestRunSummary {
   queuePosition: number | null;
   /** N775: a running run's last heartbeat; null before the first one. */
   progress: BacktestProgress | null;
+  /**
+   * N812: the runner that ran it (RUNNER_NAME) and the code commit it ran; null for a queued
+   * run and for runs from before N812.
+   */
+  ranOn: string | null;
+  ranCommit: string | null;
+  /**
+   * N820: a Studio run's companion commit, when the companion that claimed and ran it is not
+   * the engine's checkout; ranCommit stays the engine's (parity compares it). Null on Railway.
+   */
+  runnerCommit: string | null;
+  /**
+   * N817: the "Back tests run on" setting the run was claimed under; null while queued and for
+   * runs from before N817.
+   */
+  claimedUnder: BacktestRunsOn | null;
+  /**
+   * N817 (ADR 0223, decision 5): a Studio run's market-store version and data-through day,
+   * beside ranOn; null for Railway runs.
+   */
+  storeVersion: string | null;
+  dataThrough: string | null;
+  /** N836: what the store read for this run before it started, with the days; null for nothing. */
+  storeFetched: string | null;
+  /**
+   * N817: why a queued run waits while back tests run on the Mac Studio (waiting for it, or it
+   * is offline); null otherwise, also for a run Railway takes (N836).
+   */
+  waitingFor: BacktestWaitingFor | null;
+  /** N836: a correction to what the run recorded, shown beside it; null for nearly every run. */
+  runNote: string | null;
   /** N785 (spec Dec 18 P2-6): a failed run's cause and whether it was retried; else null. */
   failure: RunFailure | null;
   /** N788 (spec Dec 18 P2-9): where the run's data came from, as one label. */
@@ -198,6 +238,16 @@ const summaryColumns = {
   queuePosition: sql<number | null>`case when ${backtestRuns.status} = 'queued'
     then backtest_queue_position(${backtestRuns.id}) end`,
   progress: backtestRuns.progress,
+  ranOn: backtestRuns.ranOn,
+  ranCommit: backtestRuns.ranCommit,
+  runnerCommit: backtestRuns.runnerCommit,
+  claimedUnder: backtestRuns.claimedUnder,
+  storeVersion: backtestRuns.storeVersion,
+  dataThrough: backtestRuns.dataThrough,
+  storeFetched: backtestRuns.storeFetched,
+  runNote: backtestRuns.runNote,
+  railwayOnly: backtestRuns.railwayOnly,
+  pinnedRunner: backtestRuns.pinnedRunner,
   attempts: backtestRuns.attempts,
 };
 
@@ -211,21 +261,36 @@ type SummaryRow = Omit<
   | 'failure'
   | 'provenance'
   | 'supersededBy'
+  | 'claimedUnder'
+  | 'waitingFor'
 > & {
   inputs: unknown;
   metrics: unknown;
   progress: unknown;
   attempts: number;
+  claimedUnder: string | null;
+  railwayOnly: boolean;
+  pinnedRunner: string | null;
 };
 
 /** The stored summary: the headline metrics, with the run's outcome beside them (N766). */
 type StoredSummary = BacktestMetrics & { outcome?: RunOutcome };
 
-const toSummary = ({ attempts, ...r }: SummaryRow): BacktestRunSummary => {
+const toSummary = ({
+  attempts,
+  railwayOnly: _railwayOnly,
+  pinnedRunner: _pinnedRunner,
+  ...r
+}: SummaryRow): BacktestRunSummary => {
+  void _railwayOnly;
+  void _pinnedRunner;
   const stored = r.metrics as StoredSummary | null;
   const { outcome, ...metrics } = stored ?? ({} as StoredSummary);
   return {
     ...r,
+    claimedUnder:
+      r.claimedUnder === 'studio' || r.claimedUnder === 'railway' ? r.claimedUnder : null,
+    waitingFor: null,
     failure: r.status === 'failed' ? runFailure(r.error, attempts) : null,
     inputs: r.inputs as BacktestInputs,
     metrics: stored ? metrics : null,
@@ -248,6 +313,31 @@ const toSummary = ({ attempts, ...r }: SummaryRow): BacktestRunSummary => {
     supersededBy: null,
   };
 };
+
+/**
+ * N817: the runs, each saying why it waits when it is queued while back tests run on the Mac
+ * Studio. The setting is read once, and only when a run is queued.
+ */
+async function summarise(tx: Transaction, rows: SummaryRow[]): Promise<BacktestRunSummary[]> {
+  const runs = rows.map(toSummary);
+  if (!runs.some((r) => r.status === 'queued')) return runs;
+  const status = await backtestRunnerStatus(tx);
+  return runs.map((r, i) =>
+    r.status === 'queued'
+      ? {
+          ...r,
+          waitingFor: backtestWaitingFor(
+            {
+              status: r.status,
+              railwayOnly: rows[i]?.railwayOnly ?? false,
+              pinnedRunner: rows[i]?.pinnedRunner ?? null,
+            },
+            status,
+          ),
+        }
+      : r,
+  );
+}
 
 /** Marks each run that a later one replaces; `runs` holds the strategy's newest runs. */
 function withSuperseded(runs: BacktestRunSummary[]): BacktestRunSummary[] {
@@ -282,7 +372,15 @@ export async function startBacktest(
   userId: string,
   strategyId: string,
   inputs: BacktestInputs,
+  /** N824: a platform admin's run pinned to the Mac Studio whatever the setting (parity). */
+  options: { pinnedRunner?: 'studio' } = {},
 ): Promise<BacktestRunDetail> {
+  if (options.pinnedRunner && !(await isPlatformAdmin(tx))) {
+    throw new StrategyError(
+      'invalid_state',
+      'Only a platform admin can send a back test to the Mac Studio',
+    );
+  }
   // One request at a time per user, so the limits below can't be raced.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext('backtest:' || ${userId}))`);
 
@@ -321,18 +419,32 @@ export async function startBacktest(
     ? fitMachineInputs(atCapital)
     : await fitInputs(tx, rules as StrategyDefinition, atCapital);
   // Refuse a run too big for the worker before it is queued (ADR 0081).
-  const tooBig = workloadProblem(
-    machine
-      ? planMachineSeries(machine, runInputs)
-      : rules?.process
-        ? planProcessSeries(rules, runInputs)
-        : planSeries(
-            rules as StrategyDefinition,
-            runInputs,
-            plannedMembers(rules as StrategyDefinition, runInputs),
-          ),
-  );
+  const plans = machine
+    ? planMachineSeries(machine, runInputs)
+    : rules?.process
+      ? planProcessSeries(rules, runInputs)
+      : planSeries(
+          rules as StrategyDefinition,
+          runInputs,
+          plannedMembers(rules as StrategyDefinition, runInputs),
+        );
+  const tooBig = workloadProblem(plans);
   if (tooBig) throw new StrategyError('invalid_state', tooBig);
+
+  const optionsLegs = needsOptionsHistory({
+    definition: machine ? machineCarrier(machine) : (rules as StrategyDefinition),
+    ...(machine ? { machine } : {}),
+  });
+  const reads = {
+    optionsLegs,
+    series: plans.map((p) => ({ interval: p.spec.interval, from: p.from })),
+  };
+  if (options.pinnedRunner && !studioServes(reads, true)) {
+    throw new StrategyError(
+      'invalid_state',
+      'This back test can’t run on the Mac Studio: its store has no bars of a size it reads',
+    );
+  }
 
   await assertWithinLimit(tx, userId, 'concurrentBacktests');
   await assertWithinLimit(tx, userId, 'backtestRunsPerDay');
@@ -346,6 +458,10 @@ export async function startBacktest(
       definitionHash: pinned.row.draftHash,
       inputs: runInputs,
       dataSource: BACKTEST_DATA_SOURCE,
+      optionsLegs,
+      // N836: what the Mac Studio's store cannot serve goes to Railway, whatever the setting.
+      railwayOnly: !options.pinnedRunner && !studioServes(reads),
+      pinnedRunner: options.pinnedRunner ?? null,
       createdBy: userId,
     })
     .returning({ id: backtestRuns.id });
@@ -357,7 +473,12 @@ export async function startBacktest(
     resourceType: 'backtest_run',
     resourceId: run.id,
     afterRef: pinned.row.draftHash,
-    context: { strategyId, versionId: pinned.versionId, versionNo: pinned.versionNo },
+    context: {
+      strategyId,
+      versionId: pinned.versionId,
+      versionNo: pinned.versionNo,
+      ...(options.pinnedRunner ? { pinnedRunner: options.pinnedRunner } : {}),
+    },
   });
   return getBacktest(tx, run.id);
 }
@@ -487,7 +608,8 @@ export async function getBacktest(tx: Transaction, runId: string): Promise<Backt
     .where(eq(backtestRuns.id, runId));
   if (!row) throw new StrategyError('not_found', 'Back test not found');
   const { result, ...summary } = row;
-  const run = toSummary(summary);
+  const [run] = await summarise(tx, [summary]);
+  if (!run) throw new StrategyError('not_found', 'Back test not found');
   const later =
     run.status === 'completed'
       ? await tx
@@ -533,7 +655,7 @@ export async function listBacktests(
       .where(eq(backtestRuns.strategyId, strategyId))
       .orderBy(desc(backtestRuns.createdAt))
       .limit(limit);
-    return withSuperseded(rows.map(toSummary));
+    return withSuperseded(await summarise(tx, rows));
   }
   const rows = await tx
     .select(listColumns)
@@ -542,7 +664,7 @@ export async function listBacktests(
     .where(eq(backtestRuns.strategyId, strategyId))
     .orderBy(desc(backtestRuns.createdAt))
     .limit(limit);
-  return withSuperseded(rows.map(toSummary));
+  return withSuperseded(await summarise(tx, rows));
 }
 
 /** The latest completed run, for the activation gate (§7.4). */
@@ -686,6 +808,8 @@ export interface RunWork {
   cancelRequested: boolean;
   /** Which attempt this is (1 for the first claim), for the worker's stage log. */
   attempts: number;
+  /** 'studio' when an admin pinned the run to the Mac Studio (N824). */
+  pinnedRunner: string | null;
 }
 
 /** Everything a claimed run needs, or null if this worker no longer holds it. */
@@ -700,6 +824,7 @@ export async function loadRunWork(
       definition: strategyVersions.definition,
       cancelRequested: backtestRuns.cancelRequested,
       attempts: backtestRuns.attempts,
+      pinnedRunner: backtestRuns.pinnedRunner,
     })
     .from(backtestRuns)
     .innerJoin(strategyVersions, eq(strategyVersions.id, backtestRuns.versionId))
@@ -735,6 +860,7 @@ export async function loadRunWork(
     instruments: new Map(rows.map((r) => [r.id, instrumentRef(r)])),
     cancelRequested: row.cancelRequested,
     attempts: row.attempts,
+    pinnedRunner: row.pinnedRunner,
   };
 }
 
@@ -754,6 +880,46 @@ export async function renewLease(
     .where(ownedBy(runId, worker))
     .returning({ cancelRequested: backtestRuns.cancelRequested });
   return row ?? null;
+}
+
+/** N812: who runs a back test: the runner's name and the code commit it runs. */
+export interface BacktestRunner {
+  /** RUNNER_NAME, such as "Railway staging worker" or "Mac Studio" (at most 100 characters). */
+  name: string;
+  /** The git commit the runner's code was built from; null when it isn't known. */
+  commit: string | null;
+  /**
+   * N820: the commit of the companion that claimed and ran it, when that is not the engine's
+   * (`commit`); only the Mac Studio sends it. Absent, null or the same as `commit`: recorded as
+   * null, so runner_commit is set only when the two differ.
+   */
+  runnerCommit?: string | null;
+}
+
+/**
+ * N812: records which runner holds the run and the commit it runs, at each claim. A retry on
+ * another runner overwrites it, so a finished run names the runner that finished it. Kept when
+ * the run finishes (the lease owner is cleared then). Returns false if the lease is gone.
+ */
+export async function recordRunner(
+  tx: Transaction,
+  runId: string,
+  worker: string,
+  runner: BacktestRunner,
+): Promise<boolean> {
+  const rows = await tx
+    .update(backtestRuns)
+    .set({
+      ranOn: runner.name.slice(0, 100),
+      ranCommit: runner.commit?.slice(0, 64) ?? null,
+      runnerCommit:
+        runner.runnerCommit && runner.runnerCommit !== runner.commit
+          ? runner.runnerCommit.slice(0, 64)
+          : null,
+    })
+    .where(ownedBy(runId, worker))
+    .returning({ id: backtestRuns.id });
+  return rows.length > 0;
 }
 
 /**

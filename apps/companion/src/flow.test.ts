@@ -56,15 +56,18 @@ describe('browser-style headers (N803, ADR 0218)', () => {
       expect(sources.filter((s) => s.file.startsWith(folder)).length, folder).toBeGreaterThan(10);
   });
 
-  it('only the reader the owner allowed names a browser', () => {
+  it('nothing that reads another site names a browser', () => {
     expect(having(/Mozilla\/\d|AppleWebKit\/\d|Chrome\/\d|Safari\/\d/)).toEqual([
       'apps/web/playwright.config.ts', // our own pages opened as a phone: it calls no one else
-      'packages/domain/src/market/index-quotes.ts',
     ]);
   });
 
   it('nothing reads Yahoo', () => {
     expect(having(/yahoo(apis)?\.(com|net)|yfinance/i)).toEqual([]);
+  });
+
+  it("nothing reads Cboe's delayed index quotes (N833)", () => {
+    expect(having(/delayed_quotes\/quotes/)).toEqual([]);
   });
 
   it('nothing reads CNN (N806)', () => {

@@ -29,7 +29,11 @@ export interface AlpacaCredentials {
 }
 
 export interface AlpacaClientOptions {
-  credentials: AlpacaCredentials;
+  /**
+   * The key, or (N826) a function giving the current key, read at every request, so a key
+   * replaced in the app takes effect without building the client again.
+   */
+  credentials: AlpacaCredentials | (() => AlpacaCredentials);
   fetch?: Fetch | undefined;
   tradingUrl?: string | undefined;
   dataUrl?: string | undefined;
@@ -105,6 +109,18 @@ export class AlpacaRequestError extends Error {
   }
 }
 
+/**
+ * A stand-in for Alpaca (the Mac Studio's market store, ADR 0223) that does
+ * not hold what was asked. It is refused like any unknown symbol, but the
+ * message is the store's own: Alpaca was not asked (N834).
+ */
+export class BarsNotHeldError extends AlpacaRequestError {
+  constructor(message: string) {
+    super(404, undefined, message);
+    this.name = 'BarsNotHeldError';
+  }
+}
+
 type Query = Record<string, string | number | boolean | undefined>;
 
 export class AlpacaClient {
@@ -113,8 +129,7 @@ export class AlpacaClient {
   readonly environment: 'paper' | 'live';
   private readonly fetch: Fetch;
   private readonly timeoutMs: number;
-  private readonly headers: Record<string, string>;
-  private readonly keyId: string;
+  private readonly credentials: () => AlpacaCredentials;
   private readonly background: boolean;
   private readonly requestClass: RequestClass;
   private readonly budget: AlpacaRequestBudget;
@@ -133,15 +148,11 @@ export class AlpacaClient {
     assertDataUrl(this.dataUrl, { allowLocal: options.allowLocal ?? false });
     this.fetch = options.fetch ?? ((url, init) => fetch(url, init));
     this.timeoutMs = options.timeoutMs ?? 10_000;
-    this.keyId = options.credentials.keyId;
+    const given = options.credentials;
+    this.credentials = typeof given === 'function' ? given : () => given;
     this.background = options.background ?? false;
     this.requestClass = options.optionsQuotes ? 'options' : this.background;
     this.budget = options.budget ?? sharedAlpacaBudget;
-    this.headers = {
-      'APCA-API-KEY-ID': options.credentials.keyId,
-      'APCA-API-SECRET-KEY': options.credentials.secretKey,
-      accept: 'application/json',
-    };
   }
 
   /** Never print the key, whatever logs the client. */
@@ -167,13 +178,20 @@ export class AlpacaClient {
     path: string,
     options: { query?: Query; body?: unknown },
   ): Promise<T> {
+    const key = this.credentials();
+    const keyId = key.keyId;
+    const headers = {
+      'APCA-API-KEY-ID': key.keyId,
+      'APCA-API-SECRET-KEY': key.secretKey,
+      accept: 'application/json',
+    };
     const url = new URL(path, base);
     for (const [k, v] of Object.entries(options.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v));
     }
     // Market data and trading count in separate minutes: Alpaca limits them
     // apart, and only market data grows with the plan (ADR 0178).
-    const bucket = base === this.dataUrl ? dataBucket(this.keyId) : this.keyId;
+    const bucket = base === this.dataUrl ? dataBucket(keyId) : keyId;
     try {
       await this.budget.take(bucket, this.requestClass);
     } catch (e) {
@@ -185,7 +203,7 @@ export class AlpacaClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const started = Date.now();
     const record = (status: number | 'timeout' | 'network') =>
-      this.budget.record(this.keyId, {
+      this.budget.record(keyId, {
         host: base === this.dataUrl ? 'data' : 'trading',
         route: routeOf(path),
         background: this.background,
@@ -197,9 +215,7 @@ export class AlpacaClient {
       response = await this.fetch(url.toString(), {
         method,
         headers:
-          options.body === undefined
-            ? this.headers
-            : { ...this.headers, 'content-type': 'application/json' },
+          options.body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
         signal: controller.signal,
       });

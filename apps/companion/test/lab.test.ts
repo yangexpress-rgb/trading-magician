@@ -2,19 +2,40 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  computeOwnFeatures,
+  labColumns,
   labDataLine,
   LabCheckResult,
   LabStatusPush,
+  rowDifferences,
   type BarRequest,
   type BarSeries,
   type Bar,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { expectedLastDay, real, runLabPass, sessionsBetween, LAB_FROM } from '../src/lab';
+import {
+  barsFinalAt,
+  expectedLastDay,
+  loadSeries,
+  real,
+  runLabPass,
+  sessionsBetween,
+  LAB_FROM,
+} from '../src/lab';
 import { localDatabase } from '../src/features';
 import { formerInstrumentId } from '../src/lab-former';
-import { startLocalStore, type LocalStore } from '../src/store';
+import { barCorrections, correctionLines } from '../src/lab-corrections';
+import { labNotReady } from '../src/lab-ready';
+import {
+  hasMark,
+  markStale,
+  progressLine,
+  repairProgress,
+  staleFeatures,
+  staleLines,
+} from '../src/lab-stale';
+import { connectRunningStore, startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
 
 /**
@@ -45,8 +66,12 @@ let dir: string;
 let store: LocalStore;
 /** Per symbol, a factor applied to every adjusted price before this day (a dividend's re-basing). */
 const rebase = new Map<string, { before: string; factor: number }>();
+/** Symbols whose adjusted prices the feed rounds to the cent, as Alpaca does. */
+const cents = new Set<string>();
 /** Per symbol, the last day the feed has (a halted listing the membership file still names). */
 const stopAfter = new Map<string, string>();
+/** Per symbol, a day the feed first reports with part of its volume, as soon after the close. */
+const partVolume = new Map<string, string>();
 let calls = 0;
 /** Per symbol, the days the feed reports with zero volume (a dead or reused ticker). */
 const zeroVolume = new Map<string, (day: string) => boolean>();
@@ -68,18 +93,23 @@ function series(symbol: string, req: BarRequest): BarSeries {
     const close = open * (1 + (rand() - 0.5) * 0.04);
     const high = Math.max(open, close) * (1 + rand() * 0.01);
     const low = Math.min(open, close) * (1 - rand() * 0.01);
-    const volume = zeroVolume.get(symbol)?.(d) ? 0 : Math.round(1e6 * (1 + rand()));
+    const share = partVolume.get(symbol) === d ? 0.34 : 1;
+    const volume = zeroVolume.get(symbol)?.(d) ? 0 : Math.round(1e6 * (1 + rand()) * share);
     price = close;
     if (d < req.from) continue;
     if (stopAfter.has(symbol) && d > (stopAfter.get(symbol) as string)) break;
     const k = req.adjustment !== 'none' && r && d < r.before ? r.factor : 1;
+    const price$ = (x: number) =>
+      req.adjustment !== 'none' && cents.has(symbol)
+        ? new Decimal(x * k).toDecimalPlaces(2)
+        : new Decimal(x * k);
     bars.push({
       start: `${d}T14:30:00.000Z`,
       end: `${d}T21:00:00.000Z`,
-      open: new Decimal(open * k),
-      high: new Decimal(high * k),
-      low: new Decimal(low * k),
-      close: new Decimal(close * k),
+      open: price$(open),
+      high: price$(high),
+      low: price$(low),
+      close: price$(close),
       volume: new Decimal(volume),
     });
   }
@@ -104,14 +134,19 @@ const bars = async (requests: readonly BarRequest[]) => {
   );
 };
 
-const pass = (now = NOW, log?: (line: string) => void, maxBarBatches = 10) =>
+const pass = (
+  now = NOW,
+  log?: (line: string) => void,
+  maxBarBatches = 10,
+  maxFeatureInstruments = 100,
+) =>
   runLabPass(store.sql, bars, undefined, {
     now: () => now,
     ...(log ? { log } : {}),
     version: '0.4.0',
     platform: 'test',
     maxBarBatches,
-    maxFeatureInstruments: 100,
+    maxFeatureInstruments,
     random: (() => {
       let s = 1;
       return () => (s = (s * 48_271) % 2_147_483_647) / 2_147_483_647;
@@ -272,7 +307,8 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [l] = await sql<{ ids: number; end10: string; last: string }[]>`
       select count(distinct instrument_id)::int as ids, max(label_end_10)::text as end10,
              max(day)::text as last from lab.ml_label`;
-    expect(l).toMatchObject({ ids: 24, end10: '2026-12-17', last: '2026-12-03' });
+    // It is 20:00: Thursday's bars are read again at 20:15 (N857), so labels end on Wednesday.
+    expect(l).toMatchObject({ ids: 24, end10: '2026-12-16', last: '2026-12-02' });
     // The Parquet build runs once per new day, and not again while nothing changed.
     const { exportMlParquet } = await import('../src/lab-ml');
     let runs = 0;
@@ -389,6 +425,189 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [kept] = await store.sql<{ n: number }[]>`
       select count(*)::int as n from lab.bar_rebase where symbol = 'S06'`;
     expect(kept!.n).toBe(0);
+  });
+
+  it('works a re-based stock’s features out again, and every day’s ranks (N839)', async () => {
+    const sql = store.sql;
+    const id = MEMBERS[6]!.id;
+    const now = new Date('2026-12-19T01:00:00Z');
+    const own = labColumns().filter((c) => c.kind === 'own');
+    /** The stock's stored rows that differ from the same rows worked out from its stored bars. */
+    const stale = async () => {
+      const series = await loadSeries(sql, id);
+      const cols = computeOwnFeatures(series, own);
+      const at = new Map(series.days.map((d, i) => [d, i]));
+      const rows = await sql<{ day: string; v: (number | null)[] }[]>`
+        select day::text, v from lab.feature where instrument_id = ${id} order by day`;
+      expect(rows.length).toBe(series.days.length);
+      return rows.filter(
+        (r) =>
+          rowDifferences(
+            r.v.map((x) => x ?? NaN),
+            cols.map((c) => c[at.get(r.day) as number] as number),
+            1e-5,
+          ).length > 0,
+      ).length;
+    };
+    /** Rank rows as the day's stored features give them, against the stored ones. */
+    const rankOf = own.findIndex(
+      (c) =>
+        c.key ===
+        labColumns()
+          .find((x) => x.kind === 'rank')!
+          .key.slice(6),
+    );
+    const wrongRanks = async () => {
+      const [r] = await sql<{ n: number; wrong: number }[]>`
+        with x as (
+          select f.day, f.instrument_id, k.v[1] as stored, f.v[${rankOf + 1}] as own,
+                 percent_rank() over (partition by f.day order by f.v[${rankOf + 1}]) as p,
+                 percent_rank() over (partition by f.day order by k.v[1]) as q
+            from lab.feature f join lab.feature_rank k using (instrument_id, bar_size, version, day)
+           where f.v[${rankOf + 1}] is not null)
+        select count(*)::int as n, count(*) filter (where abs(p - q) > 1e-9)::int as wrong from x`;
+      expect(r!.n).toBeGreaterThan(10_000);
+      return r!.wrong;
+    };
+    const written = async (other: string, table: 'feature' | 'ml_feature') => {
+      const [r] = await sql<{ x: string }[]>`
+        select max(xmin::text::bigint)::text as x from ${sql(`lab.${table}`)}
+         where instrument_id = ${other}`;
+      return r!.x;
+    };
+    expect(await stale()).toBe(0);
+    expect(await wrongRanks()).toBe(0);
+    const neighbour = await written(MEMBERS[7]!.id, 'feature');
+    const mlRows = await written(id, 'ml_feature');
+
+    // A dividend: every earlier price on a new factor, rounded to the cent by the feed.
+    await sql`delete from lab.bar where instrument_id = ${id} and day > '2026-12-17'`;
+    await sql`
+      update lab.bar_state set last_day = '2026-12-17', tried_for = null where instrument_id = ${id}`;
+    rebase.set('S07', { before: '2026-12-17', factor: 0.9871 });
+    cents.add('S07');
+    expect((await pass(now)).rebased).toBe(1);
+
+    // The new history is in, and no features may be worked out this pass: the old rows and ranks
+    // stay for readers, marked, and nothing is ranked from a mix.
+    const [ranksBefore] = await sql<
+      { n: number }[]
+    >`select count(*)::int as n from lab.feature_rank`;
+    const waiting = await pass(now, undefined, 10, 0);
+    expect(waiting.rankedDays).toBe(0);
+    expect(await stale()).toBeGreaterThan(1_000);
+    const flag = async () => {
+      const [s] = await sql<{ stale: boolean }[]>`
+        select features_stale as stale from lab.bar_state where instrument_id = ${id}`;
+      return s!.stale;
+    };
+    expect(await flag()).toBe(true);
+
+    const logged: string[] = [];
+    const again = await pass(now, (line) => logged.push(line));
+    expect(await stale()).toBe(0);
+    expect(await flag()).toBe(false);
+    expect(again.featureRows).toBeGreaterThan(2_000);
+    expect(again.rankedDays).toBeGreaterThan(2_000);
+    expect(logged).toContain('lab ranks: every day ranked again');
+    expect(again.checksFailed).toBe(0);
+    expect(await wrongRanks()).toBe(0);
+    const [ranksAfter] = await sql<
+      { n: number }[]
+    >`select count(*)::int as n from lab.feature_rank`;
+    expect(ranksAfter!.n).toBe(ranksBefore!.n);
+    // Only that stock's library features were written again; ml_v1 keeps its rows.
+    expect(await written(MEMBERS[7]!.id, 'feature')).toBe(neighbour);
+    expect(await written(id, 'ml_feature')).toBe(mlRows);
+
+    // Once: the next pass has nothing to do.
+    const next = await pass(now);
+    expect([next.featureRows, next.rankedDays, next.rebased]).toEqual([0, 0, 0]);
+  });
+
+  it('finds features that no longer match their bars, and has them worked out again once (N840)', async () => {
+    const sql = store.sql;
+    const id = MEMBERS[8]!.id;
+    const now = new Date('2026-12-19T01:00:00Z');
+    const reader = await connectRunningStore({
+      home: join(dir, 'home'),
+      port,
+      password: 'test-password',
+      readOnly: true,
+    });
+    const check = () => staleFeatures(reader!.sql, (i) => loadSeries(reader!.sql, i));
+    try {
+      const clean = await check();
+      expect(clean.stale).toEqual([]);
+      const [all] = await sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
+      expect(clean).toMatchObject({ stocks: 27, rows: all!.n });
+      expect(staleLines(clean)[1]).toBe('All equal.');
+
+      // As a store from before N839: bars rounded on a new factor, features and mark left alone.
+      await sql`
+        update lab.bar set open = round((open * 0.9871)::numeric, 2),
+               high = round((high * 0.9871)::numeric, 2), low = round((low * 0.9871)::numeric, 2),
+               close = round((close * 0.9871)::numeric, 2)
+         where instrument_id = ${id}`;
+      rebase.set('S09', { before: '2027-01-01', factor: 0.9871 }); // and the feed agrees from here on
+      cents.add('S09');
+      expect((await pass(now)).featureRows).toBe(0); // nothing repairs it by itself
+      const found = await check();
+      expect(found.stale.map((s) => [s.symbol, s.noBar, s.marked])).toEqual([['S09', 0, false]]);
+      expect(found.stale[0]!.differ).toBeGreaterThan(1_000);
+      expect(staleLines(found)[2]).toMatch(/^ {2}S09: [\d,]+ of 2,\d{3} rows, 2016-/);
+      await expect(markStale(reader!.sql, found.stale)).rejects.toThrow(/read-only/);
+
+      expect(await hasMark(sql)).toBe(true);
+      expect(await labNotReady(sql)).toBeNull();
+      expect(await markStale(sql, found.stale)).toBe(1);
+      // A discovery run waits from here until the ranks have followed (N842).
+      expect(await labNotReady(sql)).toMatch(/^Waiting: the features of 1 stock are being/);
+      expect(await markStale(sql, found.stale)).toBe(0);
+      const out = await pass(now);
+      expect(out.featureRows).toBe(found.stale[0]!.rows);
+      expect(out.rankedDays).toBeGreaterThan(2_000);
+      expect(out.checksFailed).toBe(0);
+      expect((await check()).stale).toEqual([]);
+      expect(await labNotReady(sql)).toBeNull();
+      const next = await pass(now);
+      expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
+
+      // More stocks than one pass works out: the ranks wait for the last of them, then once.
+      expect(await markStale(sql, MEMBERS.slice(9, 12))).toBe(3);
+      const passes = [];
+      const progress = [await repairProgress(reader!.sql)];
+      const waits = [await labNotReady(sql)];
+      for (let i = 0; i < 3; i++) {
+        passes.push(await pass(now, undefined, 10, 2));
+        progress.push(await repairProgress(reader!.sql));
+        waits.push(await labNotReady(sql));
+      }
+      expect(waits).toEqual([
+        expect.stringMatching(/^Waiting: the features of 3 stocks are being/),
+        expect.stringMatching(/^Waiting: the features of 1 stock are being/),
+        null,
+        null,
+      ]);
+      expect(progress.map((p) => [p.marked, p.ranked])).toEqual([
+        [3, true],
+        [1, false],
+        [0, true],
+        [0, true],
+      ]);
+      expect(progressLine(progress[1]!)).toMatch(
+        /1 stocks still .*A discovery run asked for now waits/,
+      );
+      expect(progressLine({ marked: 0, ranked: false })).toContain(
+        'A discovery run asked for now waits',
+      );
+      expect(progressLine(progress[2]!)).toContain('finished');
+      expect(passes.map((p) => p.pendingFeatures)).toEqual([1, 0, 0]);
+      expect(passes.map((p) => p.rankedDays > 2_000)).toEqual([false, true, false]);
+      expect(passes.map((p) => p.rankedDays > 0)).toEqual([false, true, false]);
+    } finally {
+      await reader?.stop();
+    }
   });
 
   it('ranks the universe without a member whose bars stopped, and names it', async () => {
@@ -641,5 +860,217 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
     const [check] = await sql<{ passed: boolean; detail: string }[]>`
       select passed, detail from lab.check_run where id = 'listings_match'`;
     expect(check!.detail).toContain('WRONG');
+  });
+
+  it('works the last days out again when their bars were corrected or came late (N854)', async () => {
+    const sql = store.sql;
+    const id = MEMBERS.find((m) => m.symbol === 'S05')!.id;
+    const check = () => staleFeatures(sql, (i) => loadSeries(sql, i));
+    const market = async (day: string) => {
+      const [r] = await sql<{ level: number | null; vix: number | null }[]>`
+        select m.v[8] as level, (select close from lab.bar where instrument_id = ${VIX} and day = m.day) as vix
+          from lab.market m where m.day = ${day}`;
+      return r!;
+    };
+    expect((await check()).stale).toEqual([]);
+    // Tuesday evening: S05's bar holds a third of the day's volume, and VIX has not posted yet.
+    partVolume.set('S05', '2026-12-22');
+    stopAfter.set('VIX', '2026-12-21');
+    const tuesday = await pass(new Date('2026-12-22T22:00:00Z'));
+    expect(tuesday.rankedDays).toBe(1);
+    const provisional = await market('2026-12-22');
+    expect(provisional.vix).toBeNull();
+    const rowsOf = async (where: string) => {
+      const [r] = await sql<{ n: number; x: string }[]>`
+        select count(*)::int as n, max(xmin::text::bigint)::text as x from lab.feature
+         where instrument_id = ${id} and day < ${where}`;
+      return r!;
+    };
+    const older = await rowsOf('2026-12-22');
+
+    // Wednesday evening: the whole volume, and VIX for both days. No features this pass: the days
+    // are marked, a discovery run waits, and nothing is ranked from a mix.
+    partVolume.clear();
+    stopAfter.delete('VIX');
+    const wednesday = new Date('2026-12-23T22:00:00Z');
+    await pass(wednesday, undefined, 10, 0);
+    const marked = await sql<{ id: string; from: string }[]>`
+      select instrument_id::text as id, features_from::text as from from lab.bar_state
+       where features_from is not null`;
+    // Only the stock whose bar changed; the others' bars came back as they were.
+    expect([...marked]).toEqual([{ id, from: '2026-12-22' }]);
+    expect(await labNotReady(sql)).toMatch(/^Waiting: the features of 1 stock are being/);
+
+    const out = await pass(wednesday);
+    expect(out.rankedDays).toBe(2);
+    expect(out.checksFailed).toBe(0);
+    expect((await check()).stale).toEqual([]);
+    expect(await rowsOf('2026-12-22')).toEqual(older);
+    for (const day of ['2026-12-22', '2026-12-23']) {
+      const m = await market(day);
+      expect(m.level).toBeCloseTo(m.vix!, 3);
+    }
+    expect((await market('2026-12-22')).level).not.toBeCloseTo(provisional.level!, 3);
+    expect(await labNotReady(sql)).toBeNull();
+    const next = await pass(wednesday);
+    expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
+  });
+
+  it('replaces ml_v1 rows of corrected bars and keeps the rows before (N856)', async () => {
+    const sql = store.sql;
+    const id = MEMBERS.find((m) => m.symbol === 'S05')!.id;
+    // The test above: S05's Tuesday was read with a third of its volume, then in full.
+    const prior = await sql<
+      { id: string; day: string; revision: number; reason: string; same: boolean }[]
+    >`
+      select p.instrument_id::text as id, p.day::text, p.revision, p.reason,
+             p.v[1:29] = f.v[1:29] and p.v[33:34] = f.v[33:34] and p.v[36:39] = f.v[36:39] as same
+        from lab.ml_feature_prior p join lab.ml_feature f using (version, instrument_id, day)
+       where p.day >= '2026-12-18'`;
+    // One row, its first version; only the four volume columns moved.
+    expect([...prior]).toEqual([
+      { id, day: '2026-12-22', revision: 1, reason: 'bars corrected by a later read', same: true },
+    ]);
+    const revisions = await sql<{ revision: number; n: number }[]>`
+      select revision, count(*)::int as n from lab.ml_feature
+       where day >= '2026-12-18' group by 1 order by 1`;
+    expect(revisions.map((r) => r.revision)).toEqual([1, 2]);
+    expect(revisions[1]!.n).toBe(1);
+    const [left] = await sql`select 1 from lab.bar_state where ml_from is not null`;
+    expect(left).toBeUndefined();
+  });
+
+  it('corrects the volume values of days made before N856 once, from their bars', async () => {
+    const sql = store.sql;
+    const { correctMlVolumes, exportMlParquet, mlVolumeLines } = await import('../src/lab-ml');
+    const load = (i: string) => loadSeries(sql, i);
+    const check = () => correctMlVolumes(sql, load, { write: false });
+    // The re-based histories of the tests above moved a few values; the command settles them too.
+    await correctMlVolumes(sql, load, { write: true });
+    expect((await check()).days.every((d) => d.differ === 0)).toBe(true);
+    let builds = 0;
+    const run = async () => {
+      builds++;
+      const summary = { written: [2026], last_day: '2026-12-23', rows_by_day: {}, seconds: 1 };
+      return { code: 0, tail: [JSON.stringify({ version: 'ml_v1', ...summary })] };
+    };
+    await exportMlParquet(sql, run);
+    expect(await exportMlParquet(sql, run)).toBeNull();
+    // As the old code left them: the day's volume short, so the ratio is too; a price value that
+    // moved with a re-basing is not this command's business.
+    const id = MEMBERS.find((m) => m.symbol === 'S07')!.id;
+    await sql`
+      update lab.ml_feature set v[30] = v[30] * 0.34, v[1] = v[1] + 0.0001
+       where instrument_id = ${id} and day in ('2026-12-18', '2026-12-21')`;
+    const rowOf = async (day: string) => {
+      const [r] = await sql<{ v: (number | null)[]; revision: number }[]>`
+        select v, revision from lab.ml_feature where instrument_id = ${id} and day = ${day}`;
+      return r!;
+    };
+    const before = await rowOf('2026-12-18');
+    const found = await check();
+    expect(found.replaced).toBe(0);
+    expect(found.days.filter((d) => d.differ > 0).map((d) => [d.day, d.differ])).toEqual([
+      ['2026-12-18', 1],
+      ['2026-12-21', 1],
+    ]);
+    expect(await rowOf('2026-12-18')).toEqual(before);
+    expect(mlVolumeLines(found, false)[1]).toBe('2 rows of 1 instruments differ.');
+
+    // Only from the day asked for.
+    const later = await correctMlVolumes(sql, load, { from: '2026-12-21', write: true });
+    expect([later.stocks, later.replaced]).toEqual([1, 1]);
+    expect(await rowOf('2026-12-18')).toEqual(before);
+    const all = await correctMlVolumes(sql, load, { write: true });
+    expect(all.replaced).toBe(1);
+    const after = await rowOf('2026-12-18');
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.v[29]).toBeCloseTo((before.v[29] as number) / 0.34, 9);
+    expect(after.v[0]).toBe(before.v[0]);
+    const [kept] = await sql<{ v: (number | null)[]; revision: number; reason: string }[]>`
+      select v, revision, reason from lab.ml_feature_prior
+       where instrument_id = ${id} and day = '2026-12-18' order by revision desc limit 1`;
+    expect(kept).toEqual({ ...before, reason: 'volume of days first read before it was final' });
+    expect((await check()).days.every((d) => d.differ === 0)).toBe(true);
+    // The files are written again, once.
+    expect(await exportMlParquet(sql, run)).not.toBeNull();
+    expect(await exportMlParquet(sql, run)).toBeNull();
+    expect(builds).toBe(2);
+  });
+
+  it('reads the day again once its volume is final, and works it out again (N857)', async () => {
+    const sql = store.sql;
+    expect(new Date(barsFinalAt('2026-12-24')).toISOString()).toBe('2026-12-25T01:15:00.000Z');
+    expect(new Date(barsFinalAt('2026-07-15')).toISOString()).toBe('2026-07-16T00:15:00.000Z');
+    const id = MEMBERS.find((m) => m.symbol === 'S05')!.id;
+    const labelsTo = async () => {
+      const [r] = await sql<{ d: string }[]>`
+        select max(label_end_10)::text as d from lab.ml_label where instrument_id = ${id}`;
+      return r!.d;
+    };
+    const summaryDay = async () => {
+      const [r] = await sql<{ v: number; revision: number }[]>`
+        select v[30] as v, revision from lab.ml_feature
+         where instrument_id = ${id} and day = '2026-12-24'`;
+      return r!;
+    };
+    // Soon after the half day's close: a third of S05's volume, and VIX has not posted.
+    partVolume.set('S05', '2026-12-24');
+    stopAfter.set('VIX', '2026-12-23');
+    await pass(new Date('2026-12-24T19:00:00Z'));
+    partVolume.clear();
+    stopAfter.delete('VIX');
+    const early = await summaryDay();
+    expect(early.revision).toBe(1);
+    expect(await labelsTo()).toBe('2026-12-23');
+
+    // Not before 20:15, and never while an outlook window is open (Monday 08:50).
+    const before = calls;
+    await pass(new Date('2026-12-25T01:10:00Z'));
+    await pass(new Date('2026-12-28T13:50:00Z'));
+    expect(calls).toBe(before);
+
+    const lines: string[] = [];
+    const late = new Date('2026-12-25T01:20:00Z');
+    const out = await pass(late, (line) => lines.push(line));
+    expect(calls).toBeGreaterThan(before);
+    expect(lines.some((l) => l.endsWith('2026-12-24 read again'))).toBe(true);
+    expect(out.rankedDays).toBe(1);
+    expect(out.checksFailed).toBe(0);
+    expect((await staleFeatures(sql, (i) => loadSeries(sql, i))).stale).toEqual([]);
+    const settled = await summaryDay();
+    expect(settled.revision).toBe(2);
+    expect(settled.v).toBeGreaterThan(early.v * 2);
+    expect(await labelsTo()).toBe('2026-12-24');
+    const [vix] = await sql<{ level: number; close: number }[]>`
+      select m.v[8] as level, b.close from lab.market m
+        join lab.bar b on b.instrument_id = ${VIX} and b.day = m.day where m.day = '2026-12-24'`;
+    expect(vix!.level).toBeCloseTo(vix!.close, 3);
+    // What the second read changed is kept: S05's volume, nothing else.
+    const kept = await sql<
+      { id: string; final: boolean; before: number[]; after: number[] }[]
+    >`select instrument_id::text as id, was_final as final, before, after
+        from lab.bar_correction where day = '2026-12-24'`;
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ id, final: false });
+    expect(kept[0]!.before.slice(0, 4)).toEqual(kept[0]!.after.slice(0, 4));
+    expect(kept[0]!.before[4]! / kept[0]!.after[4]!).toBeCloseTo(0.34, 3);
+
+    const report = await barCorrections(sql, '2026-12-24');
+    expect(report.newest!.day).toBe('2026-12-24');
+    expect(report.newest!.settled).toBe(report.newest!.read);
+    expect(report.groups).toHaveLength(1);
+    expect(report.groups[0]).toMatchObject({ day: '2026-12-24', wasFinal: false, instruments: 1 });
+    expect(report.groups[0]!.figures.close.changed).toBe(0);
+    expect(report.groups[0]!.figures.volume).toMatchObject({ changed: 1, symbol: 'S05' });
+    expect(correctionLines(report)[2]).toMatch(
+      /^ {2}2026-12-24, before its final read: 1 instruments; volume 1 \(largest \+194%, S05\)$/,
+    );
+
+    // Once is enough.
+    const done = calls;
+    const next = await pass(late);
+    expect(calls).toBe(done);
+    expect([next.featureRows, next.rankedDays]).toEqual([0, 0]);
   });
 });

@@ -69,6 +69,9 @@ export interface AlpacaProviderOptions {
 /** Market-data limit a minute above which a key is on a paid plan and gets the stream (ADR 0179). */
 const PAID_DATA_LIMIT = 200;
 
+/** N826: a key's stream is closed once no strategy has asked with the key for this long. */
+export const STREAM_IDLE_MS = 5 * 60_000;
+
 /**
  * One live stock stream per Alpaca key in this process (N660, ADR 0179).
  * Alpaca allows a key one stream connection, so every strategy on the key
@@ -78,6 +81,8 @@ const PAID_DATA_LIMIT = 200;
  */
 export class AlpacaStreams {
   private readonly streams = new Map<string, AlpacaStockStream>();
+  /** N826: when a strategy last asked for each key's stream. */
+  private readonly asked = new Map<string, number>();
   private readonly budget: AlpacaRequestBudget;
   constructor(
     private readonly options: {
@@ -85,6 +90,8 @@ export class AlpacaStreams {
       budget?: AlpacaRequestBudget | undefined;
       /** Tests only: builds the stream (e.g. on a fake socket). */
       create?: ((keyId: string, secretKey: string) => AlpacaStockStream) | undefined;
+      /** Tests only: the clock the idle close reads. */
+      now?: (() => number) | undefined;
     } = {},
   ) {
     this.budget = options.budget ?? sharedAlpacaBudget;
@@ -92,6 +99,7 @@ export class AlpacaStreams {
 
   /** The key's stream, opened on first use, or undefined while the key is not on a paid plan. */
   for(keyId: string, secretKey: string): AlpacaStockStream | undefined {
+    this.asked.set(keyId, this.now());
     const existing = this.streams.get(keyId);
     if (existing) return existing;
     const limit = this.budget.reportedLimit(dataBucket(keyId));
@@ -108,9 +116,39 @@ export class AlpacaStreams {
     return stream;
   }
 
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  /**
+   * N826: closes the stream of a key no strategy has asked with for `STREAM_IDLE_MS`. A key
+   * replaced in the app (regenerated at Alpaca) is no longer asked with, but its open stream
+   * would hold the account's one stream connection, and the new key's stream would be refused
+   * ("connection limit exceeded") until the worker restarted.
+   */
+  closeIdle(): string[] {
+    const closed: string[] = [];
+    const cutoff = this.now() - STREAM_IDLE_MS;
+    for (const [keyId, stream] of this.streams) {
+      if ((this.asked.get(keyId) ?? 0) >= cutoff) continue;
+      stream.stop();
+      this.streams.delete(keyId);
+      this.asked.delete(keyId);
+      closed.push(keyId.slice(-4));
+      this.options.logger?.info(
+        { key: keyId.slice(-4) },
+        'Alpaca stream closed: no strategy has asked with this key for 5 minutes',
+      );
+    }
+    return closed;
+  }
+
   /** Each stream's messages since the last call (key shown by its last four characters). */
   drain() {
-    return [...this.streams].map(([key, s]) => ({ key: key.slice(-4), ...s.drainCounts() }));
+    const out = [...this.streams].map(([key, s]) => ({ key: key.slice(-4), ...s.drainCounts() }));
+    // Once a minute (the traffic log drains then), after counting what the stream received.
+    this.closeIdle();
+    return out;
   }
 
   stop(): void {

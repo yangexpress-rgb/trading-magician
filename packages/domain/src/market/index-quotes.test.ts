@@ -1,50 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addCalibration,
-  addEstimateGap,
-  calibrationFactor,
   dailyFigures,
   estimateBase,
   etfStripRow,
   estimateFrom,
-  estimateGapSummary,
   etfPrice,
-  liveEstimate,
   fngStripRow,
-  indexQuotesDue,
-  IndexQuoteShapeError,
-  parseCboeQuote,
   stripListings,
   stripRow,
   type IndexSnapshot,
 } from './index-quotes';
 import { findIndexListing, indexListingBySymbol, parseCboeHistory } from './indices';
 
-/** Cboe's _SPX.json as read on 2026-12-02 at 15:15 New York (review §2). */
-const SPX_FILE = {
-  timestamp: '2026-12-02 20:15:38',
-  data: {
-    symbol: '^SPX',
-    security_type: 'index',
-    current_price: 7418.9902,
-    price_change: 14.7902,
-    price_change_percent: 0.1998,
-    open: 7390.6802,
-    high: 7427.3599,
-    low: 7381.75,
-    prev_day_close: 7404.2002,
-    last_trade_time: '2026-12-02T15:00:38',
-    volume: 0,
-  },
-};
-
 const spx = indexListingBySymbol('SPX')!;
 const ndx = indexListingBySymbol('NDX')!;
+const vix = indexListingBySymbol('VIX')!;
 
 const snapshot = (over: Partial<IndexSnapshot> = {}): IndexSnapshot => ({
-  quote: parseCboeQuote(SPX_FILE),
-  quoteFetchedAt: '2026-12-02T20:15:40Z',
-  quoteError: null,
   daily: {
     date: '2026-12-01',
     open: 7368.47,
@@ -102,40 +74,6 @@ describe("Cboe's close-only S&P 500 file", () => {
   });
 });
 
-describe('quotes', () => {
-  it("reads Cboe's file, its time as New York", () => {
-    expect(parseCboeQuote(SPX_FILE)).toEqual({
-      last: 7418.9902,
-      change: 14.7902,
-      changePct: 0.1998,
-      open: 7390.6802,
-      high: 7427.3599,
-      low: 7381.75,
-      prevClose: 7404.2002,
-      lastTradeAt: '2026-12-02T20:00:38.000Z',
-    });
-  });
-
-  it('refuses a changed shape', () => {
-    expect(() => parseCboeQuote({ data: { current_price: 'n/a' } })).toThrow(IndexQuoteShapeError);
-    expect(() =>
-      parseCboeQuote({ data: { ...SPX_FILE.data, last_trade_time: 'yesterday' } }),
-    ).toThrow(IndexQuoteShapeError);
-  });
-
-  it('polls in the session and its 15-minute tail, then once at 16:20, never on a holiday', () => {
-    expect(indexQuotesDue(new Date('2026-12-02T14:29:00Z'), false)).toBeNull(); // 9:29
-    expect(indexQuotesDue(new Date('2026-12-02T14:30:00Z'), false)).toBe('session');
-    expect(indexQuotesDue(new Date('2026-12-02T21:15:00Z'), false)).toBe('session'); // 16:15
-    expect(indexQuotesDue(new Date('2026-12-02T21:17:00Z'), false)).toBeNull();
-    expect(indexQuotesDue(new Date('2026-12-02T21:20:00Z'), false)).toBe('final');
-    expect(indexQuotesDue(new Date('2026-12-02T21:21:00Z'), true)).toBeNull();
-    expect(indexQuotesDue(new Date('2026-12-25T16:00:00Z'), false)).toBeNull();
-    // Day after Thanksgiving closes at 13:00.
-    expect(indexQuotesDue(new Date('2026-11-27T18:20:00Z'), false)).toBe('final');
-  });
-});
-
 describe('daily figures', () => {
   const days = [
     { date: '2025-12-01', open: '1', high: '1', low: '1', close: '100' },
@@ -165,44 +103,33 @@ describe('daily figures', () => {
 });
 
 describe('strip row (review §4, §5 items 4 and 5)', () => {
-  it('shows a fresh delayed quote with its time and takes today into the year', () => {
-    const r = stripRow(spx, snapshot(), new Date('2026-12-02T20:15:40Z'));
-    expect(r).toMatchObject({
-      state: 'delayed',
-      last: 7418.9902,
-      at: '2026-12-02T20:00:38.000Z',
-      dayLow: 7381.75,
-      dayHigh: 7427.3599,
-      low52: 5000,
-      high52: 7427.3599,
-      basis52: 'closes',
-    });
+  it('shows the last close with its date before the open, after the close and just after the open', () => {
+    for (const at of ['2026-12-02T14:00:00Z', '2026-12-02T14:34:00Z', '2026-12-02T22:00:00Z']) {
+      const r = stripRow(spx, snapshot(), new Date(at));
+      expect(r).toMatchObject({ state: 'close', last: 7404.2, date: '2026-12-01' });
+      expect(r.dayRangeNote).toBe('the source has closes only');
+    }
   });
 
-  it('says quotes are unavailable when the last is over 30 minutes old in the session', () => {
-    const r = stripRow(spx, snapshot(), new Date('2026-12-02T20:31:00Z'));
-    expect(r).toMatchObject({ state: 'unavailable', last: 7404.2, date: '2026-12-01' });
-    expect(r.dayRangeNote).toBe('range needs Cboe quotes');
+  it('says so in the session when an index has no estimate; the VIX never has one', () => {
+    const at = new Date('2026-12-02T15:01:00Z');
+    expect(stripRow(spx, snapshot(), at)).toMatchObject({ state: 'unavailable', last: 7404.2 });
+    expect(stripRow(ndx, snapshot(), at).state).toBe('unavailable');
+    expect(stripRow(vix, snapshot(), at)).toMatchObject({ state: 'close', date: '2026-12-01' });
   });
 
-  it('shows the last close before the first delayed quote of the day is due', () => {
-    const r = stripRow(spx, snapshot({ quote: null }), new Date('2026-12-02T14:50:00Z'));
-    expect(r).toMatchObject({ state: 'close', last: 7404.2, date: '2026-12-01' });
-    expect(stripRow(spx, snapshot({ quote: null }), new Date('2026-12-02T15:01:00Z')).state).toBe(
-      'unavailable',
-    );
-  });
-
-  it("after the close, today's final quote is today's close; a stale one is not", () => {
-    const final = {
-      ...parseCboeQuote(SPX_FILE),
-      last: 7420.1,
-      lastTradeAt: '2026-12-02T21:00:00.000Z',
+  it('ignores a delayed quote still stored from before the reader went (N833)', () => {
+    const old = {
+      ...snapshot(),
+      quote: {
+        last: 7418.99,
+        low: 7381.75,
+        high: 7427.36,
+        lastTradeAt: '2026-12-02T21:00:00.000Z',
+      },
     };
-    const r = stripRow(spx, snapshot({ quote: final }), new Date('2026-12-02T22:00:00Z'));
-    expect(r).toMatchObject({ state: 'close', last: 7420.1, date: '2026-12-02' });
-    const stale = stripRow(spx, snapshot(), new Date('2026-12-02T22:00:00Z'));
-    expect(stale).toMatchObject({ state: 'close', last: 7404.2, date: '2026-12-01' });
+    const r = stripRow(spx, old, new Date('2026-12-02T22:00:00Z'));
+    expect(r).toMatchObject({ state: 'close', last: 7404.2, date: '2026-12-01', dayLow: null });
   });
 
   it('on a holiday shows the last close with its date, never a live-looking number', () => {
@@ -282,7 +209,7 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
   const at = new Date('2026-12-02T16:00:05Z'); // 11:00 New York
   const est = estimateFrom(base, { price: 741.5, kind: 'mid', time: '2026-12-02T16:00:01Z' }, at);
 
-  it('shows the estimate live in the session with the official delayed value beside it', () => {
+  it('shows the estimate live in the session, and takes it into the year', () => {
     expect(est.value).toBeCloseTo(741.5 * (7404.2 / 740), 6);
     const r = stripRow(spx, snapshot({ estimate: est }), at);
     expect(r.state).toBe('live');
@@ -290,10 +217,16 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     expect(r.last).toBeCloseTo(est.value, 6);
     expect(r.changePct).toBeCloseTo((741.5 / 740 - 1) * 100, 6);
     expect(r.at).toBe('2026-12-02T16:00:01.000Z');
-    // Cboe's quote in the fixture is struck at 15:00 NY, after 11:00: not a quote of now.
-    expect(r.official).toBeNull();
-    const fresh = stripRow(spx, snapshot({ estimate: est }), new Date('2026-12-02T20:15:40Z'));
-    expect(fresh.state).toBe('delayed'); // the estimate is over 2 minutes old by then
+    expect(r).toMatchObject({ dayLow: null, dayHigh: null, low52: 5000 });
+    expect(r.high52).toBe(7420);
+    // Over 2 minutes old it is not shown.
+    expect(stripRow(spx, snapshot({ estimate: est }), new Date('2026-12-02T20:15:40Z')).state).toBe(
+      'unavailable',
+    );
+    // After the close the last close is shown, not the estimate.
+    expect(stripRow(spx, snapshot({ estimate: est }), new Date('2026-12-02T21:05:00Z')).state).toBe(
+      'close',
+    );
   });
 
   it("gives SPY's own real-time price, change against its previous close (N700)", () => {
@@ -310,53 +243,5 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     expect(later.last).toBe(741.6);
     expect(etfStripRow(snapshot({}), at)).toBeNull();
     expect(etfStripRow(null, at)).toBeNull();
-  });
-
-  it('pairs a fresh official quote with the estimate, and drops stale or after-hours ones', () => {
-    const late = estimateFrom(
-      base,
-      { price: 742, kind: 'mid', time: '2026-12-02T20:15:30Z' },
-      new Date('2026-12-02T20:15:35Z'),
-    );
-    const r = stripRow(spx, snapshot({ estimate: late }), new Date('2026-12-02T20:15:40Z'));
-    expect(r.state).toBe('live');
-    expect(r.official).toEqual({ last: 7418.9902, at: '2026-12-02T20:00:38.000Z' });
-    expect([r.dayLow, r.dayHigh]).toEqual([7381.75, 7427.3599]);
-    // After the close the official close is shown, not the estimate.
-    expect(
-      stripRow(spx, snapshot({ estimate: late }), new Date('2026-12-02T21:05:00Z')).state,
-    ).not.toBe('live');
-    expect(liveEstimate(late, new Date('2026-12-02T20:18:00Z'))).toBeNull(); // > 2 min old
-  });
-
-  it('keeps a day record of the gap to the official value', () => {
-    let gaps = addEstimateGap(undefined, '2026-12-02', 7405, 7400);
-    gaps = addEstimateGap(gaps, '2026-12-02', 7398, 7400);
-    const s = estimateGapSummary(gaps)!;
-    expect(s.n).toBe(2);
-    expect(s.maxAbsPct).toBeCloseTo((5 / 7400) * 100, 8);
-    expect(s.meanAbsPct).toBeCloseTo((3.5 / 7400) * 100, 8);
-    gaps = addEstimateGap(gaps, '2026-12-03', 7500, 7500);
-    expect(gaps.map((g) => g.date)).toEqual(['2026-12-02', '2026-12-03']);
-  });
-
-  it('corrects by the median official/estimate factor of today, from 3 matches on (N695)', () => {
-    let cal = addCalibration(null, '2026-12-02', 1.001);
-    cal = addCalibration(cal, '2026-12-02', 1.002);
-    expect(calibrationFactor(cal, '2026-12-02')).toEqual({ factor: 1, n: 2 });
-    cal = addCalibration(cal, '2026-12-02', 1.0015);
-    cal = addCalibration(cal, '2026-12-02', 1.5); // bad data: dropped
-    expect(calibrationFactor(cal, '2026-12-02')).toEqual({ factor: 1.0015, n: 3 });
-    // A new day starts over.
-    expect(calibrationFactor(cal, '2026-12-03')).toEqual({ factor: 1, n: 0 });
-    const corrected = estimateFrom(
-      base,
-      { price: 741.5, kind: 'mid', time: '2026-12-02T16:00:01Z' },
-      at,
-      calibrationFactor(cal, '2026-12-02'),
-    );
-    expect(corrected.rawValue).toBeCloseTo(est.value, 8);
-    expect(corrected.value).toBeCloseTo(est.value * 1.0015, 8);
-    expect(corrected.correctionN).toBe(3);
   });
 });

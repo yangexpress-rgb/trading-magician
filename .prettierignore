@@ -10,3 +10,7 @@ packages/domain/src/patterns/t00079-cross.fixture.json
 packages/ui/src/phone-themes.css
 # Written by apps/ml-trainer/tests/outlook_features_golden.py; compared as data by pytest.
 apps/ml-trainer/tests/outlook-features-golden.fixture.json
+# Recorded by apps/worker/test/work-package-identity.test.ts (UPDATE_GOLDEN=1); compared as data.
+apps/worker/test/fixtures/work-package/
+# Written by apps/market-store/src/ml-fixtures.ts; compared as data by both apps' tests.
+apps/ml-trainer/tests/fixtures/market_store_adjust_golden.json

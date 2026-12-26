@@ -4,7 +4,7 @@ import { CompanionClient } from './api';
 import { companionHome } from './paths';
 import { COMPANION_VERSION, platformName, runCompanion } from './companion';
 import { newConfig, readConfig, tokenHint, writeConfig } from './config';
-import type { AlpacaCheckRead, IndexQuotesRead } from './lab-index';
+import type { AlpacaCheckRead } from './lab-index';
 import { connectRunningStore, startLocalStore, type LocalStore } from './store';
 import { jobStates } from './sync';
 import { join } from 'node:path';
@@ -38,6 +38,22 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion ml-backup [<folder>|off|now]            (ML feature store: the folder its Parquet files are copied
  *                                                         to after each build, one previous copy kept; restart
  *                                                         `run` to apply; with no argument, shows the setting)
+ *   tm-companion backtest-store [<module>|off]           (N817: the market store module the Mac Studio's back tests
+ *                                                         read bars from, an absolute path to a module exporting
+ *                                                         openBarStore; restart `run` to apply; no argument shows it)
+ *   tm-companion store-read <arrivals|snapshots|outcomes|series|counts> (N831: read-only looks at the running
+ *                                                         companion's store; the database refuses writes on it)
+ *   tm-companion lab-features <check|repair> [--json]    (N840: compares every stored Pattern Lab feature with its
+ *                                                         bars; check only reads, repair marks the stocks that
+ *                                                         differ and the running companion works them out again)
+ *   tm-companion ml-features <check|correct> [--from YYYY-MM-DD] [--json] (N856: compares ml_v1's volume columns with
+ *                                                         the bars; correct replaces them and keeps the rows before)
+ *   tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--out FILE]
+ *                                                         (N866: whether the ML and research readers read this lab's own
+ *                                                         bars or the Mac Studio's market store; `switch store` compares
+ *                                                         every bar they read first and moves them only on an exact match)
+ *   tm-companion lab-corrections [--from YYYY-MM-DD] [--json] (N860: which daily bars a later read changed, and by
+ *                                                         how much; read-only, the last 14 days by default)
  */
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -850,20 +866,18 @@ async function labVx(args: string[], home: string): Promise<number> {
 /**
  * The index outlook's daily series (spec §3, §5): `lab-index fetch [--series a,b]` reads Cboe's
  * and FRED's free files (SPX and NDX closes, the volatility indexes, two spreads) and stores
- * the days not yet held; `lab-index status` lists what is held; `lab-index quotes` asks the app
- * for its index quotes and, after the close, holds them as the day's closes (reading 29).
+ * the days not yet held; `lab-index status` lists what is held.
  */
 async function labIndex(args: string[], home: string): Promise<number> {
   const action = args[0];
   if (
     action !== 'fetch' &&
     action !== 'status' &&
-    action !== 'quotes' &&
     action !== 'alpaca-check' &&
     action !== 'fred-key'
   ) {
     err(
-      'Usage: tm-companion lab-index <fetch|status|quotes|alpaca-check [--second]|fred-key [--clear]> [--series a,b]',
+      'Usage: tm-companion lab-index <fetch|status|alpaca-check [--second]|fred-key [--clear]> [--series a,b]',
     );
     return 2;
   }
@@ -936,30 +950,6 @@ async function labIndex(args: string[], home: string): Promise<number> {
           `${r.series.padEnd(9)} ${String(r.rows).padStart(6)} days in the file, ${r.added} new, ${r.changed} changed, newest ${r.last ?? 'none'}${r.error ? `  FAILED: ${r.error}` : ''}`,
         );
       return results.some((r) => r.error) ? 1 : 0;
-    }
-    if (action === 'quotes') {
-      // The app's index quotes read now; after the close they are held as the day's closes.
-      const { CloudData } = await import('./cloud-data');
-      const cloud = new CloudData(
-        new CompanionClient({ apiBase: config.apiBase, token: config.token }),
-        { pollMs: 2_000 },
-      );
-      let read: IndexQuotesRead | undefined;
-      const results = await index.fetchIndexQuoteCloses(
-        store.sql,
-        async () => (read = await cloud.ask<IndexQuotesRead>('index_quotes', {})),
-        { log: out },
-      );
-      out(`read by the app at ${read?.fetchedAt ?? '?'}`);
-      for (const q of read?.quotes ?? [])
-        out(
-          `${q.symbol.padEnd(4)} last ${q.last ?? '-'}  previous close ${q.prevClose ?? '-'}  struck ${q.lastTradeAt ?? '-'}${q.error ? `  FAILED: ${q.error}` : ''}`,
-        );
-      for (const r of results)
-        out(
-          `${r.series.padEnd(4)} ${r.status === 'stored' ? `close ${r.value} for ${r.day} stored` : r.status === 'held' ? `a close for ${r.day} is already held (quote ${r.value})` : `not taken: ${r.reason}`}`,
-        );
-      return 0;
     }
     out('series     first       newest      days   last new day seen');
     for (const s of await index.indexSeriesStatus(store.sql))
@@ -1112,8 +1102,9 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook live-model --precommit FILE [--check-year 2024]\n' +
         '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...]\n' +
         '       tm-companion ml-outlook table-diff --precommit FILE [--month YYYY-MM]\n' +
-        '       tm-companion ml-outlook <preclose|evening|preopen|outcome> [--day DAY] [--trial]\n' +
-        '       tm-companion ml-outlook <preclose|evening|preopen> --dry-run [--day DAY]\n' +
+        '       tm-companion ml-outlook <preclose|preopen|outcome> [--day DAY] [--trial]\n' +
+        '       tm-companion ml-outlook evening --trial [--day DAY]\n' +
+        '       tm-companion ml-outlook <preclose|preopen> --dry-run [--day DAY]\n' +
         '       tm-companion ml-outlook preclose-fit [--out DIR]\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]\n' +
@@ -1208,8 +1199,9 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
 /**
  * The index outlook's live run by hand (the companion's clock does the same):
  * `preclose` freezes the overnight number for the next session before today's
- * close, `evening` the close snapshot for the next session, `preopen` today's
- * pre-open snapshot, `outcome` records and scores the last finished session.
+ * close, `preopen` today's pre-open snapshot, `outcome` records and scores the
+ * last finished session. `evening` (the close snapshot for the next session)
+ * stopped on 2026-12-28 (reading 64) and is a trial only.
  * `--trial` computes and prints without writing the record or sending anything.
  */
 async function mlOutlookLive(
@@ -1221,17 +1213,18 @@ async function mlOutlookLive(
 ): Promise<number> {
   const outlook = await import('./lab-outlook');
   if (stage === 'arrivals') {
-    // The two-week arrival log (owner, 2026-12-18/19): when each evening input was first held,
-    // the freeze, and whether the official SPX, NDX and VIX files were in hand at the freeze.
+    // The arrival log (owner, 2026-12-18/19): when each input was first held; for the evenings
+    // that had a snapshot, its freeze and whether the official closes were in hand at it.
     const { arrivalLog, ARRIVAL_LOG_FROM } = await import('./lab-outlook-clock');
     const days = await arrivalLog(store.sql, flag(args, 'from') ?? ARRIVAL_LOG_FROM);
     if (!days.length) out('No arrivals noted yet.');
     for (const d of days) {
-      const official = Object.entries(d.officialAtFreeze)
-        .map(([name, yes]) => `${name} ${yes === null ? '-' : yes ? 'yes' : 'no'}`)
-        .join(', ');
+      const held = (at: Record<string, boolean | null>) =>
+        Object.entries(at)
+          .map(([name, yes]) => `${name} ${yes === null ? '-' : yes ? 'yes' : 'no'}`)
+          .join(', ');
       out(
-        `${d.day}  frozen ${d.frozenAt ?? 'not yet'}  official file in hand at freeze: ${official}`,
+        `${d.day}  official file in hand at the 09:10 run: ${held(d.officialAtPreopen)}${d.frozenAt ? `; at the evening freeze (${d.frozenAt}): ${held(d.officialAtFreeze)}` : ''}`,
       );
       out(
         `            ${Object.entries(d.inputs)
@@ -1290,6 +1283,12 @@ async function mlOutlookLive(
   const day = flag(args, 'day');
   const kind =
     stage === 'evening' ? 'close' : stage === 'preopen' || stage === 'preclose' ? stage : 'outcome';
+  if (kind === 'close' && !trial) {
+    err(
+      'The evening snapshot stopped on 2026-12-28: it runs with --trial only, which records nothing.',
+    );
+    return 2;
+  }
   if (args.includes('--dry-run')) {
     // Times the preparation and the stage as a live run at the snapshot's due time would run
     // them; nothing is recorded or sent (the inputs read are stored as any run stores them).
@@ -1316,8 +1315,7 @@ async function mlOutlookLive(
           outlook.outlookPrepare(
             store.sql,
             {
-              ask: <T>(k: 'lab_symbol_bars' | 'index_quotes', request: unknown) =>
-                cloud.ask<T>(k, request),
+              ask: <T>(k: 'lab_symbol_bars', request: unknown) => cloud.ask<T>(k, request),
             },
             out,
             full?.secContact ? secReader(full.secContact) : undefined,
@@ -1386,8 +1384,7 @@ async function mlOutlookLive(
     prepare: outlook.outlookPrepare(
       store.sql,
       {
-        ask: <T>(k: 'lab_symbol_bars' | 'index_quotes', request: unknown) =>
-          cloud.ask<T>(k, request),
+        ask: <T>(k: 'lab_symbol_bars', request: unknown) => cloud.ask<T>(k, request),
       },
       out,
     ),
@@ -1507,6 +1504,53 @@ async function mlBackup(home: string, args: string[]): Promise<number> {
   return 0;
 }
 
+/** N817: sets, clears or shows the market store module back tests read bars from. */
+async function backtestStore(home: string, args: string[]): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet: run `tm-companion pair` first.');
+    return 1;
+  }
+  const [arg] = args;
+  const { BAR_STORE_ENV, barStoreModule, loadBarStore } = await import('./backtest-store');
+  if (!arg) {
+    const path = barStoreModule(config.barStoreModule);
+    out(
+      path
+        ? `Back tests read bars from: ${path}${process.env[BAR_STORE_ENV] ? ` (from ${BAR_STORE_ENV})` : ''}`
+        : 'Back tests: off on this computer (no market store module set)',
+    );
+    return 0;
+  }
+  if (arg === 'off') {
+    const rest = { ...config };
+    delete rest.barStoreModule;
+    await writeConfig(home, rest);
+    out('Back tests: off on this computer (restart `tm-companion run` to apply)');
+    return 0;
+  }
+  try {
+    const open = await loadBarStore(arg);
+    const store = await open();
+    try {
+      const v = await store.version();
+      out(
+        v
+          ? `Market store version ${v.version}, data through ${v.dataThrough ?? 'not known'}`
+          : 'The market store has no finished version yet',
+      );
+    } finally {
+      await store.close();
+    }
+  } catch (error) {
+    err(`Not set: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  await writeConfig(home, { ...config, barStoreModule: arg });
+  out(`Back tests read bars from: ${arg} (restart \`tm-companion run\` to apply)`);
+  return 0;
+}
+
 /** Starting the companion at login on a Mac (login-start.ts). */
 async function agent(args: string[], home: string): Promise<number> {
   const { agentState, installAgent, removeAgent } = await import('./login-start');
@@ -1590,6 +1634,278 @@ async function agent(args: string[], home: string): Promise<number> {
   return 2;
 }
 
+/**
+ * Read-only looks at the running companion's store (N831), so that nobody signs in to it with a
+ * script of their own. It never starts the store and the database refuses writes on its connection.
+ */
+async function storeRead(args: string[], home: string): Promise<number> {
+  const read = await import('./store-read');
+  const what = read.STORE_READS.find((k) => k === args[0]);
+  if (!what) {
+    err(
+      'Usage: tm-companion store-read arrivals [--from DAY]\n' +
+        '       tm-companion store-read snapshots [--from DAY] [--to DAY] [--json]\n' +
+        '       tm-companion store-read outcomes [--from DAY] [--to DAY] [--json]\n' +
+        '       tm-companion store-read series [--series vix,spx,…] [--from DAY] [--to DAY] [--json]\n' +
+        '       tm-companion store-read counts [--schema lab] [--exact] [--json]\n' +
+        'Reads only. Days are YYYY-MM-DD; without --from, the last two weeks.',
+    );
+    return 2;
+  }
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' }).format(
+    new Date(),
+  );
+  const range = read.dayRange(flag(args, 'from'), flag(args, 'to'), today);
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: true,
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const needs = {
+      arrivals: ['lab.outlook_input_arrival', 'lab.outlook_snapshot'],
+      snapshots: ['lab.outlook_snapshot', 'lab.outlook_missed', 'lab.outlook_arrival'],
+      outcomes: ['lab.outlook_outcome', 'lab.outlook_score'],
+      series: ['lab.index_series'],
+      counts: [],
+    }[what];
+    const absent = await read.missingTable(store.sql, needs);
+    if (absent) {
+      out(`This store has no ${absent} yet.`);
+      return 0;
+    }
+    if (what === 'arrivals') return await mlOutlookLive('arrivals', args, home, config, store);
+    const show = <T>(rows: T[], lines: (rows: T[]) => string[]): number => {
+      if (args.includes('--json')) out(JSON.stringify(rows, null, 2));
+      else if (!rows.length) out('Nothing stored for these days.');
+      else for (const line of lines(rows)) out(line);
+      return 0;
+    };
+    if (what === 'snapshots')
+      return show(await read.snapshotSummaries(store.sql, range), read.snapshotLines);
+    if (what === 'outcomes')
+      return show(await read.outcomeSummaries(store.sql, range), read.outcomeLines);
+    if (what === 'series')
+      return show(
+        await read.seriesRows(store.sql, range, flag(args, 'series')?.split(',').filter(Boolean)),
+        read.seriesLines,
+      );
+    const schema = flag(args, 'schema');
+    return show(
+      await read.tableCounts(store.sql, {
+        ...(schema ? { schema } : {}),
+        exact: args.includes('--exact'),
+      }),
+      read.countLines,
+    );
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
+ * Pattern Lab's stored features against their bars (N840). `check` cannot write: the database
+ * refuses it. `repair` sets a mark on the stocks that differ, and the companion's next lab passes
+ * replace their features and every day's ranks (N839).
+ */
+async function labFeatures(args: string[], home: string): Promise<number> {
+  const what = args[0];
+  if (what !== 'check' && what !== 'repair') {
+    err('Usage: tm-companion lab-features <check|repair> [--json]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: what === 'check',
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const stale = await import('./lab-stale');
+    const { loadSeries } = await import('./lab');
+    if (what === 'repair' && !(await stale.hasMark(store.sql))) {
+      err(
+        'The running companion is older than this command and would not repair anything. Install this version first. Nothing was changed.',
+      );
+      return 3;
+    }
+    const report = await stale.staleFeatures(store.sql, (id) => loadSeries(store.sql, id));
+    const marked = what === 'repair' ? await stale.markStale(store.sql, report.stale) : 0;
+    const progress = await stale.repairProgress(store.sql);
+    if (args.includes('--json'))
+      out(JSON.stringify({ ...report, newlyMarked: marked, progress }, null, 2));
+    else {
+      for (const line of stale.staleLines(report)) out(line);
+      if (what === 'repair')
+        out(
+          marked
+            ? `${marked} stocks marked for the companion's next lab passes (one every 10 minutes).`
+            : 'Nothing new to mark.',
+        );
+      out(stale.progressLine(progress));
+    }
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
+ * The ML feature store's volume columns against their bars (N856). `check` cannot write. `correct`
+ * replaces them in the rows from `--from` (the first day the daily job made) and keeps the rows
+ * before; the companion's next pass writes the files again.
+ */
+async function mlFeatures(args: string[], home: string): Promise<number> {
+  const what = args[0];
+  const from = args.includes('--from') ? args[args.indexOf('--from') + 1] : undefined;
+  if (
+    (what !== 'check' && what !== 'correct') ||
+    (args.includes('--from') && !/^\d{4}-\d{2}-\d{2}$/.test(from ?? ''))
+  ) {
+    err('Usage: tm-companion ml-features <check|correct> [--from YYYY-MM-DD] [--json]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: what === 'check',
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const ml = await import('./lab-ml');
+    const { loadSeries } = await import('./lab');
+    if (what === 'correct' && !(await ml.keepsPriorMlRows(store.sql))) {
+      err(
+        'The running companion is older than this command and could not keep the rows before. Install this version first. Nothing was changed.',
+      );
+      return 3;
+    }
+    const write = what === 'correct';
+    const report = await ml.correctMlVolumes(store.sql, (id) => loadSeries(store.sql, id), {
+      ...(from ? { from } : {}),
+      write,
+    });
+    if (args.includes('--json')) out(JSON.stringify(report, null, 2));
+    else for (const line of ml.mlVolumeLines(report, write)) out(line);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+async function labCorrections(args: string[], home: string): Promise<number> {
+  const from =
+    flag(args, 'from') ?? new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+    err('Usage: tm-companion lab-corrections [--from YYYY-MM-DD] [--json]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: true,
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const c = await import('./lab-corrections');
+    if (!(await c.keepsCorrections(store.sql))) {
+      err('The running companion is older than this command and keeps no corrections.');
+      return 3;
+    }
+    const report = await c.barCorrections(store.sql, from);
+    if (args.includes('--json')) out(JSON.stringify(report, null, 2));
+    else for (const line of c.correctionLines(report)) out(line);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
+ * Where the ML and research readers take their daily bars from (`python -m lab.bars`, N866).
+ * Neither database is written; `switch` writes the small settings file the readers look at.
+ */
+async function labBars(args: string[], home: string): Promise<number> {
+  const what = args[0] ?? '';
+  if (
+    !['status', 'compare', 'switch'].includes(what) ||
+    (what === 'switch' && args[1] !== 'store' && args[1] !== 'lab')
+  ) {
+    err(
+      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--out FILE]',
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: true,
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+    const result = await runProcess(await ensurePython(home, out), ['-m', 'lab.bars', ...args], {
+      cwd: TRAINER_DIR,
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        TM_COMPANION_HOME: home,
+        DATABASE_URL: store.url,
+      },
+      log: out,
+    });
+    return result.code;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -1649,9 +1965,21 @@ async function main(argv: string[]): Promise<number> {
       return mlMeta(args, home);
     case 'ml-backup':
       return mlBackup(home, args);
+    case 'backtest-store':
+      return backtestStore(home, args);
+    case 'store-read':
+      return storeRead(args, home);
+    case 'lab-features':
+      return labFeatures(args, home);
+    case 'lab-bars':
+      return labBars(args, home);
+    case 'lab-corrections':
+      return labCorrections(args, home);
+    case 'ml-features':
+      return mlFeatures(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read|lab-features|ml-features|lab-corrections|lab-bars>',
       );
       return 2;
   }

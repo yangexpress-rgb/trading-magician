@@ -80,6 +80,35 @@ export interface BacktestRunSummaryDto {
     total: number;
     at: string;
   } | null;
+  /** N812: the runner that ran it (such as "Mac Studio") and its code commit; null if not recorded. */
+  ranOn: string | null;
+  ranCommit: string | null;
+  /**
+   * N820: a Studio run's companion commit, when the companion that ran it is not the engine's
+   * checkout; ranCommit stays the engine's, which parity compares. Null on Railway.
+   */
+  runnerCommit: string | null;
+  /** N817: the "Back tests run on" setting the run was claimed under; null while queued. */
+  claimedUnder: 'railway' | 'studio' | null;
+  /** N817 (ADR 0223): a Studio run's market-store version and data-through day; else null. */
+  storeVersion: string | null;
+  dataThrough: string | null;
+  /**
+   * N836: what the Mac Studio's store read for this run before it started, with the days, such as
+   * "daily bars for 2026-12-24 (KO)"; null when it held everything.
+   */
+  storeFetched: string | null;
+  /**
+   * N817: why a queued run waits while back tests run on the Mac Studio: `studio` (waiting for
+   * it) or `studio_offline` (it has not been in contact for 35 minutes); null when Railway's
+   * worker will take it, as it does a run that reads data the Studio does not serve (N836).
+   */
+  waitingFor: 'studio' | 'studio_offline' | null;
+  /**
+   * N836: a correction to what the run recorded, or (N851) why a run the Mac Studio had taken went
+   * to Railway; shown beside it, null for nearly every run.
+   */
+  runNote: string | null;
   /** N785: a failed run's cause (stopped responding, data or engine) and whether it was retried. */
   failure: RunFailure | null;
   /** N788: where the run's data came from: vendor, feed, adjustment and dates, as one label. */

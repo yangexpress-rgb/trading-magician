@@ -20,7 +20,7 @@ const KIND_TEXT: Record<NotificationKindDto, string> = {
   partial_fill: 'An order is partly filled',
   filled: 'An order is filled',
   stale_data: 'Prices go stale',
-  disconnect: 'A data feed or trading platform stops responding',
+  disconnect: 'A data feed or trading platform stops responding, or Alpaca refuses a key',
   risk_pause: 'A strategy is paused for safety',
   reconciliation_mismatch: 'Orders or positions disagree with the broker',
   billing: 'Your plan or payment changes',

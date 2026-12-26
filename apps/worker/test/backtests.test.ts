@@ -126,6 +126,20 @@ describe('back-test worker', () => {
     );
   });
 
+  it('records the runner and commit on the run and keeps them once it completes (N812)', async () => {
+    const run = await queueRun();
+    const runner = { name: 'Railway staging worker', commit: '1b3a625b' };
+    expect(
+      await processNextRun({ db: t.app.db, provider, workerId: 'w1', logger: quiet, runner }),
+    ).toBe('completed');
+    const done = await asUser((tx) => getBacktest(tx, run.id));
+    expect(done).toMatchObject({
+      status: 'completed',
+      ranOn: runner.name,
+      ranCommit: runner.commit,
+    });
+  });
+
   it('loads a 5-minute run as background work within the key budget (N178, ADR 0063)', async () => {
     const asked: { userId: string; background: boolean }[] = [];
     const factory = (id: string, run: { background: boolean }) => {
