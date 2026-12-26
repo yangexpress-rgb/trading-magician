@@ -685,6 +685,21 @@ def test_the_switch_moves_the_readers_only_on_an_exact_match(dbs, tmp_path: Path
         assert json.loads(settings.read_text()) == {"bar_source": "market_store", "outlook_bar_source": "lab"}
         lc.execute("delete from lab.bar where instrument_id = %s and day = '2025-01-07'", (U_AAA,))
         assert main(["switch", "store"]) == 3 and "1 only in the store" in capsys.readouterr().out
+        assert main(["switch", "store", "--accept-opens", "2024-12-20:5"]) == 3  # the exception covers opens alone
+        lc.execute("insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume, close_raw, volume_raw) "
+                   "select instrument_id, bar_size, '2025-01-07', %s, %s, %s, %s, volume, close_raw, volume_raw from lab.bar "
+                   "where instrument_id = %s and day = '2025-01-06'", (*[store_close("2025-01-07")] * 4, U_AAA))
+        assert main(["switch", "lab"]) == 0
+        # The owner's exception: opens that differ on one named day only, in at most so many instruments.
+        lc.execute("update lab.bar set open = open + 0.01 where instrument_id = %s and day = '2024-12-20'", (U_AAA,))
+        assert main(["switch", "store"]) == 3
+        assert main(["switch", "store", "--accept-opens", "2024-12-20:0"]) == 3
+        assert main(["switch", "store", "--accept-opens", "2024-12-23:5"]) == 3
+        capsys.readouterr()
+        assert main(["switch", "store", "--accept-opens", "2024-12-20:1"]) == 0
+        assert "Opens that differ on 2024-12-20 only (1, at most 1 accepted): AAA" in capsys.readouterr().out
+        lc.execute("update lab.bar set open = open + 0.01 where instrument_id = %s and day = '2024-12-23'", (U_AAA,))
+        assert main(["switch", "store", "--accept-opens", "2024-12-20:1"]) == 3  # a second day: refused
     assert main(["switch", "lab"]) == 0
     assert json.loads(settings.read_text()) == {"bar_source": "lab", "outlook_bar_source": "lab"}
 

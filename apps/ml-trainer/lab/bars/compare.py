@@ -300,10 +300,22 @@ def research_ids(lab_conn: Any) -> list[str]:
     ).fetchall()]
 
 
-def switch_blockers(result: dict[str, Any]) -> list[str]:
+def accepted_opens(result: dict[str, Any], day: str) -> list[str]:
+    """The instruments whose only difference in an open is on this day."""
+    return [r["symbol"] or r["instrument_id"] for r in result["reports"]
+            if (d := r["differs"].get("open")) and d["first"] == d["last"] == day]
+
+
+def switch_blockers(result: dict[str, Any], accept: tuple[str, int] | None = None) -> list[str]:
     """Why the research readers may not move to the store: they read open and close, so every
-    instrument must be there with the same days and exactly the same opens and closes."""
+    instrument must be there with the same days and exactly the same opens and closes.
+
+    ``accept`` is the owner's exception: opens that differ on that one day only, in at most that
+    many instruments. More of them than that and every one blocks."""
     out = []
+    accepted = set(accepted_opens(result, accept[0])) if accept else set()
+    if accept and len(accepted) > accept[1]:
+        accepted = set()
     for r in result["reports"]:
         name = r["symbol"] or r["instrument_id"]
         if r["error"]:
@@ -312,6 +324,8 @@ def switch_blockers(result: dict[str, Any]) -> list[str]:
         if r["only_lab"] or r["only_store"]:
             out.append(f"{name}: {len(r['only_lab'])} days only in lab.bar, {len(r['only_store'])} only in the store")
         for figure in ("open", "close"):
+            if figure == "open" and name in accepted:
+                continue
             if d := r["differs"].get(figure):
                 out.append(f"{name}: {figure} differs on {d['days']} days ({d['first']} to {d['last']})")
     return out
