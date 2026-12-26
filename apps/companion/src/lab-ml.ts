@@ -8,6 +8,8 @@ import {
   ML_ROW_DROP_ALERT_PCT,
   mlRowDrop,
   mlSectorOn,
+  sameFeature,
+  tolerancesText,
   type LabBarSeries,
   type LabCheckResult,
   type LabMlStore,
@@ -314,6 +316,8 @@ export interface MlVolumeDay {
   rows: number;
   /** Rows whose volume values differ from what the bars held now give. */
   differ: number;
+  /** N884: of those, rows with a value beyond T3's feature tolerance (0.1%, or 1e-6 near zero). */
+  beyond?: number;
 }
 
 /**
@@ -344,7 +348,7 @@ export async function correctMlVolumes(
     const index = new Map(series.days.map((day, i) => [day, i]));
     const rows: { day: string; v: string }[] = [];
     for (const row of stored) {
-      const d = days.get(row.day) ?? { day: row.day, rows: 0, differ: 0 };
+      const d = days.get(row.day) ?? { day: row.day, rows: 0, differ: 0, beyond: 0 };
       days.set(row.day, d);
       d.rows++;
       const i = index.get(row.day);
@@ -353,6 +357,8 @@ export async function correctMlVolumes(
       const now = at.map((c) => (cols[c] as Float64Array)[i] as number);
       if (at.every((c, k) => sameValue(v[c] as number, now[k] as number))) continue;
       d.differ++;
+      if (!at.every((c, k) => sameFeature(v[c] as number, now[k] as number)))
+        d.beyond = (d.beyond ?? 0) + 1;
       at.forEach((c, k) => (v[c] = now[k] as number));
       rows.push({ day: row.day, v: doubles(v) });
     }
@@ -388,7 +394,10 @@ export function mlVolumeLines(
 ): string[] {
   const n = (x: number) => x.toLocaleString('en-US');
   const differ = r.days.reduce((a, d) => a + d.differ, 0);
+  const beyond = r.days.reduce((a, d) => a + (d.beyond ?? d.differ), 0);
   return [
+    // N884: the check, as a gate, passes on T3's feature tolerance; exact says whether all were equal.
+    `${beyond === 0 ? 'PASSES' : 'STOPS'} on T3: ${n(beyond)} rows with a value beyond tolerance, ${n(differ - beyond)} within; exact: ${differ === 0 ? 'yes' : 'no'}. ${tolerancesText('t3')}`,
     `${n(r.days.reduce((a, d) => a + d.rows, 0))} stored ml_v1 rows compared with their bars, volume columns only.`,
     differ === 0
       ? 'All equal.'

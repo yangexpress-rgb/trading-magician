@@ -467,14 +467,22 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
         // The nightly check tells it, unless the days are explained (N879).
         const line = { symbol: 'MID', from: '2024-06-04', to: '2024-06-14', days: 9 };
         const night = membersReport(r);
-        expect(night).toMatchObject({ stays: 5, known: [], failed: null });
-        expect(night.differing).toHaveLength(3);
+        // N884: a company counted twice on two days of a year is within tolerance; seven are not.
+        const tolerated = {
+          symbol: 'MID and OLD',
+          from: '2024-06-04',
+          to: '2024-06-05',
+          days: 2,
+          why: 'Within tolerance: at most 2 such days a year (N884)',
+        };
+        expect(night).toMatchObject({ stays: 5, known: [tolerated], failed: null });
+        expect(night.differing).toHaveLength(2);
         expect(night.differing[0]).toEqual(line);
         expect(night.open[0]).toContain('sp500 MID 2024-06-04 to 2024-06-14, 9 days: other prices');
         const explained = [{ ...line, finding: 'other prices' as const, why: 'looked into' }];
         expect(membersReport(await indexDays(db, then, { ...input, explained }))).toMatchObject({
-          differing: [{ days: 2 }, { days: 7 }],
-          known: [{ ...line, why: 'looked into' }],
+          differing: [{ days: 7 }],
+          known: [{ ...line, why: 'looked into' }, tolerated],
         });
         throw new Error('rolled back');
       })
@@ -562,7 +570,8 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     expect(sent.at(-1)?.prices?.fiveMinute?.stocks).toBe(4);
     expect(sent.at(-1)?.activity).toBeNull();
 
-    fault = { symbol: 'LOW', by: 0.001 };
+    // 1%: beyond T1's tolerance on every bar of the session (N884).
+    fault = { symbol: 'LOW', by: 0.05 };
     now = new Date('2024-06-16T02:00:00Z');
     const r = await updateNightly(ctx());
     expect(r.errors).toEqual([]);
@@ -611,8 +620,31 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     expect(log.some((l) => l.startsWith('  DIFFERS'))).toBe(false);
   });
 
-  it('finds a daily bar the factors no longer explain', async () => {
+  it('passes a difference within tolerance, counts it, and says whether it was exact (N884)', async () => {
     dailyFault = { symbol: 'MID', by: 0.01 };
+    log.length = 0;
+    await updateNightly(ctx());
+    dailyFault = null;
+    expect(sent.at(-1)!.prices).toMatchObject({
+      differing: 0,
+      differences: [],
+      known: { tolerance: { within: 18, allowed: 0, passed: true, drift: expect.any(String) } },
+    });
+    expect(log.some((l) => l.includes('PASSES on T1'))).toBe(true);
+  });
+
+  it('stops a stock with more than five bars beyond tolerance, however few bars that is overall', async () => {
+    // Like LLL: one stock's bars far off, a small part of all bars compared.
+    dailyFault = { symbol: 'MID', by: 5 };
+    await updateNightly(ctx());
+    dailyFault = null;
+    const prices = sent.at(-1)!.prices!;
+    expect(prices.known?.tolerance).toMatchObject({ passed: false });
+    expect(prices.known?.tolerance?.line).toMatch(/^STOPS on T1.*MID \(18\)/);
+  });
+
+  it('finds a daily bar the factors no longer explain', async () => {
+    dailyFault = { symbol: 'MID', by: 5 };
     await updateNightly(ctx());
     dailyFault = null;
     expect(sent.at(-1)!.prices!.differences.map((d) => [d.symbol, d.series, d.bars])).toEqual([

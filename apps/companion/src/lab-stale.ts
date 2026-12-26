@@ -3,6 +3,8 @@ import {
   LAB_LIBRARY_VERSION,
   labColumns,
   rowDifferences,
+  sameFeature,
+  tolerancesText,
   type LabBarSeries,
 } from '@tm/domain';
 import type postgres from 'postgres';
@@ -27,6 +29,8 @@ export interface StaleStock {
   differ: number;
   /** Rows dated on a day the stored bars don't have. */
   noBar: number;
+  /** N884: rows with a value beyond T3's feature tolerance (the repair still takes every row that differs). */
+  beyond?: number;
   first: string;
   last: string;
   /** Already marked, so the next lab pass replaces it. */
@@ -72,19 +76,20 @@ export async function staleFeatures(
     const at = new Map(series.days.map((day, i) => [day, i]));
     const off: string[] = [];
     let noBar = 0;
+    let beyond = 0;
     for (const row of rows) {
       const i = at.get(row.day);
       if (i === undefined) {
         noBar++;
         off.push(row.day);
-      } else if (
-        rowDifferences(
-          row.v.map((x) => x ?? NaN),
-          values.map((col) => col[i] as number),
-          STALE_TOLERANCE,
-        ).length > 0
-      )
-        off.push(row.day);
+      } else {
+        const now = values.map((col) => col[i] as number);
+        const v = row.v.map((x) => x ?? NaN);
+        if (rowDifferences(v, now, STALE_TOLERANCE).length > 0) {
+          off.push(row.day);
+          if (v.some((x, k) => !sameFeature(x, now[k] ?? NaN))) beyond++;
+        }
+      }
     }
     report.stocks++;
     report.rows += rows.length;
@@ -94,6 +99,7 @@ export async function staleFeatures(
         rows: rows.length,
         differ: off.length - noBar,
         noBar,
+        beyond,
         first: off[0] as string,
         last: off[off.length - 1] as string,
       });
@@ -148,7 +154,11 @@ export function staleLines(report: StaleReport): string[] {
   const n = (x: number) => x.toLocaleString('en-US');
   const differ = report.stale.reduce((a, s) => a + s.differ, 0);
   const noBar = report.stale.reduce((a, s) => a + s.noBar, 0);
+  const beyond = report.stale.reduce((a, s) => a + (s.beyond ?? s.differ), 0);
   return [
+    // N884: the check, as a gate, passes on T3's feature tolerance; a row without its bar stops.
+    `${beyond + noBar === 0 ? 'PASSES' : 'STOPS'} on T3: ${n(beyond)} rows with a value beyond tolerance, ` +
+      `${n(differ - beyond)} within, ${n(noBar)} without a bar; exact: ${differ + noBar === 0 ? 'yes' : 'no'}. ${tolerancesText('t3')}`,
     `${n(report.rows)} stored feature rows of ${n(report.stocks)} stocks compared with their bars.`,
     differ + noBar === 0
       ? 'All equal.'

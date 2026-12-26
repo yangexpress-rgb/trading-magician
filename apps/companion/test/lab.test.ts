@@ -541,7 +541,8 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       expect(clean.stale).toEqual([]);
       const [all] = await sql<{ n: number }[]>`select count(*)::int as n from lab.feature`;
       expect(clean).toMatchObject({ stocks: 27, rows: all!.n });
-      expect(staleLines(clean)[1]).toBe('All equal.');
+      expect(staleLines(clean)[0]).toMatch(/^PASSES on T3: 0 rows .*exact: yes\./);
+      expect(staleLines(clean)[2]).toBe('All equal.');
 
       // As a store from before N839: bars rounded on a new factor, features and mark left alone.
       await sql`
@@ -555,7 +556,10 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       const found = await check();
       expect(found.stale.map((s) => [s.symbol, s.noBar, s.marked])).toEqual([['S09', 0, false]]);
       expect(found.stale[0]!.differ).toBeGreaterThan(1_000);
-      expect(staleLines(found)[2]).toMatch(/^ {2}S09: [\d,]+ of 2,\d{3} rows, 2016-/);
+      expect(staleLines(found)[0]).toMatch(
+        /^STOPS on T3: [\d,]+ rows with a value beyond tolerance/,
+      );
+      expect(staleLines(found)[3]).toMatch(/^ {2}S09: [\d,]+ of 2,\d{3} rows, 2016-/);
       await expect(markStale(reader!.sql, found.stale)).rejects.toThrow(/read-only/);
 
       expect(await hasMark(sql)).toBe(true);
@@ -975,7 +979,8 @@ describe.skipIf(isRoot)('Pattern Lab data lake and features (N741)', () => {
       ['2026-12-21', 1],
     ]);
     expect(await rowOf('2026-12-18')).toEqual(before);
-    expect(mlVolumeLines(found, false)[1]).toBe('2 rows of 1 instruments differ.');
+    expect(mlVolumeLines(found, false)[0]).toMatch(/^(PASSES|STOPS) on T3: .*exact: no\./);
+    expect(mlVolumeLines(found, false)[2]).toBe('2 rows of 1 instruments differ.');
 
     // Only from the day asked for.
     const later = await correctMlVolumes(sql, load, { from: '2026-12-21', write: true });

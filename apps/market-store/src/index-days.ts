@@ -4,9 +4,13 @@ import {
   MARKET_STORE_DIFFERENCES_MAX,
   type MarketStorePriceCheck,
   NDX_PERIODS,
+  oneSideWithin,
   type PriceSegment,
   priceSourceOf,
+  samePrice,
+  sameVolume,
   SP500_PERIODS,
+  TOLERANCES,
   tradingDays,
 } from '@tm/domain';
 import type { VendorBar } from './adjust';
@@ -183,7 +187,8 @@ interface Bar {
   v: number;
 }
 const FIELDS = ['o', 'h', 'l', 'c'] as const;
-const samePrices = (a: Bar, b: Bar) => FIELDS.every((f) => a[f] === b[f]);
+/** N884: prices the same within T1's tolerance (the larger of $0.01 and 0.1%). */
+const samePrices = (a: Bar, b: Bar) => FIELDS.every((f) => samePrice(a[f], b[f]));
 
 /**
  * One stay's days (pure). `answers` are Alpaca's bars as of each day it was asked, the most telling
@@ -210,7 +215,7 @@ export function stayDays(
       };
     if (!samePrices(own, first))
       return { day, finding: 'other prices', detail: `stored close ${own.c}, Alpaca's ${first.c}` };
-    if (!given.some((g) => g.v === own.v))
+    if (!given.some((g) => sameVolume(g.v, own.v)))
       return { day, finding: 'volume', detail: `stored ${own.v}, Alpaca's ${first.v}` };
     return { day, finding: 'right', detail: '' };
   });
@@ -440,7 +445,31 @@ export async function indexDays(
       (input.explained ?? EXPLAINED_DAYS).find(
         (e) => e.symbol === r.symbol && e.finding === r.finding && e.from <= r.from && r.to <= e.to,
       )?.why ?? null;
+  tolerateDays(ranges);
   return { from: input.from, to: input.to, groups, stays, right, ranges, requests };
+}
+
+/** Findings a membership may have a few days of a year within T1 (N884). */
+const TOLERATED: readonly DayRange['finding'][] = ['missing', 'only in the store', 'twice'];
+
+/**
+ * N884 (ADR 0225): a membership's missing days, days only the store has and days its company is
+ * counted twice pass while there are at most `membershipDaysPerYear` of them in any calendar year
+ * (all such findings of that ticker together). Another company's prices still stop at once.
+ */
+export function tolerateDays(ranges: DayRange[]): void {
+  const by = new Map<string, DayRange[]>();
+  for (const r of ranges)
+    if (!r.why && TOLERATED.includes(r.finding)) {
+      const key = `${r.group}|${r.symbol}`;
+      by.set(key, [...(by.get(key) ?? []), r]);
+    }
+  const limit = TOLERANCES.t1.membershipDaysPerYear;
+  for (const list of by.values()) {
+    const days = list.flatMap((r) => tradingDays(r.from, r.to));
+    if (oneSideWithin(days, TOLERANCES, limit))
+      for (const r of list) r.why = `Within tolerance: at most ${limit} such days a year (N884)`;
+  }
 }
 
 const daysIn = (ranges: readonly DayRange[]) => ranges.reduce((n, r) => n + r.days, 0);

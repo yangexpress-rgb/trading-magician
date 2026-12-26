@@ -1,10 +1,19 @@
 #!/usr/bin/env -S npx tsx
 import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { gzipSync } from 'node:zlib';
-import { addDays, nyDate, PRICE_SOURCES } from '@tm/domain';
+import {
+  addDays,
+  compareBacktestPair,
+  nyDate,
+  pairSideFrom,
+  PRICE_SOURCES,
+  priceGate,
+  tolerancesText,
+  type BacktestRecord,
+} from '@tm/domain';
 import { COMPARE_SAMPLE, ROUNDING_CANDIDATES, runCompare } from './compare';
 import {
   companionHome,
@@ -53,6 +62,7 @@ import {
   backfillDaily,
   backfillMinute,
   backfillOptions,
+  everyStockStops,
   mirrorChains,
   mirrorIndices,
   lastFinalDay,
@@ -73,13 +83,15 @@ import {
 } from './report';
 import { must } from './util';
 import { FORMER_MEMBERS, memberBars } from './companies';
-import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
+import { exactFive, FIVE_MIN_SAMPLE, gateFive, runCompareFive } from './compare-5m';
 import {
+  gateOf,
   mismatchCsv,
   mismatchText,
   offCsv,
   offText,
   runWide,
+  withinBars,
   type SeriesResult,
 } from './compare-wide';
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
@@ -133,6 +145,9 @@ import { scopeInstruments } from './universe';
  *                                  tickers two companies had: --check asks Alpaca's asset records
  *                                  about each, --split gives the former companies their own
  *                                  instruments (N837)
+ *   compare-runs A.json B.json     T2 (N884): a back test run two ways (each file as the app's
+ *                                  get_backtest gives it, every cycle), compared on tolerance;
+ *                                  reads files only, exit 1 when the pair stops
  *   compare [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's adjusted bars against the store's computed ones
  *   compare --wide [--offline]     every stock's adjusted daily bars as the store works them out
@@ -361,7 +376,13 @@ async function compareWide(
   out(
     `Report: ${name}.json; every stock that differs: ${name}-stocks.csv; the figures: ${name}.csv`,
   );
-  return mismatches.length || report.fiveMinute?.notHeld.length ? 2 : 0;
+  // N884: the check passes on T1, not on an exact match; whether it was exact is still said.
+  const gate = gateOf(parts);
+  out(
+    `${gate.line} ${withinBars(mismatches)} bars within tolerance; exact: ${mismatches.length ? 'no' : 'yes'}.`,
+  );
+  out(tolerancesText('t1'));
+  return !gate.passed || report.fiveMinute?.notHeld.length ? 2 : 0;
 }
 
 /** `compare --explain` (N861): what differing daily figures are worked out from; only reads. */
@@ -560,7 +581,7 @@ async function main(argv: string[]): Promise<number> {
           ...(symbols?.length ? { symbols } : {}),
         });
         out(`Store version ${r.version} done.`);
-        return r.check.open.length || r.factors.keptFormer.length ? 2 : 0;
+        return everyStockStops(r.check) || r.factors.keptFormer.length ? 2 : 0;
       });
     }
     case 'backfill-minute': {
@@ -674,6 +695,7 @@ async function main(argv: string[]): Promise<number> {
         out(
           `${hourly ? '30-minute' : '5-minute'} bars: ${r.identical}/${r.compared} identical to Alpaca's (${r.onlyAlpaca} only at Alpaca, ${r.onlyStore} only built); fields differing: ${JSON.stringify(r.differing)}.`,
         );
+        out(`${gateFive(r).line} Exact: ${exactFive(r) ? 'yes' : 'no'}. ${tolerancesText('t1')}`);
         if (hourly) {
           out(`Report: ${file}`);
           return r.recommended === 'aggregate' ? 0 : 2;
@@ -857,8 +879,19 @@ async function main(argv: string[]): Promise<number> {
                 `(${s.dailyBars} daily bars, ${s.actions} actions), instrument ${s.holder} the one since`,
             );
         }
-        return r.everyStock?.open.length || r.keptFormer.length ? 2 : 0;
+        return everyStockStops(r.everyStock) || r.keptFormer.length ? 2 : 0;
       });
+    }
+    case 'compare-runs': {
+      // No store and no request: two files in, a verdict out (N884).
+      const files = rest.filter((x) => !x.startsWith('--'));
+      if (files.length !== 2) throw new Error('compare-runs takes two files: A.json B.json');
+      const side = async (file: string) =>
+        pairSideFrom(JSON.parse(await readFile(resolve(file), 'utf8')) as BacktestRecord);
+      const r = compareBacktestPair(await side(files[0] as string), await side(files[1] as string));
+      out(tolerancesText('t2'));
+      out(r.line);
+      return r.passed ? 0 : 1;
     }
     case 'status': {
       // Reports; starts nothing.
@@ -991,6 +1024,17 @@ async function main(argv: string[]): Promise<number> {
         out(
           `End to end: ${identical}/${report.series.length} series identical (bars and data version).`,
         );
+        // N884: the end-to-end check passes on T1; a data version that differs is information only.
+        const failedSeries = report.series.some((s) => s.beyond < 0);
+        const gate = priceGate(
+          report.series.reduce((a, s) => a + Math.max(s.bars.vendor, s.bars.store), 0),
+          new Map(
+            report.series
+              .filter((s) => s.beyond > 0)
+              .map((s) => [`${s.symbol} ${s.adjustment}`, s.beyond]),
+          ),
+        );
+        out(`${gate.line} Exact: ${identical === report.series.length ? 'yes' : 'no'}.`);
         out(`Report: ${file}`);
         if (f.has('apply') && report.recommended) {
           const c = ROUNDING_CANDIDATES.find((x) => x.label === report.recommended);
@@ -1003,7 +1047,7 @@ async function main(argv: string[]): Promise<number> {
             out(`Settings now round prices to ${c.rounding.priceDecimals ?? 'full precision'}.`);
           }
         }
-        return identical === report.series.length ? 0 : 2;
+        return gate.passed && !failedSeries ? 0 : 2;
       });
     }
     case 'sources': {
@@ -1017,7 +1061,7 @@ async function main(argv: string[]): Promise<number> {
               `  ${c.symbol}: instrument ${c.instrumentId}` +
                 (c.moved ? `; ${c.moved.dailyBars} daily bars moved to ${c.moved.symbol}` : ''),
             );
-          return r.everyStock.open.length || r.keptFormer.length ? 2 : 0;
+          return everyStockStops(r.everyStock) || r.keptFormer.length ? 2 : 0;
         });
       const now = new Date();
       const vendor = await vendorFor(e, true);

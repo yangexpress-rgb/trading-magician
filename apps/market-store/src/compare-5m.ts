@@ -1,3 +1,4 @@
+import { oneSideWithin, priceGate, samePrice, sameVolume, type PriceGate } from '@tm/domain';
 import type { VendorBar } from './adjust';
 import type { Sql } from './db';
 import {
@@ -15,7 +16,8 @@ import type { IntradayVendor } from './vendor';
  * `compare-5m` (N818): Alpaca's own raw 5Min bars for a sample against the
  * 5-minute bars the store builds from its 1-minute bars. Every field must be
  * equal (the app's data version is a digest of the whole JSON, VWAP and trade
- * count included) for `aggregate` to stand in for Alpaca's; otherwise back
+ * count included) for `aggregate` to stand in for Alpaca's: a choice of source,
+ * which N884 keeps exact, with T1's verdict reported beside it; otherwise back
  * tests read Alpaca's stored 5Min bars (`fiveMinuteSource: stored`, after
  * `backfill-minute --series 5m`). It reads; it writes nothing to the store.
  *
@@ -33,6 +35,12 @@ export interface FiveMinuteStudy {
   onlyStore: number;
   /** Bars differing per field. */
   differing: Record<(typeof FIELDS)[number], number>;
+  /**
+   * N884: per stock, bars with a figure not the same within T1 (prices and VWAP as prices, volume
+   * and trade count as volumes), and the days held by one side only.
+   */
+  beyond: Record<string, number>;
+  oneSide: Record<string, string[]>;
   samples: {
     symbol: string;
     t: string;
@@ -59,23 +67,34 @@ export function compareFiveMinute(
     const b = mine.get(t);
     if (!b) {
       study.onlyAlpaca += 1;
+      (study.oneSide[symbol] ??= []).push(t);
       continue;
     }
     study.compared += 1;
     let same = true;
+    let near = true;
     for (const f of FIELDS) {
       const x = a[f] ?? null;
       const y = asNum(b[f]);
       if (x !== y) {
         same = false;
+        // VWAP is a price and the trade count a count: both within T1 too, since a back test may
+        // read the bars' VWAP and the source chosen here must change no result.
+        near &&=
+          x !== null && y !== null && (f === 'v' || f === 'n' ? sameVolume(x, y) : samePrice(x, y));
         study.differing[f] += 1;
         if (study.samples.length < 20)
           study.samples.push({ symbol, t, field: f, alpaca: x, store: y });
       }
     }
     if (same) study.identical += 1;
+    if (!near) study.beyond[symbol] = (study.beyond[symbol] ?? 0) + 1;
   }
-  for (const t of mine.keys()) if (!seen.has(t)) study.onlyStore += 1;
+  for (const t of mine.keys())
+    if (!seen.has(t)) {
+      study.onlyStore += 1;
+      (study.oneSide[symbol] ??= []).push(t);
+    }
   return study;
 }
 
@@ -85,14 +104,30 @@ export const emptyStudy = (): FiveMinuteStudy => ({
   onlyAlpaca: 0,
   onlyStore: 0,
   differing: { o: 0, h: 0, l: 0, c: 0, v: 0, n: 0, vw: 0 },
+  beyond: {},
+  oneSide: {},
   samples: [],
 });
 
-/** The 5-minute source that matches Alpaca on the sample. */
+/** T1's pass rule over the sample (N884): bars beyond tolerance, and one-sided days past two a year. */
+export function gateFive(s: FiveMinuteStudy): PriceGate {
+  const off = new Map(Object.entries(s.beyond));
+  for (const [symbol, days] of Object.entries(s.oneSide))
+    if (!oneSideWithin(days)) off.set(symbol, (off.get(symbol) ?? 0) + days.length);
+  return priceGate(s.compared + s.onlyAlpaca + s.onlyStore, off);
+}
+
+/** Whether every field of every bar was equal. */
+export const exactFive = (s: FiveMinuteStudy): boolean =>
+  s.compared > 0 && s.identical === s.compared && s.onlyAlpaca === 0 && s.onlyStore === 0;
+
+/**
+ * The 5-minute source that matches Alpaca on the sample. N884 leaves this exact: it is no gate but
+ * the choice of what back tests read (`--apply` writes it), and a tolerance here could change a
+ * result. `gateFive` says beside it whether the built bars pass T1.
+ */
 export const recommendFive = (s: FiveMinuteStudy): 'aggregate' | 'stored' =>
-  s.compared > 0 && s.identical === s.compared && s.onlyAlpaca === 0 && s.onlyStore === 0
-    ? 'aggregate'
-    : 'stored';
+  exactFive(s) ? 'aggregate' : 'stored';
 
 export async function runCompareFive(
   sql: Sql,

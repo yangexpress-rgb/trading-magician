@@ -682,13 +682,18 @@ def test_days_long_after_the_index_are_told_apart_from_missing_ones() -> None:
         rep = compare_instrument(lb.Ref("i", "ESRX", members=members), [*store, *map(row, extra)], store, [], "2026-12-24")
         return switch_blockers({"reports": [vars(rep)]}, Accept(**accept))
 
-    assert blockers(ended, ["2020-03-02"]) == ["ESRX: 1 days only in lab.bar, more than 100 days after it left the index, 0 only in the store"]
-    assert blockers(ended, ["2020-03-02"], after_membership=1) == []
+    # N884: two days a year held by one side only are within tolerance, three are not.
+    assert blockers(ended, ["2020-03-02", "2020-03-03"]) == []
+    late = ["2020-03-02", "2020-03-03", "2020-03-04"]
+    found = blockers(ended, late)
+    assert found[0] == "ESRX: 3 days only in lab.bar, more than 100 days after it left the index, 0 only in the store"
+    assert found[-1].startswith("STOPS on T1")
+    assert blockers(ended, late, after_membership=1) == []
     # A day a trade could still need, or a member's own day, is never covered.
-    assert blockers(ended, ["2019-01-02", "2020-03-02"], after_membership=1) and blockers(member, ["2020-03-02"], after_membership=1)
+    assert blockers(ended, ["2019-01-02", *late], after_membership=1) and blockers(member, late, after_membership=1)
 
 
-def test_the_switch_moves_the_readers_only_on_an_exact_match(dbs, tmp_path: Path, monkeypatch, capsys) -> None:
+def test_the_switch_moves_the_readers_only_within_tolerance(dbs, tmp_path: Path, monkeypatch, capsys) -> None:
     import psycopg
     from lab.bars.__main__ import main
 
@@ -703,7 +708,7 @@ def test_the_switch_moves_the_readers_only_on_an_exact_match(dbs, tmp_path: Path
         # lab.bar has not applied the last dividend: one close differs, and nothing moves.
         assert main(["switch", "store"]) == 3
         out = capsys.readouterr().out
-        assert "AAA: close differs on" in out and "Not switched" in out and settings.read_text() == before
+        assert "AAA: close differs beyond tolerance on" in out and "Not switched" in out and settings.read_text() == before
         for d in DAYS:
             px = store_close(d)
             lc.execute("update lab.bar set open = %s, high = %s, low = %s, close = %s where instrument_id = %s and day = %s", (px, px, px, px, U_AAA, d))
@@ -712,22 +717,32 @@ def test_the_switch_moves_the_readers_only_on_an_exact_match(dbs, tmp_path: Path
         assert main(["switch", "store", "--out", str(tmp_path / "r.json")]) == 0
         assert json.loads((tmp_path / "r.json").read_text())["verdicts"] == {"prices identical, volume differs": 1}
         assert json.loads(settings.read_text()) == {"bar_source": "market_store", "outlook_bar_source": "lab"}
+        # N884: one day held by one side only is within tolerance (two a year are); three are not.
         lc.execute("delete from lab.bar where instrument_id = %s and day = '2025-01-07'", (U_AAA,))
-        assert main(["switch", "store"]) == 3 and "1 only in the store" in capsys.readouterr().out
+        assert main(["switch", "store"]) == 0
+        assert main(["switch", "lab"]) == 0
+        lc.execute("create temp table gone as select * from lab.bar where instrument_id = %s and day in ('2025-01-03', '2025-01-06')", (U_AAA,))
+        lc.execute("delete from lab.bar where instrument_id = %s and day in ('2025-01-03', '2025-01-06')", (U_AAA,))
+        capsys.readouterr()
+        assert main(["switch", "store"]) == 3 and "3 only in the store" in capsys.readouterr().out
         assert main(["switch", "store", "--accept-opens", "2024-12-20:5"]) == 3  # the exception covers opens alone
+        lc.execute("insert into lab.bar select * from gone")
         lc.execute("insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume, close_raw, volume_raw) "
                    "select instrument_id, bar_size, '2025-01-07', %s, %s, %s, %s, volume, close_raw, volume_raw from lab.bar "
                    "where instrument_id = %s and day = '2025-01-06'", (*[store_close("2025-01-07")] * 4, U_AAA))
+        # An open one cent off is within tolerance: no exception is needed.
+        lc.execute("update lab.bar set open = open + 0.01 where instrument_id = %s and day = '2024-12-20'", (U_AAA,))
+        assert main(["switch", "store"]) == 0
         assert main(["switch", "lab"]) == 0
         # The owner's exception: opens that differ on one named day only, in at most so many instruments.
-        lc.execute("update lab.bar set open = open + 0.01 where instrument_id = %s and day = '2024-12-20'", (U_AAA,))
+        lc.execute("update lab.bar set open = open + 0.99 where instrument_id = %s and day = '2024-12-20'", (U_AAA,))
         assert main(["switch", "store"]) == 3
         assert main(["switch", "store", "--accept-opens", "2024-12-20:0"]) == 3
         assert main(["switch", "store", "--accept-opens", "2024-12-23:5"]) == 3
         capsys.readouterr()
         assert main(["switch", "store", "--accept-opens", "2024-12-20:1"]) == 0
         assert "Opens that differ on 2024-12-20 only (1, at most 1 accepted): AAA" in capsys.readouterr().out
-        lc.execute("update lab.bar set open = open + 0.01 where instrument_id = %s and day = '2024-12-23'", (U_AAA,))
+        lc.execute("update lab.bar set open = open + 1 where instrument_id = %s and day = '2024-12-23'", (U_AAA,))
         assert main(["switch", "store", "--accept-opens", "2024-12-20:1"]) == 3  # a second day: refused
         # Every open and close by one ratio: the same returns, only on the owner's word.
         for d in DAYS:

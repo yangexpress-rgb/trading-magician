@@ -1,5 +1,12 @@
 import { createAlpacaHistory, type AlpacaClient } from '@tm/alpaca';
-import type { BarRequest, BarSeries, PriceAdjustment } from '@tm/domain';
+import {
+  oneSideWithin,
+  samePrice,
+  sameVolume,
+  type BarRequest,
+  type BarSeries,
+  type PriceAdjustment,
+} from '@tm/domain';
 import Decimal from 'decimal.js';
 import {
   adjustBars,
@@ -170,6 +177,9 @@ export interface SeriesCheck {
   sameVersion: boolean;
   bars: { vendor: number; store: number };
   differing: number;
+  /** N884: bars not the same within T1's tolerance (of `differing`), and whether all were equal. */
+  beyond: number;
+  exact: boolean;
   firstDiffering: string | null;
   sameWarnings: boolean;
   error?: string;
@@ -184,6 +194,15 @@ const sameBar = (a: BarSeries['bars'][number], b: BarSeries['bars'][number]) =>
   a.close.eq(b.close) &&
   a.volume.eq(b.volume);
 
+const near = (a: BarSeries['bars'][number], b: BarSeries['bars'][number]) =>
+  a.start === b.start &&
+  a.end === b.end &&
+  samePrice(a.open.toNumber(), b.open.toNumber()) &&
+  samePrice(a.high.toNumber(), b.high.toNumber()) &&
+  samePrice(a.low.toNumber(), b.low.toNumber()) &&
+  samePrice(a.close.toNumber(), b.close.toNumber()) &&
+  sameVolume(a.volume.toNumber(), b.volume.toNumber());
+
 /** Two series as the back tester would see them (pure). */
 export function compareSeries(
   symbol: string,
@@ -193,27 +212,36 @@ export function compareSeries(
 ): SeriesCheck {
   const byStart = new Map(store.bars.map((b) => [b.start, b]));
   let differing = 0;
+  let beyond = 0;
+  const oneSide: string[] = [];
   let first: string | null = null;
   for (const b of vendor.bars) {
     const s = byStart.get(b.start);
     if (!s || !sameBar(b, s)) {
       differing += 1;
       first ??= b.start;
+      if (!s) oneSide.push(b.start);
+      else if (!near(b, s)) beyond += 1;
     }
   }
   const vendorStarts = new Set(vendor.bars.map((b) => b.start));
   for (const s of store.bars) {
     if (!vendorStarts.has(s.start)) {
       differing += 1;
+      oneSide.push(s.start);
       if (!first || s.start < first) first = s.start;
     }
   }
+  // Days held by one side only are the same within T1 while at most two a year are (N884).
+  if (!oneSideWithin(oneSide)) beyond += oneSide.length;
   return {
     symbol,
     adjustment,
     sameVersion: vendor.dataVersion === store.dataVersion,
     bars: { vendor: vendor.bars.length, store: store.bars.length },
     differing,
+    beyond,
+    exact: differing === 0 && vendor.dataVersion === store.dataVersion,
     firstDiffering: first,
     sameWarnings: JSON.stringify(vendor.warnings) === JSON.stringify(store.warnings),
   };
@@ -329,6 +357,8 @@ export async function runCompare(
           sameVersion: false,
           bars: { vendor: 0, store: 0 },
           differing: -1,
+          beyond: -1,
+          exact: false,
           firstDiffering: null,
           sameWarnings: false,
           error: e instanceof Error ? e.message : String(e),

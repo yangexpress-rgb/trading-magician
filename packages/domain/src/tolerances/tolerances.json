@@ -1,0 +1,41 @@
+{
+  "spec": "comparison_tolerance_spec_v1 (owner's decision, 2026-12-26), N884, ADR 0225",
+  "t1": {
+    "about": "Prices and volumes from two sources or two readings: the store against Alpaca, research readers against the store, a re-read against the first read.",
+    "priceAbs": 0.01,
+    "priceRel": 0.001,
+    "volumeRel": 0.01,
+    "oneSideDaysPerYear": 2,
+    "barsSameShare": 0.9999,
+    "barsOffPerStock": 5,
+    "membershipDaysPerYear": 2
+  },
+  "t2": {
+    "about": "A back test run two ways: Railway against the Mac Studio, or before against after a change to the store, engine or companion.",
+    "equityRel": 0.01,
+    "drawdownPoints": 1,
+    "tradesOffShare": 0.02,
+    "tradesOffAlways": 1
+  },
+  "t3": {
+    "about": "Model, discovery and outlook reruns.",
+    "probabilityPoints": 0.5,
+    "probabilitySide": 50,
+    "discoverySameShare": 0.999,
+    "discoverySharedTrades": 0.5,
+    "featureRel": 0.001,
+    "featureAbs": 0.000001,
+    "scoreAbs": 0.005
+  },
+  "drift": {
+    "about": "The nightly report notes, without stopping, a count within tolerance above this multiple of the seven nights before.",
+    "nights": 7,
+    "multiple": 2
+  },
+  "exact": [
+    "No-look-ahead tests and sealed dates",
+    "Positions, orders and cash against the broker",
+    "Hashes that identify a frozen definition or a file",
+    "Studies already frozen keep the rules they were frozen with (HMM regime, overnight, volume profile)"
+  ]
+}
