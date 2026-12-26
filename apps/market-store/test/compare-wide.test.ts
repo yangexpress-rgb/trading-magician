@@ -1,3 +1,4 @@
+import { ownAdjustment } from '@tm/alpaca';
 import type { MarketStoreCoveragePush } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Adjustment, VendorBar } from '../src/adjust';
@@ -28,7 +29,6 @@ import {
   isOff,
   memberBars,
   membersCheck,
-  ownAdjustment,
   memberStretches,
   stretchCsv,
   stretchText,
@@ -563,7 +563,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     list[7]!.served = list[7]!.served.map((p) => p * 1.02);
     expect(ownAdjustment(list).moves).toEqual(moves);
     expect(ownAdjustment(list).factors.get('2024-07-08')).toBe(1);
-    expect(ownAdjustment([])).toEqual({ factors: new Map(), moves: [] });
+    expect(ownAdjustment([])).toEqual({ factors: new Map(), moves: [], level: 1 });
   });
 
   it('counts days only one side has, and volumes apart from prices (N877)', () => {

@@ -1,3 +1,4 @@
+import { ownAdjustment, type OwnMove } from '@tm/alpaca';
 import {
   addDays,
   MARKET_STORE_DIFFERENCES_MAX,
@@ -8,7 +9,6 @@ import type { Adjustment, VendorBar } from './adjust';
 import type { Sql } from './db';
 import { nyDayStart } from './intraday';
 import { ownerOn, tickerOwners, withFormers, type TickerOwners } from './owners';
-import { overlap, priceRanges, type PriceDay, type Range } from './served';
 import type { IntradayVendor, MarketDataVendor } from './vendor';
 
 /**
@@ -472,60 +472,6 @@ const nyMinute = (t: string): number => {
   const [h, m] = NY_TIME.format(new Date(t)).split(':');
   return Number(h) * 60 + Number(m);
 };
-
-/** Days running that must leave a constant before it counts as moved: one bad bar is no event. */
-const MOVED_DAYS = 3;
-
-/** Where an adjusted series' constant moves: prices before `day` are multiplied by `ratio`. */
-export interface OwnMove {
-  day: string;
-  ratio: number;
-}
-
-/**
- * A former member's own adjustment, by day (pure). Asked for a ticker as of a day, Alpaca gives that
- * company's raw bars, but adjusts them for what the ticker's later owner did too: Paramount's come
- * back a thousand times too high. Those later events multiply every day alike, so they go when the
- * last day is set to 1; what then moves the constant are the company's own splits and dividends.
- */
-export function ownAdjustment(days: readonly PriceDay[]): {
-  factors: Map<string, number>;
-  moves: OwnMove[];
-} {
-  const ranges = days.map((d) => overlap(priceRanges(d), 0));
-  const meets = (a: Range | null | undefined, b: Range) => !!a && a.lo <= b.hi && a.hi >= b.lo;
-  const stretches: { from: number; at: Range }[] = [];
-  let now: Range | null = null;
-  for (let k = days.length - 1; k >= 0; k--) {
-    const r = ranges[k];
-    if (!r) continue;
-    if (now && meets(r, now)) now = { lo: Math.max(now.lo, r.lo), hi: Math.min(now.hi, r.hi) };
-    else {
-      const next = ranges.slice(Math.max(0, k - MOVED_DAYS + 1), k + 1);
-      const held: Range | null = now;
-      if (held && next.some((x) => meets(x, held))) continue;
-      now = { lo: r.lo, hi: r.hi };
-      stretches.push({ from: k, at: now });
-    }
-    (stretches.at(-1) as { at: Range }).at = now;
-  }
-  const middle = (r: Range) => (r.lo + r.hi) / 2;
-  const last = stretches[0] ? middle(stretches[0].at) : 1;
-  const factors = new Map<string, number>();
-  const moves: OwnMove[] = [];
-  stretches.forEach((s, i) => {
-    const factor = middle(s.at) / last;
-    const before = stretches[i - 1];
-    if (before)
-      moves.push({
-        day: (days[s.from + 1] as PriceDay).day,
-        ratio: middle(s.at) / middle(before.at),
-      });
-    const until = stretches[i + 1]?.from ?? -1;
-    for (let k = s.from; k > until; k--) factors.set((days[k] as PriceDay).day, factor);
-  });
-  return { factors, moves: moves.reverse() };
-}
 
 /**
  * The bars of `members` from `from` to each one's last day, for a trial on a copy: daily bars raw,
