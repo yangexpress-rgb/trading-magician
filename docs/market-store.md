@@ -246,8 +246,9 @@ pnpm --filter @tm/market-store cli tickers --split    # splits those that are an
   corporate actions and minute bars move there as they are, and both sides' factors and coverage are
   worked out again. Later reads of the ticker write each day to its own company. It can be run again.
   An event a company had under another ticker before it took this one over goes to the company that
-  had the ticker on its day, and Alpaca's bars decide whether it applies (N874). Run
-  `compare --wide --offline` after a split: the nightly check looks at a sample only.
+  had the ticker on its day, and Alpaca's bars decide whether it applies (N874). Every stock's daily
+  bars are checked before the split's version ends; the command names those that differ and exits
+  with 2 (N875).
   Split only when no back test is running on the Studio, and move every checkout that reads the
   store to this version first: older code doesn't know a ticker can have two instruments.
 - **Reading:** back tests ask by ticker and read the companies' days in a row, as Alpaca serves them
@@ -469,9 +470,17 @@ pnpm --filter @tm/market-store cli compare --explain --symbols CCEP --from 2017-
   adjusted: as kept, as worked out, and as Alpaca has them now, with the events listed around them and
   the factor used for each.
 
-**Every night** the update runs both checks on a sample that moves: 200 stocks on daily bars and 20 of
-them on 5-minute bars, plus every stock that split in the last 7 days and every stock that differed
-the night before. The counts go to Admin › Market data store. While any bar differs, the rule "Market
+**Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
+are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every
+stock whose factors would change is first checked on all its daily bars, without a request. If more
+bars would differ from Alpaca's than do with the factors it has, it keeps those, for every owner of its
+ticker. The log names it ("keeps its former factors"), the nightly update exits 3 and the other two
+commands exit 2. It is tried again every night, so it needs a look at the code or at Alpaca's bars
+(`compare --explain`).
+
+**Every night** the update runs the daily check on every stock and the 5-minute check on a sample that
+moves: 20 stocks, plus every stock that split in the last 7 days and every 5-minute window that
+differed the night before. The counts go to Admin › Market data store. While any bar differs, the rule "Market
 store prices differ from Alpaca" keeps one alert open for the admin and names the stocks; it closes
 when all of them match. A check that could not be made is said in the log and on the page, and the
 update then exits 3.
