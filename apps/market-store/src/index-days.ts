@@ -1,6 +1,8 @@
 import {
   addDays,
   currentSymbolFor,
+  MARKET_STORE_DIFFERENCES_MAX,
+  type MarketStorePriceCheck,
   NDX_PERIODS,
   type PriceSegment,
   priceSourceOf,
@@ -22,8 +24,11 @@ import type { MarketDataVendor } from './vendor';
  *
  * Alpaca is asked as of the first and as of the last day of each stay. Where the two name different
  * companies on one day, that day is open too: the list may keep a ticker some days longer than the
- * company did. It reads the store and writes nothing to it.
+ * company did. It reads the store and writes nothing to it. The nightly update runs it too.
  */
+
+/** Where the member lists are checked from: Alpaca's first day. */
+export const MEMBERS_FROM = '2016-01-04';
 
 /** One stay of a member, with the instrument a back test reads for it. */
 export interface Stay {
@@ -69,6 +74,7 @@ export interface IndexDays {
   from: string;
   to: string;
   groups: { group: string; stays: number; memberDays: number; fewest: number; most: number }[];
+  stays: Stay[];
   /** Member-days whose bar is the company's. */
   right: number;
   ranges: DayRange[];
@@ -434,7 +440,7 @@ export async function indexDays(
       (input.explained ?? EXPLAINED_DAYS).find(
         (e) => e.symbol === r.symbol && e.finding === r.finding && e.from <= r.from && r.to <= e.to,
       )?.why ?? null;
-  return { from: input.from, to: input.to, groups, right, ranges, requests };
+  return { from: input.from, to: input.to, groups, stays, right, ranges, requests };
 }
 
 const daysIn = (ranges: readonly DayRange[]) => ranges.reduce((n, r) => n + r.days, 0);
@@ -444,10 +450,6 @@ export function indexDaysText(r: IndexDays): string[] {
   const of = (...kinds: DayRange['finding'][]) => ranges(r, kinds);
   const count = (list: readonly DayRange[]) =>
     `${daysIn(list.filter((x) => !x.why))} open, ${daysIn(list.filter((x) => x.why))} explained`;
-  const line = (x: DayRange) =>
-    `  ${x.group} ${x.symbol}${x.heldAs && x.heldAs !== x.symbol ? ` (read as ${x.heldAs})` : ''}` +
-    ` ${x.from} to ${x.to}, ${x.days} days: ${x.finding}${x.detail ? `, ${x.detail}` : ''}` +
-    (x.why ? `. ${x.why}` : '');
   return [
     ...r.groups.map(
       (g) =>
@@ -461,9 +463,9 @@ export function indexDaysText(r: IndexDays): string[] {
     )}; another volume alone: ${count(of('volume'))}.`,
     `3. Member-days counted twice: ${count(of('twice'))}.`,
     'Open cases:',
-    ...r.ranges.filter((x) => !x.why).map(line),
+    ...r.ranges.filter((x) => !x.why).map(rangeText),
     'Explained:',
-    ...r.ranges.filter((x) => x.why).map(line),
+    ...r.ranges.filter((x) => x.why).map(rangeText),
   ];
 }
 const ranges = (r: IndexDays, kinds: readonly DayRange['finding'][]) =>
@@ -471,6 +473,62 @@ const ranges = (r: IndexDays, kinds: readonly DayRange['finding'][]) =>
 
 /** Whether nothing is open. */
 export const indexDaysClean = (r: IndexDays): boolean => r.ranges.every((x) => x.why !== null);
+
+/** One range of days, in a line. */
+const rangeText = (x: DayRange): string =>
+  `  ${x.group} ${x.symbol}${x.heldAs && x.heldAs !== x.symbol ? ` (read as ${x.heldAs})` : ''}` +
+  ` ${x.from} to ${x.to}, ${x.days} days: ${x.finding}${x.detail ? `, ${x.detail}` : ''}` +
+  (x.why ? `. ${x.why}` : '');
+
+/**
+ * What the nightly check tells the app (N879, N880): a line a stay, whichever index it was in. Days
+ * for which Alpaca has no bar either raise nothing: a list keeps a member some days after a takeover.
+ * Nor does another volume at the same prices, which Alpaca changes now and then.
+ */
+export function membersReport(
+  r: IndexDays,
+): NonNullable<MarketStorePriceCheck['members']> & { open: string[] } {
+  const stays = new Set(r.stays.map((s) => `${s.symbol}|${s.from}|${s.to}`)).size;
+  const open = r.ranges.filter(
+    (x) => !x.why && x.finding !== 'vendor has none' && x.finding !== 'volume',
+  );
+  const lines = (ranges: readonly (DayRange & { why: string | null })[]) => {
+    const by = new Map<string, { symbol: string; from: string; to: string; days: number }>();
+    const group = new Map<string, string>();
+    for (const x of ranges) {
+      const stay =
+        r.stays.find(
+          (s) => s.group === x.group && s.symbol === x.symbol && s.from <= x.from && x.to <= s.to,
+        ) ?? x;
+      const key = `${x.symbol}|${stay.from}|${stay.to}`;
+      // The same stay in the other index has the same days.
+      if ((group.get(key) ?? x.group) !== x.group) continue;
+      group.set(key, x.group);
+      const line = by.get(key) ?? { symbol: x.symbol, from: stay.from, to: stay.to, days: 0 };
+      by.set(key, { ...line, days: line.days + x.days });
+    }
+    return [...by.values()];
+  };
+  const none = r.ranges.filter((x) => x.why || x.finding === 'vendor has none');
+  return {
+    stays,
+    differing: lines(open).slice(0, MARKET_STORE_DIFFERENCES_MAX),
+    known: none
+      .flatMap((x) =>
+        lines([x]).map((l) => ({
+          ...l,
+          why: (x.why ?? `Alpaca has no bar either from ${x.from} to ${x.to}`).slice(0, 200),
+        })),
+      )
+      .filter(
+        (l, k, all) =>
+          all.findIndex((o) => o.symbol === l.symbol && o.to === l.to && o.why === l.why) === k,
+      )
+      .slice(-60),
+    failed: null,
+    open: open.map(rangeText),
+  };
+}
 
 /** Every range as CSV lines, a heading first. */
 export function indexDaysCsv(r: IndexDays): string {

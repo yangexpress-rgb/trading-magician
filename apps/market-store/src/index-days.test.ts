@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { indexDaysText, rangesOf, stayDays, twiceOn } from './index-days';
+import { indexDaysText, membersReport, rangesOf, stayDays, twiceOn } from './index-days';
 
 const bar = (day: string, c: number, v = 100) => ({ day, o: c, h: c + 1, l: c - 1, c, v });
 const map = (...bars: ReturnType<typeof bar>[]) => new Map(bars.map((b) => [b.day, b]));
@@ -52,9 +52,38 @@ describe('the index lists, day by day (N880)', () => {
       from: D1,
       to: D4,
       groups: [],
+      stays: [],
       right: 1,
       ranges: [ranges[0]!, { ...ranges[0]!, days: 2, why: 'Halted.' }],
     });
     expect(text).toContain('1. Member-days without a bar: 3 open, 2 explained.');
+  });
+
+  it('tells the app of a stay once, and raises nothing where Alpaca has no bar or another volume', () => {
+    const stay = { symbol: 'X', from: D1, to: D4, instrumentId: 1, heldAs: 'X' };
+    const range = { symbol: 'X', heldAs: 'X', detail: '', why: null };
+    const r = membersReport({
+      from: D1,
+      to: D4,
+      groups: [],
+      stays: [
+        { ...stay, group: 'ndx' },
+        { ...stay, group: 'sp500' },
+      ],
+      right: 0,
+      ranges: ['ndx', 'sp500'].flatMap((group) => [
+        { ...range, group, finding: 'missing' as const, from: D1, to: D1, days: 1 },
+        { ...range, group, finding: 'other prices' as const, from: D2, to: D2, days: 1 },
+        { ...range, group, finding: 'volume' as const, from: D3, to: D3, days: 1 },
+        { ...range, group, finding: 'vendor has none' as const, from: D4, to: D4, days: 1 },
+      ]),
+    });
+    expect(r).toMatchObject({
+      stays: 1,
+      differing: [{ symbol: 'X', from: D1, to: D4, days: 2 }],
+      known: [{ symbol: 'X', days: 1, why: `Alpaca has no bar either from ${D4} to ${D4}` }],
+    });
+    expect(r.known).toHaveLength(1);
+    expect(r.open).toHaveLength(4);
   });
 });

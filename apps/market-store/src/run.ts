@@ -8,7 +8,7 @@ import {
   type MarketStorePriceCount,
 } from '@tm/domain';
 import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
-import { MEMBERS_FROM, membersCheck, stayText } from './companies';
+import { indexDays, MEMBERS_FROM, membersReport } from './index-days';
 import { checkDaily, mismatchText, nightlyPriceCheck, openBars, seriesText } from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
@@ -924,7 +924,7 @@ async function nightlyPrices(
 }
 
 /**
- * Whether every index member's bars are that company's (N879). Null while no member list is held.
+ * Whether every index member's bars are that company's (N879, N880). Null while no member list is held.
  * When Alpaca cannot be asked, what was found the last time still counts.
  */
 async function nightlyMembers(
@@ -934,13 +934,14 @@ async function nightlyMembers(
 ): Promise<NonNullable<MarketStorePriceCheck['members']> | null> {
   const from = ctx.scopeFrom > MEMBERS_FROM ? ctx.scopeFrom : MEMBERS_FROM;
   try {
-    const { members, off, requests } = await membersCheck(ctx.sql, ctx.vendor, { from, to });
-    if (!members.stays) return null;
+    const r = await indexDays(ctx.sql, ctx.vendor, { from, to, by: 'app' });
+    if (!r.stays.length) return null;
+    const { open, ...members } = membersReport(r);
     ctx.log(
-      `Index members: ${members.stays} stays since ${from} asked for by date (${requests} requests), ` +
-        `${members.differing.length} hold another company's bars or none, ${members.known.length} known.`,
+      `Index members: ${members.stays} stays since ${from} asked for by date (${r.requests} requests), ` +
+        `${members.differing.length} without their company's own bars, ${members.known.length} known.`,
     );
-    for (const c of off) ctx.log(`  DIFFERS ${stayText(c)}`);
+    for (const l of open) ctx.log(`  DIFFERS${l.slice(1)}`);
     return members;
   } catch (e) {
     const failed = message(e).slice(0, 300);

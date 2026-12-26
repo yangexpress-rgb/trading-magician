@@ -72,17 +72,7 @@ import {
   type GapRow,
 } from './report';
 import { must } from './util';
-import {
-  checkStretches,
-  findTwins,
-  FORMER_MEMBERS,
-  isOff,
-  memberBars,
-  MEMBERS_FROM,
-  memberStretches,
-  stretchCsv,
-  stretchText,
-} from './companies';
+import { FORMER_MEMBERS, memberBars } from './companies';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
 import {
   mismatchCsv,
@@ -99,7 +89,7 @@ import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
 import { findGaps, type TickerGap } from './ticker-gaps';
 import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
-import { indexDays, indexDaysClean, indexDaysCsv, indexDaysText } from './index-days';
+import { indexDays, indexDaysClean, indexDaysCsv, indexDaysText, MEMBERS_FROM } from './index-days';
 import { applySources } from './joined';
 import { copyMembers, sourceBars, tickerBars } from './sources';
 import { scopeInstruments } from './universe';
@@ -166,13 +156,9 @@ import { scopeInstruments } from './universe';
  *   compare --index-days [--by app|code] [--from D] [--to D]
  *                                  every index and member-day: a bar, the right company's, no company
  *                                  twice (N880); members by the app's list or by this code's; reads only
- *   compare --companies [--from D] [--symbols A,B]
- *                                  every stay of a member in the S&P 500 or the Nasdaq-100 since
- *                                  D (2016-01-04): Alpaca's raw daily bars of the company that had
- *                                  the ticker on the stay's last day against the stored ones, and
- *                                  the members held twice; ends with 2 if one differs (N877).
- *                                  With --export DIR instead: the own bars of the former members
- *                                  found so, daily and by the minute, in files; stores nothing
+ *   compare --companies --export DIR [--from D]
+ *                                  the own bars of the former members (N877), asked as of their
+ *                                  last day, daily and by the minute, in files; stores nothing
  *   sources [--symbols DD.2017,CTRA]
  *                                  the companies whose bars are put together from more than a
  *                                  ticker (N880): their days, and the bars around every join, raw
@@ -426,34 +412,6 @@ async function compareExplain(
   for (const line of explainedText(rows)) out(line);
   out(`Every figure: ${name}.csv`);
   return 0;
-}
-
-/** `compare --companies` (N877): are the members' bars those of the member? Only reads. */
-async function compareCompanies(
-  e: Env,
-  sql: Sql,
-  input: { symbols: string[] | undefined; from: string },
-): Promise<number> {
-  const now = new Date();
-  const name = join(logDir(e.home), `compare-companies-${now.toISOString().replace(/[:.]/g, '')}`);
-  const stretches = await memberStretches(sql, input.from, lastFinalDay(now), input.symbols);
-  if (!stretches.length) throw new Error('No membership stretch in those days');
-  const bars = ['index,ticker,asked_on,day,open,high,low,close,volume'];
-  const { checks, requests } = await withRunLock(sql, async () =>
-    checkStretches(sql, await vendorFor(e, true), stretches, (s, asked, found) => {
-      if (found.some(isOff))
-        for (const b of asked)
-          bars.push([s.group, s.symbol, s.to, b.t.slice(0, 10), b.o, b.h, b.l, b.c, b.v].join(','));
-    }),
-  );
-  const twins = await findTwins(sql, input.from);
-  await writeFile(`${name}.csv`, stretchCsv(checks), { mode: 0o600 });
-  await writeFile(`${name}-bars.csv`, `${bars.join('\n')}\n`, { mode: 0o600 });
-  for (const line of stretchText(checks, twins)) out(line);
-  out(
-    `${requests} requests. Every stretch: ${name}.csv; Alpaca's bars where they differ: ${name}-bars.csv`,
-  );
-  return checks.some(isOff) ? 2 : 0;
 }
 
 /** `compare --companies --export DIR` (N877): the former members' own bars in files, for trials. */
@@ -964,11 +922,11 @@ async function main(argv: string[]): Promise<number> {
         );
       if (f.has('companies'))
         return withStore(e, (sql) => {
-          const from = date(f.str('from'), 'from') ?? MEMBERS_FROM;
           const dir = f.str('export');
-          return dir === undefined
-            ? compareCompanies(e, sql, { symbols: list(f.str('symbols')), from })
-            : exportCompanies(e, sql, resolve(dir), from);
+          if (dir === undefined)
+            throw new Error('compare --companies needs --export DIR; compare --index-days checks');
+          const from = date(f.str('from'), 'from') ?? MEMBERS_FROM;
+          return exportCompanies(e, sql, resolve(dir), from);
         });
       if (f.has('index-days'))
         return withStore(e, async (sql) => {

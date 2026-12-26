@@ -221,8 +221,11 @@ export function readMoves(
         i += 1;
         continue;
       }
-      i += size;
-      while (i < end) {
+      // Nearly all of a long stretch can agree and its oldest days, or days inside, still be under a
+      // move that no list names (UAA's first 66 of 2,700 days, N880): the walk goes on from there.
+      const next = elsewhere(ranges, i, i + size, region);
+      i = next ?? i + size;
+      while (next === null && i < end) {
         const day = ranges[i] as Range[];
         if (day.length && (overlap(day, 0, region)?.count ?? 0) < day.length) break;
         i += 1;
@@ -285,6 +288,18 @@ export function readMoves(
   const was = new Map(events.map((k) => [k.exDate, k.factor]));
   for (const [exDate, f] of factors) if (!was.get(exDate)?.eq(f)) out.moves.set(exDate, f);
   return out;
+}
+
+/** The first of `UNLISTED_DAYS` days or more on end, from `i` on, with no price that allows `at`. */
+function elsewhere(ranges: readonly Range[][], i: number, end: number, at: Range): number | null {
+  let days = 0;
+  for (let k = i; k < end; k++) {
+    const day = ranges[k] as Range[];
+    const off = day.length > 0 && !day.some((r) => r.lo <= at.hi && r.hi >= at.lo);
+    days = off ? days + 1 : 0;
+    if (days === UNLISTED_DAYS) return k - UNLISTED_DAYS + 1;
+  }
+  return null;
 }
 
 const ratioIn = (r: Range): Dec[] => {

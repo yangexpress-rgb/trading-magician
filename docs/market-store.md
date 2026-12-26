@@ -473,20 +473,14 @@ pnpm --filter @tm/market-store cli compare --explain --symbols CCEP --from 2017-
   (N877, one more request a symbol). Alpaca joins a company's days under all its tickers, so DD before
   2017-09-01 is Dow Chemical there, not DuPont.
 
-**Is a member's bar that member's? (N877)** `compare --companies` asks Alpaca for every stay of a
-ticker in the S&P 500 or the Nasdaq-100 since 2016-01-04 (`--from`, `--symbols`), as of the stay's last
-day, and compares all its raw daily bars with what the store holds: under the app's instrument for the
-member and under today's holder of the ticker. It prints each stay that differs, and each pair of
-members that hold the same bars, which is one company held twice (CCE and CCEP in early 2016). A check
-that asks by ticker cannot see such a fault, because Alpaca gives it the same answer the store got. It
-takes one request a stay, only reads, and ends with 2 when a stay differs. A stay that differs is asked
-for twice more, as of ten days before its end and of its first day, since the lists are a few days off.
-With `--export DIR` it writes the own bars of the former members the first run found (`FORMER_MEMBERS`),
-daily and by the minute, to files for trials on copies; it stores nothing.
-
-The nightly update makes the same check (N879). A stay that differs is pushed to the app, raises the
-price check's alert and is named on the Market data store page. `KNOWN_STAYS` lists the ones looked into,
-each with its reason; they raise no alert. Take a stay off that list when its bars are corrected.
+**Is a member's bar that member's? (N877, N879)** A check that asks Alpaca by ticker cannot see a
+ticker that changed hands, because it gets the same answer the store got. So the nightly update runs the
+completeness test below (`compare --index-days`), which asks as of days inside each stay, for the app's
+member lists: about 1,900 requests in two minutes. A stay without its company's own bars, or a company
+counted twice, is pushed to the app, raises the price check's alert and is named on the Market data store
+page. Days in `EXPLAINED_DAYS`, and days for which Alpaca has no bar either, are listed there and raise
+no alert. `compare --companies --export DIR` writes the own bars of the former members the first run
+found (`FORMER_MEMBERS`), daily and by the minute, to files for trials on copies; it stores nothing.
 
 **A former member's adjusted prices (N879).** Asked as of a day, Alpaca gives the right raw bars but
 adjusts them for the later owner of the ticker as well: Paramount Global's come back a thousand times
@@ -526,6 +520,11 @@ does not start from a list of known faults. `--by code` takes the members' compa
 `EXPLAINED_DAYS`; the command exits 2 while one is open. Where the list gives a member a ticker it did
 not trade under then, `TICKERS_THEN` names the one of the time (Dr Pepper Snapple is KDP in the list and
 was DPS), so Alpaca can be asked for it.
+
+**A move only the oldest days are under (N880).** Factors are read off Alpaca's adjusted bars. A stock
+with no listed event whose first weeks alone are under a move (Under Armour's class C shares, 66 of
+2,700 days) agreed in more than 97% of its prices, so the move was passed over. Three days on end that
+agree in no price now start a search from there.
 
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every
