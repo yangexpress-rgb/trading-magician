@@ -71,6 +71,16 @@ class Ref:
     cut_after: str | None = None
     #: A former member priced under other tickers, stretch by stretch (lab-former.ts LAB_PRICE_SOURCES).
     segments: tuple[Segment, ...] = ()
+    #: Its index memberships as the lab has them, each [from, to) within the lab's days (no end: still
+    #: one). They say which company of a ticker two companies had it is.
+    members: tuple[tuple[str, str | None], ...] = ()
+    #: The day whose owner of the ticker is meant, where a stretch is read by ticker alone.
+    on: str | None = None
+
+    @property
+    def since(self) -> str | None:
+        """The first day it is wanted for."""
+        return self.on or (self.members[0][0] if self.members else self.member_from)
 
 
 @dataclass(frozen=True)
@@ -100,6 +110,10 @@ class IntradayBar:
     volume: float
     trades: float | None
     vwap: float | None
+
+
+def _next_day(day: str) -> str:
+    return (dt.date.fromisoformat(day) + dt.timedelta(days=1)).isoformat()
 
 
 def ny_today(now: dt.datetime | None = None) -> str:
@@ -225,11 +239,13 @@ class MarketStoreSource:
 
     def _parts(self, refs: Sequence[Ref]) -> dict[str, list[tuple[int, Segment]]]:
         """lab id -> the store instruments its bars come from, in order, each with its stretch."""
-        single = [r for r in refs if not r.segments]
-        tickers = sorted({g.ticker for r in refs for g in r.segments})
-        found = self._resolve([*single, *(Ref(f"ticker:{t}", t, local=True) for t in tickers)])
+        by_ticker = [
+            Ref(f"{r.id}/{k}", g.ticker, local=True, on=max(r.since or LAB_FROM, r.segments[k - 1].until or "" if k else ""))
+            for r in refs for k, g in enumerate(r.segments)
+        ]
+        found = self._resolve([*(r for r in refs if not r.segments), *by_ticker])
         return {
-            r.id: [(found[f"ticker:{g.ticker}"], g) for g in r.segments] if r.segments else [(found[r.id], Segment(r.symbol or ""))]
+            r.id: [(found[f"{r.id}/{k}"], g) for k, g in enumerate(r.segments)] if r.segments else [(found[r.id], Segment(r.symbol or ""))]
             for r in refs
         }
 
@@ -244,8 +260,8 @@ class MarketStoreSource:
             out[app_id] = int(sid)
         # A ticker two companies had is two instruments (N837) under the app's one id, which goes
         # with the ticker to the later one. An index member is the company of its member days.
-        former = self._former_members(list(out.values()))
-        out = {i: former.get(sid, sid) for i, sid in out.items()}
+        former = self._former_members(out, {r.id: r.members for r in refs if r.members})
+        out = {i: former.get(i, sid) for i, sid in out.items()}
         by_symbol = {r.symbol for r in refs if r.id not in out and r.symbol and r.local}
         if by_symbol:
             # Former members and context tickers have local ids in the lab: found by symbol. A
@@ -270,44 +286,74 @@ class MarketStoreSource:
             for r in refs:
                 if r.id not in out and r.local and (r.symbol, r.market) in found:
                     out[r.id] = found[(r.symbol, r.market)]
+            # Where the day is known, the company that had the ticker on it.
+            dated = {r.id: r.since for r in refs if r.local and not r.market and r.id in out and r.since}
+            holders = {sid: h for sid, h in self.conn.execute(
+                "select instrument_id, coalesce(ticker_of, instrument_id) from store.instrument where instrument_id = any(%s)",
+                (sorted({out[i] for i in dated}),),
+            ).fetchall()}
+            stretches = self._ticker_stretches(sorted(set(holders.values())))
+            for i, day in dated.items():
+                for first, until, sid in stretches.get(holders[out[i]], []):
+                    if first <= day <= until:
+                        out[i] = sid
         missing = [f"{r.symbol or '?'} ({r.id})" for r in refs if r.id not in out]
         if missing:
             raise NotInStoreError(sorted(set(missing)))
         return out
 
-    def _former_members(self, holders: Sequence[int]) -> dict[int, int]:
-        """Holders of a reused ticker whose index membership was a former owner's: holder -> that owner.
-
-        Every member day must fall to one company. Where they fall to two, the app's one id stands
-        for both and neither is the right answer: refused.
-        """
-        formers: dict[int, list[tuple[str, int]]] = defaultdict(list)
+    def _ticker_stretches(self, holders: Sequence[int]) -> dict[int, list[tuple[str, str, int]]]:
+        """Holder of a ticker several companies had -> each one's [first, until], in order."""
+        out: dict[int, list[tuple[str, str, int]]] = {}
         for holder, sid, until in self.conn.execute(
             "select ticker_of, instrument_id, ticker_until::text from store.instrument where ticker_of = any(%s) "
             "order by ticker_of, ticker_until",
             (sorted(set(holders)),),
         ).fetchall():
-            formers[int(holder)].append((until, int(sid)))
-        if not formers:
+            rows = out.setdefault(int(holder), [])
+            rows.append((_next_day(rows[-1][1]) if rows else "0001-01-01", until, int(sid)))
+        for holder, rows in out.items():
+            rows.append((_next_day(rows[-1][1]), "9999-12-30", holder))
+        return out
+
+    def _former_members(self, found: dict[str, int], members: dict[str, tuple[tuple[str, str | None], ...]]) -> dict[str, int]:
+        """Ids on a ticker several companies had -> the one that was the index member.
+
+        The memberships are the lab's; the store's where the lab gives none. The app files a renamed
+        member's earlier years under its last ticker (Cabot's under CTRA), which the lab reads as a
+        member of its own, so its own periods decide. Every member day must fall to one company.
+        Where they fall to two, the app's one id stands for both and neither is the right answer: refused.
+        """
+        stretches = self._ticker_stretches(list(found.values()))
+        if not stretches:
             return {}
-        owners: dict[int, set[int]] = defaultdict(set)
+        stored: dict[int, list[tuple[str, str | None]]] = defaultdict(list)
         symbols: dict[int, str] = {}
         for holder, symbol, first, end in self.conn.execute(
             "select h.instrument_id, h.symbol, m.from_date::text, m.to_date::text from store.instrument h "
-            "join store.membership_period m on m.app_instrument_id = h.app_instrument_id where h.instrument_id = any(%s)",
-            (sorted(formers),),
+            "left join store.membership_period m on m.app_instrument_id = h.app_instrument_id where h.instrument_id = any(%s)",
+            (sorted(stretches),),
         ).fetchall():
             symbols[int(holder)] = symbol
-            start = "0001-01-01"  # each company has the ticker over [start, until], the holder without an end
-            for until, sid in [*formers[int(holder)], ("9999-12-30", int(holder))]:
-                # A member from ``first`` until the day before ``end`` (null: still one).
-                if first <= until and (end is None or end > start):
-                    owners[int(holder)].add(sid)
-                start = (dt.date.fromisoformat(until) + dt.timedelta(days=1)).isoformat()
-        both = sorted(symbols[h] for h, o in owners.items() if len(o) > 1)
+            if first:
+                stored[int(holder)].append((first, end))
+        out: dict[str, int] = {}
+        both: set[str] = set()
+        for i, holder in found.items():
+            if holder not in stretches:
+                continue
+            # A member from ``first`` until the day before ``end`` (null: still one).
+            owners = {
+                sid for first, end in members.get(i) or stored[holder] for start, until, sid in stretches[holder]
+                if first <= until and (end is None or end > start)
+            }
+            if len(owners) > 1:
+                both.add(symbols[holder])
+            elif owners:
+                out[i] = next(iter(owners))
         if both:
-            raise NotInStoreError([f"{s}: two companies were index members under this ticker" for s in both])
-        return {h: next(iter(o)) for h, o in owners.items()}
+            raise NotInStoreError([f"{s}: two companies were index members under this ticker" for s in sorted(both)])
+        return out
 
     def events(self, store_ids: Iterable[int]) -> dict[int, list[EventFactors]]:
         out: dict[int, list[EventFactors]] = defaultdict(list)
