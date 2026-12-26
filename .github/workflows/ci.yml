@@ -63,7 +63,9 @@ jobs:
             head="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
               --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].head.sha // empty' || true)"
           fi
-          if [ -n "$head" ]; then
+          # Only a full commit id is looked up: a failed call can print its
+          # error where the id should be, and that means "test everything".
+          if [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
             hits="$(gh api "repos/$GITHUB_REPOSITORY/commits/$head/statuses?per_page=100" \
               --jq "[.[] | select(.context == \"ci/tested-tree\" and .state == \"success\" and .description == \"$tree\")] | length" || echo 0)"
             if [ "${hits:-0}" -gt 0 ]; then tested=true; fi
@@ -285,7 +287,7 @@ jobs:
           test "$(jq '[.Results[]?.Misconfigurations[]?] | length' trivy-config.json)" -eq 0
 
   e2e:
-    # Sharded across 2 runners by test file (brief v0.1 §2.2), balanced by
+    # Sharded across 3 runners by test file (brief v0.1 §2.2), balanced by
     # measured file time (note v0.1 C4): every test still runs, once, on
     # exactly one shard.
     needs: changes
@@ -294,7 +296,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:18
@@ -354,7 +356,7 @@ jobs:
           pnpm --filter @tm/web exec playwright install chromium
       # Spec files are split by measured time, not count (note v0.1 C4):
       # .github/scripts/e2e-shard.mjs gives every file to exactly one shard.
-      - run: node .github/scripts/e2e-shard.mjs ${{ matrix.shard }} 2 "$RUNNER_TEMP/e2e-files.txt"
+      - run: node .github/scripts/e2e-shard.mjs ${{ matrix.shard }} 3 "$RUNNER_TEMP/e2e-files.txt"
       - run: pnpm --filter @tm/web test:e2e --test-list "$RUNNER_TEMP/e2e-files.txt" --reporter=list,blob
         env:
           PLAYWRIGHT_BLOB_OUTPUT_FILE: blob-report/report-${{ matrix.shard }}.zip
@@ -366,7 +368,7 @@ jobs:
           retention-days: 1
 
   e2e-report:
-    # One HTML report from the shards, uploaded as playwright-report
+    # One HTML report from the three shards, uploaded as playwright-report
     # when any shard failed, as before sharding.
     needs: e2e
     if: ${{ !cancelled() && needs.e2e.result == 'failure' }}

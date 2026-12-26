@@ -41,8 +41,7 @@ pull request. A filter may only ever be too wide, never too narrow.
 
 ## Speed
 
-- `e2e` runs on 2 runners (3 until 2026-12-23: each extra shard repeats about 1.5
-  minutes of setup and build, roughly 2,000 Actions minutes a month). `.github/scripts/e2e-shard.mjs` splits the spec
+- `e2e` runs on 3 runners. `.github/scripts/e2e-shard.mjs` splits the spec
   files by measured time (throughput note v0.1 C4), longest first onto the
   least-loaded shard, using `apps/web/e2e/shard-timings.json` (median seconds
   per file); a new file counts as the median file until timed. The script
@@ -51,7 +50,8 @@ pull request. A filter may only ever be too wide, never too narrow.
   `✓ … (12.3s)` lines from a few green e2e job logs, sum them per file, and
   write the medians to that file. Each shard uploads a
   blob report; when any shard fails, `e2e-report` merges them into one HTML
-  report, uploaded as `playwright-report` as before.
+  report, uploaded as `playwright-report` as before and kept 7 days (the
+  repository is public, so anyone signed in to GitHub can download it).
 - The Playwright browser download is cached per Playwright version
   (`~/.cache/ms-playwright`).
 - `scan` builds the image with buildx and the GitHub Actions layer cache
