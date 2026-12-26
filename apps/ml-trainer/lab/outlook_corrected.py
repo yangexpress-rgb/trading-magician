@@ -78,6 +78,8 @@ class Corrections:
     rows: dict[str, list[tuple[int, list[int]]]] = field(default_factory=lambda: defaultdict(list))
     added: list[str] = field(default_factory=list)
     still_absent: list[str] = field(default_factory=list)
+    #: The file's tickers whose membership starts after the lake's last day (a lake cut at an earlier day).
+    after_the_end: list[str] = field(default_factory=list)
 
     def apply(self, days: np.ndarray, O: np.ndarray, C: np.ndarray, R: np.ndarray, member: dict[str, np.ndarray],
               symbol_on: Any, spans: dict[int, list[tuple[Any, Any, str]]]) -> None:
@@ -121,11 +123,14 @@ class Corrections:
         return sorted(set(self.daily) - set(self.rows))
 
     def complete(self, inp: of.Inputs, unpriced: list[tuple[str, str, dt.date, dt.date | None]]) -> of.Inputs:
-        """The lake with a row for each member the store has no prices for, and the inputs' minutes to match.
+        """The inputs on ``complete_lake``'s lake, with their minutes to match."""
+        return self.minutes(dataclasses.replace(inp, lake=self.complete_lake(inp.lake, unpriced)))
+
+    def complete_lake(self, lake: ol.Lake, unpriced: list[tuple[str, str, dt.date, dt.date | None]]) -> ol.Lake:
+        """The lake with a row for each member the store has no prices for.
 
         ``unpriced``: (index, ticker, first day, first day out) of the member list's periods without an
         instrument. Such a member needs share counts too; one without them stays absent and is named."""
-        lake = inp.lake
         dates, N, T = lake.dates, len(lake.ids), len(lake.days)
         SH, SRC = lake.SH.copy(), lake.SRC.copy()
 
@@ -143,6 +148,9 @@ class Corrections:
         for ticker in self.missing():
             periods = [(i, a, b) for i, s, a, b in unpriced if s == ticker and a <= max(self.daily[ticker])]
             on = {i: np.array([any(j == i and a <= d and (b is None or d < b) for j, a, b in periods) for d in dates]) for i in lake.member}
+            if periods and all(a > dates[-1] for _, a, _ in periods):
+                self.after_the_end.append(ticker)
+                continue
             if not any(v.any() for v in on.values()):
                 raise SystemExit(f"{ticker}: neither index's member list has it, priced or not, in the days of the file")
             if ticker not in self.shares:
@@ -159,28 +167,36 @@ class Corrections:
         def more(old: np.ndarray, rows: list[np.ndarray]) -> np.ndarray:
             return np.vstack([old, *[np.asarray(r).reshape(1, T) for r in rows]])
 
-        whole = dataclasses.replace(
+        return dataclasses.replace(
             lake, ids=[*lake.ids, *(f"trial:{t}" for t in names)], symbol=[*lake.symbol, *names],
             O=more(lake.O, [n[1][0] for n in new]), C=more(lake.C, [n[1][1] for n in new]), R=more(lake.R, [n[1][2] for n in new]),
             member={i: more(v, [n[2][i] for n in new]) for i, v in lake.member.items()},
             company=np.r_[lake.company, np.arange(N, N + len(new))].astype(lake.company.dtype),
             SH=more(SH, [n[3][0] for n in new]), SRC=more(SRC, [n[3][1] for n in new]),
             symbol_on=lambda k, t: lake.symbol_on(k, t) if k < N else names[k - N])
-        return self.minutes(dataclasses.replace(inp, lake=whole))
 
     def minutes(self, inp: of.Inputs) -> of.Inputs:
         """The pre-market summaries of the replaced days from the minute file, else none; their
         after-hours summaries (the wrong company's) are left out. The models here read none."""
-        pm = {d: dict(v) for d, v in inp.premarket.items()}
         ah = {d: dict(v) for d, v in inp.afterhours.items()}
         for ticker, days in self.replaced.items():
             for d in days:
                 ah.get(d, {}).pop(ticker, None)
-                if d in pm:
-                    pm[d].pop(ticker, None)
-                    if d in self.premarket.get(ticker, {}):
-                        pm[d][ticker] = self.premarket[ticker][d]
-        return dataclasses.replace(inp, premarket=pm, afterhours=ah)
+        return dataclasses.replace(inp, premarket={d: self.premarket_of(d, v) for d, v in inp.premarket.items()}, afterhours=ah)
+
+    def premarket_of(self, day: dt.date, held: dict[str, tuple[int, float | None, float | None]]) -> dict[str, tuple[int, float | None, float | None]]:
+        """One day's pre-market summaries with the replaced members' from the minute file, or without them."""
+        out = dict(held)
+        for ticker, days in self.replaced_days.items():
+            if day in days:
+                out.pop(ticker, None)
+                if day in self.premarket.get(ticker, {}):
+                    out[ticker] = self.premarket[ticker][day]
+        return out
+
+    @property
+    def replaced_days(self) -> dict[str, frozenset[dt.date]]:
+        return {t: frozenset(v) for t, v in self.replaced.items()}
 
     def summary(self) -> dict[str, Any]:
         def span(d: list[dt.date]) -> dict[str, Any]:
@@ -190,6 +206,7 @@ class Corrections:
                                  "with_pre_market": sum(x in self.premarket.get(t, {}) for x in d)} for t, d in self.replaced.items()},
                 "removed": {t: span(d) for t, d in self.removed.items() if d},
                 "added_to_the_lake": self.added, "still_absent_for_want_of_share_counts": self.still_absent,
+                **({"member_after_the_last_day": self.after_the_end} if self.after_the_end else {}),
                 "share_counts_from_the_file": sorted(set(self.shares) & {*self.rows, *self.added}),
                 "already_counted_once": {t: span(d) for t, d in self.counted_once.items() if d},
                 "beside_a_day_from_the_store": [[t, str(d)] for t, d in self.seams]}
@@ -217,6 +234,20 @@ def stretch_weights(lake: ol.Lake, spans: dict[str, list[dt.date]]) -> dict[str,
             got = np.array([sum(w[k, t] for k in np.flatnonzero(lake.member[index][:, t]) if lake.symbol_on(int(k), t) == ticker) for t in cols])
             if (got > 0).any():
                 out[ticker][index] = {"average_pct": round(100 * float(got.mean()), 4), "largest_pct": round(100 * float(got.max()), 4)}
+    return out
+
+
+def without_a_weight(lake: ol.Lake) -> dict[str, list[dict[str, Any]]]:
+    """Index -> the members left out of its weights on days they were in it: no close, or no share
+    count in force, on the session before (on a lake of filed counts, before the first filing too)."""
+    dates = lake.dates
+    out: dict[str, list[dict[str, Any]]] = {i: [] for i in lake.member}
+    for index, on in lake.member.items():
+        spans: dict[tuple[str, str], list[dt.date]] = defaultdict(list)
+        for k, t in np.argwhere(on):
+            if t and not (np.isfinite(lake.R[k, t - 1]) and np.isfinite(lake.SH[k, t - 1])):
+                spans[lake.symbol_on(int(k), int(t)), "price" if np.isnan(lake.R[k, t - 1]) else "share count"].append(dates[t])
+        out[index] = [{"ticker": s, "lacks": w, "days": len(d), "first": str(min(d)), "last": str(max(d))} for (s, w), d in sorted(spans.items())]
     return out
 
 
@@ -563,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
         "files": {f.name: sha_of(f) for f in (daily, minutes, shares) if f}, "corrections": fix.summary(),
         "sessions": [str(data["control"].frames["spx"].days[k]) for k in (-a.sessions, -1)],
         "index_weights": {n: stretch_weights(lakes[n], spans) for n in TABLES},
+        "members_without_a_weight": without_a_weight(lakes["corrected"]),
         "table_changes": changed_rows(data["control"], data["corrected"]),
         "fitted_numbers": moves(nums, 1), "probabilities": by_series,
         "lean_changed": [list(r["key"]) for r in probs if isinstance(r["control"], float) and isinstance(r["corrected"], float)

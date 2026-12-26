@@ -117,6 +117,19 @@ def test_a_member_without_prices_joins_with_its_share_counts_and_is_named_withou
     assert (w[k] > 0).nonzero()[0].tolist() == list(range(32, 100)) and np.allclose(w[:, 1:].sum(0), 1)
     assert np.isclose(w[k, 50] / w[0, 50], 4e8 * 50 / (full.SH[0, 49] * full.R[0, 49]))
     assert len(full.ids) == k and fix.added == ["STI"]
+    # Its days without a weight are named, and so are those of a priced member without any count.
+    assert {"ticker": "STI", "lacks": "share count", "days": 12, "first": str(dates[20]), "last": str(dates[31])} in oc.without_a_weight(lake)["spx"]
+    lake.SH[0], lake.R[0, 60] = np.nan, np.nan
+    own = [r for r in oc.without_a_weight(lake)["spx"] if r["ticker"] == lake.symbol_on(0, 61)]
+    held = int(lake.member["spx"][0, 1:].sum())
+    assert [(r["lacks"], r["days"]) for r in own] == [("price", 1), ("share count", held - 1)] and not (oc.ol.weights(lake, "spx")[0] > 0).any()
+    # A lake cut before the membership starts leaves the member out and says so; a period no list has still stops.
+    after = dates[-1] + dt.timedelta(days=9)
+    later = oc.read_corrections(write(tmp_path / "l.csv", [bar("STI", after, a, 50.0) for a in ("raw", "all")]), shares=counts)
+    assert later.complete_lake(inp.lake, [("spx", "STI", after, None)]).ids == inp.lake.ids
+    assert later.summary()["member_after_the_last_day"] == ["STI"] and later.added == []
+    with pytest.raises(SystemExit, match="neither index's member list"):
+        later.complete_lake(inp.lake, [])
 
 
 def test_the_minutes_give_the_pre_market_as_the_store_counts_it(tmp_path):

@@ -1115,6 +1115,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook <preclose|preopen> --dry-run [--day DAY]\n' +
         '       tm-companion ml-outlook preclose-fit [--out DIR]\n' +
         '       tm-companion ml-outlook preclose-days [--files DIR] [--workers N]\n' +
+        '                   [--daily FILE --minutes FILE --shares FILE [--ticker T ...] [--remove TICKER:FROM:TO ...]]\n' +
         '       tm-companion ml-outlook preclose-precommit --days-sha SHA256\n' +
         '       tm-companion ml-outlook preclose-secondlook --precommit FILE\n' +
         '       tm-companion ml-outlook corrected --precommit FILE --daily FILE [--minutes FILE]\n' +
