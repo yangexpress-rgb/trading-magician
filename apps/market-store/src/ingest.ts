@@ -626,19 +626,25 @@ async function actionsOf(sql: Sql, id: number, vendor: string): Promise<FactorAc
     }));
 }
 
-/** Alpaca adjusts a ticker's whole series, so a former owner's bars carry the later owners' factors. */
+/**
+ * Alpaca adjusts a ticker's whole series, so a former owner's bars carry the later owners' factors.
+ * `from` is the day an owner took the ticker over; null for the first owner.
+ */
 async function newestOwnerFirst(sql: Sql, ids: readonly number[]) {
   const owners = await tickerOwners(sql);
   const wanted = new Set(ids);
-  const out: { id: number; after: number | null }[] = [];
+  const out: { id: number; after: number | null; from: string | null }[] = [];
   for (const [holder, formers] of owners) {
     let after: number | null = null;
-    for (const id of [holder, ...formers.map((f) => f.instrumentId).reverse()]) {
-      if (wanted.delete(id)) out.push({ id, after });
+    const line = [...formers.map((f) => f.instrumentId), holder];
+    for (let k = line.length - 1; k >= 0; k--) {
+      const id = line[k] as number;
+      const until = formers[k - 1]?.until;
+      if (wanted.delete(id)) out.push({ id, after, from: until ? addDays(until, 1) : null });
       after = id;
     }
   }
-  return [...[...wanted].map((id) => ({ id, after: null })), ...out];
+  return [...[...wanted].map((id) => ({ id, after: null, from: null })), ...out];
 }
 
 const allInstruments = async (sql: Sql) =>
@@ -662,11 +668,19 @@ async function* workedOut(
 ): AsyncGenerator<WorkedOut> {
   // What each instrument's own factors multiply its oldest bars by, with its ticker's later owners'.
   const whole = new Map<number, { split: number; all: number }>();
-  for (const { id, after } of await newestOwnerFirst(sql, ids)) {
+  let earlier: FactorAction[] = [];
+  for (const { id, after, from } of await newestOwnerFirst(sql, ids)) {
     const closes = await sql<{ day: string; c: string }[]>`
       SELECT day::text AS day, c::text AS c FROM store.bar_1d_raw
       WHERE instrument_id = ${id} ORDER BY day`;
-    const events = await actionsOf(sql, id, input.vendor);
+    // What Alpaca lists for a company before it took the ticker over falls among the days of the
+    // owner before it (N874). Whether those bars carry it, only they can say: Chesapeake's split of
+    // 2020 is in the bars of the old Chesapeake, KBSF's of 2017 is not in those of L3, whose ticker
+    // it took in 2021.
+    const listed = [...(await actionsOf(sql, id, input.vendor)), ...earlier];
+    const own = (a: FactorAction) => from === null || a.exDate === null || a.exDate >= from;
+    const events = [...new Map(listed.filter(own).map((a) => [a.id, a])).values()];
+    earlier = listed.filter((a) => !own(a));
     const [current] = await sql<{ set_no: number; digest: string }[]>`
       SELECT set_no, digest FROM store.factor_set WHERE instrument_id = ${id} AND is_current`;
     const before = current ? await loadFactorRows(sql, id, current.set_no) : [];

@@ -2,11 +2,13 @@ import { tradingDays, type BarRequest } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { VendorBar } from '../src/adjust';
 import type { Instrument, UniverseSource } from '../src/cloud';
+import { checkDaily } from '../src/compare-wide';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { createStoreHistory } from '../src/read';
 import { gapList } from '../src/report';
 import { backfillDaily, backfillMinute, updateNightly, type RunContext } from '../src/run';
 import { checkTickers, splitReusedTickers } from '../src/tickers';
+import { scopeInstruments } from '../src/universe';
 import type { IntradayVendor, MarketDataVendor, VendorAction, VendorListing } from '../src/vendor';
 
 /**
@@ -86,15 +88,18 @@ const listings: VendorListing[] = [
   payload: { symbol, name, status },
 }));
 
+/** Events listed under another ticker that Alpaca applied to this one's bars all the same. */
+const inBars = new Set<string>();
 /** Every event under the ticker applies to every bar before it, whoever's bar it is. */
 function multiplier(symbol: string, day: string, adjustment: string): { p: number; v: number } {
   let p = 1;
   let v = 1;
   for (const a of actions) {
-    if (a.symbol !== symbol || !a.exDate || day >= a.exDate) continue;
-    if (a.kind === 'forward_split') {
-      p /= Number(a.newRate);
-      v *= Number(a.newRate);
+    if ((a.symbol !== symbol && !inBars.has(a.vendorActionId)) || !a.exDate || day >= a.exDate)
+      continue;
+    if (a.kind === 'forward_split' || a.kind === 'reverse_split') {
+      p *= Number(a.oldRate) / Number(a.newRate);
+      v *= Number(a.newRate) / Number(a.oldRate);
     }
     if (a.kind === 'cash_dividend' && adjustment === 'all') {
       const before = raw[symbol]!.filter((b) => b.t.slice(0, 10) < a.exDate!).at(-1)!;
@@ -156,7 +161,11 @@ const vendor: MarketDataVendor & IntradayVendor = {
   async corporateActions(symbols, from, to) {
     return {
       data: actions.filter(
-        (a) => symbols.includes(a.symbol) && a.exDate! >= from && a.exDate! <= to,
+        (a) =>
+          (symbols.includes(a.symbol) ||
+            (a.kind === 'name_change' && symbols.includes(a.otherSymbol!))) &&
+          a.exDate! >= from &&
+          a.exDate! <= to,
       ),
       requests: 1,
     };
@@ -362,5 +371,64 @@ describe.skipIf(!server)('a ticker two companies had (N837)', () => {
     });
     const joined = await byTicker();
     expect(joined).toEqual(fresh);
+    // And split again, for the next test.
+    await sql.begin(async (tx) => {
+      const [x] = await tx<{ id: string; holder: string }[]>`
+        SELECT instrument_id AS id, ticker_of AS holder FROM store.instrument
+         WHERE ticker_of IS NOT NULL`;
+      for (const [table, day] of [
+        ['bar_1d_raw', 'day'],
+        ['bar_1d_adj', 'day'],
+        ['auction_1d_raw', 'day'],
+        ['bar_1m_raw', 'ts'],
+      ])
+        await tx.unsafe(
+          `UPDATE store.${table} SET instrument_id = ${x!.id}
+            WHERE instrument_id = ${x!.holder} AND ${day} < '${FIRST}'`,
+        );
+    });
+    expect(await byTicker()).toEqual(fresh);
+  });
+
+  it('asks the bars about a split the later company had before it took the ticker (N874)', async () => {
+    // KBSF's reverse split of 2017 falls among the days of L3, whose ticker it took in 2021, and is
+    // in none of its bars; the one Chesapeake had as CHK in 2020 is in those of the old company.
+    actions = [
+      ...actions,
+      act('newco-split', 'reverse_split', '2024-01-22', {
+        symbol: 'NEWCO',
+        oldRate: '15',
+        newRate: '1',
+      }),
+      act('newco-applied', 'reverse_split', '2024-01-25', {
+        symbol: 'NEWCO',
+        oldRate: '2',
+        newRate: '1',
+      }),
+      act('rename', 'name_change', FIRST, { symbol: 'NEWCO', otherSymbol: 'REUSE' }),
+      // Has the whole adjusted series read again.
+      act('next-split', 'forward_split', '2024-06-17', { oldRate: '1', newRate: '2' }),
+    ];
+    inBars.add('newco-applied');
+    now = new Date('2024-06-18T03:00:00Z');
+    for (const s of ['REUSE', 'HALT', 'SPY']) raw[s]!.push(bar('2024-06-17', 100));
+    await updateNightly(ctx());
+    const [known] = await sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM store.corporate_action WHERE symbol = 'NEWCO'`;
+    expect(known?.n).toBe(3);
+    const check = await checkDaily(sql, await scopeInstruments(sql, ['REUSE']), '2024-06-17');
+    expect(check.bars).toBeGreaterThan(60);
+    expect(check.mismatches.filter((m) => !m.known)).toEqual([]);
+    // One set of factors for the whole ticker: the split is on the old company's days, once.
+    const splits = await sql<{ former: boolean; ex: string; ratio: string }[]>`
+      SELECT i.ticker_of IS NOT NULL AS former, f.ex_date::text AS ex, f.split_ratio::text AS ratio
+        FROM store.factor f JOIN store.factor_set s USING (instrument_id, set_no)
+        JOIN store.instrument i USING (instrument_id)
+       WHERE s.is_current AND i.symbol = 'REUSE' AND f.split_ratio <> 1 ORDER BY ex`;
+    expect([...splits]).toEqual([
+      { former: true, ex: '2024-01-25', ratio: '2' },
+      { former: false, ex: '2024-06-10', ratio: '0.5' },
+      { former: false, ex: '2024-06-17', ratio: '0.5' },
+    ]);
   });
 });
