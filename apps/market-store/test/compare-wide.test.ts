@@ -20,6 +20,15 @@ import {
   explainedText,
   isTie,
 } from '../src/explain';
+import {
+  checkStretches,
+  compareStretch,
+  findTwins,
+  isOff,
+  memberStretches,
+  stretchCsv,
+  stretchText,
+} from '../src/companies';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { lastPriceCheck } from '../src/report';
 import {
@@ -419,6 +428,95 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       ['2024-06-06', 'raw', 7],
       ['2024-06-07', 'raw', 7],
     ]);
+  });
+
+  it("finds a member whose bars are another company's, and one held twice (N877)", async () => {
+    await sql
+      .begin(async (tx) => {
+        const db = tx as unknown as Sql;
+        // BIG was a member under a former ticker too, and AAA left on June 7.
+        await tx`UPDATE store.membership_period SET to_date = '2024-06-07' WHERE symbol = 'AAA'`;
+        await tx`INSERT INTO store.membership_period
+                   SELECT group_id, 'OLD', app_instrument_id, from_date, '2024-06-06', vendor, feed,
+                          fetched_at, batch_id FROM store.membership_period WHERE symbol = 'BIG'`;
+        await tx`UPDATE store.membership_period SET from_date = '2024-06-06' WHERE symbol = 'BIG'`;
+        // MID holds what BIG holds.
+        await tx`UPDATE store.bar_1d_raw m SET o = b.o, h = b.h, l = b.l, c = b.c, v = b.v
+                   FROM store.bar_1d_raw b, store.instrument i, store.instrument j
+                  WHERE m.instrument_id = i.instrument_id AND i.symbol = 'MID'
+                    AND b.instrument_id = j.instrument_id AND j.symbol = 'BIG' AND b.day = m.day`;
+        const asked: string[] = [];
+        const then: Pick<MarketDataVendor, 'dailyBars'> = {
+          async dailyBars(symbols, from, to, adjustment, tickerOn) {
+            asked.push(`${symbols.join()} ${from} ${to} ${adjustment} ${tickerOn}`);
+            const own = symbols[0] === 'OLD' ? 'BIG' : symbols[0]!;
+            const r = await daily.dailyBars([own], from, to, adjustment);
+            const list = r.data.get(own)!;
+            return { ...r, data: new Map([[symbols[0]!, list]]) };
+          },
+        };
+        const stretches = await memberStretches(db, '2024-06-04', '2024-06-14');
+        const { checks, requests } = await checkStretches(db, then, stretches);
+        expect(requests).toBe(5);
+        // Each is asked who had the ticker on its last day in the index.
+        expect(asked).toContain('AAA 2024-06-04 2024-06-06 raw 2024-06-06');
+        expect(asked).toContain('OLD 2024-06-04 2024-06-05 raw 2024-06-05');
+        expect(asked).toContain('BIG 2024-06-06 2024-06-14 raw 2024-06-14');
+        const of = (s: string) => checks.find((c) => c.symbol === s)!;
+        expect(of('AAA')).toMatchObject({ by: 'both', held: 3, same: 3, price: 0 });
+        expect(of('OLD')).toMatchObject({ by: 'instrument', heldAs: 'BIG', held: 2, same: 2 });
+        expect(checks.filter(isOff).map((c) => c.symbol)).toEqual(['MID']);
+        expect(of('MID')).toMatchObject({
+          price: 9,
+          firstOff: '2024-06-04',
+          lastOff: '2024-06-14',
+        });
+        const twins = await findTwins(db, '2024-06-04');
+        expect(twins).toMatchObject([{ days: 9, first: '2024-06-04', last: '2024-06-14' }]);
+        expect([twins[0]!.a, twins[0]!.b].sort()).toEqual(['BIG', 'MID']);
+        const text = stretchText(checks, twins).join('\n');
+        expect(text).toContain('5 membership stretches, 5 comparisons: 1 differ');
+        expect(text).toContain('MID sp500 2024-06-04 to 2024-06-14, held as MID (by both): 9 days');
+        expect(stretchCsv(checks).trim().split('\n')).toHaveLength(6);
+        throw new Error('rolled back');
+      })
+      .catch((e: Error) => expect(e.message).toBe('rolled back'));
+  });
+
+  it('counts days only one side has, and volumes apart from prices (N877)', () => {
+    const b = (day: string, c: number, v = 100) => ({
+      t: `${day}T04:00:00Z`,
+      o: 1,
+      h: 9,
+      l: 1,
+      c,
+      v,
+      n: 1,
+      vw: 1,
+    });
+    const held = [b('2024-06-04', 5), b('2024-06-05', 5, 101), b('2024-06-06', 6)].map((x) => ({
+      day: x.t.slice(0, 10),
+      t: x.t,
+      o: '1',
+      h: '9.00',
+      l: '1',
+      c: String(x.c),
+      v: String(x.v),
+    }));
+    expect(
+      compareStretch(held, [b('2024-06-04', 4), b('2024-06-05', 5), b('2024-06-07', 6)]),
+    ).toEqual({
+      held: 3,
+      asked: 3,
+      same: 0,
+      price: 1,
+      volume: 1,
+      onlyHeld: 1,
+      onlyAsked: 1,
+      firstOff: '2024-06-04',
+      lastOff: '2024-06-07',
+      worst: 0.25,
+    });
   });
 
   it('checks a sample every night, and asks again until what differed matches', async () => {

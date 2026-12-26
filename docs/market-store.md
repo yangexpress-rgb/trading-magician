@@ -473,6 +473,14 @@ pnpm --filter @tm/market-store cli compare --explain --symbols CCEP --from 2017-
   (N877, one more request a symbol). Alpaca joins a company's days under all its tickers, so DD before
   2017-09-01 is Dow Chemical there, not DuPont.
 
+**Is a member's bar that member's? (N877)** `compare --companies` asks Alpaca for every stay of a
+ticker in the S&P 500 or the Nasdaq-100 since 2016-01-04 (`--from`, `--symbols`), as of the stay's last
+day, and compares all its raw daily bars with what the store holds: under the app's instrument for the
+member and under today's holder of the ticker. It prints each stay that differs, and each pair of
+members that hold the same bars, which is one company held twice (CCE and CCEP in early 2016). A check
+that asks by ticker cannot see such a fault, because Alpaca gives it the same answer the store got. It
+takes one request a stay, only reads, and ends with 2 when a stay differs.
+
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every
 stock whose factors would change is first checked on all its daily bars, without a request. If more

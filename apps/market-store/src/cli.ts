@@ -70,6 +70,14 @@ import {
   type GapRow,
 } from './report';
 import { must } from './util';
+import {
+  checkStretches,
+  findTwins,
+  isOff,
+  memberStretches,
+  stretchCsv,
+  stretchText,
+} from './companies';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
 import {
   mismatchCsv,
@@ -147,6 +155,11 @@ import { scopeInstruments } from './universe';
  *                                  days and 5 symbols). With --ticker-on D, or - for no renames,
  *                                  also the raw bars of the company that had the ticker that day
  *                                  (N877)
+ *   compare --companies [--from D] [--symbols A,B]
+ *                                  every stay of a member in the S&P 500 or the Nasdaq-100 since
+ *                                  D (2016-01-04): Alpaca's raw daily bars of the company that had
+ *                                  the ticker on the stay's last day against the stored ones, and
+ *                                  the members held twice; ends with 2 if one differs (N877)
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -388,6 +401,34 @@ async function compareExplain(
   for (const line of explainedText(rows)) out(line);
   out(`Every figure: ${name}.csv`);
   return 0;
+}
+
+/** `compare --companies` (N877): are the members' bars those of the member? Only reads. */
+async function compareCompanies(
+  e: Env,
+  sql: Sql,
+  input: { symbols: string[] | undefined; from: string },
+): Promise<number> {
+  const now = new Date();
+  const name = join(logDir(e.home), `compare-companies-${now.toISOString().replace(/[:.]/g, '')}`);
+  const stretches = await memberStretches(sql, input.from, lastFinalDay(now), input.symbols);
+  if (!stretches.length) throw new Error('No membership stretch in those days');
+  const bars = ['index,ticker,asked_on,day,open,high,low,close,volume'];
+  const { checks, requests } = await withRunLock(sql, async () =>
+    checkStretches(sql, await vendorFor(e, true), stretches, (s, asked, found) => {
+      if (found.some(isOff))
+        for (const b of asked)
+          bars.push([s.group, s.symbol, s.to, b.t.slice(0, 10), b.o, b.h, b.l, b.c, b.v].join(','));
+    }),
+  );
+  const twins = await findTwins(sql, input.from);
+  await writeFile(`${name}.csv`, stretchCsv(checks), { mode: 0o600 });
+  await writeFile(`${name}-bars.csv`, `${bars.join('\n')}\n`, { mode: 0o600 });
+  for (const line of stretchText(checks, twins)) out(line);
+  out(
+    `${requests} requests. Every stretch: ${name}.csv; Alpaca's bars where they differ: ${name}-bars.csv`,
+  );
+  return checks.some(isOff) ? 2 : 0;
 }
 
 const dayCount = (n: number) => `${n} trading ${n === 1 ? 'day' : 'days'}`;
@@ -867,6 +908,13 @@ async function main(argv: string[]): Promise<number> {
           compareWide(e, sql, {
             offline: f.has('offline') || f.has('refit'),
             refit: f.has('refit'),
+          }),
+        );
+      if (f.has('companies'))
+        return withStore(e, (sql) =>
+          compareCompanies(e, sql, {
+            symbols: list(f.str('symbols')),
+            from: date(f.str('from'), 'from') ?? '2016-01-04',
           }),
         );
       if (f.has('explain'))
