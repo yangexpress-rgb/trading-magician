@@ -7,7 +7,7 @@ describe('ML sectors', () => {
     const missing = new Set<string>();
     for (const p of [...SP500_PERIODS, ...NDX_PERIODS]) {
       if (p.to !== null && p.to < '2016-01-04') continue;
-      const symbol = currentSymbolFor(p) ?? p.symbol;
+      const symbol = currentSymbolFor(p);
       if (!mlSectorNow(symbol) && !mlSectorNow(p.symbol)) missing.add(p.symbol);
     }
     expect([...missing]).toEqual([]);

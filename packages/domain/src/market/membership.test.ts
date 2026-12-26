@@ -11,14 +11,17 @@ import {
   membersOn,
   SP500_CHANGES_AFTER_IMPORT,
   SP500_PERIODS,
+  SP500_HISTORY_DOUBLES,
   SP500_HISTORY_SPLITS,
   quarterlyRebalanceAfter,
   sp500ChangesDue,
   SP500_PERIODS_THROUGH,
+  REUSED_SYMBOLS,
   SYMBOL_RENAMES,
   spanCovers,
   spanOverlaps,
 } from './membership';
+import { isFormerCompany, priceSourceOf } from './price-sources';
 import { stockGroup, stockGroupSymbols } from './stock-groups';
 
 const isMember = (symbol: string, date: string) => membersOn(SP500_PERIODS, date).includes(symbol);
@@ -88,7 +91,10 @@ describe('point-in-time S&P 500 membership (N324)', () => {
       (c) => c.add && c.on > SP500_HISTORY_THROUGH,
     ).length;
     expect(SP500_PERIODS.length).toBe(
-      SP500_HISTORY_PERIODS.length + added + SP500_HISTORY_SPLITS.length,
+      SP500_HISTORY_PERIODS.length +
+        added +
+        SP500_HISTORY_SPLITS.length -
+        SP500_HISTORY_DOUBLES.filter((d) => d.now === null).length,
     );
   });
 
@@ -134,9 +140,47 @@ describe('point-in-time S&P 500 membership (N324)', () => {
 
   it('a symbol another company used before stays apart', () => {
     const oldDd = SP500_PERIODS.find((p) => p.symbol === 'DD' && p.to === '2017-09-01')!;
-    expect(currentSymbolFor(oldDd)).toBeUndefined();
+    expect(currentSymbolFor(oldDd)).toBe('DD.2017');
     const newDd = SP500_PERIODS.find((p) => p.symbol === 'DD' && p.from === '2019-06-03')!;
     expect(currentSymbolFor(newDd)).toBe('DD');
+  });
+
+  it('N880: a former company whose ticker is another’s now has its own symbol', () => {
+    const of = (symbol: string, date: string) =>
+      currentSymbolFor(SP500_PERIODS.find((p) => p.symbol === symbol && spanCovers(p, date))!);
+    expect(of('DOW', '2016-01-04')).toBe('DOW.2017');
+    expect(of('DOW', '2019-04-02')).toBe('DOW');
+    // CBS, ViacomCBS and Paramount Global are one company; PARA has another one now.
+    expect(of('CBS', '2016-01-04')).toBe('PARA.2025');
+    expect(of('VIAC', '2020-01-02')).toBe('PARA.2025');
+    expect(of('PARA', '2023-01-03')).toBe('PARA.2025');
+    expect(of('SNDK', '2016-01-04')).toBe('SNDK.2016');
+    expect(of('SNDK', '2025-11-28')).toBe('SNDK');
+    expect(of('STI', '2019-01-02')).toBe('STI.2019');
+    expect(of('TE', '2016-01-04')).toBe('TE.2016');
+    // Every such symbol says where its bars come from.
+    for (const r of REUSED_SYMBOLS) {
+      expect(isFormerCompany(r.as), r.as).toBe(true);
+      expect(priceSourceOf(r.as)?.segments[0]?.ticker, r.as).toBe(r.symbol);
+    }
+  });
+
+  it('N880: no company is a member twice on one day', () => {
+    for (const periods of [SP500_PERIODS, NDX_PERIODS])
+      for (const day of ['2016-01-04', '2017-06-01', '2018-09-18', '2018-09-19', '2020-03-02']) {
+        const now = periods.filter((p) => spanCovers(p, day)).map(currentSymbolFor);
+        expect(
+          now.filter((s, i) => now.indexOf(s) !== i),
+          day,
+        ).toEqual([]);
+      }
+    const on = (day: string) =>
+      SP500_PERIODS.filter((p) => spanCovers(p, day)).map(currentSymbolFor);
+    expect(on('2016-01-04')).toContain('CCE');
+    expect(on('2016-01-04')).not.toContain('CCEP');
+    expect(on('2016-01-04')).toContain('CPRI');
+    expect(on('2016-01-04')).toEqual(expect.arrayContaining(['YHOO', 'TNL']));
+    expect(on('2026-04-01')).toContain('ECHO');
   });
 
   it('spans overlap a range when any day falls in it', () => {

@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { gzipSync } from 'node:zlib';
-import { addDays, nyDate } from '@tm/domain';
+import { addDays, nyDate, PRICE_SOURCES } from '@tm/domain';
 import { COMPARE_SAMPLE, ROUNDING_CANDIDATES, runCompare } from './compare';
 import {
   companionHome,
@@ -99,6 +99,7 @@ import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
 import { findGaps, type TickerGap } from './ticker-gaps';
 import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
+import { copyMembers, sourceBars, tickerBars } from './sources';
 import { scopeInstruments } from './universe';
 
 /**
@@ -167,6 +168,16 @@ import { scopeInstruments } from './universe';
  *                                  the members held twice; ends with 2 if one differs (N877).
  *                                  With --export DIR instead: the own bars of the former members
  *                                  found so, daily and by the minute, in files; stores nothing
+ *   sources [--symbols DD.2017,CTRA]
+ *                                  the companies whose bars are put together from more than a
+ *                                  ticker (N880): their days, and the bars around every join, raw
+ *                                  and adjusted. Asks Alpaca, reads and writes no store
+ *   sources --tickers A,B --from D --to D [--ticker-on D]
+ *                                  raw daily bars of tickers, as of a day; the same
+ *   sources --copy DIR [--also SPY] [--to D]
+ *                                  the index members' daily bars as back tests read them, and the
+ *                                  corrected ones, in files for a measurement; the store is only
+ *                                  read
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -1007,6 +1018,49 @@ async function main(argv: string[]): Promise<number> {
           }
         }
         return identical === report.series.length ? 0 : 2;
+      });
+    }
+    case 'sources': {
+      const e = await env();
+      const now = new Date();
+      const vendor = await vendorFor(e, true);
+      const tickers = list(f.str('tickers'));
+      if (tickers) {
+        const from = must(date(f.str('from'), 'from'), '--from');
+        const to = must(date(f.str('to'), 'to'), '--to');
+        const on = date(f.str('ticker-on'), 'ticker-on');
+        for (const l of await tickerBars(vendor, tickers, from, to, on)) out(l);
+        return 0;
+      }
+      const copy = f.str('copy');
+      if (copy === undefined) {
+        const only = list(f.str('symbols'));
+        for (const s of PRICE_SOURCES.filter((x) => !only || only.includes(x.symbol)))
+          for (const l of await sourceBars(vendor, s, lastFinalDay(now))) out(l);
+        return 0;
+      }
+      return withStore(e, async (sql) => {
+        const c = await copyMembers(
+          sql,
+          vendor,
+          {
+            dir: resolve(copy),
+            from: '2016-01-01',
+            to: date(f.str('to'), 'to') ?? lastFinalDay(now),
+            rounding: {
+              priceDecimals: e.settings.priceDecimals,
+              roundVolume: e.settings.roundVolume,
+            },
+            now: () => now,
+            also: list(f.str('also')) ?? ['SPY'],
+          },
+          out,
+        );
+        out(`Copied from store version ${c.storeVersion ?? 'none'} to ${resolve(copy)}.`);
+        out(`Corrected bars from Alpaca: ${c.fetched.join(', ')}`);
+        out(`Without a bar in the store: ${c.empty.store.join(', ') || 'none'}`);
+        out(`Without a corrected bar: ${c.empty.corrected.join(', ') || 'none'}`);
+        return 0;
       });
     }
     case 'drill': {
