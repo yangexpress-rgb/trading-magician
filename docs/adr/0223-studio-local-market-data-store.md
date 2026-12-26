@@ -109,6 +109,8 @@ may be kept.
    _Amended 2026-12-26 (N862):_ 5-minute runs are served by the Studio, after four pairs with no
    difference; one that reads 5-minute bars before 2020-01-02 still goes to Railway.
    _Amended 2026-12-26 (N864):_ hourly runs too, on the same terms.
+   _Amended 2026-12-26 (N867):_ runs with option legs too, once the options download had ended and the
+   four running options strategies' pairs matched.
    _Amended 2026-12-26 (N868):_ the Studio runs several back tests side by side, each in its own
    process; the store keeps one writer at a time.
    _Amended 2026-12-25 (N851):_ a run that lacks data while another writer holds the store (a

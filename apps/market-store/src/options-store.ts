@@ -11,6 +11,7 @@ import { lastTradingDayOnOrBefore } from './coverage';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import { monthEnd, monthOf, monthsBetween, pool } from './intraday';
 import type { OptionsVendor, VendorOptionBar, VendorOptionContract } from './vendor';
+import { insertParts } from './util';
 
 /**
  * Options daily bars in the store (ADR 0223 P2, N818): the contracts back
@@ -22,7 +23,9 @@ import type { OptionsVendor, VendorOptionBar, VendorOptionContract } from './ven
  *
  * The underlyings are the app's options seed list (OPTION_SEED_SYMBOLS) and
  * every S&P 500 member since February 2024 (the universe's `sp500` periods,
- * and the app's current list), as Railway records chains for (ADR 0134).
+ * and the app's current list), as Railway records chains for (ADR 0134). An
+ * underlying a back test had fetched (N846), such as a sector ETF, is kept up
+ * with them (N873).
  *
  * Resumable and idempotent: contracts per underlying, bars per underlying and
  * expiry month, each a row in `store.option_progress` with the last day asked.
@@ -74,7 +77,8 @@ export function optionUnderlyings(
 export async function storeOptionUnderlyings(sql: Sql): Promise<string[]> {
   const rows = await sql<{ symbol: string; to_date: string | null }[]>`
     SELECT symbol, to_date::text AS to_date FROM store.membership_period WHERE group_id = 'sp500'`;
-  return optionUnderlyings(rows.map((r) => ({ symbol: r.symbol, toDate: r.to_date })));
+  const listed = optionUnderlyings(rows.map((r) => ({ symbol: r.symbol, toDate: r.to_date })));
+  return [...new Set([...listed, ...(await listedThrough(sql)).keys()])].sort();
 }
 
 async function tag(
@@ -112,8 +116,8 @@ async function markProgress(
 
 async function writeContracts(sql: Sql, batch: Batch, list: readonly VendorOptionContract[]) {
   let rows = 0;
-  for (let i = 0; i < list.length; i += INSERT_ROWS) {
-    const part = list.slice(i, i + INSERT_ROWS).map((c) => ({
+  for (const contracts of insertParts(list, INSERT_ROWS)) {
+    const part = contracts.map((c) => ({
       symbol: c.symbol,
       underlying_symbol: c.underlying,
       root_symbol: c.rootSymbol,
@@ -337,8 +341,7 @@ async function writeOptionBars(
   const table = OPTION_SERIES[series].table;
   let inserted = 0;
   let changed = 0;
-  for (let i = 0; i < rows.length; i += INSERT_ROWS) {
-    const part = rows.slice(i, i + INSERT_ROWS);
+  for (const part of insertParts(rows, INSERT_ROWS)) {
     const r = await sql<{ inserted: boolean }[]>`
       INSERT INTO ${sql(table)} ${sql(part)}
       ON CONFLICT (contract_id, day) DO UPDATE SET

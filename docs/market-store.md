@@ -245,6 +245,9 @@ pnpm --filter @tm/market-store cli tickers --split    # splits those that are an
   the ticker now, `ticker_until` the last day the ticker counts as its own). Its bars, auctions,
   corporate actions and minute bars move there as they are, and both sides' factors and coverage are
   worked out again. Later reads of the ticker write each day to its own company. It can be run again.
+  An event a company had under another ticker before it took this one over goes to the company that
+  had the ticker on its day, and Alpaca's bars decide whether it applies (N874). Run
+  `compare --wide --offline` after a split: the nightly check looks at a sample only.
   Split only when no back test is running on the Studio, and move every checkout that reads the
   store to this version first: older code doesn't know a ticker can have two instruments.
 - **Reading:** back tests ask by ticker and read the companies' days in a row, as Alpaca serves them
@@ -353,8 +356,7 @@ pnpm --filter @tm/market-store cli drill
   answers hold only each session's opening bar, which is all the app's `fetchOptionOpeningVwap`
   reads), so `createStoreOptionsHistory(sql)` (and `optionsHistory` from `bar-store.ts`) is the
   app's own `fetchOptionContracts`, `fetchOptionBars` and `fetchOptionOpeningVwap` over the store.
-  The companion does **not** use it yet: options back tests run on Railway (N836) until that is
-  turned on in the companion by its own change.
+  Options back tests on the Studio read them there (N846), and all of them run on it since N867.
 - **Railway's recorded option chains** (the evening CBOE or Alpaca chains Railway stores because
   they cannot be fetched again, `option_chain_snapshot` in the Research Store) are mirrored nightly
   through the core_mirror dataset `option_chains`: whole underlying-days, at most 50 and 20,000
@@ -392,6 +394,8 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
   finished symbol-month in `store.intraday_progress`; a stopped run is simply run again and asks
   only for what is not done. `--concurrency` (default the setting `backfillConcurrency`, 4) runs
   units side by side, all under the one cap and the outlook windows.
+- Rows are written in parts of 2,000 and then in powers of two (N872). The driver keeps one prepared
+  statement per number of rows on each connection, and with any number each one grew to 7 GB.
 - `backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]` lists each
   underlying's contracts once (expired, then active) and fetches bars by underlying and expiry
   month, resumable the same way (`store.option_progress`). `--without-opening` leaves out the
@@ -404,7 +408,8 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
 - `update` (and so the nightly LaunchAgent) now also extends each N818 dataset **once its backfill
   has started**: 1-minute (and stored 5Min) bars from a week before the store's newest minute day,
   history for instruments new in scope, new option listings of every underlying, option bars from
-  a week back for live contracts, and the chain mirror. A failure of one of these is recorded in the
+  a week back for live contracts, and the chain mirror. The options of an underlying one back test
+  had fetched, such as a sector ETF, are kept up with the others (N873). A failure of one of these is recorded in the
   version's detail and does not stop the others or fail the daily update. `status` shows how far
   each one is held.
 - `drill` and `export` cover the new tables (exports copy the partitioned tables by query; restores
@@ -524,7 +529,8 @@ Minute bars fetched for one run do not start the nightly minute update; only `ba
 work, the run does not fail: the app marks it `railway_only`, drops any pin to the Studio, and
 Railway runs it. Its page shows "Ran on: Railway staging worker" and a note saying why. The app does
 this on the Studio's own sentence, so it needs no install there. A run whose data the store holds is
-not affected: it runs on the Studio during a download.
+not affected: it runs on the Studio during a download. The nightly update records how far it read each
+stock only as it ends (N873), so a run it does not concern is not affected by it either.
 
 **Days after the last update are read first (N836).** A run may end after the last day the store
 read. Its bars would then stop early, and the run would complete as if the later days had not
@@ -535,15 +541,13 @@ of an index ends as early as the old one, the run goes on and says where the ind
 data-through day is the day its own stocks were read through. What was read for a run, with the days,
 is recorded on it (`store_fetched`) and shown beside where it ran; a failure names the missing days.
 
-**What goes to Railway while the setting is the Mac Studio (N836).** A run with option legs
-is marked `railway_only` when it is queued, and only Railway claims it. It
-shows "Ran on: Railway staging worker" and why it went there. Every other run still waits for the
-Studio, with no fallback. 5-minute runs joined the Studio on 2026-12-26 (N862) and hourly ones after them
-(N864), once their pairs matched and the minute bars were filled; one that reads such bars from
-before 2020-01-02, its warm-up included, still goes to Railway. Until its pairs match, an admin can
-pin a run with option legs to the Studio (N846): pinned, it reads
-contracts, their daily bars and the first 30 minutes' prices from the store, which first fetches what
-it lacks of the underlyings the run trades.
+**What goes to Railway while the setting is the Mac Studio (N836).** Only a run that reads hourly or
+5-minute bars from before 2020-01-02, its warm-up included. It is marked `railway_only` when it is
+queued, and only Railway claims it. It shows "Ran on: Railway staging worker" and why it went there.
+Every other run waits for the Studio, with no fallback. 5-minute runs joined it on 2026-12-26 (N862),
+hourly ones (N864) and those with option legs (N867) after them, each once its pairs matched
+Railway's. An options run reads contracts, their daily bars and the first 30 minutes' prices from the
+store, which first fetches what it lacks of the underlyings the run trades (N846).
 
 **The engine commit is read at each claim (N836)**, from the checkout the child process runs, so a
 store checkout moved without a companion restart is named correctly.

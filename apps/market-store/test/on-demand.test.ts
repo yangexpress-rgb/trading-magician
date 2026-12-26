@@ -15,6 +15,7 @@ import {
 import { createIndexStoreHistory, withIndexHistory } from '../src/index-history';
 import { intradayThrough } from '../src/intraday';
 import { fetchLacking, type OnDemandOptions } from '../src/on-demand';
+import { storeOptionUnderlyings } from '../src/options-store';
 import { createStoreHistory, createStoreOptionsHistory, readThroughOf } from '../src/read';
 import { backfillDaily, updateNightly, withRunLock, type RunContext } from '../src/run';
 import type { IntradayVendor, MarketDataVendor, OptionsVendor } from '../src/vendor';
@@ -458,6 +459,33 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     expect(
       await ensure([request('KO')], {}, { optionNeeds: [{ underlying: 'PEP', to: '2024-06-14' }] }),
     ).toMatch(/\(PEP\) could not be fetched: no source for option bars/);
+  });
+
+  it('keeps up the options of an underlying one back test had fetched (N873)', async () => {
+    expect(await storeOptionUnderlyings(sql)).not.toContain('TQQQ');
+    const need = { optionNeeds: [{ underlying: 'TQQQ', to: '2024-06-14' }] };
+    expect(await ensure([request('TQQQ')], { options: optionsVendor }, need)).toBeNull();
+    expect(await storeOptionUnderlyings(sql)).toContain('TQQQ');
+  });
+
+  it('lacks nothing while the nightly update is still writing (N873)', async () => {
+    const before = (await currentStoreVersion(sql))!.version;
+    const during: (string | null)[] = [];
+    // The index copy comes after the daily bars and before the update ends.
+    const slow: IndexMirrorSource = {
+      indexPage: async (q) => {
+        expect((await currentStoreVersion(sql))?.version).toBe(before);
+        during.push(await ensure([request('KO')]));
+        return indices.indexPage(q);
+      },
+    };
+    const r = await updateNightly(ctx({ indices: slow }));
+    expect(during).toEqual([null]);
+    expect((await currentStoreVersion(sql))?.version).toBe(r.version);
+    const [row] = await sql<{ version: string }[]>`
+      SELECT min(store_version) AS version FROM store.coverage WHERE series = 'bar_1d'`;
+    expect(Number(row?.version)).toBe(r.version);
+    expect(await ensure([request('KO')])).toBeNull();
   });
 
   it('waits for another writer, then says so', async () => {
