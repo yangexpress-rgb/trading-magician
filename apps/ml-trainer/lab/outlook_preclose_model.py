@@ -62,9 +62,9 @@ FEATURE_DIR = "v1-corrected"
 #: The table whose columns are read: a later build's further columns are no inputs.
 COLUMNS_OF = "v1"
 ACCEPTED_TABLE = {
-    "feature_version": "outlook-features 1",
-    "features_sha256": "5a5075be79992525c35161b718c9dd6c8f39491c9b127cc31f3f76d3d20e0705",
-    "history_sha256": "09a6f358dbd7a09432dca60fcb925d166754e466f636b7e87b17245d8fcb1481",
+    "feature_version": "outlook-features 2",
+    "features_sha256": "60b129d556c03c148eb415c341e5600d0944502c6faf7fd60c4f36ac517bbfec",
+    "history_sha256": "6e370103dcf8fe14cd292b295191f8e9057c3d89e98e22c0f014c1c907658f3a",
 }
 
 FIRST_DAY, LAST_DAY = "2016-01-04", "2024-12-31"  # sessions the number is made in; 2025 is sealed
