@@ -26,11 +26,16 @@ private methods, and nothing it reads is returned to a caller.
 
 from __future__ import annotations
 
+import datetime as dt
 import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Sequence
 
 from .sources import LAB_FROM, LabBar, LabBarSource, MarketStoreSource, Ref
+
+#: Days past the end of an index membership that a research reader may still ask for: the lab keeps a
+#: former member's bars that long (lab-former.ts), several times the longest trade it can be in.
+MEMBER_TAIL_DAYS = 100
 
 #: Two factors closer than this are the same (relative), besides what the prices' rounding leaves open.
 FACTOR_TOL = 1e-4
@@ -67,6 +72,12 @@ class SymbolReport:
     lab_steps_without_action: list[dict[str, Any]] = field(default_factory=list)
     unexplained_days: list[str] = field(default_factory=list)
     readjustments: list[dict[str, Any]] = field(default_factory=list)
+    #: Days only in lab.bar, every one more than MEMBER_TAIL_DAYS past its last index membership: there
+    #: lab.bar goes on with whatever company the ticker belongs to later.
+    after_membership: int = 0
+    #: lab.bar's opens and closes over the store's, where that is one number on every day: the same
+    #: returns in another scale.
+    scale: float | None = None
     lab_updated: str | None = None
     lab_rebased: str | None = None
     verdict: str = "identical"
@@ -96,6 +107,22 @@ def _close(a: float, b: float, tol: float) -> bool:
     return abs(a - b) <= tol * max(1.0, abs(a), abs(b))
 
 
+def _days_after_membership(ref: Ref, days: Sequence[str]) -> int:
+    """How many days, where every one is past the last membership and its tail; else 0."""
+    if not days or not ref.members or any(end is None for _, end in ref.members):
+        return 0
+    last = dt.date.fromisoformat(max(end for _, end in ref.members if end)) + dt.timedelta(days=MEMBER_TAIL_DAYS)
+    return len(days) if min(days) > last.isoformat() else 0
+
+
+def _one_scale(pairs: Sequence[tuple[float, float]]) -> float | None:
+    """The one ratio lab.bar's prices have to the store's, the same to nine digits on every day; else none."""
+    if not pairs or any(x is None or y is None or x <= 0 or y <= 0 for x, y in pairs):
+        return None
+    ratios = [x / y for x, y in pairs]
+    return ratios[0] if max(ratios) / min(ratios) - 1 < 1e-9 and abs(ratios[0] - 1) > 1e-9 else None
+
+
 def compare_instrument(
     ref: Ref,
     lab_rows: Sequence[LabBar],
@@ -118,6 +145,9 @@ def compare_instrument(
         if off:
             rep.differs[name] = {"days": len(off), "first": off[0][0], "last": off[-1][0],
                                  "largest": max(abs(x / y - 1) if x is not None and y else math.inf for _, x, y in off)}
+    rep.after_membership = _days_after_membership(ref, rep.only_lab)
+    if "close" in rep.differs:
+        rep.scale = _one_scale([(getattr(lab[d], k), getattr(st[d], k)) for d in common for k in ("open", "close")])
     if rep.only_lab or rep.only_store or "close_raw" in rep.differs:
         rep.verdict = "unexplained differences"
     elif set(rep.differs) & set(PRICES):
@@ -306,28 +336,54 @@ def accepted_opens(result: dict[str, Any], day: str) -> list[str]:
             if (d := r["differs"].get("open")) and d["first"] == d["last"] == day]
 
 
-def switch_blockers(result: dict[str, Any], accept: tuple[str, int] | None = None) -> list[str]:
+@dataclass(frozen=True)
+class Accept:
+    """The owner's exceptions to an exact match, each with the most instruments it may cover."""
+
+    #: Opens that differ on this one day only.
+    opens: tuple[str, int] | None = None
+    #: Days only lab.bar has, all long after the index membership ended.
+    after_membership: int = 0
+    #: Every open and close in another scale, by one ratio: returns are the same.
+    scaled: int = 0
+
+
+def exceptions(result: dict[str, Any], accept: Accept) -> dict[str, list[str]]:
+    """Per exception the instruments it would cover, whatever its limit."""
+    name = lambda r: r["symbol"] or r["instrument_id"]  # noqa: E731
+    return {
+        "opens": accepted_opens(result, accept.opens[0]) if accept.opens else [],
+        "after_membership": [name(r) for r in result["reports"] if r["after_membership"]],
+        "scaled": [name(r) for r in result["reports"] if r["scale"] is not None],
+    }
+
+
+def switch_blockers(result: dict[str, Any], accept: Accept = Accept()) -> list[str]:
     """Why the research readers may not move to the store: they read open and close, so every
     instrument must be there with the same days and exactly the same opens and closes.
 
-    ``accept`` is the owner's exception: opens that differ on that one day only, in at most that
-    many instruments. More of them than that and every one blocks."""
+    ``accept`` holds the owner's exceptions. One that would cover more instruments than its limit
+    covers none."""
     out = []
-    accepted = set(accepted_opens(result, accept[0])) if accept else set()
-    if accept and len(accepted) > accept[1]:
-        accepted = set()
+    limit = {"opens": accept.opens[1] if accept.opens else 0, "after_membership": accept.after_membership, "scaled": accept.scaled}
+    covered = {k: set(names) if len(names) <= limit[k] else set() for k, names in exceptions(result, accept).items()}
     for r in result["reports"]:
         name = r["symbol"] or r["instrument_id"]
         if r["error"]:
             out.append(f"{name}: {r['error']}")
             continue
-        if r["only_lab"] or r["only_store"]:
-            out.append(f"{name}: {len(r['only_lab'])} days only in lab.bar, {len(r['only_store'])} only in the store")
+        late = r["after_membership"]
+        if (r["only_lab"] and name not in covered["after_membership"]) or r["only_store"]:
+            note = f", more than {MEMBER_TAIL_DAYS} days after it left the index" if late else ""
+            out.append(f"{name}: {len(r['only_lab'])} days only in lab.bar{note}, {len(r['only_store'])} only in the store")
+        if name in covered["scaled"]:
+            continue
         for figure in ("open", "close"):
-            if figure == "open" and name in accepted:
+            if figure == "open" and name in covered["opens"]:
                 continue
             if d := r["differs"].get(figure):
-                out.append(f"{name}: {figure} differs on {d['days']} days ({d['first']} to {d['last']})")
+                note = f", all by the ratio {r['scale']:.6f}" if r["scale"] is not None else ""
+                out.append(f"{name}: {figure} differs on {d['days']} days ({d['first']} to {d['last']}){note}")
     return out
 
 

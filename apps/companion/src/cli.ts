@@ -1869,7 +1869,7 @@ async function labBars(args: string[], home: string): Promise<number> {
     (what === 'switch' && args[1] !== 'store' && args[1] !== 'lab')
   ) {
     err(
-      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--accept-opens DAY:N] [--out FILE]',
+      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--accept-opens DAY:N] [--accept-after-membership N] [--accept-scaled N] [--out FILE]',
     );
     return 2;
   }
