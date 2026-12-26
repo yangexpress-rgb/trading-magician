@@ -100,6 +100,11 @@ may be kept.
    2021-10-25 in 41 stocks, which Alpaca corrected after Pattern Lab's download. Which company of a
    shared ticker a stock is follows Pattern Lab's own index memberships, since the app files a
    renamed member's earlier years under its last ticker (Cabot's under CTRA).
+   _Amended 2026-12-26 (N880):_ a ticker is no longer taken for a company. The companies whose days
+   Alpaca does not give under one ticker of today are listed once (`PRICE_SOURCES`), and the app's
+   client and the store both put them together from it, so parity between the two holds and both are
+   right. Parity alone cannot show such a fault, since both asked by ticker; `compare --index-days`
+   asks Alpaca for each member as of its own days.
 9. **No silent fallback.** A back test set to run on the Studio waits and says the Studio is
    offline; moving back to Railway is the owner's switch. A parity gate (summary, every trade and
    data versions identical) comes before any switch.

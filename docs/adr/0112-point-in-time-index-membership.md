@@ -81,3 +81,8 @@ every change since 1996 ("S&P 500 Historical Components & Changes (Updated).csv"
   exchange is on record; the Alpaca provider id is the symbol, which Alpaca also accepts. The
   same rules as N770 hold: only the membership history asks, and a symbol that trades today is
   never taken.
+- Amended 2026-12-26 (N880, Yong): the known gap above is closed. A stay is priced as the company it
+  was: a former member whose ticker is another company's now has a symbol of its own (`SNDK.2016`,
+  `DD.2017`), and a company that Alpaca keeps under two tickers is put together from both
+  (`PRICE_SOURCES`). The S&P 500 file has two companies twice; one of each is left out
+  (`SP500_HISTORY_DOUBLES`): CCEP in 2016, beside CCE, and CPRI before 2018-09-19, beside KORS.

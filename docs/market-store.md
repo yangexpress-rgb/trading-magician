@@ -493,6 +493,33 @@ adjusts them for the later owner of the ticker as well: Paramount Global's come 
 too high. `ownAdjustment` sets the last day to 1 and keeps the moves before it, which are the company's
 own splits and dividends.
 
+**Every company under its own symbol (N880).** `PRICE_SOURCES` (`packages/domain/src/market/price-sources.ts`)
+lists the companies whose prices are not simply what a ticker gives today: those whose ticker is another
+company's now, kept under the ticker and their last year (`DD.2017` is E. I. du Pont), and those Alpaca
+keeps in parts under two tickers (Coterra: COG to 2021-10-01, then CTRA). `sourcedData` in `@tm/alpaca`
+answers a request for such a symbol from the right tickers, each as of its own day, and works out the
+adjusted prices from the raw ones. The app's Alpaca client and the store both ask through it, so Railway
+and the Studio get the same bars. No other request changes.
+
+```bash
+pnpm --filter @tm/market-store cli sources                     # the bars around every join; look before adding one
+pnpm --filter @tm/market-store cli sources --apply             # the store reads those companies' own days
+pnpm --filter @tm/market-store cli compare --index-days        # the completeness test below
+```
+
+`sources --apply` deletes nothing. Days a symbol held by ticker before a join move to an instrument
+outside the scope (`CTRA.2021` keeps Contura Energy's), then daily bars, auctions, actions and minute
+bars are read again, and every stock is checked at the end. It exits 2 when a stock differs. Run again,
+it moves nothing.
+
+**Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
+Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
+Alpaca's as of a day inside the stay, and companies in an index twice on one day. Alpaca is asked as of
+the first and the last day of each stay; a day on which the two name different companies is a case too. It
+does not start from a list of known faults. `--by code` takes the members' companies from this checkout,
+`--by app` (the default) from the app's list as the store has it. Each remaining case needs its cause in
+`EXPLAINED_DAYS`; the command exits 2 while one is open.
+
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every
 stock whose factors would change is first checked on all its daily bars, without a request. If more
