@@ -51,6 +51,8 @@ may be kept.
    _Amended 2026-12-25 (N859):_ that includes events dated after the last bar of a stock that stopped
    trading. The store applied them unchecked, which put 14 ended stocks off by their last dividend
    or by a later company's split.
+   _Amended 2026-12-26 (N865):_ the arithmetic no longer stands where it misses a figure by a tie: a
+   stretch takes the one constant that gives all of Alpaca's prices and volumes in it.
 3. **Raw first.** Raw OHLCV plus a corporate-action and factor table at full precision; adjusted
    series are computed, never the stored source. Each re-adjustment is a dated row.
    _Amended 2026-12-24 (N823):_ back tests read Alpaca's adjusted daily bars as served, kept beside

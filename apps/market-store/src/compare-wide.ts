@@ -58,7 +58,46 @@ export interface Mismatch {
   field: 'o' | 'h' | 'l' | 'c' | 'v' | 'bar';
   alpaca: number | null;
   store: number | null;
+  /** Why the difference is known and raises no alert (N865); absent for every other one. */
+  known?: 'tie' | 'accepted';
 }
+
+/**
+ * Bars of Alpaca's that no factor explains, looked into one by one and accepted (N865): the nightly
+ * check still counts them, and raises no alert for them.
+ */
+const ACCEPTED: readonly { symbol: string; day: string; why: string }[] = [
+  {
+    symbol: 'CCEP',
+    day: '2017-04-06',
+    why: 'Alpaca counts the dividend of 2017-04-07 twice, a day apart',
+  },
+];
+/** How close to a half unit a price must lie, before rounding, for one unit more or less to be a tie. */
+const TIE_UNITS = 0.05;
+
+/** One unit apart, because the figure before rounding lies on a half as good as exactly. */
+function isRoundingTie(alpaca: number, store: number, exact: number): boolean {
+  const unit = exact >= 10 ? 0.01 : exact >= 1 ? 0.001 : 0.0001;
+  const half = (alpaca + store) / 2;
+  return (
+    Math.abs(Math.abs(alpaca - store) / unit - 1) < 1e-6 &&
+    Math.abs(exact - half) <= TIE_UNITS * unit
+  );
+}
+
+/** Marks what is known among a stock's differing figures; `exact` holds its bars before rounding. */
+function markKnown(list: Mismatch[], from: number, exact: ReadonlyMap<number, VendorBar>): void {
+  for (const m of list.slice(from)) {
+    if (ACCEPTED.some((a) => a.symbol === m.symbol && m.series === '1d' && m.t.startsWith(a.day)))
+      m.known = 'accepted';
+    else if (m.field !== 'v' && m.field !== 'bar' && m.alpaca !== null && m.store !== null) {
+      const x = exact.get(Date.parse(m.t))?.[m.field];
+      if (x !== undefined && isRoundingTie(m.alpaca, m.store, x)) m.known = 'tie';
+    }
+  }
+}
+const byTime = (bars: readonly VendorBar[]) => new Map(bars.map((b) => [Date.parse(b.t), b]));
 
 /** A stock with a bar that differs (N855): every one of them, however many figures differ. */
 export interface StockOff {
@@ -275,6 +314,7 @@ export async function checkDaily(
         if (!raw.length || !served) continue;
         compared = true;
         const dayOf = new Map(raw.map((b) => [b.t, b.day]));
+        const seen = tally.result.mismatches.length;
         tally.add(
           i.symbol,
           adjustment,
@@ -286,6 +326,14 @@ export async function checkDaily(
           }),
           (t) => changed[adjustment].has(dayOf.get(t) ?? ''),
         );
+        if (tally.result.mismatches.length > seen)
+          markKnown(
+            tally.result.mismatches,
+            seen,
+            byTime(
+              adjustBars(raw, own, adjustment, asOf, { priceDecimals: null, roundVolume: true }),
+            ),
+          );
       }
       if (!compared) tally.result.notHeld.push(i.symbol);
     }
@@ -335,6 +383,7 @@ export async function checkFiveMinute(
 ): Promise<SeriesResult> {
   const tally = new Tally('5m');
   const store = storeTransport(sql, options);
+  const unrounded = storeTransport(sql, { ...options, unrounded: true });
   const series = (options.fiveMinute ?? 'aggregate') === 'stored' ? 'bar_5m' : 'bar_1m';
   for (const s of samples) {
     if ((await missingIntraday(sql, series, [s.instrumentId], s.from, s.to)).length) {
@@ -360,24 +409,29 @@ export async function checkFiveMinute(
         adjustment,
       );
       tally.result.requests += got.requests;
-      const mine: VendorBar[] = [];
-      let token: string | undefined;
-      do {
-        const page = await store.data<{
-          bars: Record<string, VendorBar[]>;
-          next_page_token: string | null;
-        }>('/v2/stocks/bars', {
-          symbols: s.symbol,
-          timeframe: '5Min',
-          start,
-          end,
-          adjustment,
-          limit: 10_000,
-          page_token: token,
-        });
-        mine.push(...(page.bars[s.symbol] ?? []));
-        token = page.next_page_token ?? undefined;
-      } while (token);
+      const read = async (from: typeof store) => {
+        const bars: VendorBar[] = [];
+        let token: string | undefined;
+        do {
+          const page = await from.data<{
+            bars: Record<string, VendorBar[]>;
+            next_page_token: string | null;
+          }>('/v2/stocks/bars', {
+            symbols: s.symbol,
+            timeframe: '5Min',
+            start,
+            end,
+            adjustment,
+            limit: 10_000,
+            page_token: token,
+          });
+          bars.push(...(page.bars[s.symbol] ?? []));
+          token = page.next_page_token ?? undefined;
+        } while (token);
+        return bars;
+      };
+      const mine = await read(store);
+      const seen = tally.result.mismatches.length;
       tally.add(
         s.symbol,
         adjustment,
@@ -386,6 +440,8 @@ export async function checkFiveMinute(
         (t) => changed[adjustment].has(nyDayOf(t)),
         inRegularSession,
       );
+      if (tally.result.mismatches.length > seen)
+        markKnown(tally.result.mismatches, seen, byTime(await read(unrounded)));
     }
   }
   return tally.done();
@@ -628,7 +684,8 @@ export interface NightlyResult {
  * The nightly check: the next `NIGHTLY_DAILY` stocks on daily bars and the next `NIGHTLY_FIVE` on
  * one 5-minute session each, a different one every time round. Always with them: every stock with a
  * split in the last week, and whatever differed at the last check, so the app's alert ends only
- * when that very stock matches again.
+ * when that very stock matches again. A tie, and what `ACCEPTED` names, is counted apart: no factor
+ * changes it, so an alert for it would never end (N865).
  */
 export async function nightlyPriceCheck(
   sql: Sql,
@@ -688,13 +745,15 @@ export async function nightlyPriceCheck(
     }
   }
   const mismatches = [...daily.mismatches, ...(five?.mismatches ?? [])];
-  const off = new Set(five?.mismatches.map((m) => m.symbol));
+  const open = mismatches.filter((m) => !m.known);
+  const known = mismatches.filter((m) => m.known);
+  const off = new Set(five?.mismatches.filter((m) => !m.known).map((m) => m.symbol));
   const wrong = five
     ? samples.filter((s) => off.has(s.symbol)).map(({ symbol, from, to }) => ({ symbol, from, to }))
     : // Not asked tonight: what differed before still counts as differing.
       again;
   const kept = five ? [] : before.filter((d) => d.series === '5m');
-  const differences = [...summarise(mismatches), ...kept];
+  const differences = [...summarise(open), ...kept];
   return {
     check: {
       checkedAt: input.now.toISOString(),
@@ -702,6 +761,14 @@ export async function nightlyPriceCheck(
       fiveMinute: five && countOf(five),
       differing: differences.reduce((a, d) => a + d.bars, 0),
       differences,
+      known: {
+        ties: summarise(known.filter((m) => m.known === 'tie')).reduce((a, d) => a + d.bars, 0),
+        accepted: ACCEPTED.filter((a) =>
+          known.some(
+            (m) => m.known === 'accepted' && m.symbol === a.symbol && m.t.startsWith(a.day),
+          ),
+        ).map((a) => ({ symbol: a.symbol, day: a.day, why: a.why })),
+      },
       failed,
     },
     mismatches,
@@ -763,11 +830,20 @@ async function sessionsFor(
 /** One differing figure in words: for the store's own log and terminal, never sent to the app. */
 export const mismatchText = (m: Mismatch): string =>
   `${m.symbol} ${m.series} ${m.adjustment} ${m.t} ${m.field}: ` +
-  `Alpaca ${m.alpaca ?? 'none'}, store ${m.store ?? 'none'}`;
+  `Alpaca ${m.alpaca ?? 'none'}, store ${m.store ?? 'none'}${m.known ? ` (known: ${m.known})` : ''}`;
 
 /** Every differing figure as CSV lines, a heading first. */
 export function mismatchCsv(mismatches: readonly Mismatch[]): string {
   const line = (m: Mismatch) =>
-    [m.symbol, m.series, m.adjustment, m.t, m.field, m.alpaca ?? '', m.store ?? ''].join(',');
-  return `${['symbol,series,adjustment,time,figure,alpaca,store', ...mismatches.map(line)].join('\n')}\n`;
+    [
+      m.symbol,
+      m.series,
+      m.adjustment,
+      m.t,
+      m.field,
+      m.alpaca ?? '',
+      m.store ?? '',
+      m.known ?? '',
+    ].join(',');
+  return `${['symbol,series,adjustment,time,figure,alpaca,store,known', ...mismatches.map(line)].join('\n')}\n`;
 }

@@ -109,7 +109,7 @@ const STOCKS: Record<string, { before: number; from: number; ratio: number }> = 
 const SERVED: Record<string, number> = { AAA: 120.85, LOW: 1.335 };
 /** Added to every 5-minute close of this stock when Alpaca is asked for adjusted bars. */
 let fault: { symbol: string; by: number } | null = null;
-let dailyFault: { symbol: string; by: number } | null = null;
+let dailyFault: { symbol: string; by: number; before?: string } | null = null;
 
 const bar = (symbol: string, day: string, at: string, adjustment: Adjustment): VendorBar => {
   const s = STOCKS[symbol]!;
@@ -167,7 +167,9 @@ const daily: MarketDataVendor = {
           s,
           DAYS.filter((d) => d >= from && d <= to).map((d) => {
             const b = bar(s, d, '04:00', adjustment);
-            return adjustment !== 'raw' && dailyFault?.symbol === s
+            return adjustment !== 'raw' &&
+              dailyFault?.symbol === s &&
+              d < (dailyFault.before ?? '9999')
               ? { ...b, c: b.c + dailyFault.by }
               : b;
           }),
@@ -438,6 +440,22 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     fault = null;
     await updateNightly(ctx());
     expect(sent.at(-1)!.prices).toMatchObject({ differing: 0, differences: [], failed: null });
+  });
+
+  it('counts a price on a half apart, and raises nothing for it (N865)', async () => {
+    // 1208.55 ÷ 10 is 120.855: served as 120.85, here for once as 120.86 on the close.
+    dailyFault = { symbol: 'AAA', by: 0.01, before: SPLIT_DAY };
+    log.length = 0;
+    await updateNightly(ctx());
+    dailyFault = null;
+    expect(sent.at(-1)!.prices).toMatchObject({
+      daily: { bars: 72, reproduced: 64 },
+      differing: 0,
+      differences: [],
+      known: { ties: 8, accepted: [] },
+    });
+    expect(log.filter((l) => l.startsWith('  KNOWN AAA 1d'))).toHaveLength(8);
+    expect(log.some((l) => l.startsWith('  DIFFERS'))).toBe(false);
   });
 
   it('finds a daily bar the factors no longer explain', async () => {

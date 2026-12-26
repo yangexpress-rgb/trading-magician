@@ -86,6 +86,11 @@ recompute compares the factors with Alpaca's own adjusted daily bars (`served.ts
 - Events after the last bar of a stock that stopped trading are judged by its bars too (N859):
   Alpaca leaves out some last dividends, and splits of a company that took the ticker over later.
   One it left out counts as 1.
+- **The last ties (N865).** The arithmetic can be right to one part in ten million and still leave a
+  price on the wrong side of a half cent. So where a stretch between two ex-dates has a figure left
+  over, volumes included, the event after it takes the factor that gives them all (at most one part
+  in ten thousand away), and the next older event takes the difference back where its own days need
+  the old constant. A factor taken before stays while none does better.
 
 An event without a price that no served bar tells anything about stays `unpriced`, its factor 1. The
 update's log says how many of Alpaca's adjusted prices the factors reproduce.
@@ -422,6 +427,17 @@ It prints the counts per price range and writes every differing figure to
 of its bars, the largest price difference in percent and when. A missing factor shows there as
 percents, a rounding difference as hundredths of one (N855). Exit code 0 means all equal, 2 means a difference or a
 sampled stock the store does not hold. It changes nothing in the store.
+
+`compare --wide --refit` runs the daily part with every factor worked out anew by the version that
+runs it, in memory. So a change to the factors is measured on every stock before it is installed. It
+writes nothing to the store and asks Alpaca nothing.
+
+**Known differences raise no alert (N865).** Two kinds are counted apart, in the file (`known`), in the
+nightly log and on Admin › Market data store: a **tie**, where the price before rounding lies on a half
+(within 0.05 of a unit) and Alpaca shows the other neighbour, and a bar of Alpaca's that was looked
+into and **accepted** by name in `compare-wide.ts` (CCEP on 2017-04-06, where Alpaca counts one
+dividend twice). No factor changes either, so an alert for them would never end. Everything else
+still opens the alert until it matches.
 
 **Why a figure differs (N861).** Two commands show what the store works a daily figure out from. Both
 only read the store.
