@@ -1,21 +1,23 @@
-"""``compare``: the same instruments and days from lab.bar and from the market store (N819).
+"""``compare``: the same instruments and days from lab.bar and from the market store (N819, N866).
 
-lab.bar is back-adjusted as of the day the companion last downloaded each history in full
-(lab.ts: a history re-based by a new dividend or split is downloaded again), and the market
-store adjusts raw bars with its current factor set. Where the two disagree the difference should
-be explained by the corporate actions between them. For every instrument the report gives:
+Both sides hold Alpaca's own adjusted daily bars, each as of the day it was read: lab.ts downloads
+a history again when a new dividend or split re-bases it, the store re-reads one at night. So the
+two are compared figure by figure for exact equality: open, high, low, close and volume, and the
+close and volume as traded. For every instrument the report gives:
 
-- the days held by one side only;
-- raw closes that differ (``close_raw``: both are Alpaca's unadjusted close, so any difference
-  is a vendor correction, not an adjustment);
-- adjusted closes beyond one unit of the store's rounding, and how they are explained: at each of
-  the store's ex-dates, the event factor lab.bar implies (its multiplier ``close / close_raw``
-  just before over just after) beside the store's factor: equal, **not applied in lab.bar**
-  (an ex-date after lab.bar's download, or one the cloud's history lacks), or **a different
-  factor** (a re-adjustment: a corrected dividend, a spin-off lab.ts scaled as a split); and
-  lab.bar steps where the store has no action;
-- what is left unexplained after that (days whose gap is not the segment's), and the store's
-  dated re-adjustments of the instrument.
+- the days held by one side only, and per figure how many days differ and the first and last;
+- a verdict: **identical**; **prices identical, volume differs** (Alpaca corrects a day's volume
+  later, and one side read it before that); **explained by re-adjustments**; **unexplained
+  differences**; **not in the store**;
+- where closes differ, why: at each of the store's ex-dates, the event factor lab.bar implies
+  (its multiplier ``close / close_raw`` just before over just after) beside the store's factor:
+  equal, **not applied in lab.bar** (an ex-date after lab.bar's download, or one the cloud's
+  history lacks), or **a different factor**; lab.bar steps where the store has no action; the days
+  none of that explains; and the store's dated re-adjustments of the instrument.
+
+A multiplier worked out from two rounded prices is only as exact as their last digit, so factors are
+compared within what Alpaca's rounding (cents from $10, then tenths of a cent, four decimals below
+$1) leaves open.
 
 Prices are not printed: the report holds days, counts, ratios and factors only. It reads past
 the 2025 seal (the parity check covers the days the outlook runs read) through the sources'
@@ -28,10 +30,19 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Sequence
 
-from .sources import LabBar, LabBarSource, MarketStoreSource, Ref
+from .sources import LAB_FROM, LabBar, LabBarSource, MarketStoreSource, Ref
 
-#: Two factors closer than this are the same (relative); lab.bar's doubles carry Alpaca's rounding.
+#: Two factors closer than this are the same (relative), besides what the prices' rounding leaves open.
 FACTOR_TOL = 1e-4
+#: The figures compared, as both sides hold them.
+FIGURES = ("open", "high", "low", "close", "volume", "close_raw", "volume_raw")
+PRICES = ("open", "high", "low", "close", "close_raw")
+
+
+def rounding_slack(price: float) -> float:
+    """Half of the last digit Alpaca serves of an adjusted price, relative to it (N843)."""
+    unit = 0.01 if price >= 10 else 0.001 if price >= 1 else 0.0001
+    return unit / 2 / price if price > 0 else 0.0
 
 
 @dataclass
@@ -50,12 +61,8 @@ class SymbolReport:
     days_common: int = 0
     only_lab: list[str] = field(default_factory=list)
     only_store: list[str] = field(default_factory=list)
-    raw_close_differs: int = 0
-    raw_close_max_rel: float = 0.0
-    first_raw_differs: str | None = None
-    adjusted_equal: int = 0
-    adjusted_within_rounding: int = 0
-    adjusted_differs: int = 0
+    #: Per figure with a difference: how many common days, the first, the last, the largest relative one.
+    differs: dict[str, dict[str, Any]] = field(default_factory=dict)
     events: list[EventCheck] = field(default_factory=list)
     lab_steps_without_action: list[dict[str, Any]] = field(default_factory=list)
     unexplained_days: list[str] = field(default_factory=list)
@@ -71,10 +78,8 @@ class SymbolReport:
         parts = [f"{self.symbol or self.instrument_id}: {self.verdict}", f"{self.days_common} common days"]
         if self.only_lab or self.only_store:
             parts.append(f"lab only {len(self.only_lab)}, store only {len(self.only_store)}")
-        if self.raw_close_differs:
-            parts.append(f"raw close differs on {self.raw_close_differs} days (first {self.first_raw_differs})")
-        if self.adjusted_differs:
-            parts.append(f"adjusted differs on {self.adjusted_differs} days")
+        for name, d in self.differs.items():
+            parts.append(f"{name} differs on {d['days']} days ({d['first']} to {d['last']})")
         for e in self.events:
             if e.verdict == "not_in_lab":
                 parts.append(f"{e.ex_date} factor {e.store_factor:.6f} not applied in lab.bar")
@@ -97,7 +102,6 @@ def compare_instrument(
     store_rows: Sequence[LabBar],
     events: Sequence[Any],
     as_of: str,
-    price_decimals: int | None,
     lab_updated: str | None = None,
 ) -> SymbolReport:
     """One instrument's comparison (pure: the rows come from the two sources)."""
@@ -108,19 +112,38 @@ def compare_instrument(
     rep.days_common = len(common)
     rep.only_lab = sorted(set(lab) - set(st))
     rep.only_store = sorted(set(st) - set(lab))
-    unit = 10.0 ** -(price_decimals if price_decimals is not None else 8)
-    for d in common:
-        a, b = lab[d], st[d]
-        if a.close_raw is not None and b.close_raw is not None and not _close(a.close_raw, b.close_raw, 1e-9):
-            rep.raw_close_differs += 1
-            rep.first_raw_differs = rep.first_raw_differs or d
-            rep.raw_close_max_rel = max(rep.raw_close_max_rel, abs(a.close_raw / b.close_raw - 1))
-        if a.close == b.close:
-            rep.adjusted_equal += 1
-        elif abs(a.close - b.close) <= unit + 1e-12:
-            rep.adjusted_within_rounding += 1
-        else:
-            rep.adjusted_differs += 1
+    for name in FIGURES:
+        off = [(d, getattr(lab[d], name), getattr(st[d], name)) for d in common]
+        off = [(d, x, y) for d, x, y in off if x != y]
+        if off:
+            rep.differs[name] = {"days": len(off), "first": off[0][0], "last": off[-1][0],
+                                 "largest": max(abs(x / y - 1) if x is not None and y else math.inf for _, x, y in off)}
+    if rep.only_lab or rep.only_store or "close_raw" in rep.differs:
+        rep.verdict = "unexplained differences"
+    elif set(rep.differs) & set(PRICES):
+        rep.verdict = "explained by re-adjustments"
+    elif rep.differs:
+        rep.verdict = "prices identical, volume differs"
+    if "close" in rep.differs:
+        explain_closes(rep, ref, lab, st, common, events, as_of)
+        if rep.unexplained_days or rep.lab_steps_without_action:
+            rep.verdict = "unexplained differences"
+    elif set(rep.differs) & {"open", "high", "low"}:
+        rep.verdict = "unexplained differences"  # no factor moves an open and leaves the close
+    return rep
+
+
+def explain_closes(
+    rep: SymbolReport,
+    ref: Ref,
+    lab: dict[str, LabBar],
+    st: dict[str, LabBar],
+    common: list[str],
+    events: Sequence[Any],
+    as_of: str,
+) -> None:
+    """Which of the store's events explain adjusted closes that differ, into ``rep``."""
+    slack = [rounding_slack(lab[d].close) for d in common]
     # lab.bar's multiplier: its close over its raw close.
     use_split = ref.adjustment == "split"
     ml = [
@@ -155,24 +178,27 @@ def compare_instrument(
             rep.events.append(EventCheck(e.ex_date, fs, None, "no_overlap"))
             continue
         fl = lb / la
-        verdict = "same" if _close(fl, fs, FACTOR_TOL) else ("not_in_lab" if _close(fl, 1.0, FACTOR_TOL) else "differs")
+        tol = FACTOR_TOL + slack[before[-1]] + slack[after[0]]
+        verdict = "same" if _close(fl, fs, tol) else ("not_in_lab" if _close(fl, 1.0, tol) else "differs")
         rep.events.append(EventCheck(e.ex_date, fs, fl, verdict))
     # lab.bar steps inside a segment: an adjustment the store has no action for.
     for idxs in by_seg.values():
         for p, q in zip(idxs, idxs[1:]):
-            if math.isfinite(ml[p]) and math.isfinite(ml[q]) and ml[q] and not _close(ml[p] / ml[q], 1.0, FACTOR_TOL):
+            tol = FACTOR_TOL + slack[p] + slack[q]
+            if math.isfinite(ml[p]) and math.isfinite(ml[q]) and ml[q] and not _close(ml[p] / ml[q], 1.0, tol):
                 rep.lab_steps_without_action.append({"day": common[q], "ratio": ml[p] / ml[q]})
     # Rebuild lab.bar's multiplier from the store's events with lab.bar's own factor at each
     # ex-date it spans; an ex-date after the last common day is either applied in lab.bar
     # (store factor) or not (1), whichever the last day's gap says.
-    used = {c.ex_date: (c.lab_factor if c.lab_factor is not None else c.store_factor) for c in rep.events}
+    used = {c.ex_date: (c.store_factor if c.lab_factor is None or c.verdict == "same" else c.lab_factor) for c in rep.events}
     last = len(common) - 1
     if last >= 0 and math.isfinite(ml[last]):
         tail = [c for c in rep.events if c.verdict == "no_overlap" and c.ex_date > common[last]]
         applied = 1.0
         for c in tail:
             applied *= c.store_factor
-        if tail and not _close(ml[last], applied, FACTOR_TOL) and _close(ml[last], 1.0, FACTOR_TOL):
+        tol = FACTOR_TOL + slack[last]
+        if tail and not _close(ml[last], applied, tol) and _close(ml[last], 1.0, tol):
             for c in tail:
                 used[c.ex_date] = 1.0
                 c.verdict = "not_in_lab"
@@ -185,17 +211,10 @@ def compare_instrument(
                 m *= used.get(e.ex_date, factor(e))
         model.append(m)
     for i, d in enumerate(common):
-        if abs(lab[d].close - st[d].close) <= unit + 1e-12:
+        if lab[d].close == st[d].close:
             continue
-        if not math.isfinite(ml[i]) or not _close(ml[i], model[i], FACTOR_TOL):
+        if not math.isfinite(ml[i]) or not _close(ml[i], model[i], FACTOR_TOL + slack[i]):
             rep.unexplained_days.append(d)
-    if rep.raw_close_differs or rep.only_lab or rep.only_store or rep.unexplained_days or rep.lab_steps_without_action:
-        rep.verdict = "unexplained differences"
-    elif rep.adjusted_differs:
-        rep.verdict = "explained by re-adjustments"
-    elif rep.adjusted_within_rounding:
-        rep.verdict = "identical within rounding"
-    return rep
 
 
 def lab_ids_for(lab_conn: Any, symbols: Sequence[str] | None) -> list[str]:
@@ -237,14 +256,13 @@ def run_compare(
     for ref in refs:
         try:
             sid = store.resolve([ref])[ref.id]
+            store_rows, _ = store._daily([ref], start, end)
         except LookupError as e:
             reports.append(SymbolReport(ref.id, ref.symbol, None, verdict="not in the store", error=str(e)))
             continue
         lab_rows, _ = lab_src._daily([ref], start, end)
-        store_rows, _ = store._daily([ref], start, end)
         events = store.events([sid]).get(sid, [])
-        rep = compare_instrument(ref, lab_rows, store_rows, events, store.as_of, store.rounding.price_decimals,
-                                 updated.get(ref.id, (None, None))[0])
+        rep = compare_instrument(ref, lab_rows, store_rows, events, store.as_of, updated.get(ref.id, (None, None))[0])
         rep.store_instrument_id = sid
         rep.lab_rebased = updated.get(ref.id, (None, None))[1]
         since = rep.lab_rebased or rep.lab_updated or start
@@ -260,11 +278,43 @@ def run_compare(
     counts: dict[str, int] = {}
     for r in reports:
         counts[r.verdict] = counts.get(r.verdict, 0) + 1
+    figures = {name: sum(r.differs.get(name, {}).get("days", 0) for r in reports) for name in FIGURES}
     return {
         "from": start, "to": end, "store_version": version, "store_data_through": through, "as_of": store.as_of,
-        "price_decimals": store.rounding.price_decimals, "instruments": len(reports), "verdicts": counts,
+        "instruments": len(reports), "verdicts": counts, "days_common": sum(r.days_common for r in reports),
+        "days_only_in_lab": sum(len(r.only_lab) for r in reports), "days_only_in_store": sum(len(r.only_store) for r in reports),
+        "days_that_differ": figures,
         "reports": [asdict(r) for r in reports],
     }
+
+
+def research_ids(lab_conn: Any) -> list[str]:
+    """The instruments the research readers ask for: stocks with ML feature rows as index members.
+
+    The feature files hold member days only, so context tickers and app listings that were never a
+    member under that id are not read."""
+    return [r[0] for r in lab_conn.execute(
+        "select distinct f.instrument_id::text from lab.ml_feature f join lab.ml_instrument i using (instrument_id) "
+        "join lab.membership m using (instrument_id) where i.role = 'stock' and (m.to_date is null or m.to_date > %s::date) order by 1",
+        (LAB_FROM,),
+    ).fetchall()]
+
+
+def switch_blockers(result: dict[str, Any]) -> list[str]:
+    """Why the research readers may not move to the store: they read open and close, so every
+    instrument must be there with the same days and exactly the same opens and closes."""
+    out = []
+    for r in result["reports"]:
+        name = r["symbol"] or r["instrument_id"]
+        if r["error"]:
+            out.append(f"{name}: {r['error']}")
+            continue
+        if r["only_lab"] or r["only_store"]:
+            out.append(f"{name}: {len(r['only_lab'])} days only in lab.bar, {len(r['only_store'])} only in the store")
+        for figure in ("open", "close"):
+            if d := r["differs"].get(figure):
+                out.append(f"{name}: {figure} differs on {d['days']} days ({d['first']} to {d['last']})")
+    return out
 
 
 def format_report(result: dict[str, Any]) -> str:
@@ -272,6 +322,9 @@ def format_report(result: dict[str, Any]) -> str:
         f"lab.bar vs market store, {result['from']} to {result['to']} (store version {result['store_version']}, "
         f"data through {result['store_data_through']}, factors as of {result['as_of']})",
         "Verdicts: " + ", ".join(f"{k} {v}" for k, v in sorted(result["verdicts"].items())),
+        f"Days: {result['days_common']} on both sides, {result['days_only_in_lab']} only in lab.bar, "
+        f"{result['days_only_in_store']} only in the store",
+        "Days that differ: " + ", ".join(f"{k} {v}" for k, v in result["days_that_differ"].items()),
         "",
     ]
     for r in result["reports"]:

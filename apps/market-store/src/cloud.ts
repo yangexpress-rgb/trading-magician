@@ -1,5 +1,6 @@
 import type { MarketStoreCoveragePush } from '@tm/domain';
 import { z } from 'zod';
+import { LAB_TICKERS, type LabTicker } from './universe';
 
 /**
  * A read-only slice of the companion's cloud client (copied from
@@ -47,6 +48,8 @@ export class CloudError extends Error {
 }
 
 export interface UniverseSource {
+  /** Tickers to hold beside the cloud's own lists (N866). */
+  readonly labTickers?: readonly LabTicker[];
   allInstruments(): Promise<Instrument[]>;
   membership(): Promise<MembershipPeriod[]>;
 }
@@ -164,6 +167,7 @@ const PushReply = z.object({ pushId: z.string() });
 export class CloudClient
   implements UniverseSource, ChainMirrorSource, IndexMirrorSource, CoverageSink
 {
+  readonly labTickers = LAB_TICKERS;
   private readonly base: string;
 
   constructor(

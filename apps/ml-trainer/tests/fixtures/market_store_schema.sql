@@ -237,6 +237,81 @@ CREATE TABLE store.coverage (
          PRIMARY KEY (instrument_id, series)
        );
 
+CREATE TABLE store.bar_1d_adj (
+         instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
+         adjustment text NOT NULL CHECK (adjustment IN ('split', 'all')),
+         day date NOT NULL,
+         symbol text NOT NULL,
+         t text NOT NULL,
+         o numeric NOT NULL,
+         h numeric NOT NULL,
+         l numeric NOT NULL,
+         c numeric NOT NULL,
+         v numeric NOT NULL,
+         n bigint,
+         vw numeric,
+         
+  vendor text NOT NULL,
+  feed text NOT NULL,
+  fetched_at timestamptz NOT NULL,
+  batch_id uuid NOT NULL REFERENCES store.fetch_batch (batch_id),
+         PRIMARY KEY (instrument_id, adjustment, day)
+       );
+
+CREATE INDEX bar_1d_adj_batch_idx ON store.bar_1d_adj (batch_id);
+
+ALTER TABLE store.bar_1d_adj ADD COLUMN version bigint REFERENCES store.store_version (version);
+
+UPDATE store.bar_1d_adj a
+          SET version = coalesce(b.store_version,
+                (SELECT max(version) FROM store.store_version WHERE status = 'done'))
+         FROM store.fetch_batch b WHERE b.batch_id = a.batch_id;
+
+ALTER TABLE store.bar_1d_adj ALTER COLUMN version SET NOT NULL;
+
+CREATE TABLE store.bar_1d_adj_prior (
+         instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
+         adjustment text NOT NULL CHECK (adjustment IN ('split', 'all')),
+         day date NOT NULL,
+         symbol text NOT NULL,
+         t text NOT NULL,
+         o numeric NOT NULL,
+         h numeric NOT NULL,
+         l numeric NOT NULL,
+         c numeric NOT NULL,
+         v numeric NOT NULL,
+         n bigint,
+         vw numeric,
+         
+  vendor text NOT NULL,
+  feed text NOT NULL,
+  fetched_at timestamptz NOT NULL,
+  batch_id uuid NOT NULL REFERENCES store.fetch_batch (batch_id),
+         version bigint NOT NULL REFERENCES store.store_version (version),
+         replaced_in bigint NOT NULL REFERENCES store.store_version (version),
+         PRIMARY KEY (instrument_id, adjustment, day, version),
+         CHECK (replaced_in > version)
+       );
+
+CREATE INDEX bar_1d_adj_prior_batch_idx ON store.bar_1d_adj_prior (batch_id);
+
+CREATE FUNCTION store.bar_1d_adj_keep_prior() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         IF NEW.version > OLD.version THEN
+           INSERT INTO store.bar_1d_adj_prior
+             (instrument_id, adjustment, day, symbol, t, o, h, l, c, v, n, vw,
+              vendor, feed, fetched_at, batch_id, version, replaced_in)
+           VALUES (OLD.instrument_id, OLD.adjustment, OLD.day, OLD.symbol, OLD.t, OLD.o, OLD.h,
+                   OLD.l, OLD.c, OLD.v, OLD.n, OLD.vw, OLD.vendor, OLD.feed, OLD.fetched_at,
+                   OLD.batch_id, OLD.version, NEW.version)
+           ON CONFLICT DO NOTHING;
+         END IF;
+         RETURN NEW;
+       END $$;
+
+CREATE TRIGGER bar_1d_adj_keep_prior BEFORE UPDATE ON store.bar_1d_adj
+         FOR EACH ROW EXECUTE FUNCTION store.bar_1d_adj_keep_prior();
+
 ALTER TABLE store.instrument
          ADD COLUMN ticker_of bigint REFERENCES store.instrument (instrument_id),
          ADD COLUMN ticker_until date,
