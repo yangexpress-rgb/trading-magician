@@ -1097,6 +1097,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     'table-diff',
     'preclose-fit',
     'corrected',
+    'inputs',
     ...PRECLOSE_STUDY,
   ];
   if (!live && !['check', 'setups', ...study].includes(stage)) {
@@ -1108,8 +1109,8 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook precommit\n' +
         '       tm-companion ml-outlook walkforward --precommit FILE\n' +
         '       tm-companion ml-outlook live-model --precommit FILE [--check-year 2024]\n' +
-        '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...]\n' +
-        '       tm-companion ml-outlook table-diff --precommit FILE [--month YYYY-MM]\n' +
+        '       tm-companion ml-outlook parity --precommit FILE [--sessions N] [--day DAY ...] [--inputs corrected-1|stored]\n' +
+        '       tm-companion ml-outlook table-diff --precommit FILE [--month YYYY-MM] [--inputs corrected-1|stored]\n' +
         '       tm-companion ml-outlook <preclose|preopen|outcome> [--day DAY] [--trial]\n' +
         '       tm-companion ml-outlook evening --trial [--day DAY]\n' +
         '       tm-companion ml-outlook <preclose|preopen> --dry-run [--day DAY]\n' +
@@ -1119,7 +1120,13 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook preclose-precommit --days-sha SHA256\n' +
         '       tm-companion ml-outlook preclose-secondlook --precommit FILE\n' +
         '       tm-companion ml-outlook corrected --precommit FILE --daily FILE [--minutes FILE]\n' +
-        '                   [--shares FILE] [--ticker T ...] [--remove TICKER:FROM:TO ...] [--sessions N] --out DIR\n' +
+        '                   [--shares FILE] [--ticker T ...] [--remove TICKER:FROM:TO ...]\n' +
+        '                   [--period INDEX:TICKER:FROM:TO ...] [--sessions N] --out DIR\n' +
+        '       tm-companion ml-outlook inputs build --precommit FILE --daily FILE --minutes FILE --shares FILE\n' +
+        '                   [--ticker T ...] [--remove TICKER:FROM:TO ...] [--period INDEX:TICKER:FROM:TO ...]\n' +
+        '       tm-companion ml-outlook inputs check --refit DIR\n' +
+        '       tm-companion ml-outlook inputs use --version <corrected-1|stored>\n' +
+        '       tm-companion ml-outlook inputs <show|table>\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]\n' +
         '       tm-companion ml-outlook reconciled [--month YYYY-MM]',
@@ -1139,9 +1146,10 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
     const { MACRO_EVENTS } = await import('@tm/domain');
     const { mkdir, mkdtemp, writeFile } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
-    // The corrected-bars trial leaves the live folder as it is, its event tables included.
+    // The corrected-bars trial and the version built from it leave the live runs' files as they
+    // are, the event tables included.
     const dir =
-      stage === 'corrected'
+      stage === 'corrected' || stage === 'inputs'
         ? await mkdtemp(join(tmpdir(), 'tm-outlook-'))
         : join(home, 'lab', 'ml', 'outlook');
     await mkdir(dir, { recursive: true });
@@ -1165,57 +1173,70 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         : stage === 'corrected'
           ? // A trial (reading 66): the models refitted on corrected member bars; writes only to --out.
             ['-m', 'lab.outlook_corrected', '--home', home, '--events', kinds, ...args.slice(1)]
-          : PRECLOSE_STUDY.includes(stage)
-            ? // Phase 2 of the overnight number (reading 65): the days up to 15:50, the rules' pre-commit, the second look.
+          : stage === 'inputs'
+            ? // The corrected inputs as a version of their own (reading 68): built beside the live
+              // files, held to the trial, taken into use and back by one small file.
               [
                 '-m',
-                'lab.outlook_preclose_model',
-                stage.slice('preclose-'.length),
+                'lab.outlook_inputs',
+                args[1] ?? '',
                 '--home',
                 home,
-                ...args.slice(1),
+                '--events',
+                kinds,
+                ...args.slice(2),
               ]
-            : stage === 'features'
-              ? [
+            : PRECLOSE_STUDY.includes(stage)
+              ? // Phase 2 of the overnight number (reading 65): the days up to 15:50, the rules' pre-commit, the second look.
+                [
                   '-m',
-                  'lab.outlook_features',
-                  'build',
+                  'lab.outlook_preclose_model',
+                  stage.slice('preclose-'.length),
                   '--home',
                   home,
-                  '--events',
-                  kinds,
                   ...args.slice(1),
                 ]
-              : stage === 'live-model' || stage === 'parity' || stage === 'table-diff'
-                ? // Step 6: the pre-commit's models fitted for the live runs, and the live row held to
-                  // the stored table (reading 48); after a monthly rebuild, the frozen rows against the
-                  // rebuilt table (reading 51).
-                  [
+              : stage === 'features'
+                ? [
                     '-m',
-                    'lab.outlook_live_model',
-                    stage === 'live-model' ? 'fit' : stage,
+                    'lab.outlook_features',
+                    'build',
                     '--home',
                     home,
-                    ...(stage === 'parity' ? ['--events', kinds] : []),
+                    '--events',
+                    kinds,
                     ...args.slice(1),
                   ]
-                : stage === 'precommit' || stage === 'walkforward'
-                  ? // Step 3: cross-validation on 2016-2021 and the pre-commit (reading 44); step 4: the
-                    // walk-forward on 2022-2024, once, after discovery's stage 3 under the same pre-commit (reading 47).
-                    ['-m', 'lab.outlook_model', stage, '--home', home, ...args.slice(1)]
-                  : study.includes(stage)
-                    ? // Section 6c discovery reads the feature table only (Phase 2 step 2).
-                      ['-m', 'lab.outlook_discovery', stage, '--home', home, ...args.slice(1)]
-                    : [
-                        '-m',
-                        'lab.outlook',
-                        stage,
-                        '--home',
-                        home,
-                        '--events',
-                        events,
-                        ...args.slice(1),
-                      ],
+                : stage === 'live-model' || stage === 'parity' || stage === 'table-diff'
+                  ? // Step 6: the pre-commit's models fitted for the live runs, and the live row held to
+                    // the stored table (reading 48); after a monthly rebuild, the frozen rows against the
+                    // rebuilt table (reading 51).
+                    [
+                      '-m',
+                      'lab.outlook_live_model',
+                      stage === 'live-model' ? 'fit' : stage,
+                      '--home',
+                      home,
+                      ...(stage === 'parity' ? ['--events', kinds] : []),
+                      ...args.slice(1),
+                    ]
+                  : stage === 'precommit' || stage === 'walkforward'
+                    ? // Step 3: cross-validation on 2016-2021 and the pre-commit (reading 44); step 4: the
+                      // walk-forward on 2022-2024, once, after discovery's stage 3 under the same pre-commit (reading 47).
+                      ['-m', 'lab.outlook_model', stage, '--home', home, ...args.slice(1)]
+                    : study.includes(stage)
+                      ? // Section 6c discovery reads the feature table only (Phase 2 step 2).
+                        ['-m', 'lab.outlook_discovery', stage, '--home', home, ...args.slice(1)]
+                      : [
+                          '-m',
+                          'lab.outlook',
+                          stage,
+                          '--home',
+                          home,
+                          '--events',
+                          events,
+                          ...args.slice(1),
+                        ],
       {
         cwd: TRAINER_DIR,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },

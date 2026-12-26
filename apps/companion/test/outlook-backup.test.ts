@@ -193,6 +193,34 @@ describe('copying the record and putting it back', () => {
     expect((await backupOutlookRecord(store.sql, home, target, clock)).status).toBe('copied');
   });
 
+  it('keeps the corrected inputs and their ledger, but not which inputs are in use', async () => {
+    const outlook = join(home, 'lab', 'ml', 'outlook');
+    await mkdir(join(outlook, 'corrected-1', 'features'), { recursive: true });
+    await writeFile(join(outlook, 'corrected-1', 'corrections.json'), '{}');
+    await writeFile(join(outlook, 'corrected-1', 'features', 'manifest.json'), '{}');
+    await writeFile(join(outlook, 'inputs_ledger.jsonl'), '{"version":"corrected-1"}\n');
+    await writeFile(join(outlook, 'inputs.json'), '{"version":"corrected-1"}');
+    now = new Date('2027-01-14T22:15:00Z');
+    const made = await backupOutlookRecord(store.sql, home, target, clock);
+    expect(made.status).toBe('copied');
+    const copy = join(target, OUTLOOK_BACKUP_FOLDER, made.copy ?? '');
+    const manifest = JSON.parse(await readFile(join(copy, 'manifest.json'), 'utf8'));
+    const mine = Object.keys(manifest.results).filter((p) => !p.startsWith('model/'));
+    expect(mine.sort()).toEqual([
+      'corrected-1/corrections.json',
+      'corrected-1/features/manifest.json',
+      'inputs_ledger.jsonl',
+    ]);
+    await rm(join(outlook, 'corrected-1'), { recursive: true });
+    await rm(join(outlook, 'inputs.json'));
+    await restoreOutlookRecord(store.sql, home, copy);
+    expect(await readFile(join(outlook, 'corrected-1', 'corrections.json'), 'utf8')).toBe('{}');
+    // Going back to the stored inputs stands: a restored copy never takes a version into use.
+    await expect(readFile(join(outlook, 'inputs.json'))).rejects.toThrow(/ENOENT/);
+    await rm(join(outlook, 'corrected-1'), { recursive: true });
+    await rm(join(outlook, 'inputs_ledger.jsonl'));
+  });
+
   it('puts a copy back into an emptied store without touching rows that are there', async () => {
     now = new Date('2027-01-15T22:00:00Z');
     const made = await backupOutlookRecord(store.sql, home, target, clock);

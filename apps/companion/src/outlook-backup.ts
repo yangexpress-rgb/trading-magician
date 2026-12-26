@@ -22,7 +22,10 @@ import { backupRefusal } from './ml-backup';
  *   the Phase 2 study files (spec reading 47; owner, 2026-12-19): every file
  *   under `model/` and `discovery/` (pre-commits, CV reports, ledgers, stage 2
  *   and 3, the walk-forward's result, daily rows and fitted models), which
- *   can never be run again;
+ *   can never be run again, and the corrected inputs as a version (spec reading
+ *   68) with the ledger of which inputs were in use. The file that says which are
+ *   in use now (`inputs.json`) is left out: putting a copy back never switches the
+ *   live runs, `ml-outlook inputs use` does;
  * - the newest copy of each of the last 30 days is kept, and the newest copy
  *   of every month for good;
  * - a copy more than one trading day older than the record is reported.
@@ -50,8 +53,10 @@ export interface OutlookCopyManifest {
 
 const versionsDir = (home: string) => join(home, 'lab', 'ml', 'outlook', 'versions');
 const outlookDir = (home: string) => join(home, 'lab', 'ml', 'outlook');
-/** Folders of the Phase 2 study files, kept whole in every copy (reading 47). */
-export const OUTLOOK_RESULT_FOLDERS = ['model', 'discovery', 'preclose'] as const;
+/** Folders of the Phase 2 study files and of the corrected inputs, kept whole in every copy (readings 47 and 68). */
+export const OUTLOOK_RESULT_FOLDERS = ['model', 'discovery', 'preclose', 'corrected-1'] as const;
+/** Which inputs the live runs read, and since when (reading 68). */
+export const OUTLOOK_INPUTS_LEDGER = 'inputs_ledger.jsonl';
 const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
 const nyClock = new Intl.DateTimeFormat('en-GB', {
@@ -91,6 +96,8 @@ async function resultFiles(home: string): Promise<{ path: string; bytes: number 
     }
   };
   for (const folder of OUTLOOK_RESULT_FOLDERS) await walk(folder);
+  const ledger = await stat(join(outlookDir(home), OUTLOOK_INPUTS_LEDGER)).catch(() => null);
+  if (ledger) out.push({ path: OUTLOOK_INPUTS_LEDGER, bytes: ledger.size });
   return out;
 }
 

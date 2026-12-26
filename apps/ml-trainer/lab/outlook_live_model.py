@@ -45,6 +45,7 @@ import numpy as np
 from lab import outlook as ol
 from lab import outlook_discovery as disc
 from lab import outlook_features as of
+from lab import outlook_inputs as oi
 from lab import outlook_model as m
 
 #: The first sealed year: the live model is the one the walk-forward would fit for it.
@@ -108,10 +109,14 @@ def fit_live(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str,
         raise SystemExit(f"{year}: the labels from {disc.HOLDOUT_FROM} stay sealed (outlook-model 4 spec section 3)")
     flags_for = m.flag_source(data, pc, beam)
     prepared = m.prepare(data, pc, pc_sha, stage2, stage3, flags_for, keys)
-    out = fit_prepared(prepared, flags_for, stage3, wf_doc, year)
+    return live_doc(fit_prepared(prepared, flags_for, stage3, wf_doc, year), pc_sha, wf_doc, data, year)
+
+
+def live_doc(series: dict[str, Any], pc_sha: str, wf_doc: dict[str, Any], data: disc.Data, year: int = LIVE_YEAR) -> dict[str, Any]:
+    """The live file around the fitted series."""
     return {"model_version": m.MODEL_VERSION, "precommit_sha256": pc_sha, "year": year,
             "fit_through": f"{year - 1}-12-31", "labels_sealed_from": str(disc.HOLDOUT_FROM), "inputs": data.inputs,
-            "walk_forward_passed": {k: v.get("passed") for k, v in wf_doc["series"].items()}, "series": out}
+            "walk_forward_passed": {k: v.get("passed") for k, v in wf_doc["series"].items()}, "series": series}
 
 
 def fit_prepared(prepared: list[m.Prepared], flags_for: Any, stage3: dict[str, Any], wf_doc: dict[str, Any], year: int) -> dict[str, Any]:
@@ -169,11 +174,12 @@ def same_as_step4(doc: dict[str, Any], models: dict[str, Any], year: int) -> lis
 # The live row and its probabilities
 
 
-def live_inputs(conn: Any, events: dict[str, set[dt.date]], day: dt.date, prior: dt.date) -> of.Inputs:
+def live_inputs(conn: Any, events: dict[str, set[dt.date]], day: dt.date, prior: dt.date, v: oi.InputSet | None = None) -> of.Inputs:
     """What the snapshot for ``day`` may read: the store cut at the close of ``prior`` (the
     session's own pre-market summaries and releases up to their own times aside), the app's
-    closing quotes standing in for a publisher's row not posted yet (reading 29)."""
-    return of.load_inputs(conn, events, prior, next_day=day, quotes=True)
+    closing quotes standing in for a publisher's row not posted yet (reading 29). ``v``: the inputs
+    in force (reading 68)."""
+    return oi.load_inputs(conn, v, events, prior, next_day=day, quotes=True)
 
 
 def live_row(inp: of.Inputs, day: dt.date) -> of.Built:
@@ -258,15 +264,21 @@ def fit_missing(data: disc.Data, doc: dict[str, Any]) -> dict[str, list[str]]:
     return out
 
 
+def fit_missing_path(folder: Path, live_sha: str) -> Path:
+    return folder / f"fit-missing-{live_sha[:12]}.json"
+
+
 def fit_missing_cached(home: Path, doc: dict[str, Any], live_sha: str,
-                       data: disc.Data | None = None) -> dict[str, list[str]]:
+                       data: disc.Data | None = None, v: oi.InputSet | None = None) -> dict[str, list[str]]:
     """``fit_missing`` for a live file, worked out once from the stored feature table and kept
     beside it (``fit-missing-<live12>.json``). The fit and parity runs write it, so a live
     snapshot only reads it and never loads the feature table inside its time budget."""
-    path = live_dir(home) / f"fit-missing-{live_sha[:12]}.json"
+    v = v or oi.InputSet(home)
+    path = fit_missing_path(v.model_dir, live_sha)
+    v.check(path.name)
     if path.exists():
         return json.loads(path.read_text())
-    out = fit_missing(data if data is not None else disc.load(ol.outlook_dir(home) / "features" / "v1"), doc)
+    out = fit_missing(data if data is not None else disc.load(v.features_dir), doc)
     tmp = path.with_name(f".tmp-{path.name}")
     tmp.write_text(json.dumps(out, indent=1, sort_keys=True))
     tmp.rename(path)
@@ -503,14 +515,14 @@ def compare_baselines(table: dict[str, disc.Frame], inp: of.Inputs, day: dt.date
 
 
 def parity(conn: Any, events: dict[str, set[dt.date]], data: disc.Data, doc: dict[str, Any] | None,
-           days: list[dt.date]) -> dict[str, Any]:
-    whole = of.load_inputs(conn, events)
+           days: list[dt.date], v: oi.InputSet | None = None) -> dict[str, Any]:
+    whole = oi.load_inputs(conn, v, events)
     all_days = data.frames["spx"].days.astype("datetime64[D]").tolist()
     report = []
     for day in days:
         prior = all_days[all_days.index(day) - 1]
         t0 = time.time()
-        inp = live_inputs(conn, events, day, prior)
+        inp = live_inputs(conn, events, day, prior, v)
         report.append({**compare_day(data, doc, frames_of(live_row(inp, day)), frames_of(table_row(whole, day)), inp, day, prior),
                        "seconds": round(time.time() - t0, 1)})
         print("  " + day_line(report[-1], doc is not None))
@@ -622,6 +634,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sessions", type=int, default=60)
     p.add_argument("--seed", type=int, default=2026)
     p.add_argument("--day", action="append", default=[], help="parity: a session to check (repeat)")
+    p.add_argument("--inputs", choices=(oi.STORED, oi.VERSION), help="parity, table-diff: these inputs (default: those in use)")
     p.add_argument("--month", help="table-diff: YYYY-MM (default: every month with live model numbers)")
     a = p.parse_args(argv)
     from lab.model import lightgbm  # its first load restarts the process on the Mac
@@ -631,8 +644,10 @@ def main(argv: list[str] | None = None) -> int:
     pc_bytes = Path(a.precommit).read_bytes()
     pc_sha = hashlib.sha256(pc_bytes).hexdigest()
     pc = json.loads(pc_bytes)
-    data = disc.load(ol.outlook_dir(home) / "features" / "v1")
-    out_dir = live_dir(home)
+    # A fit is always the stored inputs' own; the checks read what the live runs read (reading 68).
+    v = oi.InputSet(home) if a.stage == "fit" else oi.named(home, None if a.inputs == oi.STORED else a.inputs) if a.inputs else oi.in_force(home)
+    data = disc.load(v.newest_table)
+    out_dir = v.model_dir
     t0 = time.time()
     if a.stage == "fit":
         stage2 = json.loads((disc.discovery_dir(home) / "stage2.json").read_text())
@@ -673,7 +688,7 @@ def main(argv: list[str] | None = None) -> int:
     import psycopg
 
     if a.stage == "table-diff":
-        path = live_path(home, pc_sha)
+        path = out_dir / live_path(home, pc_sha).name
         if not path.exists():
             raise SystemExit(f"no live model file {path.name}")
         body = path.read_bytes()
@@ -693,16 +708,16 @@ def main(argv: list[str] | None = None) -> int:
               + (f" ({', '.join(rep['champion_flags'])})" if rep["champion_flags"] else "") + f". Written to {out_dir / name}")
         return 0
     events = of.load_events(Path(a.events) if a.events else None)
-    path = live_path(home, pc_sha)
+    path = out_dir / live_path(home, pc_sha).name
     doc = json.loads(path.read_text()) if path.exists() else None
     days = [dt.date.fromisoformat(d) for d in a.day] or parity_days(data, a.sessions, a.seed)
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
-        rep = parity(conn, events, data, doc, days)
+        rep = parity(conn, events, data, doc, days, v)
     rep["live_file"] = path.name if doc is not None else None
     if doc is not None:
         # The inputs never missing in the fit rows, kept beside the live file for the snapshots.
         live_sha = hashlib.sha256(path.read_bytes()).hexdigest()
-        fit_missing_cached(home, doc, live_sha, data)
+        fit_missing_cached(home, doc, live_sha, data, v)
         rep["fit_missing_file"] = f"fit-missing-{live_sha[:12]}.json"
     (out_dir / "parity.json").write_text(json.dumps(rep, indent=1))
     for line in verdict(rep, doc is not None):

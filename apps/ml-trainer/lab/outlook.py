@@ -944,7 +944,7 @@ def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = 
 
     ``next_day`` adds one last column without prices for a session still to trade (after
     ``through``), so its membership and prior-close weights can be worked out (the live run).
-    ``correct`` (trials only, ``lab.outlook_corrected``) may change the arrays read, before the
+    ``correct`` (``lab.outlook_corrected``, ``lab.outlook_inputs``) may change the arrays read, before the
     share counts are carried along them; nothing is written back.
     """
     groups = list(INDEXES.values())
