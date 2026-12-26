@@ -597,6 +597,8 @@ const withSplit = (shares: Shares, split: Dec): Shares =>
 
 /** Whether the store gives Alpaca's price; the exact rule is asked only where it is close. */
 function givesPrice(raw: number, served: number, split: Dec, all: Dec, near: number, s: Shares) {
+  // Nothing applied to the bar: it keeps its own decimals, as `adjustBars` leaves them.
+  if (s === null && all.eq(1)) return raw === served;
   const x = raw * near;
   const unit = unitOf(served);
   const off = Math.abs(x * unit - served * unit);
@@ -656,7 +658,9 @@ export function settleTies(
     const f = factorOf(e);
     const sharesBefore = shares;
     split = split.times(own);
-    shares = withSplit(shares, own);
+    // As `multipliers` has it: a move that undoes the later splits left the bars as they were (N870).
+    shares =
+      !own.eq(1) && e.status === 'vendor_adjusted' && split.eq(1) ? null : withSplit(shares, own);
     // The splits are settled when dividends are looked at: they belong to the constant as they are.
     const from = series === 'all' ? newer.times(own) : newer;
     before = (series === 'all' ? before.times(own) : before).times(f);

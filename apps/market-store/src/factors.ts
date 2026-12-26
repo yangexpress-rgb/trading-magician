@@ -271,7 +271,10 @@ export interface Multiplier {
   all: Dec;
   /**
    * The shares one share became, as Alpaca works it out (N859): each split's own ratio in binary
-   * floating point, multiplied together, the newest first. Null when no split follows the day.
+   * floating point, multiplied together, the newest first. Null when no split follows the day, and
+   * where a move read from Alpaca's bars undoes the splits after it (N870): Alpaca left those bars
+   * as they were, so they keep their own decimals. Splits that Alpaca did apply and that happen to
+   * cancel each other out leave a number, and rounded prices.
    */
   shares: number | null;
 }
@@ -292,11 +295,17 @@ export function multipliers(
   const sSplit: Dec[] = [ONE];
   const sAll: Dec[] = [ONE];
   const sShares: (number | null)[] = [null];
+  // Whether a split so far was read from Alpaca's bars (either of two on one day may come first).
+  let read = false;
   for (const e of [...live].reverse()) {
     const s = new D(e.splitRatio);
     const shares = sShares[0] ?? null;
-    sShares.unshift(s.eq(1) ? shares : (shares ?? 1) * ONE.div(s).toNumber());
-    sSplit.unshift((sSplit[0] ?? ONE).times(s));
+    const split = (sSplit[0] ?? ONE).times(s);
+    read ||= e.status === 'vendor_adjusted' && !s.eq(1);
+    const undone = read && split.eq(1);
+    if (undone) read = false;
+    sShares.unshift(s.eq(1) ? shares : undone ? null : (shares ?? 1) * ONE.div(s).toNumber());
+    sSplit.unshift(split);
     sAll.unshift(
       (sAll[0] ?? ONE).times(s).times(new D(e.dividendFactor)).times(new D(e.spinoffFactor)),
     );

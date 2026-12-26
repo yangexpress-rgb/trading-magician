@@ -86,6 +86,8 @@ recompute compares the factors with Alpaca's own adjusted daily bars (`served.ts
 - Events after the last bar of a stock that stopped trading are judged by its bars too (N859):
   Alpaca leaves out some last dividends, and splits of a company that took the ticker over later.
   One it left out counts as 1.
+- A former company's bars that Alpaca left out of a later company's split keep their own decimals
+  (N870): the move read from the bars undoes the split, and nothing is rounded (STR before 2022).
 - **The last ties (N865).** The arithmetic can be right to one part in ten million and still leave a
   price on the wrong side of a half cent. So where a stretch between two ex-dates has a figure left
   over, volumes included, the event after it takes the factor that gives them all (at most one part
