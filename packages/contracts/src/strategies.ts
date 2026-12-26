@@ -295,6 +295,8 @@ export interface StrategySummaryDto {
     finishedAt: string | null;
     /** N634: 'iex' for runs created before the SIP switch. */
     dataEra: 'iex' | 'sip';
+    /** N883: its trades less SPY over the same days, % a trade; null when not computed. */
+    vsSpy: { differencePct: number; t: number | null; trades: number } | null;
   } | null;
   /** A copy received by sharing (ADR 0056). */
   shared: boolean;

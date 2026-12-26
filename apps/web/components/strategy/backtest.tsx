@@ -39,6 +39,7 @@ import { LayoutList } from '@/components/list/layout-list';
 import { Pager } from '@/components/list/pager';
 import { dayIn, type ListColumn } from '@/lib/list-table';
 import { LineChart } from '@/components/line-chart';
+import { AgainstMarket, waitsForMarket } from '@/components/strategy/against-market';
 import { BacktestCycles } from '@/components/strategy/backtest-cycles';
 import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-detail';
 import { StateTotals, StaysTable, TransitionsTable } from '@/components/strategy/machine-report';
@@ -76,6 +77,7 @@ import {
   EARLY_HOURLY_BARS_TEXT,
   earlyHourlyBarsNote,
   ranOnText,
+  spyLine,
   WAITING_TEXT,
   RUN_STATUS,
   thin,
@@ -92,6 +94,7 @@ import { DataEraBadge } from '@/components/strategy/data-era-badge';
  */
 
 const POLL_MS = 1000;
+const MARKET_POLL_MS = 4000;
 
 export interface BacktestsState {
   runs: BacktestRunSummaryDto[] | null;
@@ -176,6 +179,22 @@ export function useBacktests(strategyId: string): BacktestsState {
       cancelled = true;
     };
   }, [selectedId, selectedStatus]);
+
+  // N883: the comparison with the market follows a few seconds after the run itself.
+  useEffect(() => {
+    if (!selected || !waitsForMarket(selected.run)) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      apiClient.backtests.get(selected.run.id).then(
+        (run) => !cancelled && setSelected((s) => (s && s.run.id === run.id ? { ...s, run } : s)),
+        () => undefined,
+      );
+    }, MARKET_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [selected]);
 
   const start = useCallback(
     async (inputs: StartBacktestRequest) => {
@@ -1092,6 +1111,8 @@ export function BacktestResults({
                 )}
               </dl>
 
+              <AgainstMarket run={run} />
+
               {run.result.equity.length > 0 && <Charts run={run} />}
             </div>
 
@@ -1326,11 +1347,16 @@ function Charts({ run }: { run: BacktestRunDto }) {
   const times = points.map((p) => formatMarketTime(p.time, run.inputs.interval));
   const first = equity[0] ?? 0;
   const last = equity.at(-1) ?? 0;
+  const spy = spyLine(
+    run.vsMarket,
+    points.map((p) => p.time),
+  );
   return (
     <div className="grid gap-3">
       <LineChart
         title="Equity"
         values={equity}
+        {...(spy ? { second: { label: 'SPY, bought and held', values: spy } } : {})}
         times={[times[0] ?? '', times.at(-1) ?? '']}
         summary={`Equity from ${formatMoney(first)} to ${formatMoney(last)}, lowest ${formatMoney(Math.min(...equity))}, highest ${formatMoney(Math.max(...equity))}`}
       />

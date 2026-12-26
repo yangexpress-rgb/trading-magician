@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { backtestDataEra, paperWorkloadProblem, type BacktestDataEra } from '@tm/backtest';
+import {
+  backtestDataEra,
+  marketHeadline,
+  paperWorkloadProblem,
+  type BacktestDataEra,
+  type StoredMarketComparison,
+} from '@tm/backtest';
 import {
   allocationBudget,
   canonicalJson,
@@ -343,6 +349,8 @@ export interface StrategyLatestBacktest {
   finishedAt: Date | null;
   /** N634: 'iex' for runs created before the SIP switch. */
   dataEra: BacktestDataEra;
+  /** N883: its trades less SPY over the same days, % a trade; null when not computed. */
+  vsSpy: { differencePct: number; t: number | null; trades: number } | null;
 }
 
 /**
@@ -652,15 +660,16 @@ export async function listStrategies(
           netReturnPct: sql<string | null>`${backtestRuns.summary} ->> 'netReturnPct'`,
           finishedAt: backtestRuns.finishedAt,
           createdAt: backtestRuns.createdAt,
+          vsMarket: sql<StoredMarketComparison | null>`${backtestRuns.vsMarket} #- '{window,line}'`,
         })
         .from(backtestRuns)
         .where(inArray(backtestRuns.strategyId, ids))
         .orderBy(backtestRuns.strategyId, desc(backtestRuns.createdAt))
     : [];
   const latestByStrategy = new Map(
-    latestRuns.map(({ strategyId, createdAt, ...run }) => [
+    latestRuns.map(({ strategyId, createdAt, vsMarket, ...run }) => [
       strategyId,
-      { ...run, dataEra: backtestDataEra(createdAt) },
+      { ...run, dataEra: backtestDataEra(createdAt), vsSpy: marketHeadline(vsMarket) },
     ]),
   );
   const runs = await activeRuns(tx, ids);
