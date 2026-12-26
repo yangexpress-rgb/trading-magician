@@ -3,6 +3,7 @@ import {
   claimBacktestRun,
   createStrategy,
   getBacktest,
+  listBacktests,
   listBacktestTrades,
   provisionWorkspace,
   schema,
@@ -21,6 +22,7 @@ import {
   startBacktestLoop,
   startBacktestLoops,
 } from '../src/backtests';
+import { runMarketComparison } from '../src/market-comparison';
 
 let t: TestDatabase;
 let userId: string;
@@ -102,6 +104,79 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await t.ownerSql`delete from backtest_run`;
+});
+
+describe('against the market (N883)', () => {
+  const spyBars: HistoricalDataProvider = {
+    ...provider,
+    // SPY as the demo stock's own bars: held over the same days, only costs are left between them.
+    getBars: (req) => provider.getBars({ ...req, instrumentId: demoA, symbol: 'DEMO-A' }),
+  };
+  const compare = (bars = spyBars) =>
+    runMarketComparison({ db: t.app.db, provider: () => bars, logger: quiet });
+
+  const registerSpy = async () => {
+    const [known] = await t.ownerSql`select id from instrument where symbol = 'SPY'`;
+    if (!known)
+      await t.owner.db.insert(schema.instruments).values({
+        symbol: 'SPY',
+        displayName: 'SPDR S&P 500 ETF',
+        assetClass: 'etf',
+        venue: 'ARCA',
+        currency: 'USD',
+        tickSize: '0.01',
+      });
+  };
+
+  it('sets a completed run beside SPY after the run, and leaves the run as it was', async () => {
+    const run = await queueRun();
+    await processNextRun({ db: t.app.db, provider, workerId: 'w1', logger: quiet });
+    const before = await asUser((tx) => getBacktest(tx, run.id));
+    expect(before.vsMarket).toBeNull();
+    // SPY is not registered yet: the run says so.
+    await compare();
+    expect((await asUser((tx) => getBacktest(tx, run.id))).vsMarket).toEqual({
+      version: 1,
+      unavailable: 'There are no SPY prices for this window',
+    });
+
+    await registerSpy();
+    await t.ownerSql`update backtest_run set vs_market_due = now()`;
+    expect(await compare()).toBe(true);
+    const { vsMarket, ...after } = await asUser((tx) => getBacktest(tx, run.id));
+    const { vsMarket: _none, ...same } = before;
+    void _none;
+    expect(after).toEqual(same);
+    if (!vsMarket || 'unavailable' in vsMarket) throw new Error('not compared');
+    const all = vsMarket.perTrade?.[0]?.all;
+    expect(all?.trades).toBe(before.metrics?.closedCycles);
+    expect(all?.averageReturnPct).toBeCloseTo(
+      Number(before.metrics?.perTrade?.averageReturnPct),
+      1,
+    );
+    const spy = all?.against.find((a) => a.benchmark === 'SPY');
+    expect(Math.abs(spy?.differencePct ?? 9)).toBeLessThan(0.15);
+    expect(vsMarket.window.line).toHaveLength(250);
+    // Lists leave the chart's line out, and the strategy list has the figure to sort by.
+    const [listed] = await asUser((tx) => listBacktests(tx, run.strategyId));
+    expect(listed?.vsMarket).toMatchObject({ perTrade: vsMarket.perTrade });
+    expect(JSON.stringify(listed?.vsMarket)).not.toContain('"line"');
+    expect(await compare()).toBe(false);
+  });
+
+  it('tries again after a failure, five times in all, and then leaves the run', async () => {
+    await registerSpy();
+    const run = await queueRun();
+    await processNextRun({ db: t.app.db, provider, workerId: 'w1', logger: quiet });
+    const broken = { ...provider, getBars: () => Promise.reject(new Error('feed down')) };
+    for (let i = 0; i < 5; i++) {
+      expect(await compare(broken)).toBe(true);
+      expect(await compare(broken)).toBe(false);
+      await t.ownerSql`update backtest_run set vs_market_due = now() - interval '1 second'`;
+    }
+    expect(await compare(broken)).toBe(false);
+    expect((await asUser((tx) => getBacktest(tx, run.id))).vsMarket).toBeNull();
+  });
 });
 
 describe('back-test worker', () => {

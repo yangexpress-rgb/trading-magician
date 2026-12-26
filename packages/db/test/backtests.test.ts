@@ -416,6 +416,8 @@ describe('the queue', () => {
       netReturnPct: '0.01',
       finishedAt: done.finishedAt,
       dataEra: 'sip',
+      // N883: worked out after the run.
+      vsSpy: null,
     });
     // N634: a run created before the SIP switch reads as IEX-era wherever it is listed.
     await asA((tx) =>

@@ -37,6 +37,7 @@ import { startNewsReportLoop, type NewsReportLoop } from './news-reports';
 import { demoProvider, type FundamentalsRegistry, type ProviderRegistry } from './providers';
 import { secProvider, type SecProviderOptions } from './sec';
 import { fundamentalsLoader } from './fundamentals';
+import { startMarketComparisonLoop, type MarketComparisonLoop } from './market-comparison';
 import { createMemberHistory } from './routed-history';
 import { customRestProvider } from './custom-rest';
 import { cboeProvider } from './cboe';
@@ -149,6 +150,7 @@ process.on('uncaughtException', (error) => crash('uncaught exception', error));
 process.on('unhandledRejection', (reason) => crash('unhandled rejection', reason));
 
 let loop: BacktestLoop | undefined;
+let marketComparison: MarketComparisonLoop | undefined;
 let runtimes: RuntimeLoop | undefined;
 let feedChecks: FeedCheckLoop | undefined;
 let lookups: LookupLoop | undefined;
@@ -335,6 +337,24 @@ if (databaseUrl) {
     pollMs: env.BACKTEST_POLL_MS,
   });
   logger.info({ workerId }, 'back-test queue started');
+  // N883: each completed run against SPY, for runs of either runner.
+  marketComparison = startMarketComparisonLoop({
+    db,
+    research,
+    provider: (userId) =>
+      createMemberHistory({
+        db,
+        userId,
+        now: () => new Date(),
+        providers,
+        privateKey: credentialKey,
+        patient: true,
+        background: true,
+        // The run's own opens (N663): a benchmark's window starts at the same auction.
+        openingAuctions: true,
+      }),
+    logger,
+  });
   runtimes = startRuntimeLoop({
     ...(now ? { now } : {}),
     db: handle.db,
@@ -1074,6 +1094,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     void (async () => {
       await Promise.all([
         loop?.stop(),
+        marketComparison?.stop(),
         runtimes?.stop(),
         feedChecks?.stop(),
         lookups?.stop(),
