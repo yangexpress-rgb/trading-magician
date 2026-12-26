@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "hmm-regime": "tsx src/hmm-regime/cli.ts",
+    "member-prices": "tsx src/member-prices/cli.ts",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"

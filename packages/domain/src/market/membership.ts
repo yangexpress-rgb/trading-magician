@@ -268,13 +268,14 @@ export function membersOn(periods: readonly MembershipPeriod[], date: string): s
 }
 
 /**
- * Ticker changes of one company inside the file, each a same-day swap there
+ * Ticker changes of one company inside the files, each a same-day swap there
  * (FB out, META in on 2022-06-09). A period under the old symbol resolves to
  * the instrument under the newest one, so one company is one instrument.
  * Mergers that made a new company (MYL to VTRS, WRK to SW, PARA to PSKY) are
  * not renames and stay apart.
  */
 export const SYMBOL_RENAMES: readonly { from: string; to: string; on: string }[] = [
+  { from: 'QVCA', to: 'QRTEA', on: '2018-04-09' }, // Nasdaq-100
   { from: 'KORS', to: 'CPRI', on: '2018-09-19' },
   { from: 'HRS', to: 'LHX', on: '2019-06-01' },
   { from: 'DWDP', to: 'DD', on: '2019-06-03' },
@@ -288,6 +289,8 @@ export const SYMBOL_RENAMES: readonly { from: string; to: string; on: string }[]
   // Ingersoll-Rand plc's IR period before the split day above is today's TT.
   { from: 'IR', to: 'TT', on: '2020-03-03' },
   { from: 'UTX', to: 'RTX', on: '2020-04-03' },
+  // Arconic Inc. became Howmet on 2020-04-01; the file changes the ticker three sessions later.
+  { from: 'ARNC', to: 'HWM', on: '2020-04-06' },
   { from: 'CTL', to: 'LUMN', on: '2020-09-18' },
   { from: 'LB', to: 'BBWI', on: '2021-08-03' },
   { from: 'COG', to: 'CTRA', on: '2021-10-04' },

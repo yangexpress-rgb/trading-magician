@@ -21,9 +21,11 @@ export interface PriceSegment {
   /** The first day of the next segment; absent on the last one. */
   until?: string;
   /**
-   * What a share received on the day of the join besides the share itself, in dollars: a special
-   * dividend, or the value of the shares of a company spun off that day. Adjusted prices before the
-   * join are lowered by it, as for any dividend.
+   * What a share received at the join besides the share itself, in dollars of the last price before
+   * it. Adjusted prices before the join are lowered by it, as for any dividend. For a special
+   * dividend it is the dividend. For shares of a company spun off, it is the part of the last price
+   * they stood for by both closes of the first day, so that the adjusted return of that day is what
+   * a holder of both made.
    */
   worth?: number;
 }
@@ -100,6 +102,69 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     name: 'Dayforce',
     segments: [{ ticker: 'CDAY', asOf: '2024-01-31', until: '2024-02-01' }, { ticker: 'DAY' }],
     note: 'Ceridian HCM (CDAY) to 2024-01-31, the same shares',
+  },
+  {
+    symbol: 'APTV',
+    name: 'Aptiv',
+    segments: [
+      // DLPH closed at 56.50 and APTV at 88.77 on 2017-12-05: 104.30 x 18.8333 / 107.6033.
+      { ticker: 'DLPH', asOf: '2017-12-04', until: '2017-12-05', worth: 18.2553 },
+      { ticker: 'APTV' },
+    ],
+    note: 'Delphi Automotive (DLPH) to 2017-12-04; one share of Delphi Technologies for three was spun off',
+  },
+  {
+    symbol: 'BBWI',
+    name: 'Bath & Body Works',
+    segments: [
+      // VSCO closed at 58.23 and BBWI at 66.00 on 2021-08-03: 79.92 x 19.41 / 85.41.
+      { ticker: 'LB', asOf: '2021-08-02', until: '2021-08-03', worth: 18.1625 },
+      { ticker: 'BBWI' },
+    ],
+    note: "L Brands (LB) to 2021-08-02; one share of Victoria's Secret for three was spun off",
+  },
+  {
+    symbol: 'BKR',
+    name: 'Baker Hughes',
+    segments: [
+      { ticker: 'BHI', asOf: '2017-07-03', until: '2017-07-05', worth: 17.5 },
+      { ticker: 'BKR' },
+    ],
+    note: 'Baker Hughes Incorporated (BHI) to 2017-07-03, then joined with GE Oil & Gas; $17.50 a share was paid',
+  },
+  {
+    symbol: 'FTI',
+    name: 'TechnipFMC',
+    segments: [{ ticker: 'FTI', asOf: '2017-01-13', until: '2017-01-17' }, { ticker: 'FTI' }],
+    note: 'FMC Technologies to 2017-01-13, one share for one',
+  },
+  {
+    symbol: 'HWM',
+    name: 'Howmet Aerospace',
+    segments: [
+      // AA closed at 23.00 and ARNC at 18.92 on 2016-11-01: 28.72 x 7.6667 / 26.5867.
+      { ticker: 'AA', asOf: '2016-10-31', until: '2016-11-01', worth: 8.2818 },
+      // ARNC closed at 6.92 and HWM at 13.20 on 2020-04-01: 16.06 x 1.73 / 14.93.
+      { ticker: 'ARNC', asOf: '2020-03-31', until: '2020-04-01', worth: 1.8609 },
+      { ticker: 'HWM' },
+    ],
+    note: 'Alcoa Inc. (AA) to 2016-10-31, Arconic Inc. (ARNC) to 2020-03-31. Alcoa Corporation (one share for three) and Arconic Corporation (one for four) were spun off and took over the tickers',
+  },
+  {
+    symbol: 'UAA',
+    name: 'Under Armour, class A',
+    segments: [
+      // Class C closed at 43.54 and class A at 44.02 on 2016-04-08: 85.97 x 43.54 / 87.56.
+      { ticker: 'UA', asOf: '2016-04-07', until: '2016-04-08', worth: 42.7494 },
+      { ticker: 'UAA' },
+    ],
+    note: 'Class A had the ticker UA to 2016-04-07; one share of class C was given for each',
+  },
+  {
+    symbol: 'QRTEA',
+    name: 'Qurate Retail, series A',
+    segments: [{ ticker: 'QVCA', asOf: '2018-03-09', until: '2018-03-12' }, { ticker: 'QRTEA' }],
+    note: 'Liberty Interactive QVC Group (QVCA) to 2018-03-09, the same shares',
   },
 ];
 

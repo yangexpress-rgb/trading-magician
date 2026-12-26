@@ -34,3 +34,4 @@ export {
 export { coverageSummary } from './coverage';
 export type { CoverageSink, CoverageSummary, NonBarMirror } from './cloud';
 export type { MarketDataVendor } from './vendor';
+export type { CopiedBar, CopiedMember, MembersCopy } from './sources';

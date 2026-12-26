@@ -98,17 +98,16 @@ describe('point-in-time S&P 500 membership (N324)', () => {
     );
   });
 
-  it('every rename is a same-day swap in the file', () => {
-    for (const r of SYMBOL_RENAMES) {
+  it('every rename is a same-day swap in one of the files', () => {
+    for (const r of SYMBOL_RENAMES)
       expect(
-        SP500_PERIODS.some((p) => p.symbol === r.from && p.to === r.on),
-        r.from,
+        [SP500_PERIODS, NDX_PERIODS].some(
+          (periods) =>
+            periods.some((p) => p.symbol === r.from && p.to === r.on) &&
+            periods.some((p) => p.symbol === r.to && p.from === r.on),
+        ),
+        `${r.from} to ${r.to}`,
       ).toBe(true);
-      expect(
-        SP500_PERIODS.some((p) => p.symbol === r.to && p.from === r.on),
-        r.to,
-      ).toBe(true);
-    }
   });
 
   it('a renamed company resolves to one symbol: FB and META, FISV and FI and FISV', () => {
