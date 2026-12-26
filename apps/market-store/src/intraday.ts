@@ -558,11 +558,13 @@ export async function readTickerRows(
   limit: number,
   inclusive = false,
 ): Promise<IntradayRow[]> {
-  const out: IntradayRow[] = [];
+  // Joined, never spread into a call: a page of hourly bars reads 300,000 minutes, more arguments
+  // than a call can take (N863).
+  let out: IntradayRow[] = [];
   for (const id of owners) {
     if (out.length >= limit) break;
-    out.push(
-      ...(await readIntradayRows(sql, series, id, after, end, limit - out.length, inclusive)),
+    out = out.concat(
+      await readIntradayRows(sql, series, id, after, end, limit - out.length, inclusive),
     );
   }
   return out;

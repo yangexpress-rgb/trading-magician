@@ -21,6 +21,7 @@ import { runCompareFive } from '../src/compare-5m';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { runDrill } from '../src/drill';
 import { exportCopy, importCopy } from '../src/export';
+import { readTickerRows } from '../src/intraday';
 import { MIGRATIONS, TAGGED_TABLES } from '../src/migrations';
 import { createStoreHistory, createStoreOptionsHistory, storeTransport } from '../src/read';
 import {
@@ -836,6 +837,34 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     expect(ko.length).toBeGreaterThan(0);
     const held = vendorCalls.filter((c) => c.symbols.includes('NVDA') && c.timeframe === '1Min');
     expect(held.every((c) => c.start >= '2024-06-2')).toBe(true);
+  });
+
+  it('reads a page of hourly bars that covers hundreds of thousands of minutes (N863)', async () => {
+    const undo = new Error('undo');
+    await expect(
+      sql.begin(async (tx) => {
+        const [spy] = await tx<{ id: string }[]>`
+          SELECT instrument_id AS id FROM store.instrument WHERE symbol = 'SPY'`;
+        await tx`
+          INSERT INTO store.bar_1m_raw
+                 (instrument_id, ts, o, h, l, c, v, n, vw, vendor, feed, fetched_at, batch_id)
+          SELECT ${spy!.id}, g, 1, 1, 1, 1, 1, 1, 1, b.vendor, b.feed, now(), b.batch_id
+            FROM generate_series('2021-01-04T00:00Z'::timestamptz, '2021-07-31T23:59Z', '1 minute') g,
+                 (SELECT vendor, feed, batch_id FROM store.fetch_batch LIMIT 1) b`;
+        const rows = await readTickerRows(
+          tx as unknown as Sql,
+          'bar_1m',
+          [Number(spy!.id)],
+          Date.parse('2021-01-04T00:00Z'),
+          Date.parse('2021-07-31T23:59Z'),
+          300_030,
+          true,
+        );
+        expect(rows).toHaveLength(300_030);
+        expect(rows[0]?.ts).toBe(Date.parse('2021-01-04T00:00Z'));
+        throw undo;
+      }),
+    ).rejects.toBe(undo);
   });
 
   it('exports and restores the new tables, and the drill removes Alpaca’s rows from them', async () => {
