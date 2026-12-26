@@ -69,7 +69,7 @@ export function alpacaPrice(
 ): number {
   const x = all.eq(split)
     ? raw / (shares ?? new FactorDecimal(1).div(split).toNumber())
-    : new FactorDecimal(raw).times(all).toNumber();
+    : raw / new FactorDecimal(1).div(all).toNumber();
   const unit = x >= 10 ? 100 : x >= 1 ? 1_000 : 10_000;
   return Math.round(x * unit) / unit;
 }
