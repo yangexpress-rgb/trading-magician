@@ -397,6 +397,30 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     expect(daysCsv(found).trim().split('\n')).toHaveLength(1 + 3 * 8 + 1);
   });
 
+  it('asks for the company that had the ticker on a day, when told to (N877)', async () => {
+    const aaa = (await scopeInstruments(sql)).find((i) => i.symbol === 'AAA')!;
+    const asked: (string | undefined)[] = [];
+    const other: Pick<MarketDataVendor, 'dailyBars'> = {
+      async dailyBars(symbols, from, to, adjustment, tickerOn) {
+        asked.push(tickerOn);
+        const r = await daily.dailyBars(symbols, from, to, adjustment);
+        if (tickerOn)
+          r.data = new Map([...r.data].map(([s, l]) => [s, l.map((b) => ({ ...b, c: 7 }))]));
+        return r;
+      },
+    };
+    const window = { from: '2024-06-06', to: '2024-06-07', asOf: '2024-06-14' };
+    await explainDays(sql, other, aaa, window);
+    expect(asked).toEqual([undefined, undefined, undefined]);
+    const found = await explainDays(sql, other, aaa, { ...window, tickerOn: '2024-06-06' });
+    expect(asked.slice(3)).toEqual([undefined, undefined, undefined, '2024-06-06']);
+    const then = found.bars.filter((b) => b.source === 'alpaca by day');
+    expect(then.map((b) => [b.day, b.adjustment, b.bar.c])).toEqual([
+      ['2024-06-06', 'raw', 7],
+      ['2024-06-07', 'raw', 7],
+    ]);
+  });
+
   it('checks a sample every night, and asks again until what differed matches', async () => {
     sent.length = 0;
     await updateNightly(ctx());

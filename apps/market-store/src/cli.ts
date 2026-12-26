@@ -144,7 +144,9 @@ import { scopeInstruments } from './universe';
  *   compare --explain --symbols A --from D --to D
  *                                  those days' bars as kept, as worked out and as Alpaca has them
  *                                  now, raw and adjusted, and the events around them (at most 31
- *                                  days and 5 symbols)
+ *                                  days and 5 symbols). With --ticker-on D, or - for no renames,
+ *                                  also the raw bars of the company that had the ticker that day
+ *                                  (N877)
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -340,7 +342,12 @@ async function compareWide(
 async function compareExplain(
   e: Env,
   sql: Sql,
-  input: { symbols: string[] | undefined; from: string | undefined; to: string | undefined },
+  input: {
+    symbols: string[] | undefined;
+    from: string | undefined;
+    to: string | undefined;
+    tickerOn: string | undefined;
+  },
 ): Promise<number> {
   const now = new Date();
   const asOf = nyDate(now);
@@ -351,7 +358,7 @@ async function compareExplain(
     ? scope.filter((i) => input.symbols?.includes(i.symbol))
     : scope;
   const name = join(logDir(e.home), `compare-explain-${now.toISOString().replace(/[:.]/g, '')}`);
-  const { from, to } = input;
+  const { from, to, tickerOn } = input;
   if (from || to) {
     if (!from || !to || !input.symbols?.length)
       throw new Error('Days need --symbols, --from and --to');
@@ -362,7 +369,9 @@ async function compareExplain(
       const vendor = await vendorFor(e, true);
       const found = [];
       for (const i of instruments)
-        found.push(await explainDays(sql, vendor, i, { from, to, asOf }));
+        found.push(
+          await explainDays(sql, vendor, i, { from, to, asOf, ...(tickerOn ? { tickerOn } : {}) }),
+        );
       return found;
     });
     const text = daysCsv({
@@ -866,6 +875,7 @@ async function main(argv: string[]): Promise<number> {
             symbols: list(f.str('symbols')),
             from: date(f.str('from'), 'from'),
             to: date(f.str('to'), 'to'),
+            tickerOn: f.str('ticker-on') === '-' ? '-' : date(f.str('ticker-on'), 'ticker-on'),
           }),
         );
       const symbols =

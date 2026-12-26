@@ -468,7 +468,10 @@ pnpm --filter @tm/market-store cli compare --explain --symbols CCEP --from 2017-
   Alpaca's price lies in that range; every other one is printed.
 - **With days** (at most 31 days and 5 symbols; three requests a symbol) it shows those bars raw and
   adjusted: as kept, as worked out, and as Alpaca has them now, with the events listed around them and
-  the factor used for each.
+  the factor used for each. With `--ticker-on 2017-08-31` it also shows the raw bars of the company
+  that had the ticker on that day, and with `--ticker-on -` the ticker's own bars without its renames
+  (N877, one more request a symbol). Alpaca joins a company's days under all its tickers, so DD before
+  2017-09-01 is Dow Chemical there, not DuPont.
 
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every

@@ -72,6 +72,10 @@ describe('Alpaca adapter', () => {
     expect(q.get('timeframe')).toBe('1Day');
     expect(q.get('end')).toBe('2024-06-12T00:00:00.000Z');
     for (const s of symbols) expect(r.data.get(s)!.map((b) => b.c)).toEqual([1, 2]);
+    // A ticker's company is Alpaca's to choose, unless a day is given (N877).
+    expect(q.has('asof')).toBe(false);
+    await v.dailyBars(['DD'], '2017-06-07', '2017-06-08', 'raw', '2017-08-31');
+    expect(calls[6]!.url.searchParams.get('asof')).toBe('2017-08-31');
     // The key goes in headers only, never the URL.
     expect(calls.every((c) => !c.url.toString().includes('secret'))).toBe(true);
     expect(calls[0]!.headers.get('APCA-API-SECRET-KEY')).toBe('secret-never-printed');

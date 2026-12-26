@@ -51,12 +51,17 @@ export interface MarketDataVendor {
   readonly vendor: string;
   /** Stored on every row: e.g. `sip`. */
   readonly feed: string;
-  /** Daily bars by symbol for inclusive New York dates. */
+  /**
+   * Daily bars by symbol for inclusive New York dates. `tickerOn`, a day or `-`, asks for the
+   * company that had the ticker on that day, or for the ticker's own bars without its renames
+   * (N877); by default Alpaca joins a company's days under all its tickers.
+   */
   dailyBars(
     symbols: readonly string[],
     from: string,
     to: string,
     adjustment: Adjustment,
+    tickerOn?: string,
   ): Promise<Fetched<Map<string, VendorBar[]>>>;
   /** The day's auction prints by symbol. */
   auctions(
