@@ -19,6 +19,7 @@ import {
   openBars,
   seriesText,
   withinBars,
+  exactText,
 } from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
@@ -278,7 +279,7 @@ export async function checkEveryStock(ctx: RunContext): Promise<EveryStockCheck>
           .join(', ')}${open.length > 50 ? ` and ${open.length - 50} more` : ''}.`
       : 'No stock differs from Alpaca beyond tolerance, but for known ties.',
   );
-  ctx.log(`${gate.line} ${within} bars within tolerance. ${tolerancesText('t1')}`);
+  ctx.log(`${gate.line} ${exactText(r.mismatches)} ${tolerancesText('t1')}`);
   return {
     stocks: r.stocks,
     bars: r.bars,
@@ -934,7 +935,9 @@ async function nightlyPrices(
     );
     const tol = r.check.known?.tolerance;
     if (tol) {
-      ctx.log(`  ${tol.line} ${tol.within} bars within tolerance; ${tol.rule}`);
+      ctx.log(
+        `  ${tol.line}${tol.line.includes('exact:') ? '' : ` ${tol.within} bars within tolerance.`} ${tol.rule}`,
+      );
       if (tol.drift) ctx.log(`  ${tol.drift}`);
     }
     // What counts first, then what is known (N865).

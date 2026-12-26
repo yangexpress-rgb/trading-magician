@@ -91,7 +91,7 @@ import {
   offCsv,
   offText,
   runWide,
-  withinBars,
+  exactText,
   type SeriesResult,
 } from './compare-wide';
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
@@ -378,9 +378,7 @@ async function compareWide(
   );
   // N884: the check passes on T1, not on an exact match; whether it was exact is still said.
   const gate = gateOf(parts);
-  out(
-    `${gate.line} ${withinBars(mismatches)} bars within tolerance; exact: ${mismatches.length ? 'no' : 'yes'}.`,
-  );
+  out(`${gate.line} ${exactText(mismatches)}`);
   out(tolerancesText('t1'));
   return !gate.passed || report.fiveMinute?.notHeld.length ? 2 : 0;
 }

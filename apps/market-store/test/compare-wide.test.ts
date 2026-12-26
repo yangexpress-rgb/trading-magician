@@ -641,6 +641,9 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     const prices = sent.at(-1)!.prices!;
     expect(prices.known?.tolerance).toMatchObject({ passed: false });
     expect(prices.known?.tolerance?.line).toMatch(/^STOPS on T1.*MID \(18\)/);
+    expect(prices.known?.tolerance?.line).toMatch(
+      / known bars \(ties and accepted\), 0 more within tolerance; exact: no\.$/,
+    );
   });
 
   it('finds a daily bar the factors no longer explain', async () => {
