@@ -35,6 +35,7 @@ export const FORMER_MEMBERS: readonly FormerMember[] = [
     name: 'Alcoa Inc., then Arconic Inc., now Howmet Aerospace',
     under: 'HWM',
   },
+  { ticker: 'CB.2016', last: '2016-01-14', name: 'The Chubb Corporation', under: 'CB.2016' },
   { ticker: 'CBS', last: '2019-12-04', name: 'CBS Corporation' },
   { ticker: 'CDAY', last: '2024-01-31', name: 'Ceridian HCM, now Dayforce' },
   { ticker: 'COG', last: '2021-10-01', name: 'Cabot Oil & Gas, now Coterra Energy' },
