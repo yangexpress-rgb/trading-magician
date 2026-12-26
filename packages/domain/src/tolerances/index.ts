@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import file from './tolerances.json';
+import file from './tolerances.json' with { type: 'json' };
 
 /**
  * Comparisons pass on a tolerance, not on an exact match (N884, ADR 0225; the owner's decision of
