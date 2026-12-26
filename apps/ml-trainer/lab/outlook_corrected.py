@@ -237,6 +237,20 @@ def stretch_weights(lake: ol.Lake, spans: dict[str, list[dt.date]]) -> dict[str,
     return out
 
 
+def without_a_weight(lake: ol.Lake) -> dict[str, list[dict[str, Any]]]:
+    """Index -> the members left out of its weights on days they were in it: no close, or no share
+    count in force, on the session before (on a lake of filed counts, before the first filing too)."""
+    dates = lake.dates
+    out: dict[str, list[dict[str, Any]]] = {i: [] for i in lake.member}
+    for index, on in lake.member.items():
+        spans: dict[tuple[str, str], list[dt.date]] = defaultdict(list)
+        for k, t in np.argwhere(on):
+            if t and not (np.isfinite(lake.R[k, t - 1]) and np.isfinite(lake.SH[k, t - 1])):
+                spans[lake.symbol_on(int(k), int(t)), "price" if np.isnan(lake.R[k, t - 1]) else "share count"].append(dates[t])
+        out[index] = [{"ticker": s, "lacks": w, "days": len(d), "first": str(min(d)), "last": str(max(d))} for (s, w), d in sorted(spans.items())]
+    return out
+
+
 def rows_of(path: Path) -> list[dict[str, Any]]:
     """A .parquet, .csv or .csv.gz file's rows."""
     if path.suffix == ".parquet":
@@ -580,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
         "files": {f.name: sha_of(f) for f in (daily, minutes, shares) if f}, "corrections": fix.summary(),
         "sessions": [str(data["control"].frames["spx"].days[k]) for k in (-a.sessions, -1)],
         "index_weights": {n: stretch_weights(lakes[n], spans) for n in TABLES},
+        "members_without_a_weight": without_a_weight(lakes["corrected"]),
         "table_changes": changed_rows(data["control"], data["corrected"]),
         "fitted_numbers": moves(nums, 1), "probabilities": by_series,
         "lean_changed": [list(r["key"]) for r in probs if isinstance(r["control"], float) and isinstance(r["corrected"], float)
