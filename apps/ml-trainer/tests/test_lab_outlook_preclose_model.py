@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import json
 import sys
@@ -134,6 +135,106 @@ def test_holes_in_the_download_are_named_and_members_only() -> None:
         v[1, 1] = False
     got = pm.not_held(lk, {"id0": [(1, "2020-02-01"), (2, None)], "id1": [(3, None)]}, mk.Marks({}, [(1, "2020-02"), (2, "2020-02"), (3, "2020-02")]))
     assert got == ["S0 2020-02"]
+
+
+def minute_file(tmp_path: Path, bars: list[tuple[str, str, int, float]]) -> Path:
+    path = tmp_path / "minutes.csv"
+    path.write_text("ticker,day,minute,close,volume\n" + "".join(f"{t},{day},{at},{c},1\n" for t, day, at, c in bars))
+    return path
+
+
+def test_the_member_file_gives_the_stores_marks_and_nothing_after_the_cut_or_the_seal(tmp_path) -> None:
+    got = pm.file_marks(minute_file(tmp_path, [
+        ("DD", "2016-01-04", 569, 1), ("DD", "2016-01-04", 574, 62), ("DD", "2016-01-04", 570, 61), ("DD", "2016-01-04", 949, 63),
+        ("DD", "2016-01-04", 950, 9), ("DD", "2025-01-02", 600, 9)]))
+    assert list(got) == ["DD"] and list(got["DD"]) == ["2016-01-04"]
+    a = got["DD"]["2016-01-04"]
+    assert a[0] == 62 and a[-1] == 63 and np.isfinite(a).sum() == 2 and len(a) == N
+
+
+def test_a_member_in_the_file_is_priced_from_it_alone_and_only_in_its_time() -> None:
+    lk = lake(["2017-08-29", "2017-08-30", "2017-08-31", "2017-09-01"], [[100] * 4, [100] * 4])
+    price = lambda t, r: flat(101, 102)[r]
+    marks = {"S0": {"2017-08-29": np.full(N, 50.0), "2017-08-31": np.full(N, 52.0)}, "other": {"2017-08-29": np.full(N, 1.0)}}
+    both = pm.with_file(lk, price, marks)
+    r = np.array([0, 1])
+    assert [both(t, r)[0, 0] for t in (0, 2, 3)] == [50, 52, 101] and np.isnan(both(1, r)[0]).all()  # a day it lacks has no price
+    assert all((both(t, r)[1] == 102).all() for t in range(4))
+    # A month the file covers is no hole in the store's download.
+    holes = mk.Marks({}, [(1, "2017-08"), (1, "2017-09"), (2, "2017-08")])
+    parts = {"id0": [(1, None)], "id1": [(2, None)]}
+    assert pm.not_held(lk, parts, holes, pm.from_file(lk, marks)) == ["S0 2017-09", "S1 2017-08"]
+
+
+def test_the_days_run_on_corrected_members_and_say_so(monkeypatch, tmp_path, capsys) -> None:
+    lk = lake(["2017-08-29", "2017-08-30", "2017-08-31"], [[100, 100, 100], [100, 100, 100]])
+
+    def load_lake(_conn, _through, correct=None):
+        if correct:
+            correct(lk.days, lk.O, lk.C, lk.R, lk.member, lk.symbol_on, {k: [(lk.days[0], None, s)] for k, s in enumerate(lk.symbol)})
+        return lk
+
+    class Conn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return None
+
+        def execute(self, sql):
+            assert sql == "set default_transaction_read_only = on"
+
+    import psycopg
+
+    monkeypatch.setenv("DATABASE_URL", "x")
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: Conn())
+    monkeypatch.setattr(mk, "connect_store", Conn)
+    monkeypatch.setattr(ol, "load_lake", load_lake)
+    monkeypatch.setattr(lb, "MarketStoreSource", lambda *a: type("S", (), {"version": lambda self: (37, None)})())
+    monkeypatch.setattr(lb, "lab_refs", lambda _conn, ids: ids)
+    monkeypatch.setattr(mk, "resolve", lambda _s, ids: ({"id1": [(2, None)]}, ["S0"]))
+    monkeypatch.setattr(pm, "read_all", lambda ids, *a: mk.Marks({str(d): {2: np.full(N, 101.0)} for d in lk.days}))
+    monkeypatch.setattr(ol, "load_premarket", lambda _conn, only: {})
+    monkeypatch.setattr(pm.oc, "unpriced_periods", lambda _conn, tickers: [])
+    monkeypatch.setattr(pm, "FILED_PRICES", (("S0", "2017-08-30", "2017-08-31", 55.0, 55.0),))
+    daily = tmp_path / "daily.csv"
+    daily.write_text("ticker,day,adjustment,open,close\n" + "".join(f"S0,{d},{a},50,50\n" for d in lk.days for a in ("raw", "all")))
+    minutes = minute_file(tmp_path, [("S0", str(d), at, 55.0) for d in lk.days for at in range(570, 950)])
+    data = d.Data({i: d.Frame(lk.days, {}, {"co": np.full(3, 0.055)}, 0) for i in ol.INDEXES}, {}, dict(ACCEPTED))
+    a = argparse.Namespace(daily=str(daily), minutes=str(minutes), shares=None, ticker=[], remove=[], files=None, workers=1)
+    assert pm.main_days(a, tmp_path, tmp_path, data, ("c0ffee", True)) == 0
+    out = capsys.readouterr().out
+    sha = out.split("sha256 ")[1].split()[0]
+    notes = json.loads(next(tmp_path.glob("days-*.json")).read_text())
+    assert notes["sha256"] == sha and notes["store_version"] == 37 and notes["members_not_in_store"] == []
+    assert notes["minutes_from_the_file"] == ["S0"] and notes["corrections"]["replaced"]["S0"]["days"] == 3 and set(notes["files"]) == {"daily.csv", "minutes.csv"}
+    assert notes["check_filed_prices"] == ["S0 2017-08-30 to 2017-08-31: 2 days, lowest +0.0% and highest +0.0% from the filed ones"]
+    # S0 stands at 50 and 55 now, half the other's value: a third of the weight up 10%, two thirds up 1%.
+    row = pm.load_days(tmp_path, sha)["spx"][dt.date(2017, 8, 31)]
+    assert row["day_move"] == pytest.approx(0.1 / 3 + 0.01 * 2 / 3) and row["weight"] == pytest.approx(1)
+
+
+def test_the_member_files_belong_to_the_days_stage_and_go_together(capsys) -> None:
+    for args, say in ((["days", "--daily", "x"], "go together"), (["days", "--remove", "A:B:C"], "go together"),
+                      (["precommit", "--days-sha", SHA, "--daily", "x", "--minutes", "y"], "days stage only")):
+        with pytest.raises(SystemExit):
+            pm.main([*args, "--home", "h"])
+        assert say in capsys.readouterr().err
+
+
+def test_only_the_accepted_table_is_read_and_only_v1s_columns_of_it(monkeypatch, tmp_path) -> None:
+    features = ol.outlook_dir(tmp_path) / "features"
+    built = d.Data({i: d.Frame(np.array(["2020-01-02"], "datetime64[D]"), {"own_ret_1": np.ones(1), "own_later": np.ones(1)}, {}, 0) for i in ol.INDEXES},
+                   {"own_ret_1": ("own", "close"), "own_later": ("own", "close")}, dict(ACCEPTED))
+    monkeypatch.setattr(d, "load", lambda path: built if path == features / "v1-corrected" else None)
+    monkeypatch.setattr(pm, "ACCEPTED_TABLE", ACCEPTED)
+    (features / "v1").mkdir(parents=True)
+    (features / "v1" / "manifest.json").write_text(json.dumps({"columns": [{"name": "own_ret_1", "family": "own", "snapshot": "close"}]}))
+    got = pm.load_table(tmp_path)
+    assert list(got.columns) == ["own_ret_1"] and list(got.frames["spx"].X) == ["own_ret_1"] and got.inputs == ACCEPTED
+    monkeypatch.setattr(pm, "ACCEPTED_TABLE", {**ACCEPTED, "features_sha256": "0" * 64})
+    with pytest.raises(SystemExit, match="not the accepted"):
+        pm.load_table(tmp_path)
 
 
 # ---------------------------------------------------------------------------

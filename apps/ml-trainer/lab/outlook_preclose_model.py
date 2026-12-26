@@ -2,6 +2,7 @@
 15:50 beat the card's number?
 
     python -m lab.outlook_preclose_model days       --home H [--files DIR] [--workers N]
+        [--daily FILE --minutes FILE --shares FILE [--ticker T ...] [--remove TICKER:FROM:TO ...]]
     python -m lab.outlook_preclose_model precommit  --home H --days-sha SHA256
     python -m lab.outlook_preclose_model secondlook --home H --precommit FILE
 
@@ -12,6 +13,9 @@ file and was merged before any result was read; a change is a new version, not a
 ``days`` reads no result. It rebuilds each index from its members' 1-minute bars in the market store,
 up to 15:50 and no later, and writes one table with a count of what is missing. The reviewer reads
 that count first and names the table by its sha256.
+
+The member files are ``lab.outlook_corrected``'s (reading 66): members the Pattern Lab prices as another
+company, or not at all, take their daily and minute bars from them (reading 67).
 
 ``precommit`` cross-validates on 2018-2021 (each year from every year since 2016) and writes what it
 chose, named by its own hash. No label from 2022 on is read. ``secondlook`` then scores those choices
@@ -40,6 +44,7 @@ from typing import Any
 import numpy as np
 
 from lab import outlook as ol
+from lab import outlook_corrected as oc
 from lab import outlook_discovery as disc
 from lab import outlook_features as of
 from lab import outlook_model as om
@@ -47,13 +52,15 @@ from lab import outlook_model4 as m4
 from lab.bars import marks as mk
 from lab.outlook_live import logistic_fit
 
-MODEL_VERSION = "outlook-preclose-model 1"
-VERSION_DIR = "preclose1"
+MODEL_VERSION = "outlook-preclose-model 2"  # version 1's rules on corrected member bars (reading 67)
+VERSION_DIR = "preclose2"
 LABEL = "co"
 SNAPSHOT = "preclose"
 
-#: Feature table v1 as the live card's fit read it (reading 62); any other is refused.
-FEATURE_DIR = "v1"
+#: Feature table v1's columns rebuilt on corrected member bars (readings 66 and 67); any other is refused.
+FEATURE_DIR = "v1-corrected"
+#: The table whose columns are read: a later build's further columns are no inputs.
+COLUMNS_OF = "v1"
 ACCEPTED_TABLE = {
     "feature_version": "outlook-features 1",
     "features_sha256": "5a5075be79992525c35161b718c9dd6c8f39491c9b127cc31f3f76d3d20e0705",
@@ -205,6 +212,51 @@ def day_rows(lake: ol.Lake, price: Any, first: str = FIRST_DAY, last: str = LAST
     return out
 
 
+def file_marks(path: Path, last: str = LAST_DAY) -> dict[str, dict[str, np.ndarray]]:
+    """ticker -> day -> its marks up to 15:50, from a file of the members' own 1-minute bars (columns
+    ticker, day, minute, close). No later minute and no day after ``last`` is kept."""
+    n = (CUT - mk.OPEN_MINUTE) // mk.MARK_MINUTES
+    out: dict[str, dict[str, np.ndarray]] = {}
+    at: dict[tuple[str, str], np.ndarray] = {}
+    for r in oc.rows_of(path):
+        minute, day = int(r["minute"]), str(r["day"])[:10]
+        if day > last or not mk.OPEN_MINUTE <= minute < CUT:
+            continue
+        key = (str(r["ticker"]), day)
+        if key not in at:
+            out.setdefault(key[0], {})[day], at[key] = np.full(n, np.nan), np.full(n, -1)
+        slot = (minute - mk.OPEN_MINUTE) // mk.MARK_MINUTES
+        if minute > at[key][slot]:
+            out[key[0]][day][slot], at[key][slot] = float(r["close"]), minute
+    return out
+
+
+def from_file(lake: ol.Lake, marks: dict[str, dict[str, np.ndarray]]) -> Any:
+    """``own(k, t)``: the ticker of row ``k`` on day ``t`` when the file covers that day for it, else None."""
+    spans = {s: (min(v), max(v)) for s, v in marks.items()}
+
+    def own(k: int, t: int) -> str | None:
+        symbol = lake.symbol_on(int(k), int(t))
+        return symbol if symbol in spans and spans[symbol][0] <= str(lake.days[t]) <= spans[symbol][1] else None
+
+    return own
+
+
+def with_file(lake: ol.Lake, price: Any, marks: dict[str, dict[str, np.ndarray]]) -> Any:
+    """``price`` with the days the file covers taken from it alone: one it lacks there has no price."""
+    own, blank = from_file(lake, marks), np.full((CUT - mk.OPEN_MINUTE) // mk.MARK_MINUTES, np.nan)
+
+    def both(t: int, rows: np.ndarray) -> np.ndarray:
+        out = price(t, rows)
+        for j, k in enumerate(rows):
+            symbol = own(k, t)
+            if symbol:
+                out[j] = marks[symbol].get(str(lake.days[t]), blank)
+        return out
+
+    return both
+
+
 def store_price(lake: ol.Lake, parts: dict[str, list[tuple[int, str | None]]], marks: mk.Marks) -> Any:
     n = (CUT - mk.OPEN_MINUTE) // mk.MARK_MINUTES
     blank = np.full(n, np.nan)
@@ -218,16 +270,17 @@ def store_price(lake: ol.Lake, parts: dict[str, list[tuple[int, str | None]]], m
     return price
 
 
-def not_held(lake: ol.Lake, parts: dict[str, list[tuple[int, str | None]]], marks: mk.Marks) -> list[str]:
-    """The members' months the store was never asked for: a hole in the download, not a quiet stock."""
+def not_held(lake: ol.Lake, parts: dict[str, list[tuple[int, str | None]]], marks: mk.Marks, own: Any = None) -> list[str]:
+    """The members' months the store was never asked for: a hole in the download, not a quiet stock.
+    ``own(k, t)`` names the days a file prices, which need no store."""
     holes = set(marks.not_held)
     out = set()
     for k, i in enumerate(lake.ids):
         if i not in parts:
             continue
-        for d in lake.days[np.any([m[k] for m in lake.member.values()], axis=0)]:
-            day = str(d)
-            if (mk.on_day(parts[i], day), day[:7]) in holes:
+        for t in np.flatnonzero(np.any([m[k] for m in lake.member.values()], axis=0)):
+            day = str(lake.days[t])
+            if not (own and own(k, t)) and (mk.on_day(parts[i], day), day[:7]) in holes:
                 out.add(f"{lake.symbol[k]} {day[:7]}")
     return sorted(out)
 
@@ -601,7 +654,7 @@ def settings() -> dict[str, Any]:
         "champion_rule": f"lowest pooled log loss of logistic and lightgbm on the folds; within {om.TIE} logistic; the other runs in shadow; "
                          "no discovery flags",
         "baselines": BASELINES, "baseline_rule": BASELINE_RULE,
-        "feature_table": {**ACCEPTED_TABLE, "dir": f"features/{FEATURE_DIR}"},
+        "feature_table": {**ACCEPTED_TABLE, "dir": f"features/{FEATURE_DIR}", "columns_of": COLUMNS_OF},
         "new_family_report": "the champion's procedure without the day's columns, without the breadth columns and without both",
         "second_look": {"years": list(om.WALK_FORWARD_YEARS), "label": SECTION8["label"], "dm_pass_t": SECTION8["diebold_mariano"]["pass_t"],
                         "pass_means": SECTION8["pass_means"]},
@@ -623,6 +676,14 @@ def second_look_spec() -> dict[str, Any]:
         "scored and reported the same way", "section8": SECTION8, "live_pass": m4.LIVE_PASS,
         "runs_once": "whatever the cross-validation says; a start after a written result is refused",
     }
+
+
+def load_table(home: Path) -> disc.Data:
+    """The accepted feature table, with the columns of ``COLUMNS_OF`` alone."""
+    features = ol.outlook_dir(home) / "features"
+    data = disc.load(features / FEATURE_DIR)
+    check_table(data, ACCEPTED_TABLE)
+    return oc.as_v1(data, json.loads((features / COLUMNS_OF / "manifest.json").read_text()))
 
 
 def check_table(data: disc.Data, accepted: dict[str, str]) -> None:
@@ -768,23 +829,36 @@ def main_days(a: argparse.Namespace, home: Path, out_dir: Path, data: disc.Data,
     from lab import bars as lb
 
     t0 = time.time()
+    daily, minutes, shares = (Path(f).expanduser() if f else None for f in (a.daily, a.minutes, a.shares))
+    fix = oc.read_corrections(daily, minutes, a.remove, shares, a.ticker) if daily else None
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn, mk.connect_store() as store:
         conn.execute("set default_transaction_read_only = on")
-        lake = of.filed_counts_only(ol.load_lake(conn, LAST_DAY))
+        lake = of.filed_counts_only(ol.load_lake(conn, LAST_DAY, **({"correct": fix.apply} if fix else {})))
         source = lb.MarketStoreSource(store, lb.Rounding())
         parts, missing = mk.resolve(source, lb.lab_refs(conn, lake.ids))
+        if fix:
+            lake = fix.complete_lake(lake, oc.unpriced_periods(conn, fix.missing()))
         version = source.version()
     ids = sorted({sid for p in parts.values() for sid, _ in p})
     marks = read_all(ids, FIRST_DAY, LAST_DAY, a.workers)
-    price = store_price(lake, parts, marks)
+    own_marks = file_marks(minutes) if minutes else {}
+    price = with_file(lake, store_price(lake, parts, marks), own_marks)
     rows = day_rows(lake, price)
     g = gaps(rows)
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         conn.execute("set default_transaction_read_only = on")
-        why = explain_0935(lake, price, data, rows, lambda day: ol.load_premarket(conn, only=str(day)).get(day, {}))
+
+        def premarket(day: dt.date) -> dict[str, tuple[int, float | None, float | None]]:
+            held = ol.load_premarket(conn, only=str(day)).get(day, {})
+            return fix.premarket_of(day, held) if fix else held
+
+        why = explain_0935(lake, price, data, rows, premarket)
     notes = {
         "model_version": MODEL_VERSION, "code_commit": code[0], "code_clean": code[1], "first": FIRST_DAY, "last": LAST_DAY, "store_version": version[0],
-        "gaps": g, "members_not_in_store": missing, "member_months_not_held": not_held(lake, parts, marks),
+        "gaps": g, "members_not_in_store": [m for m in missing if m not in own_marks],
+        "member_months_not_held": not_held(lake, parts, marks, from_file(lake, own_marks)), "feature_table": data.inputs,
+        **({"corrections": fix.summary(), "minutes_from_the_file": sorted(own_marks),
+            "files": {f.name: oc.sha_of(f) for f in (daily, minutes, shares) if f}} if fix else {}),
         "check_company": company_check(lake, price), "check_filed_prices": filed_check(lake, price), "check_0935": outcome_check(data, rows), "check_0935_days": why,
         **({"check_files_spx_2016_2019": files_check(lake, price, rows, Path(a.files).expanduser())} if a.files else {}),
     }
@@ -822,9 +896,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--home", required=True)
     p.add_argument("--files", help="days: the folder of the 2016-2019 S&P 500 minute files, to check the store against")
     p.add_argument("--workers", type=int, default=6, help="days: months read side by side")
+    p.add_argument("--daily", help="days: corrected daily bars of members the Pattern Lab prices as another company (lab.outlook_corrected)")
+    p.add_argument("--minutes", help="days: the same members' own 1-minute bars; every member in it is priced from it")
+    p.add_argument("--shares", help="days: filed share counts of members the Pattern Lab has none for")
+    p.add_argument("--ticker", action="append", default=[], help="days: take only this ticker from the daily file (repeat)")
+    p.add_argument("--remove", action="append", default=[], help="days: TICKER:FROM:TO, a membership that must not count")
     p.add_argument("--days-sha", help="precommit: the whole sha256 of the table of the days, as reviewed")
     p.add_argument("--precommit", help="secondlook: the pre-commit file")
     a = p.parse_args(argv)
+    if bool(a.daily) != bool(a.minutes) or ((a.shares or a.ticker or a.remove) and not a.daily):
+        p.error("--daily and --minutes go together, and --shares, --ticker and --remove with them")
+    if a.stage != "days" and a.daily:
+        p.error("the member files are read by the days stage only")
     if a.stage == "precommit" and not a.days_sha:
         p.error("precommit needs --days-sha")
     if a.stage == "secondlook" and not a.precommit:
@@ -839,8 +922,7 @@ def main(argv: list[str] | None = None) -> int:
     code = om.code_commit(Path(__file__).resolve().parent.parent)
     if not code[1]:
         raise SystemExit(f"the trainer's files differ from commit {code[0][:12]}; a run names a clean commit")
-    data = disc.load(ol.outlook_dir(home) / "features" / FEATURE_DIR)
-    check_table(data, ACCEPTED_TABLE)
+    data = load_table(home)
     if a.stage == "days":
         return main_days(a, home, out_dir, data, code)
     if a.stage == "secondlook":
