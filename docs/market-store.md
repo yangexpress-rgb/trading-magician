@@ -392,6 +392,8 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
   finished symbol-month in `store.intraday_progress`; a stopped run is simply run again and asks
   only for what is not done. `--concurrency` (default the setting `backfillConcurrency`, 4) runs
   units side by side, all under the one cap and the outlook windows.
+- Rows are written in parts of 2,000 and then in powers of two (N872). The driver keeps one prepared
+  statement per number of rows on each connection, and with any number each one grew to 7 GB.
 - `backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]` lists each
   underlying's contracts once (expired, then active) and fetches bars by underlying and expiry
   month, resumable the same way (`store.option_progress`). `--without-opening` leaves out the

@@ -1,5 +1,6 @@
 import { closeBatch, openBatch, type Sql } from './db';
 import type { ChainMirrorSource, MirrorChainDay } from './cloud';
+import { insertParts } from './util';
 
 /**
  * The nightly mirror of Railway's recorded option chains (ADR 0223 decision
@@ -79,8 +80,8 @@ async function writeDay(sql: Sql, day: MirrorChainDay, tag: Record<string, unkno
       delta_calc: c[18],
       gamma_calc: c[19],
     }));
-    for (let i = 0; i < rows.length; i += INSERT_ROWS)
-      await tx`INSERT INTO store.option_chain_mirror ${tx(rows.slice(i, i + INSERT_ROWS))}`;
+    for (const part of insertParts(rows, INSERT_ROWS))
+      await tx`INSERT INTO store.option_chain_mirror ${tx(part)}`;
   });
   return day.contracts.length;
 }

@@ -11,6 +11,7 @@ import { lastTradingDayOnOrBefore } from './coverage';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import { monthEnd, monthOf, monthsBetween, pool } from './intraday';
 import type { OptionsVendor, VendorOptionBar, VendorOptionContract } from './vendor';
+import { insertParts } from './util';
 
 /**
  * Options daily bars in the store (ADR 0223 P2, N818): the contracts back
@@ -112,8 +113,8 @@ async function markProgress(
 
 async function writeContracts(sql: Sql, batch: Batch, list: readonly VendorOptionContract[]) {
   let rows = 0;
-  for (let i = 0; i < list.length; i += INSERT_ROWS) {
-    const part = list.slice(i, i + INSERT_ROWS).map((c) => ({
+  for (const contracts of insertParts(list, INSERT_ROWS)) {
+    const part = contracts.map((c) => ({
       symbol: c.symbol,
       underlying_symbol: c.underlying,
       root_symbol: c.rootSymbol,
@@ -337,8 +338,7 @@ async function writeOptionBars(
   const table = OPTION_SERIES[series].table;
   let inserted = 0;
   let changed = 0;
-  for (let i = 0; i < rows.length; i += INSERT_ROWS) {
-    const part = rows.slice(i, i + INSERT_ROWS);
+  for (const part of insertParts(rows, INSERT_ROWS)) {
     const r = await sql<{ inserted: boolean }[]>`
       INSERT INTO ${sql(table)} ${sql(part)}
       ON CONFLICT (contract_id, day) DO UPDATE SET

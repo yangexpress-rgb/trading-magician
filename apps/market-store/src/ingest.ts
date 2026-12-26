@@ -12,6 +12,7 @@ import {
 import { holderIndex, ownerOn, tickerOwners, withFormers } from './owners';
 import { rowsAsServed, type ServedDay, type ServedRead } from './served';
 import type { ScopeInstrument } from './universe';
+import { insertParts } from './util';
 import type { MarketDataVendor } from './vendor';
 
 /**
@@ -143,7 +144,7 @@ export async function ingestDailyBars(
           }
           if (any) withData += 1;
         }
-        for (const part of chunks(rows, INSERT_ROWS)) {
+        for (const part of insertParts(rows, INSERT_ROWS)) {
           const r = adjusted
             ? await sql<{ inserted: boolean; instrument_id: string }[]>`
             INSERT INTO store.bar_1d_adj ${sql(part)}
@@ -258,7 +259,7 @@ export async function ingestAuctions(
         }
         let inserted = 0;
         let changed = 0;
-        for (const part of chunks(rows, INSERT_ROWS)) {
+        for (const part of insertParts(rows, INSERT_ROWS)) {
           const r = await sql<{ inserted: boolean }[]>`
             INSERT INTO store.auction_1d_raw ${sql(part)}
             ON CONFLICT (instrument_id, day) DO UPDATE SET
@@ -750,7 +751,7 @@ export async function recomputeFactors(
         is_current: true,
         ...tag,
       })}`;
-      for (const part of chunks(rows, INSERT_ROWS)) {
+      for (const part of insertParts(rows, INSERT_ROWS)) {
         await tx`INSERT INTO store.factor ${tx(
           part.map((r) => ({
             instrument_id: id,

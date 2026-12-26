@@ -5,6 +5,7 @@ import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import { nextMonth, partitionName } from './migrations';
 import { ownerOn, tickerOwners, withFormers } from './owners';
 import type { ScopeInstrument } from './universe';
+import { insertParts } from './util';
 import type { IntradayTimeframe, IntradayVendor } from './vendor';
 
 /**
@@ -223,8 +224,8 @@ async function writeRows(
 ): Promise<{ inserted: number; changed: number }> {
   let inserted = 0;
   let changed = 0;
-  for (let i = 0; i < rows.length; i += INSERT_ROWS) {
-    const part = rows.slice(i, i + INSERT_ROWS).map(({ instrumentId, row }) => ({
+  for (const bars of insertParts(rows, INSERT_ROWS)) {
+    const part = bars.map(({ instrumentId, row }) => ({
       instrument_id: instrumentId,
       ts: new Date(row.ts).toISOString(),
       t_text: row.tText,
@@ -250,17 +251,19 @@ async function writeRows(
     if (added.length === part.length) continue;
     const isNew = new Set(added.map((a) => `${a.instrument_id}|${a.ts.toISOString()}`));
     const rest = part.filter((p) => !isNew.has(`${p.instrument_id}|${p.ts}`));
-    const r = await sql`
-      INSERT INTO ${sql(table)} ${sql(rest)}
-      ON CONFLICT (instrument_id, ts) DO UPDATE SET
-        t_text = excluded.t_text, o = excluded.o, h = excluded.h, l = excluded.l, c = excluded.c,
-        v = excluded.v, n = excluded.n, vw = excluded.vw, vendor = excluded.vendor,
-        feed = excluded.feed, fetched_at = excluded.fetched_at, batch_id = excluded.batch_id
-      WHERE (${sql(table)}.t_text, ${sql(table)}.o, ${sql(table)}.h, ${sql(table)}.l,
-             ${sql(table)}.c, ${sql(table)}.v, ${sql(table)}.n, ${sql(table)}.vw)
-        IS DISTINCT FROM (excluded.t_text, excluded.o, excluded.h, excluded.l, excluded.c,
-             excluded.v, excluded.n, excluded.vw)`;
-    changed += r.count;
+    for (const held of insertParts(rest, INSERT_ROWS)) {
+      const r = await sql`
+        INSERT INTO ${sql(table)} ${sql(held)}
+        ON CONFLICT (instrument_id, ts) DO UPDATE SET
+          t_text = excluded.t_text, o = excluded.o, h = excluded.h, l = excluded.l, c = excluded.c,
+          v = excluded.v, n = excluded.n, vw = excluded.vw, vendor = excluded.vendor,
+          feed = excluded.feed, fetched_at = excluded.fetched_at, batch_id = excluded.batch_id
+        WHERE (${sql(table)}.t_text, ${sql(table)}.o, ${sql(table)}.h, ${sql(table)}.l,
+               ${sql(table)}.c, ${sql(table)}.v, ${sql(table)}.n, ${sql(table)}.vw)
+          IS DISTINCT FROM (excluded.t_text, excluded.o, excluded.h, excluded.l, excluded.c,
+               excluded.v, excluded.n, excluded.vw)`;
+      changed += r.count;
+    }
   }
   return { inserted, changed };
 }
