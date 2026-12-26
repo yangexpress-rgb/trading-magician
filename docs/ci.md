@@ -50,7 +50,8 @@ pull request. A filter may only ever be too wide, never too narrow.
   `✓ … (12.3s)` lines from a few green e2e job logs, sum them per file, and
   write the medians to that file. Each shard uploads a
   blob report; when any shard fails, `e2e-report` merges them into one HTML
-  report, uploaded as `playwright-report` as before.
+  report, uploaded as `playwright-report` as before and kept 7 days (the
+  repository is public, so anyone signed in to GitHub can download it).
 - The Playwright browser download is cached per Playwright version
   (`~/.cache/ms-playwright`).
 - `scan` builds the image with buildx and the GitHub Actions layer cache
@@ -68,13 +69,14 @@ pull request. A filter may only ever be too wide, never too narrow.
   request's gate passes, the gate job records the tree it tested (the merge
   with `main`) as a `ci/tested-tree` status on the pull request's head; a
   manual run on a branch records its own commit's tree. On a push to `main`,
-  `changes` looks at the merge commit's second parent: if a `ci/tested-tree`
-  status there names exactly the pushed tree, every job is skipped and the
-  gate passes with "already passed". This is tree identity, not just "the
-  head was tested": if `main` moved on between the pull request's run and its
-  merge, the trees differ and the push run tests everything. Direct pushes,
-  squash merges, the daily run and manual runs on `main` always run
-  everything.
+  `changes` finds the pull request's head: the merge commit's second parent,
+  or for a squash merge the head of the merged pull request GitHub links to
+  the commit. If a `ci/tested-tree` status there names exactly the pushed
+  tree, every job is skipped and the gate passes with "already passed". This
+  is tree identity, not just "the head was tested": if `main` moved on
+  between the pull request's run and its merge, the trees differ and the push
+  run tests everything. Direct pushes, the daily run and manual runs on
+  `main` always run everything.
 - **Merge queue.** GitHub offers merge queues only for organization-owned
   repositories; this one belongs to a user account. Branch protection keeps
   "require branches to be up to date" off, so a pull request that is behind

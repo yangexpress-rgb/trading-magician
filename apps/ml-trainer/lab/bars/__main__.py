@@ -2,7 +2,7 @@
 
     python -m lab.bars status
     python -m lab.bars compare [--symbols AAPL,KO] [--from 2016-01-04] [--to 2026-12-23] [--out report.json]
-    python -m lab.bars switch store [--out report.json]
+    python -m lab.bars switch store [--accept-opens 2021-10-25:41] [--out report.json]
     python -m lab.bars switch lab
 
 ``status`` prints where each reader takes its bars from (the switch) and the seal rules.
@@ -12,7 +12,8 @@ days, and reports per instrument what differs and which factor change explains i
 nothing in either database and works whatever the switch says.
 ``switch store`` moves the research readers to the store: it first compares every instrument they
 read, and leaves them where they are unless each one has the same days with exactly the same opens
-and closes on both sides. ``switch lab`` moves them back. The outlook runs' switch is never changed.
+and closes on both sides. ``--accept-opens DAY:N`` lets opens differ on that one day in at most N
+instruments (the owner's exception, each one is listed). ``switch lab`` moves them back. The outlook runs' switch is never changed.
 """
 
 from __future__ import annotations
@@ -21,11 +22,17 @@ import argparse
 import json
 import os
 import sys
+from datetime import date
 
 from . import LAB_FROM, SEAL_FROM, MarketStoreSource, lab_refs, load_settings
-from .compare import format_report, lab_ids_for, research_ids, run_compare, switch_blockers
+from .compare import accepted_opens, format_report, lab_ids_for, research_ids, run_compare, switch_blockers
 from .settings import store_conninfo, store_rounding, write_bar_source
 from .sources import ny_today
+
+
+def _accept(text: str) -> tuple[str, int]:
+    day, _, count = text.partition(":")
+    return date.fromisoformat(day).isoformat(), int(count)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -39,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--out", help="write the full report as JSON here")
     w = sub.add_parser("switch")
     w.add_argument("to", choices=["store", "lab"])
+    w.add_argument("--accept-opens", dest="accept", type=_accept, default=None, metavar="DAY:N",
+                   help="let opens differ on this one day in at most N instruments")
     w.add_argument("--out", help="write the comparison as JSON here")
     a = p.parse_args(argv)
     settings = load_settings()
@@ -75,7 +84,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "compare":
         print(format_report(result))
         return 0
-    blockers = switch_blockers(result)
+    blockers = switch_blockers(result, a.accept)
+    if a.accept:
+        names = accepted_opens(result, a.accept[0])
+        print(f"Opens that differ on {a.accept[0]} only ({len(names)}, at most {a.accept[1]} accepted): {', '.join(names) or 'none'}")
     print(f"{result['instruments']} instruments, {result['days_common']} days on both sides (store version {result['store_version']}, "
           f"data through {result['store_data_through']}): {len(blockers)} differences in what the research readers read")
     if blockers or not result["instruments"]:

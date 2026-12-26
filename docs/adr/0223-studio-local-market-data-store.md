@@ -96,7 +96,8 @@ may be kept.
    _Amended 2026-12-25 (N866):_ these readers take daily prices from Alpaca's own adjusted bars, as
    back tests do (N823), not from raw prices times factors, and treat them as Pattern Lab treats its
    own download. They switch by a command that first compares every stock they read and refuses
-   unless every open and close is equal.
+   unless every open and close is equal. The owner accepted one exception the same day: the opens of
+   2021-10-25 in 41 stocks, which Alpaca corrected after Pattern Lab's download.
 9. **No silent fallback.** A back test set to run on the Studio waits and says the Studio is
    offline; moving back to Railway is the owner's switch. A parity gate (summary, every trade and
    data versions identical) comes before any switch.
