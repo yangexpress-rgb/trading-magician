@@ -108,6 +108,14 @@ def fit_live(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str,
         raise SystemExit(f"{year}: the labels from {disc.HOLDOUT_FROM} stay sealed (outlook-model 4 spec section 3)")
     flags_for = m.flag_source(data, pc, beam)
     prepared = m.prepare(data, pc, pc_sha, stage2, stage3, flags_for, keys)
+    out = fit_prepared(prepared, flags_for, stage3, wf_doc, year)
+    return {"model_version": m.MODEL_VERSION, "precommit_sha256": pc_sha, "year": year,
+            "fit_through": f"{year - 1}-12-31", "labels_sealed_from": str(disc.HOLDOUT_FROM), "inputs": data.inputs,
+            "walk_forward_passed": {k: v.get("passed") for k, v in wf_doc["series"].items()}, "series": out}
+
+
+def fit_prepared(prepared: list[m.Prepared], flags_for: Any, stage3: dict[str, Any], wf_doc: dict[str, Any], year: int) -> dict[str, Any]:
+    """The fits of ``fit_live`` for series already prepared (labels sealed, settings the pre-commit's)."""
     out: dict[str, Any] = {}
     for pr in prepared:
         t0 = time.time()
@@ -143,9 +151,7 @@ def fit_live(data: disc.Data, pc: dict[str, Any], pc_sha: str, stage2: dict[str,
             "established_rules": established_rules(stage3, key),
         }
         m.emit(event="live_fit", key=key, seconds=round(time.time() - t0, 1))
-    return {"model_version": m.MODEL_VERSION, "precommit_sha256": pc_sha, "year": year,
-            "fit_through": f"{year - 1}-12-31", "labels_sealed_from": str(disc.HOLDOUT_FROM), "inputs": data.inputs,
-            "walk_forward_passed": {k: v.get("passed") for k, v in wf_doc["series"].items()}, "series": out}
+    return out
 
 
 def same_as_step4(doc: dict[str, Any], models: dict[str, Any], year: int) -> list[str]:

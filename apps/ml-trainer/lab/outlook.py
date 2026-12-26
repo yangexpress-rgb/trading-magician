@@ -938,11 +938,14 @@ def outlook_bars(conn: Any, ids: list[str], columns: tuple[str, ...], through: s
     ).fetchall()
 
 
-def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = None) -> Lake:
+def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = None,
+              correct: Callable[..., None] | None = None) -> Lake:
     """Members' daily bars, membership and filed share counts from the companion's store.
 
     ``next_day`` adds one last column without prices for a session still to trade (after
     ``through``), so its membership and prior-close weights can be worked out (the live run).
+    ``correct`` (trials only, ``lab.outlook_corrected``) may change the arrays read, before the
+    share counts are carried along them; nothing is written back.
     """
     groups = list(INDEXES.values())
     mem = conn.execute(
@@ -984,6 +987,8 @@ def load_lake(conn: Any, through: str | None = None, next_day: dt.date | None = 
                 return s
         return symbol[k]
 
+    if correct is not None:
+        correct(days, O, C, R, member, symbol_on, spans)
     counts: dict[str, list[tuple[np.datetime64, np.datetime64, float, str]]] = defaultdict(list)
     for i, acc, end, filed, shares in conn.execute(
         "select instrument_id::text, accession, period_end, "
