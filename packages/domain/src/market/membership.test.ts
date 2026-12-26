@@ -12,6 +12,7 @@ import {
   SP500_CHANGES_AFTER_IMPORT,
   SP500_PERIODS,
   SP500_HISTORY_DOUBLES,
+  SP500_HISTORY_MISSING,
   SP500_HISTORY_SPLITS,
   quarterlyRebalanceAfter,
   sp500ChangesDue,
@@ -93,7 +94,8 @@ describe('point-in-time S&P 500 membership (N324)', () => {
     expect(SP500_PERIODS.length).toBe(
       SP500_HISTORY_PERIODS.length +
         added +
-        SP500_HISTORY_SPLITS.length -
+        SP500_HISTORY_SPLITS.length +
+        SP500_HISTORY_MISSING.length -
         SP500_HISTORY_DOUBLES.filter((d) => d.now === null).length,
     );
   });
@@ -180,6 +182,11 @@ describe('point-in-time S&P 500 membership (N324)', () => {
     expect(on('2016-01-04')).toContain('CPRI');
     expect(on('2016-01-04')).toEqual(expect.arrayContaining(['YHOO', 'TNL']));
     expect(on('2026-04-01')).toContain('ECHO');
+    // The Chubb Corporation and ACE, which took over its name and ticker.
+    expect(on('2016-01-14')).toEqual(expect.arrayContaining(['CB', 'CB.2016']));
+    expect(on('2016-01-15')).toContain('CB');
+    expect(on('2016-01-15')).not.toContain('CB.2016');
+    expect(priceSourceOf('CB.2016')).toMatchObject({ last: '2016-01-14' });
   });
 
   it('spans overlap a range when any day falls in it', () => {

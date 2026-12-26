@@ -80,6 +80,8 @@ export function overlap(ranges: readonly Range[], slack: number, within?: Range)
   };
 }
 
+/** How near to 1 a constant is no adjustment at all: no split or dividend is this small. */
+const UNADJUSTED = 1e-9;
 /** Days running that must leave a constant before it counts as moved: one bad bar is no event. */
 const MOVED_DAYS = 3;
 
@@ -118,7 +120,11 @@ export function ownAdjustment(days: readonly PriceDay[]): {
     }
     (stretches.at(-1) as { at: Range }).at = now;
   }
-  const middle = (r: Range) => (r.lo + r.hi) / 2;
+  // Prices served as they are give ranges around 1; the middle may be off in the last digits.
+  const middle = (r: Range) => {
+    const at = (r.lo + r.hi) / 2;
+    return Math.abs(at - 1) < UNADJUSTED ? 1 : at;
+  };
   const last = stretches[0] ? middle(stretches[0].at) : 1;
   const factors = new Map<string, number>();
   const moves: OwnMove[] = [];

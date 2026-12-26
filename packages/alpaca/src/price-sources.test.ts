@@ -82,7 +82,10 @@ const sourceOf = (s: string) => SOURCES.find((x) => x.symbol === s);
 const rawOf = (c: Company, day: string) => {
   const n = Date.parse(day) / 86_400_000;
   const base = c.price * (1 + 0.1 * Math.sin(n / 9)) + (n % 7) * 0.01;
-  return [base, base * 1.01, base * 0.99, base * 1.003].map((x) => Number(x.toFixed(2)));
+  // A high can have more decimals than a cent.
+  return [base, base * 1.01, base * 0.99, base * 1.003].map((x, i) =>
+    Number(x.toFixed(i === 1 ? 4 : 2)),
+  );
 };
 
 function fake() {
@@ -107,7 +110,7 @@ function fake() {
             const adjusted = query.adjustment !== 'raw';
             const times = adjusted ? (c.foreign ?? 1) * (query.adjustment === 'all' ? own : 1) : 1;
             const [o, h, l, cl] = rawOf(c, d).map((x) =>
-              adjusted ? asAlpacaRounds(x * times) : x,
+              adjusted && times !== 1 ? asAlpacaRounds(x * times) : x,
             );
             const t = `${d}T05:00:00Z`;
             return { t, o, h, l, c: cl, v: 1000, n: 5, vw: o };
@@ -146,7 +149,7 @@ describe('each company under its own symbol (N880)', () => {
     expect(raw.bars['AAA.2017']!.map((b) => b.t.slice(0, 10))).toEqual(days);
     expect(raw.bars['AAA.2017']![0]!.c).toBeGreaterThan(50);
     // The later owner's factor of 1,000 is gone: a company without events is not adjusted at all.
-    expect(all.bars['AAA.2017']!.map((b) => b.c)).toEqual(raw.bars['AAA.2017']!.map((b) => b.c));
+    expect(all.bars['AAA.2017']).toEqual(raw.bars['AAA.2017']);
   });
 
   it('asks nothing for days after the company ended', async () => {

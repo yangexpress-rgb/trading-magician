@@ -216,7 +216,9 @@ export function sourcedData(
         return own.map((b) => {
           const day = barDay(b);
           const price = factors.price(day);
-          const round = (v: unknown) => asAlpacaRounds(Number(v) * price);
+          // A bar that nothing adjusts keeps the feed's own decimals.
+          const round = (v: unknown) =>
+            price === 1 ? Number(v) : asAlpacaRounds(Number(v) * price);
           return {
             ...b,
             o: round(b.o),

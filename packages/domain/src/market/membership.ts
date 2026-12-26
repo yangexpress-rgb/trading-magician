@@ -192,6 +192,20 @@ export const SP500_HISTORY_DOUBLES: readonly {
   },
 ];
 
+/**
+ * Members the imported file leaves out (N880). It has ACE under CB, the ticker ACE took on buying the
+ * Chubb Corporation, and so no Chubb Corporation. Named by its own symbol (`PRICE_SOURCES`), because
+ * the file's CB period covers the same days.
+ */
+export const SP500_HISTORY_MISSING: readonly (MembershipPeriod & { note: string })[] = [
+  {
+    symbol: 'CB.2016',
+    from: '2016-01-04',
+    to: '2016-01-15',
+    note: 'The Chubb Corporation, a member until ACE bought it on 2016-01-14',
+  },
+];
+
 /** Applies the doubles above. Throws when one matches nothing. */
 export function withoutDoubles(
   periods: readonly MembershipPeriod[],
@@ -210,10 +224,13 @@ export function withoutDoubles(
 
 export const SP500_PERIODS: readonly MembershipPeriod[] = applyIndexChanges(
   splitPeriods(
-    withoutDoubles(
-      SP500_HISTORY_PERIODS.map(([symbol, from, to]) => ({ symbol, from, to })),
-      SP500_HISTORY_DOUBLES,
-    ),
+    [
+      ...withoutDoubles(
+        SP500_HISTORY_PERIODS.map(([symbol, from, to]) => ({ symbol, from, to })),
+        SP500_HISTORY_DOUBLES,
+      ),
+      ...SP500_HISTORY_MISSING.map(({ symbol, from, to }) => ({ symbol, from, to })),
+    ],
     SP500_HISTORY_SPLITS,
   ),
   SP500_CHANGES_AFTER_IMPORT,

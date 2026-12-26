@@ -60,3 +60,20 @@ UPDATE "backtest_run" AS r
          met.symbols || '. That was corrected later (N880); this result is kept as it was.', 500)
   FROM met
  WHERE met."id" = r."id";
+--> statement-breakpoint
+-- Yong, 2026-12-26: S00112 and S00163 cannot buy every signal with $5,000, so what they end with
+-- hangs on which orders were filled first. The range is that of their measured runs on slightly
+-- different prices.
+WITH spread (number, low, high) AS (
+  VALUES ('S00112', '$9,505.43', '$10,689.29'), ('S00163', '$5,763.31', '$6,084.26')
+)
+UPDATE "backtest_run" AS r
+   SET "run_note" = left(
+         coalesce(r."run_note" || ' ', '') ||
+         'This result depends on the order of fills: $5,000 does not cover every signal, so one changed price changes what is bought later. From 2023-12-24 to 2026-12-23 this strategy ended between ' ||
+         spread.low || ' and ' || spread.high || ' on slightly different prices.', 500)
+  FROM "strategy" AS s
+  JOIN spread ON spread.number = split_part(s."lab_number", '-', 1)
+ WHERE s."id" = r."strategy_id"
+   AND r."status" = 'completed'
+   AND (r."inputs"->>'initialCapital')::numeric = 5000;

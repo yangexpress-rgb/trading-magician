@@ -86,3 +86,5 @@ every change since 1996 ("S&P 500 Historical Components & Changes (Updated).csv"
   `DD.2017`), and a company that Alpaca keeps under two tickers is put together from both
   (`PRICE_SOURCES`). The S&P 500 file has two companies twice; one of each is left out
   (`SP500_HISTORY_DOUBLES`): CCEP in 2016, beside CCE, and CPRI before 2018-09-19, beside KORS.
+  It has ACE under CB, the ticker ACE took over, and so no Chubb Corporation: that member is added
+  from 2016-01-04 to its last day, 2016-01-14 (`SP500_HISTORY_MISSING`, `CB.2016`).

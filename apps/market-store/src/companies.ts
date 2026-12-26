@@ -1,6 +1,7 @@
 import { ownAdjustment, type OwnMove } from '@tm/alpaca';
 import {
   addDays,
+  isFormerCompany,
   MARKET_STORE_DIFFERENCES_MAX,
   nyDate,
   type MarketStorePriceCheck,
@@ -187,10 +188,12 @@ export async function checkStretches(
   const work = async () => {
     for (let k = next++; k < stretches.length; k = next++) {
       const s = stretches[k] as MemberStretch;
+      // A member the list has under the app's own name (`CB.2016`) had that ticker.
+      const ticker = isFormerCompany(s.symbol) ? s.symbol.slice(0, -5) : s.symbol;
       const ask = async (on: string) => {
-        const got = await vendor.dailyBars([s.symbol], s.from, s.to, 'raw', on);
+        const got = await vendor.dailyBars([ticker], s.from, s.to, 'raw', on);
         requests += got.requests;
-        return (got.data.get(s.symbol) ?? []).filter((b) => b.t.slice(0, 10) <= s.to);
+        return (got.data.get(ticker) ?? []).filter((b) => b.t.slice(0, 10) <= s.to);
       };
       const holders = await holdersOf(sql, s);
       const held = await Promise.all(holders.map((h) => heldBars(sql, owners, h.instrumentId, s)));

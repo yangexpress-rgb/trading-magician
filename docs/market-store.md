@@ -509,6 +509,9 @@ pnpm --filter @tm/market-store cli sources --apply             # the store reads
 pnpm --filter @tm/market-store cli compare --index-days        # the completeness test below
 ```
 
+To try it on a copy of the store, set `TM_MARKET_STORE_TRIAL=1` beside the copy's
+`TM_MARKET_STORE_HOME`: a trial sends the app nothing, so its page keeps showing the real store.
+
 `sources --apply` deletes nothing. Days a symbol held by ticker before a join move to an instrument
 outside the scope (`CTRA.2021` keeps Contura Energy's), then daily bars, auctions, actions and minute
 bars are read again, and every stock is checked at the end. It exits 2 when a stock differs. Run again,

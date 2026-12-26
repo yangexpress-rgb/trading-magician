@@ -577,8 +577,14 @@ describe('the queue', () => {
     const clean = await stored('2024-06-03', '2025-06-02', { symbols: ['AAPL', 'DD'] });
     // Before the dated list, a run read the members of its own day.
     const early = await stored('2021-12-24', '2026-11-20', {}, undefined, '2026-11-20T15:00:00Z');
+    const small = await stored('2023-12-24', '2026-12-23', { initialCapital: '5000' });
+    // Numbers are given in order and never change, so the migration is told this strategy's.
+    const number = (await asA((tx) => getStrategy(tx, s.id))).labNumber!.split('-')[0]!;
     await t.ownerSql.unsafe(
-      readFileSync(new URL('../migrations/0202_member_prices_noted.sql', import.meta.url), 'utf8'),
+      readFileSync(
+        new URL('../migrations/0202_member_prices_noted.sql', import.meta.url),
+        'utf8',
+      ).replaceAll('S00112', number),
     );
     const note = async (id: string) => (await asA((tx) => getBacktest(tx, id))).runNote;
     expect(await note(five)).toMatch(/^An older note\. In this run's window/);
@@ -589,6 +595,11 @@ describe('the queue', () => {
     expect(await note(recent)).toContain('counted twice: SATS. That');
     expect(await note(clean)).toBeNull();
     expect(await note(early)).toBeNull();
+    // S00112 at $5,000: which orders fill first decides what is bought later.
+    expect(await note(small)).toMatch(
+      /^In this run's window.*kept as it was\. This result depends on the order of fills: .* ended between \$9,505\.43 and \$10,689\.29 on slightly different prices\.$/,
+    );
+    expect(await note(five)).not.toContain('order of fills');
   });
 
   it('keeps which runner ran it and its commit after the run ends, the last claim winning (N812)', async () => {

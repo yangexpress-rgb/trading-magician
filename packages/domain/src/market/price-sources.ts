@@ -95,6 +95,13 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     last: '2018-09-28',
     note: 'Tesoro (TSO) to 2017-07-31; the feed joins the two only when asked as of a day before the end',
   },
+  {
+    symbol: 'CB.2016',
+    name: 'The Chubb Corporation (to January 2016)',
+    segments: [{ ticker: 'CB', asOf: '2016-01-14' }],
+    last: '2016-01-14',
+    note: 'Bought by ACE, which took its name and ticker the next day; the feed gives ACE for CB before that',
+  },
   // Companies the feed keeps in parts.
   {
     symbol: 'CTRA',

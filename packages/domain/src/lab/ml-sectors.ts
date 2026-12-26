@@ -86,6 +86,7 @@ export const ML_SECTOR_HAND: readonly (readonly [string, MlSector, string?])[] =
   ['CA', IT],
   ['CAG', ST],
   ['CAM', EN],
+  ['CB.2016', FN],
   ['CBS', CS],
   ['CCE', ST],
   ['CCEP', ST],
