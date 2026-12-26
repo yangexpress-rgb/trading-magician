@@ -1,4 +1,5 @@
 import { addDays, nextTradingDay } from '@tm/domain';
+import { alpacaPrice, wholeShares } from './adjust';
 import { FactorDecimal, type FactorAction, type FactorRow, type ServedMove } from './factors';
 
 /**
@@ -25,6 +26,10 @@ import { FactorDecimal, type FactorAction, type FactorRow, type ServedMove } fro
  *
  * Single days that fit nothing around them (a bar corrected on one side only) move no factor, and
  * the result is used only when it reproduces more of Alpaca's prices than the arithmetic did.
+ *
+ * 3. Last, the ties (`settleTies`, N865). The arithmetic can be right to one part in ten million and
+ *    still put a price on the wrong side of a half cent. So each stretch where a figure is left over
+ *    takes the constant that gives them all, volumes included.
  */
 
 type Dec = InstanceType<typeof FactorDecimal>;
@@ -36,6 +41,8 @@ export interface ServedDay {
   raw: readonly number[];
   split: readonly number[];
   all: readonly number[];
+  /** Raw volume and Alpaca's adjusted one, which follows splits alone. */
+  volume?: readonly [number, number];
 }
 
 /** One day's prices of one adjustment. */
@@ -556,10 +563,167 @@ export function rowsAsServed(input: ServedInput): ServedRead {
   );
   for (const [exDate, f] of all.moves) edit(exDate, { rest: f.div(ratio.get(exDate) ?? ONE) });
   for (const exDate of all.checked) edit(exDate, { checked: true });
+  let ties = 0;
+  let left = 0;
+  for (const series of ['split', 'all'] as const) {
+    const settled = settleTies(days, live(), series, input.base ?? { split: 1, all: 1 }, heldRows);
+    for (const [exDate, f] of settled.moves)
+      edit(exDate, series === 'split' ? { split: f } : { rest: f });
+    ties += settled.moves.size;
+    left = settled.left;
+  }
   return {
     rows: rowsWith(moves),
     prices: all.prices,
-    after: all.after,
-    corrected: splits.moves.size + all.moves.size > 0,
+    after: all.prices - left,
+    corrected: splits.moves.size + all.moves.size + ties > 0,
   };
+}
+
+// ---------------------------------------------------------------------------
+// The last ties (N865)
+
+/** How far a tie may move a factor, as a part of it. The largest needed on 2026-12-25 was 2.7e-5. */
+const TIE_MOVE = 1e-4;
+/** Closer to a half unit than this (in units), the exact rule decides, not binary arithmetic. */
+const NEAR_HALF = 1e-6;
+
+const unitOf = (x: number) => (x >= 10 ? 100 : x >= 1 ? 1_000 : 10_000);
+
+/** What one share became over these splits, as `multipliers` multiplies it (N859). */
+type Shares = number | null;
+const withSplit = (shares: Shares, split: Dec): Shares =>
+  split.eq(1) ? shares : (shares ?? 1) * ONE.div(split).toNumber();
+
+/** Whether the store gives Alpaca's price; the exact rule is asked only where it is close. */
+function givesPrice(raw: number, served: number, split: Dec, all: Dec, near: number, s: Shares) {
+  const x = raw * near;
+  const unit = unitOf(served);
+  const off = Math.abs(x * unit - served * unit);
+  if (unitOf(x * 0.998) === unit && unitOf(x * 1.002) === unit) {
+    if (off < 0.5 - NEAR_HALF) return true;
+    if (off > 0.5 + NEAR_HALF) return false;
+  }
+  return Math.abs(alpacaPrice(raw, split, all, s) - served) < 1e-9;
+}
+
+/** The constants one served volume allows: the fraction of raw ÷ ratio is cut off (`wholeShares`). */
+function volumeRange([raw, served]: readonly [number, number]): Range[] {
+  if (!(raw > 0) || !(served > 0)) return [];
+  return [{ lo: (raw / (served + 1 - 1e-6)) * (1 + EPS), hi: raw / (served - 1e-6) }];
+}
+
+/**
+ * The factors that settle what is left over. Between two ex-dates every figure of Alpaca's is raw ×
+ * one constant; where the store's constant misses one of them and another within `TIE_MOVE` gives
+ * more, the event after those days takes it. The next older event is then measured from there, and
+ * takes the difference back where its own days need the old constant. A factor taken before is kept
+ * while none does better, so a set of factors doesn't change from night to night.
+ */
+export function settleTies(
+  days: readonly ServedDay[],
+  rows: readonly FactorRow[],
+  series: 'split' | 'all',
+  base: { split: number; all: number },
+  held: ReadonlyMap<string, FactorRow>,
+): { moves: Map<string, Dec>; left: number } {
+  const moves = new Map<string, Dec>();
+  /** Figures no constant near the store's gives. */
+  let left = 0;
+  const events = [...rows].sort((a, b) => (a.exDate < b.exDate ? 1 : -1));
+  const factorOf = (r: FactorRow) =>
+    series === 'split'
+      ? new FactorDecimal(r.splitRatio)
+      : new FactorDecimal(r.dividendFactor).times(r.spinoffFactor);
+  let at = days.length - 1;
+  let split = new FactorDecimal(base.split);
+  let shares: Shares = split.eq(1) ? null : ONE.div(split).toNumber();
+  const newest = new FactorDecimal(base[series]);
+  for (; at >= 0 && (days[at] as ServedDay).day >= (events[0]?.exDate ?? ''); at--) {
+    const d = days[at] as ServedDay;
+    left += d.raw.filter((r, i) => {
+      const served = d[series][i] as number;
+      return newest.eq(1) && shares === null
+        ? r !== served
+        : !givesPrice(r, served, split, newest, newest.toNumber(), shares);
+    }).length;
+  }
+  /** The constant of the days just after, and what it was before any tie was settled. */
+  let newer = newest;
+  let before = newer;
+  for (const [k, e] of events.entries()) {
+    const own = new FactorDecimal(e.splitRatio);
+    const f = factorOf(e);
+    const sharesBefore = shares;
+    split = split.times(own);
+    shares = withSplit(shares, own);
+    // The splits are settled when dividends are looked at: they belong to the constant as they are.
+    const from = series === 'all' ? newer.times(own) : newer;
+    before = (series === 'all' ? before.times(own) : before).times(f);
+    const mine: ServedDay[] = [];
+    const until = events[k + 1]?.exDate ?? '';
+    for (; at >= 0 && (days[at] as ServedDay).day >= until; at--) mine.push(days[at] as ServedDay);
+
+    const given = (x: Dec): number => {
+      const all = from.times(x);
+      const near = all.toNumber();
+      if (series === 'all')
+        return mine.reduce(
+          (n, d) =>
+            n +
+            d.raw.filter((r, i) => givesPrice(r, d.all[i] as number, split, all, near, shares))
+              .length,
+          0,
+        );
+      const s = withSplit(sharesBefore, x);
+      return mine.reduce((n, d) => {
+        const v = d.volume;
+        const volume = v && v[0] > 0 && wholeShares(new FactorDecimal(v[0]).div(all)).eq(v[1]);
+        return (
+          n +
+          d.raw.filter((r, i) => givesPrice(r, d.split[i] as number, all, all, near, s)).length +
+          (volume ? 1 : 0)
+        );
+      }, 0);
+    };
+    const untouched = from.times(f);
+    let factor = f;
+    if (mine.length && !(series === 'split' && untouched.eq(1))) {
+      const ranges = mine.flatMap((d) => [
+        ...priceRanges({ day: d.day, raw: d.raw, served: d[series] }),
+        ...(series === 'split' && d.volume ? volumeRange(d.volume) : []),
+      ]);
+      const now = given(f);
+      let most = now;
+      if (now < ranges.length) {
+        const c = untouched.toNumber();
+        const best = overlap(ranges, 0, { lo: c * (1 - TIE_MOVE), hi: c * (1 + TIE_MOVE) });
+        const tried: Dec[] = [];
+        const old = held.get(e.exDate);
+        if (old) tried.push(factorOf(old));
+        tried.push(before.div(from));
+        if (best) {
+          // Away from the edges of the range, where the next price lies on its half.
+          const [lo, hi] = [from.pow(-1).times(best.lo), from.pow(-1).times(best.hi)];
+          const room = hi.minus(lo).div(10);
+          tried.push(plainest(lo.plus(room).toNumber(), hi.minus(room).toNumber()));
+        }
+        for (const x of tried) {
+          if (from.times(x).div(untouched).minus(1).abs().gt(TIE_MOVE)) continue;
+          const n = given(x);
+          if (n > most) [most, factor] = [n, x];
+        }
+      }
+      left += ranges.length - most;
+    }
+    if (!factor.eq(f)) {
+      moves.set(e.exDate, factor);
+      if (series === 'split') {
+        split = split.div(own).times(factor);
+        shares = withSplit(sharesBefore, factor);
+      }
+    }
+    newer = from.times(factor);
+  }
+  return { moves, left };
 }
