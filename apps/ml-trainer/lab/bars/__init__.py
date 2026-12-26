@@ -13,6 +13,7 @@ The source is ``lab.bar`` (``LabBarSource``) or the market store (``MarketStoreS
 from __future__ import annotations
 
 import datetime as dt
+import json
 from dataclasses import dataclass, field
 from typing import Any, Literal, Sequence
 
@@ -38,12 +39,13 @@ from .sources import (
     NotHeldError,
     NotInStoreError,
     Ref,
+    Segment,
     StoreNotReadyError,
 )
 
 __all__ = [
     "PURPOSES", "SEAL_FROM", "BarRead", "BarSettings", "HoldoutGrant", "IntradayBar", "LabBar", "LabBarSource",
-    "LiveGrant", "MarketStoreSource", "NotHeldError", "NotInStoreError", "Ref", "SealedError", "StoreNotReadyError",
+    "LiveGrant", "MarketStoreSource", "NotHeldError", "NotInStoreError", "Ref", "SealedError", "Segment", "StoreNotReadyError",
     "Window", "lab_refs", "live_grant", "load_settings", "open_holdout", "open_source", "read_daily", "read_intraday",
     "read_lab_shape", "Rounding",
 ]
@@ -52,6 +54,9 @@ Source = LabBarSource | MarketStoreSource
 
 #: lab.ts's market targets (packages/domain LAB_MARKET_SYMBOLS).
 LAB_MARKET_SYMBOLS = frozenset({"SPY", "QQQ", "VIX"})
+#: The first day the lab holds (lab.ts LAB_FROM), and how long it keeps a former member (lab-former.ts).
+LAB_FROM = "2016-01-04"
+FORMER_TAIL_DAYS = 100
 
 
 @dataclass
@@ -136,7 +141,9 @@ def lab_refs(lab_conn: Any, ids: Sequence[str]) -> list[Ref]:
     ticker's own, which are the lab's local ids and are found in the store by that symbol; else
     the latest membership symbol, else lab.ml_instrument's, for the report only); market context
     (SPY, QQQ, the VIX and the context tickers, as lab.ts's targets) keeps zero-volume bars; the basis is
-    lab.bar_state's (split_only where lab.ts fell back to it).
+    lab.bar_state's (split_only where lab.ts fell back to it). A former member also brings how lab.ts
+    reads it by ticker: the stretches of ``lab.former_member.source`` and the cut 100 days after it
+    left; every member its first day in an index, for lab.ts's rule on reused tickers.
     """
     ids = sorted(set(ids))
     sym: dict[str, str] = {}
@@ -166,6 +173,21 @@ def lab_refs(lab_conn: Any, ids: Sequence[str]) -> list[Ref]:
                 local.add(i)
                 if table == "lab.context_symbol":
                     market.add(i)
+    first: dict[str, str] = {}
+    if regclass("lab.membership"):
+        first = {i: max(d, LAB_FROM) for i, d in lab_conn.execute(
+            "select instrument_id::text, min(from_date)::text from lab.membership where instrument_id = any(%s::text[]::uuid[]) group by 1", (ids,)
+        ).fetchall()}
+    cut: dict[str, str] = {}
+    segments: dict[str, tuple[Segment, ...]] = {}
+    if regclass("lab.former_member"):
+        for i, left, source in lab_conn.execute(
+            "select instrument_id::text, member_to, source from lab.former_member where status = 'verified' and instrument_id = any(%s::text[]::uuid[])", (ids,)
+        ).fetchall():
+            if left:
+                cut[i] = (left + dt.timedelta(days=FORMER_TAIL_DAYS)).isoformat()
+            if source:
+                segments[i] = tuple(_segment(g) for g in json.loads(source))
     # lab.ts's market targets: SPY, QQQ and the VIX, and every context ticker.
     market |= {i for i, s in sym.items() if s in LAB_MARKET_SYMBOLS}
     basis: dict[str, str] = {}
@@ -175,7 +197,16 @@ def lab_refs(lab_conn: Any, ids: Sequence[str]) -> list[Ref]:
             (ids,),
         ).fetchall():
             basis[i] = a
-    return [Ref(i, sym.get(i), i in market, APP_ADJUSTMENT.get(basis.get(i, "split_and_dividend"), "all"), i in local) for i in ids]
+    return [
+        Ref(i, sym.get(i), i in market, APP_ADJUSTMENT.get(basis.get(i, "split_and_dividend"), "all"), i in local,
+            None if i in market else first.get(i), cut.get(i), segments.get(i, ()))
+        for i in ids
+    ]
+
+
+def _segment(g: dict[str, Any]) -> Segment:
+    join = g.get("join", "continue")
+    return Segment(g["ticker"], g.get("until"), float(join["dividend"]) if isinstance(join, dict) else join)
 
 
 def open_source(
