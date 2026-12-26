@@ -333,6 +333,11 @@ export const KNOWN_STAYS: readonly { symbol: string; to: string; why: string }[]
     why: 'The S&P 500 list has the company twice, as CCE and as CCEP; the ticker did not exist yet.',
   },
   {
+    symbol: 'IR',
+    to: '2020-03-02',
+    why: 'Gardner Denver has the ticker since; back tests read Ingersoll-Rand under TT and are right.',
+  },
+  {
     symbol: 'KDP',
     to: '2018-07-01',
     why: 'The list gives Dr Pepper Snapple the ticker it got a week later; the bars are right.',
