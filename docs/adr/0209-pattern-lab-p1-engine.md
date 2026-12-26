@@ -164,6 +164,23 @@ whether anything it found is real, with every try counted.
      reported. The search's budget is unchanged (O321: half of 50,000); total combinations scored
      rise to about 2.5 times the cap and run time to about 25 minutes on the MacBook.
 
+9. **Stability check, provisional (N876, 2026-12-26).** Run 8 repeated with every input changed by
+   at most one part in a million gave other lists of rules each time, so holding up once is not
+   enough. When the normal run has rules that hold up, the whole run is repeated five times, each
+   on inputs multiplied by their own random factor within one part in a million. A rule stays
+   "Holds up" when in at least 4 of the 5 reruns a rule that shares at least half of its trades
+   holds up too: the share is counted against the larger of the two rules, over every candidate
+   tested (about 40), not only the 20 shown. Otherwise its verdict is "Not stable". A run in which
+   nothing holds up is not repeated. The same rule word for word is not asked for, because no
+   planted rule, however strong, would have passed that.
+   - The numbers are **provisional** and the run's page says so: they were chosen on two planted
+     rules, on the same runs they were judged on (accepted as provisional 2026-12-26). 25 copies
+     with shuffled outcomes had no rule that held up in the normal run, so the check itself has
+     not met a false alarm yet.
+   - The reruns work side by side on the ML host, each in its own process on a copy of the normal
+     run's dataset. `python -m lab.stability --run-id <id> --change 0` repeats a stored run and its
+     reruns with no change and says whether all are equal, down to each trial.
+
 ## Consequences
 
 A run is CPU-heavy on the host but off the trading path. P1 results stay untrusted under O315

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LabCandidate, labPerTrade } from './result';
+import { LabCandidate, labPerTrade, labStabilityLine } from './result';
 
 const year = (y: number, levels: (number | null)[]) => ({
   year: y,
@@ -55,5 +55,39 @@ describe('extra return per trade', () => {
     expect(labPerTrade({ mean: 0.0022, days: 257, sessions: 1285 })).toBeCloseTo(0.011, 12);
     expect(labPerTrade({ mean: 0.0022, days: 257 })).toBeNull();
     expect(labPerTrade({ mean: 0, days: 0, sessions: 100 })).toBeNull();
+  });
+});
+
+describe('stability check (N876)', () => {
+  const check = {
+    provisional: true,
+    ran: true,
+    reruns: 5,
+    need: 4,
+    change: 1e-6,
+    share: 0.5,
+    heldUp: 3,
+    passed: 1,
+  };
+
+  it('says how many rules held up again, and that its numbers are provisional', () => {
+    expect(labStabilityLine(check)).toBe(
+      'Stability check: 1 of 3 rules that held up did so again in at least 4 of 5 slightly changed reruns. ' +
+        'Provisional: only two planted rules were used to choose its numbers.',
+    );
+    expect(labStabilityLine({ ...check, ran: false, heldUp: 0, passed: 0 })).toContain(
+      'not run, because no rule held up',
+    );
+    expect(labStabilityLine({ ...check, provisional: false })).not.toContain('Provisional');
+  });
+
+  it('reads a rule that failed it, and results from before it', () => {
+    const failed = {
+      ...candidate,
+      stability: { again: 2, shares: [1, 0.6, 0.1, 0, 0] },
+      verdict: { code: 'unstable', text: 'Not stable: held up again in 2 of 5' },
+    };
+    expect(LabCandidate.parse(failed).verdict.code).toBe('unstable');
+    expect(LabCandidate.parse(candidate).stability).toBeUndefined();
   });
 });
