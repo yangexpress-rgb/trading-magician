@@ -9,6 +9,7 @@ import { computeFactors } from './factors';
 import { KEY_ID_SERVICE, readAlpacaKey, SECRET_SERVICE } from './keychain';
 import { LAB_TICKERS, buildUniverse } from './universe';
 import { lastFinalDay, nightOf, nyHHMM } from './run';
+import { insertParts } from './util';
 import Decimal from 'decimal.js';
 
 describe('universe (scope b)', () => {
@@ -247,5 +248,21 @@ describe('compare', () => {
       differing: 1,
       sameVersion: false,
     });
+  });
+});
+
+describe('insertParts (N872)', () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => i);
+  it('keeps every row once and in order', () => {
+    for (const n of [0, 1, 3, 1_999, 2_000, 2_001, 4_719])
+      expect(insertParts(rows(n), 2_000).flat()).toEqual(rows(n));
+  });
+  it('uses few sizes whatever the number of rows, so few statements are prepared', () => {
+    const sizes = new Set<number>();
+    for (let n = 1; n <= 4_000; n += 1)
+      for (const part of insertParts(rows(n), 2_000)) sizes.add(part.length);
+    // 1, 2, 4 ... 1,024, and the full 2,000.
+    expect(sizes.size).toBe(12);
+    expect(Math.max(...sizes)).toBe(2_000);
   });
 });
