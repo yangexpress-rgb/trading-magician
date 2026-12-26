@@ -115,6 +115,9 @@
             - separator
           - columnheader:
             - button
+            - separator
+          - columnheader:
+            - button
             - button
             - separator
           - columnheader:
@@ -139,6 +142,7 @@
           - cell
           - cell
           - cell
+          - cell
           - cell:
             - button:
             - button:
@@ -155,6 +159,7 @@
           - cell:
             - link:
               - /url:
+          - cell
           - cell
           - cell
           - cell
