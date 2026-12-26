@@ -245,6 +245,9 @@ pnpm --filter @tm/market-store cli tickers --split    # splits those that are an
   the ticker now, `ticker_until` the last day the ticker counts as its own). Its bars, auctions,
   corporate actions and minute bars move there as they are, and both sides' factors and coverage are
   worked out again. Later reads of the ticker write each day to its own company. It can be run again.
+  An event a company had under another ticker before it took this one over goes to the company that
+  had the ticker on its day, and Alpaca's bars decide whether it applies (N874). Run
+  `compare --wide --offline` after a split: the nightly check looks at a sample only.
   Split only when no back test is running on the Studio, and move every checkout that reads the
   store to this version first: older code doesn't know a ticker can have two instruments.
 - **Reading:** back tests ask by ticker and read the companies' days in a row, as Alpaca serves them
