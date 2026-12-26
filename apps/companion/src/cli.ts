@@ -1118,7 +1118,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
         '       tm-companion ml-outlook preclose-precommit --days-sha SHA256\n' +
         '       tm-companion ml-outlook preclose-secondlook --precommit FILE\n' +
         '       tm-companion ml-outlook corrected --precommit FILE --daily FILE [--minutes FILE]\n' +
-        '                   [--shares FILE] [--remove TICKER:FROM:TO ...] [--sessions N] --out DIR\n' +
+        '                   [--shares FILE] [--ticker T ...] [--remove TICKER:FROM:TO ...] [--sessions N] --out DIR\n' +
         '       tm-companion ml-outlook status\n' +
         '       tm-companion ml-outlook arrivals [--from DAY]\n' +
         '       tm-companion ml-outlook reconciled [--month YYYY-MM]',

@@ -2,7 +2,7 @@
 reviewer, 2026-12-26).
 
     python -m lab.outlook_corrected --home H --events F --precommit FILE --daily FILE [--minutes FILE]
-        [--shares FILE] [--remove TICKER:FROM:TO ...] --out FOLDER [--sessions 60]
+        [--shares FILE] [--ticker T ...] [--remove TICKER:FROM:TO ...] --out FOLDER [--sessions 60]
 
 The feed links a ticker's history to the company that holds it today, so DD before 2017-09-01 was
 Dow Chemical, and old DuPont had no prices. This builds the feature table twice from the store as it
@@ -234,14 +234,21 @@ def day_of(value: Any) -> dt.date:
     return value if type(value) is dt.date else dt.date.fromisoformat(str(value)[:10])
 
 
-def read_corrections(daily: Path, minutes: Path | None = None, remove: list[str] | None = None, shares: Path | None = None) -> Corrections:
+def read_corrections(daily: Path, minutes: Path | None = None, remove: list[str] | None = None, shares: Path | None = None,
+                     tickers: list[str] | None = None) -> Corrections:
+    """The files' rows, of ``tickers`` alone when given (a file may also hold members the store has right)."""
     c = Corrections()
     parts: dict[tuple[str, dt.date], dict[str, tuple[float, float]]] = defaultdict(dict)
     for r in rows_of(daily):
         key = (str(r["ticker"]), day_of(r["day"]))
+        if tickers and key[0] not in tickers:
+            continue
         if r["adjustment"] in parts[key]:
             raise SystemExit(f"{daily.name}: {key[0]} {key[1]} {r['adjustment']} is there twice")
         parts[key][r["adjustment"]] = (float(r["open"]), float(r["close"]))
+    gone = sorted(set(tickers or []) - {t for t, _ in parts})
+    if gone:
+        raise SystemExit(f"{daily.name} has no row of {', '.join(gone)}")
     for (ticker, day), p in parts.items():
         if "all" not in p or "raw" not in p:
             raise SystemExit(f"{daily.name}: {ticker} {day} needs both its raw and its fully adjusted bar")
@@ -250,6 +257,8 @@ def read_corrections(daily: Path, minutes: Path | None = None, remove: list[str]
     for r in rows_of(minutes) if minutes else []:
         seen[str(r["ticker"]), day_of(r["day"])][int(r["minute"])] = float(r["close"])
     for (ticker, day), closes in seen.items():
+        if ticker not in c.daily:
+            continue
         early = sorted(t for t in closes if PRE_FROM <= t < PRE_TO)
         opening = sorted(t for t in closes if OPEN <= t < NINE_35)
         c.premarket.setdefault(ticker, {})[day] = (
@@ -497,6 +506,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--daily", required=True, help="Corrected daily bars: ticker, day, adjustment (raw|split|all), open, high, low, close, volume")
     p.add_argument("--minutes", help="Corrected raw 1-minute bars from 4:00: ticker, day, minute (after midnight, New York), close")
     p.add_argument("--shares", help="Share counts for members the store has none for: ticker, filed (day), shares, source")
+    p.add_argument("--ticker", action="append", default=[], help="Take only this ticker from the files (repeat); without it, every one")
     p.add_argument("--remove", action="append", default=[], help="TICKER:FROM:TO, a membership that must not count (TO is the first day out)")
     p.add_argument("--sessions", type=int, default=60)
     p.add_argument("--out", required=True, help="An empty folder for every file of the trial")
@@ -514,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("a trial never writes beside the live files; choose a folder outside lab/ml/outlook")
     daily, minutes = Path(a.daily).expanduser(), Path(a.minutes).expanduser() if a.minutes else None
     shares = Path(a.shares).expanduser() if a.shares else None
-    fix = read_corrections(daily, minutes, a.remove, shares)
+    fix = read_corrections(daily, minutes, a.remove, shares, a.ticker)
     precommit = Path(a.precommit).expanduser()
     pc_sha = sha_of(precommit)
     v1 = ol.outlook_dir(home) / "features" / "v1" / "manifest.json"

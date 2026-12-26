@@ -82,6 +82,10 @@ def test_a_replaced_day_beside_a_stored_one_is_named_and_an_unknown_ticker_stops
         oc.Corrections(remove=[("CCEP", dt.date(2020, 1, 1), dt.date(2020, 2, 1))]).apply(*arrays())
     with pytest.raises(SystemExit, match="raw and its fully adjusted"):
         oc.read_corrections(write(tmp_path / "y.csv", [bar("DD", D[2], "raw", 80.0)]))
+    two = write(tmp_path / "two.csv", [bar(t, D[2], a, 80.0) for t in ("DD", "CBS") for a in ("raw", "all")])
+    assert set(oc.read_corrections(two).daily) == {"DD", "CBS"} and set(oc.read_corrections(two, tickers=["DD"]).daily) == {"DD"}
+    with pytest.raises(SystemExit, match="no row of STI"):
+        oc.read_corrections(two, tickers=["DD", "STI"])
     with pytest.raises(SystemExit, match="twice"):
         oc.read_corrections(write(tmp_path / "z.csv", [bar("DD", D[2], "raw", 80.0)] * 2))
 
