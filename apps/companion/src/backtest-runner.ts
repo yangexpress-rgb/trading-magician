@@ -1,4 +1,5 @@
 import type { BacktestClaimAnswer } from '@tm/db';
+import { cpus, totalmem } from 'node:os';
 import { CompanionApiError, type CompanionClient } from './api';
 import type { BacktestExecutor, StudioProgress } from './backtest-exec';
 import type { OpenBarStore } from './backtest-store';
@@ -12,17 +13,48 @@ import type { CloudData } from './cloud-data';
  * minute with its progress, and sends the result (or the failure) back. All outbound, under
  * the pairing token.
  *
- * One back test at a time, in the background, so the companion's other jobs and its check-ins
- * carry on. Never in or near the index outlook's windows (backtest-windows.ts): none is claimed
- * from 20 minutes before a window to its end, and one still running when a window opens is
- * stopped and handed back to the queue, to run again after it.
+ * Several back tests run side by side, each in its own process, as many as the computer carries
+ * (`backtestSlots`, N868); when one ends the next is claimed at once. They are claimed one after
+ * the other, so two never ask for the same run. Never in or near the index outlook's windows
+ * (backtest-windows.ts): none is claimed from 20 minutes before a window to its end, and those
+ * still running when a window opens are stopped and handed back to the queue, to run again
+ * after it.
  */
 
 export const BACKTEST_JOB = 'backtests';
-/** How often the job looks for a back test while none runs. */
-export const BACKTESTS_EVERY_MS = 60_000;
+/** How often the job looks for waiting back tests; one that ends also makes it look (N868). */
+export const BACKTESTS_EVERY_MS = 20_000;
 /** How often a running back test renews its lease (the lease is 5 minutes). */
 export const HEARTBEAT_EVERY_MS = 60_000;
+
+/** The most back tests a computer may be set to run side by side (N868). */
+export const MAX_BACKTEST_SLOTS = 12;
+/** Side by side at most while the number is not set by hand. */
+const MAX_AUTO_SLOTS = 6;
+/** What one back test is given of the computer when the number is worked out. */
+const CORES_PER_BACKTEST = 3;
+const MEMORY_PER_BACKTEST_BYTES = 10 * 1024 ** 3;
+
+/**
+ * How many back tests run side by side (N868): the number set with `tm-companion backtest-slots`,
+ * else a third of the cores and one for each 10 GB of memory, whichever is fewer, from 1 to 6
+ * (6 on the Mac Studio: 18 cores, 64 GB). A simulation uses one core; the rest is room for the
+ * store's Postgres and the research jobs.
+ */
+export function backtestSlots(
+  configured: number | undefined,
+  machine: { cores: number; memoryBytes: number } = {
+    cores: cpus().length,
+    memoryBytes: totalmem(),
+  },
+): number {
+  if (configured !== undefined) return Math.min(Math.max(1, configured), MAX_BACKTEST_SLOTS);
+  const fits = Math.min(
+    Math.floor(machine.cores / CORES_PER_BACKTEST),
+    Math.floor(machine.memoryBytes / MEMORY_PER_BACKTEST_BYTES),
+  );
+  return Math.min(Math.max(1, fits), MAX_AUTO_SLOTS);
+}
 
 export interface StudioBacktestsOptions {
   client: Pick<
@@ -37,6 +69,8 @@ export interface StudioBacktestsOptions {
   /** The market store; absent when none is set up on this computer, and nothing is claimed. */
   openStore?: OpenBarStore | undefined;
   execute: BacktestExecutor;
+  /** Back tests side by side (N868); 1 when absent. */
+  slots?: number;
   /**
    * The engine's code commit now, recorded as ran_commit. Read at every claim (N836): each run
    * is a new process from the checkout as it stands, which can move while the companion runs.
@@ -65,31 +99,42 @@ const defaultEvery = (ms: number, fn: () => void) => {
 };
 
 export class StudioBacktests {
-  private current: Current | undefined;
+  private readonly runs = new Map<string, Current>();
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
+  private readonly slots: number;
+  /** The claiming under way, so the job's pass and a run that just ended never claim at once. */
+  private filling: Promise<Record<string, unknown>> | undefined;
+  private closing = false;
   /** What the last run ended as, for the job's status line. */
   last: { runId: string; outcome: string } | undefined;
 
   constructor(private readonly options: StudioBacktestsOptions) {
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? (() => undefined);
+    this.slots = options.slots ?? 1;
   }
 
-  /** The run working now, if any. */
-  get running(): string | undefined {
-    return this.current?.runId;
+  /** The runs working now. */
+  get running(): string[] {
+    return [...this.runs.keys()];
   }
 
-  /** Waits for the run in progress to end (tests and shutdown). */
+  /** Waits for the runs in progress to end (tests and shutdown). */
   async settle(): Promise<void> {
-    await this.current?.done;
+    await Promise.all([...this.runs.values()].map((run) => run.done));
   }
 
-  /** One pass of the job: look at the clock, then ask for a run when none is working. */
-  async pass(): Promise<Record<string, unknown>> {
-    // The heartbeat timer looks after a run in progress.
-    if (this.current) return { running: this.current.runId };
+  /** One pass of the job: look at the clock, then ask for runs until every slot works. */
+  pass(): Promise<Record<string, unknown>> {
+    this.filling ??= this.fill().finally(() => {
+      this.filling = undefined;
+    });
+    return this.filling;
+  }
+
+  private async fill(): Promise<Record<string, unknown>> {
+    if (this.closing || this.runs.size >= this.slots) return this.runningDetail();
     if (!this.options.openStore) return { skipped: 'no market store is set up on this computer' };
     const blocked = claimBlocked(this.now());
     if (blocked) return { waiting: blocked, ...this.lastDetail() };
@@ -101,41 +146,57 @@ export class StudioBacktests {
       await store.close().catch(() => undefined);
     }
     if (!version) return { skipped: 'the market store has no finished version yet' };
-    let answer: BacktestClaimAnswer;
-    try {
-      const engine = this.options.engineCommit();
-      answer = await this.options.cloud.ask<BacktestClaimAnswer>('backtest_claim', {
-        commit: engine,
-        ...(this.options.commit && this.options.commit !== engine
-          ? { runnerCommit: this.options.commit }
-          : {}),
-        store: version,
-      });
-    } catch (error) {
-      // Only the research producer's companion is answered (O217).
-      if (error instanceof CompanionApiError && error.code === 'not_producer')
-        return { skipped: 'not the research producer' };
-      throw error;
+    const claimed: string[] = [];
+    let skippedRuns = 0;
+    const detail = () => ({
+      claimed,
+      ...this.runningDetail(),
+      ...(skippedRuns > 0 ? { skippedRuns } : {}),
+    });
+    while (!this.closing && this.runs.size < this.slots && !claimBlocked(this.now())) {
+      let answer: BacktestClaimAnswer;
+      try {
+        const engine = this.options.engineCommit();
+        answer = await this.options.cloud.ask<BacktestClaimAnswer>('backtest_claim', {
+          commit: engine,
+          ...(this.options.commit && this.options.commit !== engine
+            ? { runnerCommit: this.options.commit }
+            : {}),
+          store: version,
+        });
+      } catch (error) {
+        // Only the research producer's companion is answered (O217).
+        if (error instanceof CompanionApiError && error.code === 'not_producer')
+          return { skipped: 'not the research producer' };
+        throw error;
+      }
+      skippedRuns += answer.skipped.length;
+      if (!answer.run) break;
+      const { runId } = answer.run;
+      // The answer can take a while (the worker builds the package); a window may be near now,
+      // or the companion may be stopping.
+      const late = claimBlocked(this.now());
+      if (late || this.closing) {
+        await this.options.client.backtestRelease(runId, late ? 'outlook_window' : 'stopping');
+        return { ...detail(), handedBack: runId, ...(late ? { waiting: late } : {}) };
+      }
+      this.start(runId, answer.run.package);
+      claimed.push(runId);
     }
-    const skipped = answer.skipped.length > 0 ? { skippedRuns: answer.skipped.length } : {};
-    if (!answer.run) return { claimed: null, ...skipped };
-    // The answer can take a while (the worker builds the package); a window may be near now.
-    const late = claimBlocked(this.now());
-    if (late) {
-      await this.options.client.backtestRelease(answer.run.runId, 'outlook_window');
-      return { handedBack: answer.run.runId, waiting: late, ...skipped };
-    }
-    this.start(answer.run.runId, answer.run.package);
-    return { claimed: answer.run.runId, ...skipped };
+    return detail();
+  }
+
+  /** The heartbeat of every run in progress. */
+  async tick(): Promise<void> {
+    await Promise.all([...this.runs.values()].map((run) => this.beat(run)));
   }
 
   /**
-   * The heartbeat: stops the run when an outlook window opens, else renews the lease with the
+   * One run's heartbeat: stops it when an outlook window opens, else renews the lease with the
    * progress, and stops it when a cancel was asked or the lease is gone.
    */
-  async tick(): Promise<void> {
-    const run = this.current;
-    if (!run || run.stopped) return;
+  private async beat(run: Current): Promise<void> {
+    if (run.stopped) return;
     const open = windowAt(this.now());
     if (open) {
       this.log(`back test ${run.runId}: the ${open.name} window opens, handing it back`);
@@ -152,11 +213,21 @@ export class StudioBacktests {
     }
   }
 
-  /** Stops the run in progress and hands it back to the queue (the companion is stopping). */
+  /** Stops the runs in progress and hands them back to the queue (the companion is stopping). */
   async shutdown(): Promise<void> {
-    const run = this.current;
-    if (run && !run.stopped) await this.stop(run, 'stopping');
+    this.closing = true;
+    await Promise.all(
+      [...this.runs.values()]
+        .filter((run) => !run.stopped)
+        .map((run) => this.stop(run, 'stopping')),
+    );
     await this.settle();
+    // A claim still under way hands its run back too.
+    await this.filling?.catch(() => undefined);
+  }
+
+  private runningDetail(): Record<string, unknown> {
+    return this.runs.size > 0 ? { running: this.running } : this.lastDetail();
   }
 
   private lastDetail(): Record<string, unknown> {
@@ -171,9 +242,9 @@ export class StudioBacktests {
       progress: { stage: 'loading', done: 0, total: 0 },
       done: Promise.resolve(),
     };
-    this.current = run;
+    this.runs.set(runId, run);
     const stopTimer = (this.options.every ?? defaultEvery)(HEARTBEAT_EVERY_MS, () => {
-      void this.tick();
+      void this.beat(run);
     });
     run.done = (async () => {
       try {
@@ -208,7 +279,12 @@ export class StudioBacktests {
         this.log(`back test ${runId}: ${this.last.outcome}`);
       } finally {
         stopTimer();
-        if (this.current === run) this.current = undefined;
+        this.runs.delete(runId);
+        // The slot is free: the next waiting run starts now, not at the job's next pass.
+        if (!run.stopped || run.stopped === 'canceled')
+          void this.pass().catch((error: unknown) =>
+            this.log(`back tests: could not claim the next one: ${(error as Error).message}`),
+          );
       }
     })();
   }

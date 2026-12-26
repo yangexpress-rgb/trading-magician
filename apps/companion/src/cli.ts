@@ -41,6 +41,9 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion backtest-store [<module>|off]           (N817: the market store module the Mac Studio's back tests
  *                                                         read bars from, an absolute path to a module exporting
  *                                                         openBarStore; restart `run` to apply; no argument shows it)
+ *   tm-companion backtest-slots [<n>|auto]              (N868: how many back tests run side by side, 1 to 12; auto
+ *                                                         works it out from the cores and the memory; restart
+ *                                                         `run` to apply; no argument shows it)
  *   tm-companion store-read <arrivals|snapshots|outcomes|series|counts> (N831: read-only looks at the running
  *                                                         companion's store; the database refuses writes on it)
  *   tm-companion lab-features <check|repair> [--json]    (N840: compares every stored Pattern Lab feature with its
@@ -1551,6 +1554,36 @@ async function backtestStore(home: string, args: string[]): Promise<number> {
   return 0;
 }
 
+/** N868: sets, clears or shows how many back tests run side by side. */
+async function backtestSlotsSetting(home: string, args: string[]): Promise<number> {
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet: run `tm-companion pair` first.');
+    return 1;
+  }
+  const { backtestSlots, MAX_BACKTEST_SLOTS } = await import('./backtest-runner');
+  const [arg] = args;
+  if (!arg) {
+    out(
+      `Back tests side by side: ${backtestSlots(config.backtestSlots)}${config.backtestSlots ? '' : ' (worked out from this computer)'}`,
+    );
+    return 0;
+  }
+  const slots = arg === 'auto' ? undefined : Number(arg);
+  if (
+    slots !== undefined &&
+    !(Number.isInteger(slots) && slots >= 1 && slots <= MAX_BACKTEST_SLOTS)
+  ) {
+    err(`Not set: give a number from 1 to ${MAX_BACKTEST_SLOTS}, or auto.`);
+    return 1;
+  }
+  const rest = { ...config };
+  delete rest.backtestSlots;
+  await writeConfig(home, { ...rest, ...(slots === undefined ? {} : { backtestSlots: slots }) });
+  out(`Back tests side by side: ${backtestSlots(slots)} (restart \`tm-companion run\` to apply)`);
+  return 0;
+}
+
 /** Starting the companion at login on a Mac (login-start.ts). */
 async function agent(args: string[], home: string): Promise<number> {
   const { agentState, installAgent, removeAgent } = await import('./login-start');
@@ -1967,6 +2000,8 @@ async function main(argv: string[]): Promise<number> {
       return mlBackup(home, args);
     case 'backtest-store':
       return backtestStore(home, args);
+    case 'backtest-slots':
+      return backtestSlotsSetting(home, args);
     case 'store-read':
       return storeRead(args, home);
     case 'lab-features':
@@ -1979,7 +2014,7 @@ async function main(argv: string[]): Promise<number> {
       return mlFeatures(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read|lab-features|ml-features|lab-corrections|lab-bars>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|backtest-slots|store-read|lab-features|ml-features|lab-corrections|lab-bars>',
       );
       return 2;
   }

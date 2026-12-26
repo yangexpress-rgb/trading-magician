@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CompanionApiError } from './api';
 import type { ExecOutcome, StudioProgress } from './backtest-exec';
-import { StudioBacktests, type StudioBacktestsOptions } from './backtest-runner';
+import { backtestSlots, StudioBacktests, type StudioBacktestsOptions } from './backtest-runner';
 import type { OpenBarStore } from './backtest-store';
 
 /**
  * N817: the companion's back-test job, with stand-ins for the cloud, the store and the run.
- * One at a time, never in or near an outlook window, results and failures pushed back.
+ * Side by side up to the slots (N868), never in or near an outlook window, results and failures pushed back.
  */
 
 const ny = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00-05:00`);
@@ -19,7 +19,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function harness(over: Partial<StudioBacktestsOptions> = {}) {
+/** `waiting` runs are in the queue; a run that ends makes the runner ask again at once (N868). */
+function harness(over: Partial<StudioBacktestsOptions> = {}, waiting = 1) {
   let now = CLEAR;
   const run = deferred<ExecOutcome>();
   const signals: AbortSignal[] = [];
@@ -34,6 +35,7 @@ function harness(over: Partial<StudioBacktestsOptions> = {}) {
   let n = 0;
   const cloud = {
     ask: vi.fn(async (_kind: string, _request: unknown) => {
+      if (n >= waiting) return { run: null, skipped: [] };
       n += 1;
       return { run: { runId: `run-${n}`, leaseSeconds: 300, package: '{"pkg":1}' }, skipped: [] };
     }),
@@ -99,29 +101,138 @@ describe('back tests on the Mac Studio (N817)', () => {
     expect(h.cloud.ask).not.toHaveBeenCalled();
     // A half day's 15:30 is clear, and so is every evening.
     h.setNow(ny('2026-12-24', '15:30'));
-    expect(await h.runner.pass()).toEqual({ claimed: 'run-1' });
+    expect(await h.runner.pass()).toEqual({ claimed: ['run-1'], running: ['run-1'] });
   });
 
-  it('asks with its commit and store version, and runs one back test at a time', async () => {
-    const h = harness();
-    expect(await h.runner.pass()).toEqual({ claimed: 'run-1' });
+  it('asks with its commit and store version, and starts the next run when one ends', async () => {
+    const h = harness({}, 2);
+    expect(await h.runner.pass()).toEqual({ claimed: ['run-1'], running: ['run-1'] });
     expect(h.cloud.ask).toHaveBeenCalledWith('backtest_claim', {
       commit: '41fcca70deadbeef',
       store: { version: '12', dataThrough: '2026-12-21' },
     });
     expect(h.closed).toHaveBeenCalled();
-    expect(await h.runner.pass()).toEqual({ running: 'run-1' });
+    expect(await h.runner.pass()).toEqual({ running: ['run-1'] });
     expect(h.cloud.ask).toHaveBeenCalledTimes(1);
     expect(h.execute).toHaveBeenCalledTimes(1);
     expect(h.execute.mock.calls[0]?.[0]).toBe('{"pkg":1}');
+    h.execute.mockImplementation(() => new Promise(() => undefined));
     h.run.resolve({
       ok: true,
       result: '{"r":1}',
       store: { version: '12', dataThrough: '2026-12-21' },
     });
-    await h.runner.settle();
-    expect(h.runner.running).toBeUndefined();
-    expect(await h.runner.pass()).toEqual({ claimed: 'run-2' });
+    // No pass of the job in between: the slot is filled as soon as it is free.
+    await vi.waitFor(() => expect(h.runner.running).toEqual(['run-2']));
+    expect(h.execute).toHaveBeenCalledTimes(2);
+  });
+
+  describe('side by side (N868)', () => {
+    /** A cloud with `waiting` runs, and runs that end when told. */
+    function side(slots: number, waiting: number) {
+      const ends = new Map<string, (o: ExecOutcome) => void>();
+      let n = 0;
+      let asking = 0;
+      const ask = vi.fn(async () => {
+        asking += 1;
+        expect(asking).toBe(1);
+        await Promise.resolve();
+        asking -= 1;
+        if (n >= waiting) return { run: null, skipped: [] };
+        n += 1;
+        return { run: { runId: `run-${n}`, leaseSeconds: 300, package: `run-${n}` }, skipped: [] };
+      });
+      const h = harness({
+        slots,
+        cloud: { ask } as unknown as StudioBacktestsOptions['cloud'],
+        execute: (id, hooks) => {
+          h.signals.push(hooks.signal);
+          return new Promise((resolve) => ends.set(id, resolve));
+        },
+      });
+      return { ...h, ask, ends };
+    }
+    const ok = (id: string): ExecOutcome => ({
+      ok: true,
+      result: id,
+      store: { version: '12', dataThrough: null },
+    });
+
+    it('fills every slot in one pass, and each run sends its own result', async () => {
+      const h = side(3, 4);
+      expect(await h.runner.pass()).toEqual({
+        claimed: ['run-1', 'run-2', 'run-3'],
+        running: ['run-1', 'run-2', 'run-3'],
+      });
+      expect(h.ask).toHaveBeenCalledTimes(3);
+      h.ends.get('run-2')?.(ok('two'));
+      await vi.waitFor(() => expect(h.runner.running).toEqual(['run-1', 'run-3', 'run-4']));
+      expect(h.client.backtestComplete.mock.calls).toEqual([
+        ['run-2', 'two', { version: '12', dataThrough: null }],
+      ]);
+    });
+
+    it('claims one after the other, even when a pass and a finished run ask together', async () => {
+      const h = side(2, 5);
+      await h.runner.pass();
+      h.ends.get('run-1')?.(ok('one'));
+      h.ends.get('run-2')?.(ok('two'));
+      await Promise.all([h.runner.pass(), h.runner.pass()]);
+      await vi.waitFor(() => expect(h.runner.running).toEqual(['run-3', 'run-4']));
+    });
+
+    it('renews each lease, and a cancel stops only its own run', async () => {
+      const h = side(2, 2);
+      await h.runner.pass();
+      h.client.backtestHeartbeat.mockImplementation((async (id: string) => ({
+        cancelRequested: id === 'run-2',
+        leaseSeconds: 300,
+      })) as never);
+      await h.runner.tick();
+      expect(h.client.backtestHeartbeat).toHaveBeenCalledTimes(2);
+      expect(h.signals.map((s) => s.aborted)).toEqual([false, true]);
+      expect(h.client.backtestCanceled.mock.calls).toEqual([['run-2']]);
+    });
+
+    it('hands every run back when a window opens, and starts none', async () => {
+      const h = side(2, 5);
+      h.setNow(ny('2026-12-22', '14:30'));
+      await h.runner.pass();
+      h.setNow(ny('2026-12-22', '15:20'));
+      await h.runner.tick();
+      expect(h.signals.map((s) => s.aborted)).toEqual([true, true]);
+      expect(h.client.backtestRelease.mock.calls).toEqual([
+        ['run-1', 'outlook_window'],
+        ['run-2', 'outlook_window'],
+      ]);
+      for (const end of h.ends.values()) end({ ok: false, message: 'The back test was stopped' });
+      await h.runner.settle();
+      await h.runner.pass();
+      expect(h.ask).toHaveBeenCalledTimes(2);
+    });
+
+    it('hands back a run claimed while the companion stops', async () => {
+      const h = side(2, 5);
+      const passing = h.runner.pass();
+      await h.runner.shutdown();
+      await passing;
+      expect(h.runner.running).toEqual([]);
+      expect(
+        h.client.backtestRelease.mock.calls.every((c) => (c as unknown[])[1] === 'stopping'),
+      ).toBe(true);
+      const asked = h.ask.mock.calls.length;
+      await h.runner.pass();
+      expect(h.ask).toHaveBeenCalledTimes(asked);
+    });
+  });
+
+  it('works the number out from the computer, unless it is set (N868)', () => {
+    const gb = 1024 ** 3;
+    expect(backtestSlots(undefined, { cores: 18, memoryBytes: 64 * gb })).toBe(6);
+    expect(backtestSlots(undefined, { cores: 8, memoryBytes: 16 * gb })).toBe(1);
+    expect(backtestSlots(undefined, { cores: 2, memoryBytes: 4 * gb })).toBe(1);
+    expect(backtestSlots(undefined, { cores: 64, memoryBytes: 512 * gb })).toBe(6);
+    expect(backtestSlots(10, { cores: 8, memoryBytes: 16 * gb })).toBe(10);
   });
 
   it('names the engine commit as it is at each claim, and its own beside it (N836)', async () => {
@@ -134,6 +245,7 @@ describe('back tests on the Mac Studio (N817)', () => {
     });
     h.run.resolve({ ok: false, message: 'x' });
     await h.runner.settle();
+    await h.runner.pass();
     // The checkout moves while the companion keeps running.
     checkout = 'ed4f55e92c0eca27';
     await h.runner.pass();

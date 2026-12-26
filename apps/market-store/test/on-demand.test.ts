@@ -212,7 +212,7 @@ const now = () => NOW;
 const ensure = (
   requests: BarRequest[],
   patch: Partial<RunContext> = {},
-  options: Pick<OnDemandOptions, 'onFetched' | 'optionNeeds'> = {},
+  options: Pick<OnDemandOptions, 'onFetched' | 'optionNeeds' | 'queueMs'> = {},
 ) => fetchLacking(sql, async () => ctx(patch), requests, { now, waitMs: 50, ...options });
 /** Bars as a run reads them: pinned to the newest finished version. */
 const read = async (r: BarRequest) => {
@@ -463,6 +463,30 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
   it('waits for another writer, then says so', async () => {
     const got = await withRunLock(sql, () => ensure([request('NEW')]));
     expect(got).toMatch(/could not fetch it: Another backfill or update/);
+  });
+
+  it('waits longer behind another back test’s own fetch, to a limit (N868)', async () => {
+    const fetching = (dataset: string) => openVersion(sql, 'backfill', { dataset }, 'test');
+    const own = await fetching('on-demand');
+    // Longer than the 50 ms it waits for a download; the fetch then ends and its turn comes.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const writer = withRunLock(sql, () => held);
+    const started = Date.now();
+    const waiting = ensure([request('KO')], {}, {});
+    const lacking = ensure([request('NEW')]);
+    setTimeout(release, 400);
+    expect(await waiting).toBeNull();
+    expect(await lacking).not.toMatch(/Another backfill or update/);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(400);
+    await writer;
+
+    await closeVersion(sql, own, 'failed');
+    const again = await fetching('on-demand');
+    expect(await withRunLock(sql, () => ensure([request('NEW')], {}, { queueMs: 200 }))).toMatch(
+      /Another backfill or update/,
+    );
+    await closeVersion(sql, again, 'failed');
   });
 
   it('says when it cannot start, for example without the key', async () => {
