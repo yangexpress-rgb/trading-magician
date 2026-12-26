@@ -526,6 +526,18 @@ def test_a_reused_ticker_never_joins_two_companies(dbs) -> None:
         reused_ticker(sc, "BOTH", U_BOTH, ("2016-01-04", None))
         with pytest.raises(lb.NotInStoreError, match="two companies"):
             src.resolve([lb.Ref(U_BOTH, "BOTH")])
+        # The lab's own periods decide: the app files a renamed member's earlier years under its last
+        # ticker (Cabot's under CTRA, which Contura had then), and the lab reads those as another member.
+        assert closes(lb.Ref(U_BOTH, "BOTH", members=(("2024-12-27", None),))) == {90.0}
+        assert closes(lb.Ref(U_BOTH, "BOTH", members=(("2016-01-04", "2024-12-27"),))) == {10.0}
+        with pytest.raises(lb.NotInStoreError, match="two companies"):
+            src.resolve([lb.Ref(U_BOTH, "BOTH", members=(("2016-01-04", "2024-12-28"),))])
+        # A stretch read by ticker is the company that had it on the stretch's first day.
+        for first, close in (("2016-01-04", 10.0), ("2024-12-27", 90.0)):
+            assert closes(lb.Ref(U_REU_LAB, "BOTH", local=True, member_from=first)) == {close}
+        ref = lb.Ref(U_REU_LAB, "X", local=True, member_from="2016-01-04", segments=(lb.Segment("TLT", "2024-12-27"), lb.Segment("BOTH")))
+        rows = lb.read_daily(src, "train", [ref], "2024-12-20", "2024-12-31").rows
+        assert {r.close for r in rows if r.day >= "2024-12-27"} == {90.0} and len(rows) == len([d for d in DAYS if "2024-12-20" <= d <= "2024-12-31"])
 
 
 INTRADAY_DDL = """
@@ -659,6 +671,23 @@ def test_the_compare_command_prints_per_symbol_lines_and_writes_json(dbs, tmp_pa
 
 
 @needs_db
+def test_days_long_after_the_index_are_told_apart_from_missing_ones() -> None:
+    from lab.bars.compare import Accept, compare_instrument, switch_blockers
+
+    row = lambda day: lb.LabBar("i", day, 10.0, 11.0, 9.0, 10.0, 100.0, 10.0, 100.0)  # noqa: E731
+    ended, member = (("2016-01-04", "2018-12-03"),), (("2016-01-04", None),)
+    store = [row("2018-11-30")]
+
+    def blockers(members, extra: list[str], **accept) -> list[str]:
+        rep = compare_instrument(lb.Ref("i", "ESRX", members=members), [*store, *map(row, extra)], store, [], "2026-12-24")
+        return switch_blockers({"reports": [vars(rep)]}, Accept(**accept))
+
+    assert blockers(ended, ["2020-03-02"]) == ["ESRX: 1 days only in lab.bar, more than 100 days after it left the index, 0 only in the store"]
+    assert blockers(ended, ["2020-03-02"], after_membership=1) == []
+    # A day a trade could still need, or a member's own day, is never covered.
+    assert blockers(ended, ["2019-01-02", "2020-03-02"], after_membership=1) and blockers(member, ["2020-03-02"], after_membership=1)
+
+
 def test_the_switch_moves_the_readers_only_on_an_exact_match(dbs, tmp_path: Path, monkeypatch, capsys) -> None:
     import psycopg
     from lab.bars.__main__ import main
@@ -700,6 +729,15 @@ def test_the_switch_moves_the_readers_only_on_an_exact_match(dbs, tmp_path: Path
         assert "Opens that differ on 2024-12-20 only (1, at most 1 accepted): AAA" in capsys.readouterr().out
         lc.execute("update lab.bar set open = open + 0.01 where instrument_id = %s and day = '2024-12-23'", (U_AAA,))
         assert main(["switch", "store", "--accept-opens", "2024-12-20:1"]) == 3  # a second day: refused
+        # Every open and close by one ratio: the same returns, only on the owner's word.
+        for d in DAYS:
+            px = round(store_close(d) * 2, 2)
+            lc.execute("update lab.bar set open = %s, high = %s, low = %s, close = %s where instrument_id = %s and day = %s", (px, px, px, px, U_AAA, d))
+        capsys.readouterr()
+        assert main(["switch", "store"]) == 3 and "all by the ratio 2.0000" in capsys.readouterr().out
+        assert main(["switch", "store", "--accept-scaled", "1"]) == 0
+        lc.execute("update lab.bar set close = close + 0.02 where instrument_id = %s and day = '2024-12-23'", (U_AAA,))
+        assert main(["switch", "store", "--accept-scaled", "1"]) == 3  # one day off the ratio
     assert main(["switch", "lab"]) == 0
     assert json.loads(settings.read_text()) == {"bar_source": "lab", "outlook_bar_source": "lab"}
 

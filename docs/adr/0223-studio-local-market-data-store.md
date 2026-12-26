@@ -97,7 +97,9 @@ may be kept.
    back tests do (N823), not from raw prices times factors, and treat them as Pattern Lab treats its
    own download. They switch by a command that first compares every stock they read and refuses
    unless every open and close is equal. The owner accepted one exception the same day: the opens of
-   2021-10-25 in 41 stocks, which Alpaca corrected after Pattern Lab's download.
+   2021-10-25 in 41 stocks, which Alpaca corrected after Pattern Lab's download. Which company of a
+   shared ticker a stock is follows Pattern Lab's own index memberships, since the app files a
+   renamed member's earlier years under its last ticker (Cabot's under CTRA).
 9. **No silent fallback.** A back test set to run on the Studio waits and says the Studio is
    offline; moving back to Railway is the owner's switch. A parity gate (summary, every trade and
    data versions identical) comes before any switch.

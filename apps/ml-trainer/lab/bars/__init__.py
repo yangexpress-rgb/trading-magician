@@ -174,10 +174,14 @@ def lab_refs(lab_conn: Any, ids: Sequence[str]) -> list[Ref]:
                 if table == "lab.context_symbol":
                     market.add(i)
     first: dict[str, str] = {}
+    members: dict[str, list[tuple[str, str | None]]] = {}
     if regclass("lab.membership"):
-        first = {i: max(d, LAB_FROM) for i, d in lab_conn.execute(
-            "select instrument_id::text, min(from_date)::text from lab.membership where instrument_id = any(%s::text[]::uuid[]) group by 1", (ids,)
-        ).fetchall()}
+        for i, joined_on, left in lab_conn.execute(
+            "select instrument_id::text, from_date::text, to_date::text from lab.membership where instrument_id = any(%s::text[]::uuid[]) order by 1, 2", (ids,)
+        ).fetchall():
+            first.setdefault(i, max(joined_on, LAB_FROM))
+            if left is None or left > LAB_FROM:
+                members.setdefault(i, []).append((max(joined_on, LAB_FROM), left))
     cut: dict[str, str] = {}
     segments: dict[str, tuple[Segment, ...]] = {}
     if regclass("lab.former_member"):
@@ -199,7 +203,7 @@ def lab_refs(lab_conn: Any, ids: Sequence[str]) -> list[Ref]:
             basis[i] = a
     return [
         Ref(i, sym.get(i), i in market, APP_ADJUSTMENT.get(basis.get(i, "split_and_dividend"), "all"), i in local,
-            None if i in market else first.get(i), cut.get(i), segments.get(i, ()))
+            None if i in market else first.get(i), cut.get(i), segments.get(i, ()), () if i in market else tuple(members.get(i, ())))
         for i in ids
     ]
 
