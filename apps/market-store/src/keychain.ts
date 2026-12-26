@@ -34,6 +34,8 @@ export const runSecurity: SecurityRunner = (args, input) =>
       if (error) reject(new KeychainError('not found'));
       else resolve(stdout);
     });
+    // `security` may be done before its input is closed; the exit above says how it went.
+    child.stdin?.on('error', () => undefined);
     child.stdin?.end(input ?? '');
   });
 
