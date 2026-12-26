@@ -1,3 +1,56 @@
+-- N880: some members' prices and member-list periods were corrected. The list itself is corrected by
+-- the worker's next sync. The periods it changes are kept here as they are now, for the readers that
+-- stay on them until the owner adopts the corrected list: the Local Companion's Pattern Lab and
+-- index outlook. The two periods that only the corrected list has are marked as not served.
+CREATE TABLE "group_membership_held" (
+	"group_id" text NOT NULL,
+	"symbol" text NOT NULL,
+	"from_date" date NOT NULL,
+	"to_date" date,
+	"instrument_id" uuid,
+	"served" boolean NOT NULL,
+	CONSTRAINT "group_membership_held_pk" PRIMARY KEY("group_id","symbol","from_date")
+);
+--> statement-breakpoint
+ALTER TABLE "backtest_run" DROP CONSTRAINT "backtest_run_note_length";--> statement-breakpoint
+ALTER TABLE "group_membership_held" ADD CONSTRAINT "group_membership_held_instrument_id_instrument_id_fk" FOREIGN KEY ("instrument_id") REFERENCES "public"."instrument"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "backtest_run" ADD CONSTRAINT "backtest_run_note_length" CHECK (char_length("backtest_run"."run_note") <= 1500);;--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "group_membership_held" TO tm_secrets;--> statement-breakpoint
+GRANT SELECT ON "group_membership_held" TO tm_app;--> statement-breakpoint
+INSERT INTO "group_membership_held" ("group_id", "symbol", "from_date", "to_date", "instrument_id", "served")
+SELECT p."group_id", p."symbol", p."from_date", p."to_date", p."instrument_id", true
+  FROM "group_membership_period" AS p
+  JOIN (VALUES
+    ('sp500', 'AABA', '1999-12-08'::date),
+    ('sp500', 'ARNC', '1996-01-02'),
+    ('sp500', 'CBS', '1996-01-02'),
+    ('sp500', 'CCEP', '2016-01-04'),
+    ('sp500', 'CPRI', '2016-01-04'),
+    ('sp500', 'DD', '1996-01-02'),
+    ('sp500', 'DOW', '1996-01-02'),
+    ('sp500', 'FBHS', '2016-06-24'),
+    ('sp500', 'KORS', '2013-11-13'),
+    ('sp500', 'PARA', '2022-02-17'),
+    ('sp500', 'SATS', '2026-03-23'),
+    ('sp500', 'SNDK', '2006-04-20'),
+    ('sp500', 'STI', '1996-01-02'),
+    ('sp500', 'TE', '2001-10-10'),
+    ('sp500', 'VIAC', '2019-12-05'),
+    ('sp500', 'WYND', '2006-08-01'),
+    ('ndx', 'QVCA', '2014-10-07'),
+    ('ndx', 'SNDK', '2009-12-21')
+  ) AS k ("group", symbol, first_day)
+    ON k."group" = p."group_id" AND k.symbol = p."symbol" AND k.first_day = p."from_date";
+--> statement-breakpoint
+-- A database set up later has the corrected list alone, and nothing to keep.
+INSERT INTO "group_membership_held" ("group_id", "symbol", "from_date", "served")
+SELECT v."group", v.symbol, v.first_day, false
+  FROM (VALUES
+    ('sp500', 'CB.2016', '2016-01-04'::date),
+    ('sp500', 'CPRI', '2018-09-19')
+  ) AS v ("group", symbol, first_day)
+ WHERE EXISTS (SELECT 1 FROM "group_membership_held");
+--> statement-breakpoint
 -- N880: back tests of the S&P 500 and the Nasdaq-100 made before some members' prices were
 -- corrected. Until then these members had no bars on the days below, another company's bars, or
 -- were in the index twice. The results stay as they are; the note names the stocks a run could
@@ -57,25 +110,25 @@ UPDATE "backtest_run" AS r
    SET "run_note" = left(
          coalesce(r."run_note" || ' ', '') ||
          'In this run''s window, or in the year of prices before it, these index members had no prices, another company''s, or were counted twice: ' ||
-         met.symbols || '. That was corrected later (N880); this result is kept as it was.', 500)
+         met.symbols || '. That was corrected later (N880); this result is kept as it was.', 800)
   FROM met
  WHERE met."id" = r."id";
 --> statement-breakpoint
 -- Yong, 2026-12-26: S00112 and S00163 cannot buy every signal with $5,000, so what they end with
 -- hangs on which orders were filled first. The range is that of their measured runs on slightly
--- different prices. The average trade is that of the corrected prices with every signal taken, and
--- its t value counts the trades entered on one day, or in one month, as one draw.
-WITH spread (number, low, high, average, by_day, by_month) AS (
-  VALUES ('S00112', '$9,505.43', '$10,689.29', '0.90%', '3.4', '2.0'),
-         ('S00163', '$5,763.31', '$6,644.04', '0.78%', '3.2', '1.7')
+-- different prices. The average trade is that of the corrected prices with every signal taken. Its
+-- t value counts the trades entered in one month as one draw, since trades overlap for weeks.
+WITH spread (number, low, high, average, spy, more) AS (
+  VALUES ('S00112', '$9,505.43', '$10,689.29', '0.90% on average (t = 2.0', '0.95%', ''),
+         ('S00163', '$5,763.31', '$6,644.04', '0.78% on average (t = 1.7', '0.80%',
+          ' With each entry day counted once, whatever its number of trades, the average is 0.31% (t = 1.5): much of it comes from a few crowded days, such as 2025-04-25 with 62 trades that averaged 7.5%.')
 )
 UPDATE "backtest_run" AS r
    SET "run_note" =
          coalesce(r."run_note" || ' ', '') ||
          'This result depends on the order of fills: $5,000 does not cover every signal, so one changed price changes what is bought later. From 2023-12-24 to 2026-12-23 this strategy ended between ' ||
          spread.low || ' and ' || spread.high || ' on slightly different prices. With every signal taken, a trade returned ' ||
-         spread.average || ' on average: t = ' || spread.by_day || ' with errors clustered by entry day, and ' ||
-         spread.by_month || ' by entry month, because trades last about three weeks and overlap.'
+         spread.average || ', errors clustered by entry month); SPY returned ' || spread.spy || ' over the same days, so the gain was the market''s own.' || spread.more
   FROM "strategy" AS s
   JOIN spread ON spread.number = split_part(s."lab_number", '-', 1)
  WHERE s."id" = r."strategy_id"

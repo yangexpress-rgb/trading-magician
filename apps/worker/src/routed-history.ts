@@ -49,6 +49,8 @@ export function createRoutedHistory(options: {
   patient?: boolean;
   /** Pace requests as background work within each key's budget (5-minute back tests, ADR 0063). */
   background?: boolean;
+  /** Bars as Alpaca gives them for a ticker (N880, see `ProviderContext`). */
+  byTicker?: boolean;
   /** Back tests: opens at the official opening auction (N663, ADR 0182). */
   openingAuctions?: boolean;
   /** Told which feed answers each instrument, e.g. to name the source on a chart. */
@@ -113,6 +115,7 @@ export function createRoutedHistory(options: {
             inTenant: options.inTenant,
             patient: options.patient ?? false,
             background: options.background ?? false,
+            byTicker: options.byTicker ?? false,
             openingAuctions: options.openingAuctions ?? false,
           });
         }

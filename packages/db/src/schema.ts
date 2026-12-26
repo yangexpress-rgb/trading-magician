@@ -1108,7 +1108,7 @@ export const tradingAccounts = pgTable(
     ),
     check(
       'trading_account_guardrails',
-      sql`(${t.maxDrawdownPct} is null or (${t.maxDrawdownPct} > 0 and ${t.maxDrawdownPct} <= 100)) and ${t.allocationHeadroomPct} > 0 and ${t.allocationHeadroomPct} <= 1000`,
+      sql`(${t.maxDrawdownPct} is null or (${t.maxDrawdownPct} > 0 and ${t.maxDrawdownPct} <= 100)) and ${t.allocationHeadroomPct} > 0 and ${t.allocationHeadroomPct} <= 1500`,
     ),
     check(
       'trading_account_halt',
@@ -1493,7 +1493,7 @@ export const backtestRuns = pgTable(
     check('backtest_run_ran_commit_length', sql`char_length(${t.ranCommit}) <= 64`),
     check('backtest_run_runner_commit_length', sql`char_length(${t.runnerCommit}) <= 64`),
     check('backtest_run_store_fetched_length', sql`char_length(${t.storeFetched}) <= 500`),
-    check('backtest_run_note_length', sql`char_length(${t.runNote}) <= 500`),
+    check('backtest_run_note_length', sql`char_length(${t.runNote}) <= 1500`),
     check(
       'backtest_run_claimed_under',
       sql`${t.claimedUnder} is null or ${t.claimedUnder} in ('railway', 'studio')`,
@@ -2113,7 +2113,7 @@ export const orderIntents = pgTable(
       'order_intent_close_reason',
       sql`${t.source} <> 'system' or coalesce(char_length(btrim(${t.closeReason})), 0) > 0`,
     ),
-    check('order_intent_close_reason_length', sql`char_length(${t.closeReason}) <= 1000`),
+    check('order_intent_close_reason_length', sql`char_length(${t.closeReason}) <= 1500`),
   ],
 );
 
@@ -2926,7 +2926,7 @@ export const notifications = pgTable(
       sql`${t.kind} in ('strategy_started', 'strategy_stopped', 'triggered', 'order_rejected', 'order_canceled', 'partial_fill', 'filled', 'disconnect', 'stale_data', 'risk_pause', 'reconciliation_mismatch', 'billing', 'share_received', 'share_accepted', 'share_declined', 'storage_alert', 'option_assigned', 'option_called_away', 'process_moved', 'account_alert', 'option_sit_outs', 'corporate_action', 'lab_alert')`,
     ),
     check('notification_title_length', sql`char_length(${t.title}) <= 200`),
-    check('notification_body_length', sql`char_length(${t.body}) <= 1000`),
+    check('notification_body_length', sql`char_length(${t.body}) <= 1500`),
     check('notification_link_relative', sql`${t.link} like '/%' and ${t.link} not like '//%'`),
   ],
 );
@@ -3987,6 +3987,27 @@ export const groupMembershipPeriod = pgTable(
     index('group_membership_period_instrument_idx').on(t.instrumentId),
     check('group_membership_period_group', sql`${t.groupId} in ('sp500', 'ndx')`),
     check('group_membership_period_dates', sql`${t.toDate} is null or ${t.toDate} > ${t.fromDate}`),
+  ],
+);
+
+/**
+ * The periods of `group_membership_period` that the correction of N880 changed, as they were before
+ * it, for the readers that keep the old list until the owner adopts the corrected one: the Local
+ * Companion's Pattern Lab and index outlook (Yong, 2026-12-26). `served` false marks a period that
+ * only the corrected list has, which those readers must not see. Written once, by migration 0202.
+ */
+export const groupMembershipHeld = pgTable(
+  'group_membership_held',
+  {
+    groupId: text('group_id').notNull(),
+    symbol: text('symbol').notNull(),
+    fromDate: date('from_date', { mode: 'string' }).notNull(),
+    toDate: date('to_date', { mode: 'string' }),
+    instrumentId: uuid('instrument_id').references(() => instruments.id),
+    served: boolean('served').notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'group_membership_held_pk', columns: [t.groupId, t.symbol, t.fromDate] }),
   ],
 );
 

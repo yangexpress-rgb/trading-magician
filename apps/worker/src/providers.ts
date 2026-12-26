@@ -41,6 +41,12 @@ export interface ProviderContext {
    */
   background?: boolean | undefined;
   /**
+   * Bars exactly as Alpaca gives them for a ticker, without the member companies' own prices
+   * (N880): for the Local Companion, whose Pattern Lab and index outlook keep their present
+   * inputs until the owner adopts the corrected ones.
+   */
+  byTicker?: boolean | undefined;
+  /**
    * Back tests (N663, ADR 0182): each day's first bar opens at the official
    * opening auction price where the provider has one.
    */

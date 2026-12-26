@@ -77,7 +77,7 @@ import {
   saveRates,
   sharedFeedOwner,
   instrumentsBySymbol,
-  membershipPeriodsBetween,
+  companionMembership,
   shortInterestSymbols,
 } from '@tm/db';
 import { rateSeriesRefresher } from './events/rate-series';
@@ -275,6 +275,8 @@ if (databaseUrl) {
   let optionsHistory: OptionsHistory | undefined;
   // The admin's Alpaca key, also used for the Track B study's SIP pages (N559).
   let sipClient: AlpacaClient | undefined;
+  /** The same key, with bars by ticker: what Pattern Lab and the index outlook read (N880). */
+  let labClient: AlpacaClient | undefined;
   const slots = backtestSlots({
     requested: env.BACKTEST_CONCURRENCY,
     heapLimitBytes: getHeapStatistics().heap_size_limit,
@@ -520,23 +522,26 @@ if (databaseUrl) {
         : undefined;
     if (resolved?.source === 'admin_feed')
       logger.info("options data uses the platform admin's Alpaca paper feed key");
-    const client = appKey
-      ? new AlpacaClient({
-          credentials: appKey,
-          fetch: alpacaOptions.fetch,
-          // The recording yields to strategies and screens on a shared key (ADR 0052);
-          // the local fake has no limit to share.
-          background: !alpacaOptions.fake,
-          ...(alpacaOptions.fake
-            ? {
-                tradingUrl: alpacaOptions.fake.tradingUrl,
-                dataUrl: alpacaOptions.fake.dataUrl,
-                allowLocal: true,
-              }
-            : {}),
-        })
-      : undefined;
+    const alpacaClient = (byTicker: boolean) =>
+      appKey &&
+      new AlpacaClient({
+        credentials: appKey,
+        fetch: alpacaOptions.fetch,
+        // The recording yields to strategies and screens on a shared key (ADR 0052);
+        // the local fake has no limit to share.
+        background: !alpacaOptions.fake,
+        ...(alpacaOptions.fake
+          ? {
+              tradingUrl: alpacaOptions.fake.tradingUrl,
+              dataUrl: alpacaOptions.fake.dataUrl,
+              allowLocal: true,
+            }
+          : {}),
+        byTicker,
+      });
+    const client = alpacaClient(false);
     sipClient = client;
+    labClient = alpacaClient(true);
     // N665: Alpaca's most-active and movers lists, read with the app's key (not with the fake).
     if (appKey && !env.ALPACA_FAKE && env.MARKET_LISTS === 'on') {
       marketLists = startMarketListLoop({ db, credentials: appKey, logger });
@@ -747,7 +752,7 @@ if (databaseUrl) {
   // Each pattern occurrence's event-study path (N499), so pattern pages stop reading the factor store.
   eventPaths = startEventPathLoop({ research: research.db, logger });
   // Research jobs read bars patiently, on the feed's background budget.
-  const researchHistory = (userId: string) =>
+  const researchHistory = (userId: string, byTicker = false) =>
     createMemberHistory({
       db,
       userId,
@@ -756,6 +761,7 @@ if (databaseUrl) {
       privateKey: credentialKey,
       patient: true,
       background: true,
+      byTicker,
     });
   // A model universe's members today, through the sharing admin's feeds.
   const mlMembers = async (universe: string) =>
@@ -788,14 +794,15 @@ if (databaseUrl) {
         })
       ).ids)
         ids.add(id);
+    // The list from before N880, like the rest of Pattern Lab until the owner adopts the new one.
     if (patternGroups.includes('sp500'))
-      for (const p of await membershipPeriodsBetween(
-        db,
-        'sp500',
-        env.PATTERN_SNAPSHOT_FROM,
-        nyDate(new Date()),
-      ))
-        if (p.instrumentId) ids.add(p.instrumentId);
+      for (const p of await db.transaction((tx) => companionMembership(tx, 'held')))
+        if (
+          p.groupId === 'sp500' &&
+          p.instrumentId &&
+          (p.toDate === null || p.toDate > env.PATTERN_SNAPSHOT_FROM)
+        )
+          ids.add(p.instrumentId);
     for (const u of await listOptionUniverse(db)) ids.add(u.underlyingId);
     return [...ids];
   };
@@ -805,7 +812,8 @@ if (databaseUrl) {
   companionFetch = startCompanionFetchLoop({
     db,
     research: research.db,
-    history: researchHistory,
+    // Pattern Lab and the index outlook keep bars by ticker until the owner adopts N880's.
+    history: (userId) => researchHistory(userId, true),
     fundamentals: companyFilings,
     members: mlMembers,
     releaseStalledScans: env.RESEARCH_MODE === 'companion',
@@ -815,11 +823,11 @@ if (databaseUrl) {
             fetchSipPage(c, req)
         )(sipClient)
       : undefined,
-    labSymbolBars: sipClient
+    labSymbolBars: labClient
       ? (
           (c) => (req) =>
             fetchLabSymbolBars(c, req)
-        )(sipClient)
+        )(labClient)
       : undefined,
     // The owner's one-off check of what the Alpaca plan covers (outlook-model 4): GETs only.
     alpacaProbe: sipClient

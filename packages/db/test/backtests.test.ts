@@ -581,10 +581,11 @@ describe('the queue', () => {
     // Numbers are given in order and never change, so the migration is told this strategy's.
     const number = (await asA((tx) => getStrategy(tx, s.id))).labNumber!.split('-')[0]!;
     await t.ownerSql.unsafe(
-      readFileSync(
-        new URL('../migrations/0202_member_prices_noted.sql', import.meta.url),
-        'utf8',
-      ).replaceAll('S00112', number),
+      readFileSync(new URL('../migrations/0202_member_prices_noted.sql', import.meta.url), 'utf8')
+        .split('--> statement-breakpoint')
+        .filter((statement) => statement.includes('UPDATE "backtest_run"'))
+        .join(';')
+        .replaceAll('S00112', number),
     );
     const note = async (id: string) => (await asA((tx) => getBacktest(tx, id))).runNote;
     expect(await note(five)).toMatch(/^An older note\. In this run's window/);
@@ -597,7 +598,7 @@ describe('the queue', () => {
     expect(await note(early)).toBeNull();
     // S00112 at $5,000: which orders fill first decides what is bought later.
     expect(await note(small)).toMatch(
-      /^In this run's window.*kept as it was\. This result depends on the order of fills: .* ended between \$9,505\.43 and \$10,689\.29 on slightly different prices\. With every signal taken, a trade returned 0\.90% on average: t = 3\.4 with .* and 2\.0 by entry month, .* overlap\.$/,
+      /^In this run's window.*kept as it was\. This result depends on the order of fills: .* ended between \$9,505\.43 and \$10,689\.29 on slightly different prices\. With every signal taken, a trade returned 0\.90% on average \(t = 2\.0, errors clustered by entry month\); SPY returned 0\.95% over the same days, so the gain was the market's own\.$/,
     );
     expect(await note(five)).not.toContain('order of fills');
   });
