@@ -1465,6 +1465,14 @@ export const backtestRuns = pgTable(
      * days (a sentence); null when it held everything.
      */
     storeFetched: text('store_fetched'),
+    /**
+     * N883 (ADR 0224): the completed run against the market (`StoredMarketComparison`), written
+     * by the worker after the run; null until then, and for runs from before it ("not computed").
+     */
+    vsMarket: jsonb('vs_market'),
+    /** N883: when the worker may next compute it; null when there is nothing to do. */
+    vsMarketDue: timestamp('vs_market_due', { withTimezone: true }),
+    vsMarketAttempts: integer('vs_market_attempts').notNull().default(0),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdBy: uuid('created_by').notNull(),
@@ -1484,6 +1492,9 @@ export const backtestRuns = pgTable(
     index('backtest_run_queue_idx')
       .on(t.createdAt)
       .where(sql`${t.status} in ('queued', 'running')`),
+    index('backtest_run_vs_market_due_idx')
+      .on(t.vsMarketDue)
+      .where(sql`${t.vsMarketDue} is not null`),
     check(
       'backtest_run_finished',
       sql`(${t.status} in ('completed', 'failed', 'canceled')) = (${t.finishedAt} is not null)`,

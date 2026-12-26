@@ -1,4 +1,5 @@
 export * from './bars';
+export * from './leveraged-etfs';
 export * from './calendar';
 export * from './indicators';
 export * from './quotes';

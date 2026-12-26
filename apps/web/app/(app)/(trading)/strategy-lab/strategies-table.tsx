@@ -111,6 +111,31 @@ const backtestValue = (s: StrategySummary) =>
     ? Number(s.latestBacktest.netReturnPct)
     : null;
 
+const vsSpyValue = (s: StrategySummary) => s.latestBacktest?.vsSpy?.differencePct ?? null;
+
+/** N883: the latest back test's trades less SPY over the same days, with a dot for t above 2. */
+function VsSpy({ run }: { run: StrategySummary['latestBacktest'] }) {
+  const v = run?.vsSpy;
+  if (!v) return <span className="text-ink-muted">—</span>;
+  const clear = v.t !== null && v.t > 2;
+  const words =
+    v.t === null
+      ? `${v.trades} trades, too few for a t value`
+      : `${v.trades} trades, t ${v.t.toFixed(1)}`;
+  return (
+    <span title={words}>
+      {clear && (
+        <span role="img" aria-label="t above 2" className="mr-1 text-ok">
+          ●
+        </span>
+      )}
+      <Signed value={v.differencePct} className="text-content">
+        {formatPct(String(v.differencePct), true)}
+      </Signed>
+    </span>
+  );
+}
+
 function strategyColumns(prefs: DisplayPreferences, admin: boolean): ListColumn<StrategySummary>[] {
   return [
     {
@@ -265,6 +290,13 @@ function strategyColumns(prefs: DisplayPreferences, admin: boolean): ListColumn<
       sortValue: backtestValue,
       filter: { kind: 'number', value: backtestValue, pnl: true },
       cell: (s) => <LatestBacktest run={s.latestBacktest} prefs={prefs} />,
+    },
+    {
+      id: 'vs-spy',
+      label: 'vs SPY per trade',
+      numeric: true,
+      sortValue: vsSpyValue,
+      cell: (s) => <VsSpy run={s.latestBacktest} />,
     },
     {
       // The time zone is in the tooltip, so the column fits (N399).

@@ -16,6 +16,7 @@ import {
   type PositionTimelineRow,
   runOutcome,
   type RunOutcome,
+  type StoredMarketComparison,
   storedOutcome,
   supersededRuns,
   summaryOutcome,
@@ -159,6 +160,11 @@ export interface BacktestRunSummary {
   waitingFor: BacktestWaitingFor | null;
   /** N836: a correction to what the run recorded, shown beside it; null for nearly every run. */
   runNote: string | null;
+  /**
+   * N883 (ADR 0224): the run against the market; null while it is not computed (just finished,
+   * or from before N883). A list leaves out the chart's line.
+   */
+  vsMarket: StoredMarketComparison | null;
   /** N785 (spec Dec 18 P2-6): a failed run's cause and whether it was retried; else null. */
   failure: RunFailure | null;
   /** N788 (spec Dec 18 P2-9): where the run's data came from, as one label. */
@@ -246,6 +252,7 @@ const summaryColumns = {
   dataThrough: backtestRuns.dataThrough,
   storeFetched: backtestRuns.storeFetched,
   runNote: backtestRuns.runNote,
+  vsMarket: sql<StoredMarketComparison | null>`${backtestRuns.vsMarket} #- '{window,line}'`,
   railwayOnly: backtestRuns.railwayOnly,
   pinnedRunner: backtestRuns.pinnedRunner,
   attempts: backtestRuns.attempts,
@@ -602,12 +609,13 @@ export function plannedMembers(def: StrategyDefinition, inputs?: BacktestInputs)
 
 export async function getBacktest(tx: Transaction, runId: string): Promise<BacktestRunDetail> {
   const [row] = await tx
-    .select({ ...summaryColumns, result: backtestRuns.result })
+    .select({ ...summaryColumns, vsMarket: backtestRuns.vsMarket, result: backtestRuns.result })
     .from(backtestRuns)
     .innerJoin(strategyVersions, eq(strategyVersions.id, backtestRuns.versionId))
     .where(eq(backtestRuns.id, runId));
   if (!row) throw new StrategyError('not_found', 'Back test not found');
-  const { result, ...summary } = row;
+  const { result, vsMarket, ...rest } = row;
+  const summary = { ...rest, vsMarket: vsMarket as StoredMarketComparison | null };
   const [run] = await summarise(tx, [summary]);
   if (!run) throw new StrategyError('not_found', 'Back test not found');
   const later =
@@ -972,6 +980,8 @@ export async function completeRun(
       // N766: the outcome rides with the headline metrics, so run lists have it.
       summary: { ...metrics, outcome: runOutcome(result) } satisfies StoredSummary,
       result: rest,
+      // N883: the worker sets it against the market next, wherever it ran.
+      vsMarketDue: sql`now()`,
       finishedAt: sql`now()`,
       leaseOwner: null,
       leaseExpiresAt: null,

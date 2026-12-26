@@ -9,6 +9,7 @@ import {
   type RunOutcome,
   type RunFailure,
   type Provenance,
+  type StoredMarketComparison,
 } from '@tm/backtest';
 import { z } from 'zod';
 
@@ -109,6 +110,11 @@ export interface BacktestRunSummaryDto {
    * to Railway; shown beside it, null for nearly every run.
    */
   runNote: string | null;
+  /**
+   * N883 (ADR 0224): the run against the market; null while it is not computed (just finished, or
+   * from before N883). A list leaves out the chart's line.
+   */
+  vsMarket: StoredMarketComparison | null;
   /** N785: a failed run's cause (stopped responding, data or engine) and whether it was retried. */
   failure: RunFailure | null;
   /** N788: where the run's data came from: vendor, feed, adjustment and dates, as one label. */
