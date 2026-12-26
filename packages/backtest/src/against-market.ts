@@ -559,6 +559,8 @@ export function marketHeadline(
   c: StoredMarketComparison | null,
 ): { differencePct: number; t: number | null; trades: number } | null {
   if (!c || 'unavailable' in c) return null;
+  // Trades in SPY itself differ from holding it by their costs alone: no figure to rank by.
+  if (c.timingOnly.includes('SPY')) return null;
   const f = c.perTrade?.[0]?.all;
   const spy = f?.against.find((a) => a.benchmark === 'SPY');
   return f && spy

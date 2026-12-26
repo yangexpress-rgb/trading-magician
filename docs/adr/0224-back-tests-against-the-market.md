@@ -22,7 +22,8 @@ accepted a proposal that every back test shows itself against the market, with f
    strategy version was created. Those after are out of sample. While most came before, the page says
    in words that the version may be tuned on this period.
 4. **Benchmarks.** SPY always; QQQ too for Nasdaq-100 members and funds on that index. The one symbol
-   a strategy trades counts for timing only. For leveraged, inverse and volatility ETFs the same ETF
+   a strategy trades counts for timing only, and a strategy that trades SPY itself has no figure in
+   the list's "vs SPY per trade" column. For leveraged, inverse and volatility ETFs the same ETF
    over the same days comes first, and SPY and QQQ are marked as including leverage. Bought, inverse
    and sold-short trades are also shown apart; beside a short sale the benchmark counts as sold short.
 5. **Over the window.** Net return and drawdown beside SPY bought and held with the same capital and

@@ -208,6 +208,15 @@ describe('compareWithMarket (N883)', () => {
     expect(c.perTrade?.[0]?.all.against[0]).toMatchObject({ sameDaysPct: -10, differencePct: 13 });
   });
 
+  it('gives the list no figure when the trades are in SPY itself', () => {
+    const c = run(
+      [trip('SPY', 0, 10, 10)],
+      bars((i) => 100 + i),
+    );
+    expect(c.timingOnly).toEqual(['SPY']);
+    expect(marketHeadline(c)).toBeNull();
+  });
+
   it('counts the one symbol a strategy trades for timing only', () => {
     const ko = bars((i) => 100 + (i < 20 ? i : 20));
     const c = run(
