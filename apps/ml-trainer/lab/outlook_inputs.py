@@ -10,7 +10,8 @@
 
 Without ``lab/ml/outlook/inputs.json`` every run reads what it always read: the feature table v1, its
 live models, the 15:50 fit and the month's baselines, under their own names. ``use`` writes that file
-and nothing else, so taking the corrected version is one step, and so is going back.
+and a line of the ledger, so taking the corrected version is one step, and so is going back. It takes
+a version only after ``check`` has passed for that manifest. An unreadable file gives no number.
 
 ``build`` makes the corrected version in a folder of its own, ``lab/ml/outlook/corrected-1``: the
 corrections themselves (``corrections.json``), the feature table, the live models, the 15:50 fit and
@@ -55,6 +56,8 @@ VERSION, NAME = "corrected-1", "corrected 1"
 PRECLOSE_CODE = "index-outlook-preclose 2"
 LATER_TABLE = "features-latest"
 CORRECTIONS, MANIFEST = "corrections.json", "manifest.json"
+#: The last ``check`` of the version: ``use`` takes none into use without a passed one of its manifest.
+CHECK = "check.json"
 
 
 def sha_of(body: bytes) -> str:
@@ -138,7 +141,10 @@ def built(home: Path, version: str, manifest_sha: str | None = None) -> InputSet
     body = path.read_bytes() if path.exists() else b""
     if not body or (manifest_sha is not None and sha_of(body) != manifest_sha):
         raise NotReady(f"{version}/{MANIFEST} is {'not the one taken into use' if body else 'missing'}")
-    return InputSet(home, version, json.loads(body)["files"])
+    try:
+        return InputSet(home, version, dict(json.loads(body)["files"]))
+    except (ValueError, KeyError, TypeError) as e:
+        raise NotReady(f"{version}/{MANIFEST} cannot be read: {type(e).__name__}: {e}") from e
 
 
 def in_force(home: Path) -> InputSet:
@@ -147,8 +153,12 @@ def in_force(home: Path) -> InputSet:
     path = pointer(home)
     if not path.exists():
         return InputSet(home)
-    doc = json.loads(path.read_text())
-    return built(home, doc["version"], doc["manifest_sha256"])
+    try:
+        doc = json.loads(path.read_text())
+        version, manifest_sha = str(doc["version"]), str(doc["manifest_sha256"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise NotReady(f"{POINTER} cannot be read, so the inputs in use are not known: {type(e).__name__}: {e}") from e
+    return built(home, version, manifest_sha)
 
 
 def named(home: Path, version: str | None) -> InputSet:
@@ -425,7 +435,34 @@ def check(home: Path, refit: Path) -> int:
         print(f"    {what}: {r['day']} {r['series']} {r['source']} {p:.4f} -> {q:.4f}")
     if sides:
         print("A PUBLISHED NUMBER CHANGES SIDE: stop for the reviewer and the owner before any install.")
-    return 1 if beyond or not a or sides else 0
+    result = {
+        "manifest_sha256": sha_of((v.root / MANIFEST).read_bytes()), "at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "refit": str(refit), "refit_report_sha256": sha_of((refit / "report.json").read_bytes()), "sessions": [first, last],
+        "within_t3": bool(a) and not beyond, "exact": a == b, "probabilities": len(a), "beyond": len(beyond), "largest_points": round(100 * largest, 4),
+        "published_changes_of_side": [f"{r['day']} {r['series']} {r['source']} {p:.4f} -> {q:.4f}" for _, r, p, q in sides],
+    }
+    (v.root / CHECK).write_text(json.dumps(result, indent=1) + "\n")
+    return 0 if result["within_t3"] and not sides else 1
+
+
+def checked(v: InputSet, accept_sides: str | None) -> dict[str, Any]:
+    """The version's passed check, for the ledger; without one it is not taken into use. Published
+    numbers on another side need the reviewer's and the owner's word, named in ``accept_sides``."""
+    path = v.root / CHECK
+    if not path.exists():
+        raise NotReady(f"{v.version} has not been checked: run `check --refit` first")
+    try:
+        got = json.loads(path.read_text())
+        mine, passed, sides = got["manifest_sha256"], got["within_t3"], got["published_changes_of_side"]
+    except (ValueError, KeyError, TypeError) as e:
+        raise NotReady(f"{v.version}/{CHECK} cannot be read: {type(e).__name__}: {e}") from e
+    if mine != sha_of((v.root / MANIFEST).read_bytes()):
+        raise NotReady(f"the check of {v.version} was of another manifest ({mine[:12]}): run `check --refit` again")
+    if passed is not True:
+        raise NotReady(f"{v.version} did not pass its check: {got.get('beyond')} probabilities beyond T3")
+    if sides and not accept_sides:
+        raise NotReady(f"{len(sides)} published number(s) change side ({'; '.join(sides[:5])}): needs the reviewer's and the owner's word, given with --accept-sides")
+    return {**got, **({"sides_accepted": accept_sides} if sides else {})}
 
 
 # ---------------------------------------------------------------------------
@@ -439,8 +476,9 @@ def show(home: Path) -> str:
     return f"The outlook reads {v.version} since {doc['since']} (manifest sha256 {doc['manifest_sha256']})."
 
 
-def use(home: Path, version: str) -> int:
-    """Takes a version into use, or goes back to the stored inputs. Changes one small file."""
+def use(home: Path, version: str, accept_sides: str | None = None) -> int:
+    """Takes a checked version into use, or goes back to the stored inputs, which needs no check.
+    Changes one small file."""
     path, now = pointer(home), dt.datetime.now(dt.timezone.utc).isoformat()
     if version == STORED:
         path.unlink(missing_ok=True)
@@ -449,7 +487,8 @@ def use(home: Path, version: str) -> int:
         v = built(home, version)
         for name in v.files:
             v.check(name)
-        entry = {"version": version, "manifest_sha256": sha_of((v.root / MANIFEST).read_bytes()), "since": now}
+        check_of = checked(v, accept_sides)
+        entry = {"version": version, "manifest_sha256": sha_of((v.root / MANIFEST).read_bytes()), "since": now, "check": check_of}
         tmp = path.with_name(f".tmp-{POINTER}")
         tmp.write_text(json.dumps(entry, indent=1) + "\n")
         tmp.rename(path)
@@ -473,6 +512,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--period", action="append", default=[], help="build: INDEX:TICKER:FROM:TO, a member the store's list lacks (TO is the first day out)")
     p.add_argument("--refit", help="check: the trial's folder")
     p.add_argument("--version", choices=(VERSION, STORED), help="use: what the live runs read from now on")
+    p.add_argument("--accept-sides", help="use: who accepted the published numbers that change side, and when")
     a = p.parse_args(argv)
     home = Path(a.home)
     needs = {"build": ("events", "precommit", "daily", "minutes", "shares"), "check": ("refit",), "use": ("version",), "show": (), "table": ("events",)}[a.stage]
@@ -491,7 +531,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.stage == "table":
             return table(home, Path(a.events))
         if a.stage == "use":
-            return use(home, a.version)
+            return use(home, a.version, a.accept_sides)
         print(show(home))
     except NotReady as e:
         raise SystemExit(str(e)) from e

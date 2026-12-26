@@ -40,6 +40,17 @@ class Conn:
         return type("R", (), {"fetchall": lambda _s, r=self.periods: list(r)})()
 
 
+def passed(home, **more):
+    """The version's check as ``check --refit`` leaves it when it passes."""
+    root = oi.ol.outlook_dir(home) / "corrected-1"
+    doc = {"manifest_sha256": oc.sha_of(root / "manifest.json"), "within_t3": True, "beyond": 0, "published_changes_of_side": []}
+    (root / "check.json").write_text(json.dumps(doc | more))
+
+
+def take(home, *more):
+    return oi.main(["use", "--home", str(home), "--version", "corrected-1", *more])
+
+
 def corrected_lake(full, correct):
     lake = replace(full, **{k: getattr(full, k).copy() for k in ("O", "C", "R")}, member={k: v.copy() for k, v in full.member.items()})
     correct(lake.days, lake.O, lake.C, lake.R, lake.member, lake.symbol_on, {k: [(lake.days[0], None, s)] for k, s in enumerate(lake.symbol)})
@@ -127,7 +138,8 @@ def test_the_version_is_built_beside_the_live_files_and_changes_nothing_until_it
         oi.main(["build", "--home", str(home), *given])
 
     # Taken into use, and back.
-    assert oi.main(["use", "--home", str(home), "--version", "corrected-1"]) == 0
+    passed(home)
+    assert take(home) == 0
     v = oi.in_force(home)
     assert (v.version, v.suffix, v.meta) == ("corrected-1", "-corrected-1", {"inputs": "corrected-1"})
     doc, sha = pre.read_fit(home, v)
@@ -143,7 +155,8 @@ def test_the_version_is_built_beside_the_live_files_and_changes_nothing_until_it
 def test_a_changed_or_missing_file_gives_no_number_and_never_the_stored_one(files):
     home, given, *_ = files
     oi.main(["build", "--home", str(home), *given])
-    oi.main(["use", "--home", str(home), "--version", "corrected-1"])
+    passed(home)
+    take(home)
     folder = oi.ol.outlook_dir(home) / "corrected-1"
     corrections = folder / "corrections.json"
     held = corrections.read_text()
@@ -151,7 +164,7 @@ def test_a_changed_or_missing_file_gives_no_number_and_never_the_stored_one(file
     with pytest.raises(lv.NotReady, match=r"corrections.json is not the file"):
         oi.in_force(home).corrections()
     with pytest.raises(SystemExit, match="is not the file"):
-        oi.main(["use", "--home", str(home), "--version", "corrected-1"])
+        take(home)
     corrections.write_text(held)
     live = next(folder.glob("live-*.json"))
     live.write_text("{}")
@@ -225,6 +238,11 @@ def test_the_built_version_is_held_to_the_refit_within_t3(files, tmp_path, capsy
     said = capsys.readouterr().out
     assert "the same as the refit" in said and "equal to the refit's: yes" in said and "exact: yes" in said and "PASSES" in said
     assert "Changes of side: 0 published" in said
+    assert take(home) == 0  # the passed check opens it, and the ledger keeps the check
+    entry = json.loads((oi.ol.outlook_dir(home) / "inputs_ledger.jsonl").read_text().splitlines()[-1])
+    assert entry["check"]["within_t3"] is True and entry["check"]["exact"] is True and entry["check"]["refit"] == str(refit)
+    assert entry["check"]["manifest_sha256"] == entry["manifest_sha256"]
+    oi.main(["use", "--home", str(home), "--version", "stored"])
 
     # A refit that says something else stops it, and so does a published number on another side.
     fits = json.loads((refit / "fits.json").read_text())
@@ -232,6 +250,8 @@ def test_the_built_version_is_held_to_the_refit_within_t3(files, tmp_path, capsy
     (refit / "fits.json").write_text(json.dumps(fits))
     assert oi.main(["check", "--home", str(home), "--refit", str(refit)]) == 1
     said = capsys.readouterr().out
+    with pytest.raises(SystemExit, match="did not pass its check"):
+        take(home)
     assert "STOPS" in said and "spx-cc-close base" in said and "1 apart by over 0.1%" in said and "ANOTHER MONTH" not in said
 
     # Built after a month's end it has other baselines than the refit: said, not hidden.
@@ -257,6 +277,11 @@ def test_a_published_number_on_the_other_side_stops_for_the_owner(files, tmp_pat
     assert oi.main(["check", "--home", str(home), "--refit", str(refit)]) == 1
     said = capsys.readouterr().out
     assert "Changes of side: 1 published" in said and "stop for the reviewer and the owner" in said
+    with pytest.raises(SystemExit, match=r"1 published number.*0.5100 -> 0.4900.*--accept-sides"):
+        take(home)
+    assert take(home, "--accept-sides", "the reviewer and the owner, 2026-12-28") == 0
+    entry = json.loads((oi.ol.outlook_dir(home) / "inputs_ledger.jsonl").read_text().splitlines()[-1])
+    assert entry["check"]["sides_accepted"] == "the reviewer and the owner, 2026-12-28"
 
 
 def test_the_published_numbers_are_the_leads_and_the_shown_models():
@@ -276,7 +301,8 @@ def test_the_monthly_table_is_rebuilt_on_the_same_corrections_beside_the_version
     assert oi.main(["table", "--home", str(home), "--events", events]) == 0
     assert v.newest_table == v.root / "features-latest" and {p: p.read_bytes() for p in own} == own
     assert disc.load(v.newest_table).inputs["features_sha256"] == disc.load(v.features_dir).inputs["features_sha256"]
-    oi.main(["use", "--home", str(home), "--version", "corrected-1"])  # its own files are still the ones it was built with
+    passed(home)
+    take(home)  # its own files are still the ones it was built with
     events_arg = ["--home", str(home), "--events", events]
     assert oi.main(["table", *events_arg]) == 0
 
@@ -317,7 +343,52 @@ def test_a_frozen_snapshot_is_rebuilt_on_the_inputs_it_was_made_with(files, monk
 
     # The stored inputs are in use, the snapshot was made with the corrected ones; then the reverse.
     assert lv.reconcile_stage(frozen(live, inputs="corrected-1"), home, None, day, prior, "preopen")["result"] == {"columns_differ": 0}
-    oi.main(["use", "--home", str(home), "--version", "corrected-1"])
+    passed(home)
+    take(home)
     stored = next(lm.live_dir(home).glob("live-*.json"))
     assert lv.reconcile_stage(frozen(stored), home, None, day, prior, "preopen")["result"] == {"columns_differ": 0}
     assert seen == ["corrected-1", None]
+
+
+def test_no_version_goes_into_use_without_a_passed_check_of_its_own_manifest(files):
+    home, given, *_ = files
+    oi.main(["build", "--home", str(home), *given])
+    check = oi.ol.outlook_dir(home) / "corrected-1" / "check.json"
+    with pytest.raises(SystemExit, match="has not been checked"):
+        take(home)
+    passed(home, manifest_sha256="0" * 64)
+    with pytest.raises(SystemExit, match="another manifest"):
+        take(home)
+    passed(home, within_t3=False, beyond=3)
+    with pytest.raises(SystemExit, match="did not pass its check: 3 probabilities"):
+        take(home, "--accept-sides", "no word covers this")
+    check.write_text("{")
+    with pytest.raises(SystemExit, match="check.json cannot be read"):
+        take(home)
+    assert oi.in_force(home).version is None and not (oi.ol.outlook_dir(home) / "inputs_ledger.jsonl").exists()
+    assert oi.main(["use", "--home", str(home), "--version", "stored"]) == 0  # going back needs none
+
+
+@pytest.mark.parametrize("held", ["", "{", "[]", "null", '{"version": "corrected-1"}', "\x00\x01"])
+def test_an_unreadable_file_of_which_inputs_are_in_use_gives_no_number_with_the_reason(tmp_path, monkeypatch, held):
+    home, out = tmp_path / "home", tmp_path / "r.json"
+    folder = oi.ol.outlook_dir(home)
+    folder.mkdir(parents=True)
+    (folder / "inputs.json").write_text(held)
+    with pytest.raises(lv.NotReady, match="inputs.json cannot be read"):
+        oi.in_force(home)
+    # The 15:50 run writes the reason down, as in every other case without a number.
+    monkeypatch.setenv("DATABASE_URL", "x")
+    assert pre.main(["live", "--home", str(home), "--day", "2026-12-30", "--prior", "2026-12-29", "--out", str(out)]) == lv.NOT_READY
+    said = json.loads(out.read_text())
+    assert said["ready"] is False and "inputs.json cannot be read" in said["reason"]
+    # The way back does not depend on reading it.
+    assert oi.main(["use", "--home", str(home), "--version", "stored"]) == 0 and oi.in_force(home).version is None
+
+
+def test_an_unreadable_manifest_gives_no_number(files):
+    home, given, *_ = files
+    oi.main(["build", "--home", str(home), *given])
+    (oi.ol.outlook_dir(home) / "corrected-1" / "manifest.json").write_text("{")
+    with pytest.raises(lv.NotReady, match="manifest.json cannot be read"):
+        oi.named(home, "corrected-1")
