@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { createAlpacaHistory, type AlpacaClient } from '@tm/alpaca';
 import {
+  addDays,
   currentSymbolFor,
   NDX_PERIODS,
   priceSourceOf,
@@ -103,6 +104,8 @@ export interface MembersCopy {
   after: CopiedMember[];
   /** Symbols whose bars are corrected: from Alpaca, or with `correctedFromStore` from the store. */
   fetched: string[];
+  /** What the folder `5m/` holds, when 5-minute bars were asked for. */
+  fiveMinute?: { symbols: string[]; from: string };
   /** Symbols without a bar, by file. */
   empty: { store: string[]; corrected: string[] };
 }
@@ -121,6 +124,9 @@ const packed = (bars: readonly Bar[]): CopiedBar[] =>
     b.volume.toString(),
   ]);
 
+/** Half a year of a run and the days before it that its rules look back on. */
+const FIVE_MINUTE_DAYS = 210;
+
 const fileOf = (symbol: string) => `${symbol}.json.gz`;
 
 /** Copies both sides' daily bars into `dir`: `store/` and `corrected/`, one file a symbol. */
@@ -135,6 +141,8 @@ export async function copyMembers(
     now: () => Date;
     /** Symbols besides the members that the strategies read. */
     also: readonly string[];
+    /** Symbols whose 5-minute bars of the last `FIVE_MINUTE_DAYS` go along, read as back tests do. */
+    fiveMinute?: { symbols: readonly string[]; source: 'aggregate' | 'stored' };
     /** Takes the corrected bars from the store too, to measure a store that holds them. */
     correctedFromStore?: boolean;
   },
@@ -179,12 +187,14 @@ export async function copyMembers(
         return { ...p, group, priced, instrumentId: bySymbol.get(priced)?.id ?? `new:${priced}` };
       }),
   );
-  const asked = (symbol: string) => ({
+  const five = input.fiveMinute;
+  const fiveFrom = addDays(input.to, -FIVE_MINUTE_DAYS);
+  const asked = (symbol: string, interval: '1d' | '5m') => ({
     instrumentId: symbol,
     symbol,
     assetClass: bySymbol.get(symbol)?.assetClass ?? 'stock',
-    interval: '1d' as const,
-    from: input.from,
+    interval,
+    from: interval === '1d' ? input.from : fiveFrom,
     to: input.to,
     adjustment: 'split_and_dividend' as const,
     session: 'regular' as const,
@@ -194,6 +204,7 @@ export async function copyMembers(
     rounding: input.rounding,
     now: input.now,
     openingAuctions: true,
+    ...(five ? { fiveMinute: five.source } : {}),
     asOfVersion: () => version,
   });
   const alpaca = createAlpacaHistory(vendor.appClient as unknown as AlpacaClient, {
@@ -204,6 +215,7 @@ export async function copyMembers(
     history: HistoricalDataProvider,
     folder: string,
     symbols: readonly string[],
+    interval: '1d' | '5m' = '1d',
   ): Promise<string[]> => {
     await mkdir(join(input.dir, folder), { recursive: true, mode: 0o700 });
     const empty: string[] = [];
@@ -211,7 +223,7 @@ export async function copyMembers(
     const queue = [...symbols];
     const work = async () => {
       for (let symbol = queue.shift(); symbol !== undefined; symbol = queue.shift()) {
-        const { bars } = await history.getBars(asked(symbol));
+        const { bars } = await history.getBars(asked(symbol, interval));
         if (!bars.length) empty.push(symbol);
         await writeFile(
           join(input.dir, folder, fileOf(symbol)),
@@ -242,6 +254,10 @@ export async function copyMembers(
     'corrected',
     fetched,
   );
+  if (five?.symbols.length) {
+    const none = await write(store, '5m', five.symbols, '5m');
+    if (none.length) throw new Error(`No 5-minute bars of ${none.join(', ')}`);
+  }
   const copy: MembersCopy = {
     storeVersion: version,
     from: input.from,
@@ -250,6 +266,7 @@ export async function copyMembers(
     before,
     after,
     fetched,
+    ...(five?.symbols.length ? { fiveMinute: { symbols: [...five.symbols], from: fiveFrom } } : {}),
     empty: { store: emptyStore, corrected: emptyCorrected },
   };
   await writeFile(join(input.dir, 'members.json'), `${JSON.stringify(copy)}\n`, { mode: 0o600 });

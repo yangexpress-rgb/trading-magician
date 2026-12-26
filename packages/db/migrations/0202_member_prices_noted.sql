@@ -63,15 +63,19 @@ UPDATE "backtest_run" AS r
 --> statement-breakpoint
 -- Yong, 2026-12-26: S00112 and S00163 cannot buy every signal with $5,000, so what they end with
 -- hangs on which orders were filled first. The range is that of their measured runs on slightly
--- different prices.
-WITH spread (number, low, high) AS (
-  VALUES ('S00112', '$9,505.43', '$10,689.29'), ('S00163', '$5,763.31', '$6,084.26')
+-- different prices. The average trade is that of the corrected prices with every signal taken, and
+-- its t value counts the trades entered on one day, or in one month, as one draw.
+WITH spread (number, low, high, average, by_day, by_month) AS (
+  VALUES ('S00112', '$9,505.43', '$10,689.29', '0.90%', '3.4', '2.0'),
+         ('S00163', '$5,763.31', '$6,644.04', '0.78%', '3.2', '1.7')
 )
 UPDATE "backtest_run" AS r
-   SET "run_note" = left(
+   SET "run_note" =
          coalesce(r."run_note" || ' ', '') ||
          'This result depends on the order of fills: $5,000 does not cover every signal, so one changed price changes what is bought later. From 2023-12-24 to 2026-12-23 this strategy ended between ' ||
-         spread.low || ' and ' || spread.high || ' on slightly different prices.', 500)
+         spread.low || ' and ' || spread.high || ' on slightly different prices. With every signal taken, a trade returned ' ||
+         spread.average || ' on average: t = ' || spread.by_day || ' with errors clustered by entry day, and ' ||
+         spread.by_month || ' by entry month, because trades last about three weeks and overlap.'
   FROM "strategy" AS s
   JOIN spread ON spread.number = split_part(s."lab_number", '-', 1)
  WHERE s."id" = r."strategy_id"

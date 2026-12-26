@@ -40,6 +40,8 @@ interface RunSpec {
   from: string;
   to: string;
   capital: string;
+  /** The bars it trades on: daily, or 5-minute for a strategy on single stocks. */
+  interval?: '1d' | '5m';
   /** Every buy at the strategy's largest order, and no limit that skips a signal. */
   everySignal?: boolean;
   stored?: { id: string; fills: string; equity: string };
@@ -62,7 +64,7 @@ const need = (name: 'copy' | 'runs' | 'out') => {
 const inputsOf = (r: RunSpec): BacktestInputs => ({
   from: r.from,
   to: r.to,
-  interval: '1d',
+  interval: r.interval ?? '1d',
   initialCapital: r.capital,
   adjustment: 'split_and_dividend',
   slippageBps: '5',
@@ -77,6 +79,7 @@ async function main() {
   const file = need('runs');
   const outDir = need('out');
   const copy = await readCopy(dir);
+  const symbols = new Map(copy.instruments.map((i) => [i.id, i.symbol]));
   const specs = (JSON.parse(await readFile(file, 'utf8')) as RunSpec[]).filter(
     (r) => !values.only || r.name === values.only,
   );
@@ -84,9 +87,11 @@ async function main() {
   await mkdir(outDir, { recursive: true });
 
   const run = async (r: RunSpec, definition: StrategyDefinition, side: Side) => {
-    if (definition.trade.kind !== 'group' || definition.trade.universe.type !== 'builtin')
-      throw new Error(`${r.name} does not trade a stock index's members`);
-    const group = definition.trade.universe.id;
+    const { trade } = definition;
+    if (trade.kind === 'group' && trade.universe.type !== 'builtin')
+      throw new Error(`${r.name} trades a group that is no stock index`);
+    const group =
+      trade.kind === 'group' && trade.universe.type === 'builtin' ? trade.universe.id : null;
     const inputs = inputsOf(r);
     const u = membersOf(copy, side, group, r, referencedInstruments(definition));
     const outcome = await runWorkPackage(
@@ -115,8 +120,11 @@ async function main() {
     );
     const definition = r.everySignal ? takingEverySignal(saved) : saved;
     const [before, after] = [await run(r, definition, 'before'), await run(r, definition, 'after')];
-    const trades = (side: Side, x: { result: BacktestResult; group: string }) =>
-      tradesOf(x.result, (id, day) => listedAs(copy[side], x.group, id, day));
+    const trades = (side: Side, x: { result: BacktestResult; group: string | null }) =>
+      tradesOf(
+        x.result,
+        (id, day) => listedAs(copy[side], x.group, id, day) ?? symbols.get(id) ?? id,
+      );
     const [b, a] = [trades('before', before), trades('after', after)];
     all.push(
       { name: r.name, side: 'before', trades: b },

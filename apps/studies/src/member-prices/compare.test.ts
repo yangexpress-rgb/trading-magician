@@ -43,17 +43,17 @@ describe('trades before and after a correction (N880)', () => {
     );
   });
 
-  it('gives what closed trades made one by one, months counted as one draw', () => {
-    const t = (returnPct: string, netPnl: string, month: string) => ({
+  it('gives what closed trades made one by one, with the trades of a day or a month as one draw', () => {
+    const t = (returnPct: string, netPnl: string, month: string, day = 10) => ({
       status: 'closed' as const,
       returnPct,
       netPnl,
-      entryTime: `2024-${month}-10T14:30:00Z`,
+      entryTime: `2024-${month}-${day}T14:30:00Z`,
     });
     expect(
       statsOf([
         t('4', '20', '01'),
-        t('2', '10', '01'),
+        t('2', '10', '01', 11),
         t('-3', '-15', '02'),
         t('1', '5', '03'),
         { ...t('90', '900', '03'), status: 'open' },
@@ -64,6 +64,8 @@ describe('trades before and after a correction (N880)', () => {
       averageReturnPct: '1.000',
       medianReturnPct: '1.500',
       averageErrorPct: '1.414',
+      dayErrorPct: '1.275',
+      dayT: '0.78',
       expectancy: '5.00',
       profitFactor: '2.33',
     });

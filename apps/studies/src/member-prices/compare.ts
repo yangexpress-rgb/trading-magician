@@ -85,6 +85,9 @@ export interface TradeStats {
   medianReturnPct: string;
   /** The average's standard error, the trades decided in one month counted as one draw. */
   averageErrorPct: string;
+  /** The same with the trades entered on one day as one draw, and the average over it. */
+  dayErrorPct: string;
+  dayT: string | null;
   /** Average net result of a trade, $. */
   expectancy: string;
   profitFactor: string | null;
@@ -100,7 +103,7 @@ export function statsOf(
           {
             ret: new Decimal(t.returnPct),
             net: new Decimal(t.netPnl),
-            month: nyDate(t.entryTime).slice(0, 7),
+            day: nyDate(t.entryTime),
           },
         ]
       : [],
@@ -112,12 +115,18 @@ export function statsOf(
   const sorted = closed.map((t) => t.ret).sort((a, b) => a.comparedTo(b));
   const at = (i: number) => sorted[i] ?? zero;
   const mean = sum(sorted).div(n);
-  const months = new Map<string, Decimal>();
-  for (const t of closed)
-    months.set(t.month, (months.get(t.month) ?? zero).plus(t.ret.minus(mean)));
-  const spread = sum([...months.values()].map((v) => v.times(v)))
-    .sqrt()
-    .div(n);
+  // Trades that share a cluster are not independent: their deviations are added before squaring.
+  const errorBy = (cluster: (day: string) => string) => {
+    const by = new Map<string, Decimal>();
+    for (const t of closed) {
+      const key = cluster(t.day);
+      by.set(key, (by.get(key) ?? zero).plus(t.ret.minus(mean)));
+    }
+    return sum([...by.values()].map((v) => v.times(v)))
+      .sqrt()
+      .div(n);
+  };
+  const byDay = errorBy((day) => day);
   const lost = sum(closed.filter((t) => t.net.lt(0)).map((t) => t.net)).abs();
   const won = sum(closed.filter((t) => t.net.gt(0)).map((t) => t.net));
   return {
@@ -128,7 +137,9 @@ export function statsOf(
       .plus(at(n >> 1))
       .div(2)
       .toFixed(3),
-    averageErrorPct: spread.toFixed(3),
+    averageErrorPct: errorBy((day) => day.slice(0, 7)).toFixed(3),
+    dayErrorPct: byDay.toFixed(3),
+    dayT: byDay.gt(0) ? mean.div(byDay).toFixed(2) : null,
     expectancy: sum(closed.map((t) => t.net))
       .div(n)
       .toFixed(2),

@@ -597,7 +597,7 @@ describe('the queue', () => {
     expect(await note(early)).toBeNull();
     // S00112 at $5,000: which orders fill first decides what is bought later.
     expect(await note(small)).toMatch(
-      /^In this run's window.*kept as it was\. This result depends on the order of fills: .* ended between \$9,505\.43 and \$10,689\.29 on slightly different prices\.$/,
+      /^In this run's window.*kept as it was\. This result depends on the order of fills: .* ended between \$9,505\.43 and \$10,689\.29 on slightly different prices\. With every signal taken, a trade returned 0\.90% on average: t = 3\.4 with .* and 2\.0 by entry month, .* overlap\.$/,
     );
     expect(await note(five)).not.toContain('order of fills');
   });

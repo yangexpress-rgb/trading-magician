@@ -168,9 +168,11 @@ import { scopeInstruments } from './universe';
  *   sources --apply [--symbols CTRA]
  *                                  gives each of those companies its own days, minute bars included
  *   sources --copy DIR [--also SPY] [--to D] [--from-store]
+ *                [--five-minute A,B]
  *                                  the index members' daily bars as back tests read them, and the
  *                                  corrected ones (from Alpaca, or the store's own), in files for a
- *                                  measurement; the store is only read
+ *                                  measurement, with the last 210 days' 5-minute bars of the symbols
+ *                                  named; the store is only read
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -1049,6 +1051,10 @@ async function main(argv: string[]): Promise<number> {
             now: () => now,
             also: list(f.str('also')) ?? ['SPY'],
             correctedFromStore: f.has('from-store'),
+            fiveMinute: {
+              symbols: list(f.str('five-minute')) ?? [],
+              source: e.settings.fiveMinuteSource,
+            },
           },
           out,
         );
