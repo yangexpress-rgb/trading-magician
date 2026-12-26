@@ -31,6 +31,7 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Sequence
 
+from ..tolerances import one_side_within, price_gate, same_price, same_volume
 from .sources import LAB_FROM, LabBar, LabBarSource, MarketStoreSource, Ref
 
 #: Days past the end of an index membership that a research reader may still ask for: the lab keeps a
@@ -82,6 +83,10 @@ class SymbolReport:
     lab_rebased: str | None = None
     verdict: str = "identical"
     error: str | None = None
+    #: N884: per figure, the common days not the same within T1's tolerance; and the days on which
+    #: the open or the close is not (what the research readers read).
+    beyond: dict[str, int] = field(default_factory=dict)
+    beyond_open_close: int = 0
 
     def summary(self) -> str:
         if self.error:
@@ -145,6 +150,13 @@ def compare_instrument(
         if off:
             rep.differs[name] = {"days": len(off), "first": off[0][0], "last": off[-1][0],
                                  "largest": max(abs(x / y - 1) if x is not None and y else math.inf for _, x, y in off)}
+            same = same_volume if name.startswith("volume") else same_price
+            if far := [d for d, x, y in off if not same(x, y)]:
+                rep.beyond[name] = len(far)
+    rep.beyond_open_close = sum(
+        1 for d in common
+        if not same_price(lab[d].open, st[d].open) or not same_price(lab[d].close, st[d].close)
+    )
     rep.after_membership = _days_after_membership(ref, rep.only_lab)
     if "close" in rep.differs:
         rep.scale = _one_scale([(getattr(lab[d], k), getattr(st[d], k)) for d in common for k in ("open", "close")])
@@ -359,31 +371,66 @@ def exceptions(result: dict[str, Any], accept: Accept) -> dict[str, list[str]]:
 
 
 def switch_blockers(result: dict[str, Any], accept: Accept = Accept()) -> list[str]:
-    """Why the research readers may not move to the store: they read open and close, so every
-    instrument must be there with the same days and exactly the same opens and closes.
+    """Why the research readers may not move to the store: they read open and close.
 
-    ``accept`` holds the owner's exceptions. One that would cover more instruments than its limit
-    covers none."""
-    out = []
+    Since N884 (ADR 0225) the comparison passes on T1, not on an exact match: an open or close
+    within the larger of $0.01 and 0.1% is the same, days held by one side only pass while at most
+    two a year are, and the switch goes ahead with 99.99% of the days the same and no instrument
+    with more than five that are not. Figures within tolerance are listed by ``tolerance_lines``.
+
+    ``accept`` holds the owner's exceptions (still honoured as given). One that would cover more
+    instruments than its limit covers none."""
+    out: list[str] = []
+    errors: list[str] = []
+    off: dict[str, int] = {}
+    days = 0
     limit = {"opens": accept.opens[1] if accept.opens else 0, "after_membership": accept.after_membership, "scaled": accept.scaled}
     covered = {k: set(names) if len(names) <= limit[k] else set() for k, names in exceptions(result, accept).items()}
     for r in result["reports"]:
         name = r["symbol"] or r["instrument_id"]
         if r["error"]:
-            out.append(f"{name}: {r['error']}")
+            errors.append(f"{name}: {r['error']}")
             continue
         late = r["after_membership"]
-        if (r["only_lab"] and name not in covered["after_membership"]) or r["only_store"]:
+        one_side = ([] if name in covered["after_membership"] else list(r["only_lab"])) + list(r["only_store"])
+        days += r["days_common"] + len(one_side)
+        n = 0
+        lines: list[str] = []
+        if one_side and not one_side_within(one_side):
+            n += len(one_side)
             note = f", more than {MEMBER_TAIL_DAYS} days after it left the index" if late else ""
-            out.append(f"{name}: {len(r['only_lab'])} days only in lab.bar{note}, {len(r['only_store'])} only in the store")
-        if name in covered["scaled"]:
-            continue
-        for figure in ("open", "close"):
-            if figure == "open" and name in covered["opens"]:
-                continue
-            if d := r["differs"].get(figure):
-                note = f", all by the ratio {r['scale']:.6f}" if r["scale"] is not None else ""
-                out.append(f"{name}: {figure} differs on {d['days']} days ({d['first']} to {d['last']}){note}")
+            lines.append(f"{name}: {len(r['only_lab'])} days only in lab.bar{note}, {len(r['only_store'])} only in the store")
+        if name not in covered["scaled"]:
+            beyond = r.get("beyond")
+            opens = name in covered["opens"]
+            for figure in ("open", "close"):
+                if figure == "open" and opens:
+                    continue
+                d = r["differs"].get(figure)
+                # A report from before N884 has no tolerance counts: every difference counts.
+                count = (d["days"] if beyond is None else beyond.get(figure, 0)) if d else 0
+                if count:
+                    note = f", all by the ratio {r['scale']:.6f}" if r["scale"] is not None else ""
+                    lines.append(f"{name}: {figure} differs beyond tolerance on {count} of {d['days']} days ({d['first']} to {d['last']}){note}")
+            if beyond is None:
+                n += max(r["differs"].get(f, {}).get("days", 0) for f in (("close",) if opens else ("open", "close")))
+            else:
+                n += beyond.get("close", 0) if opens else r.get("beyond_open_close", 0)
+        if n:
+            off[name] = n
+            out.extend(lines)
+    gate = price_gate(days, off)
+    return errors + ([] if gate.passed else out + [gate.line])
+
+
+def tolerance_lines(result: dict[str, Any]) -> list[str]:
+    """One line per instrument with figures that differ yet pass T1, for the log (N884)."""
+    out = []
+    for r in result["reports"]:
+        name = r["symbol"] or r["instrument_id"]
+        within = {f: d["days"] - r.get("beyond", {}).get(f, 0) for f, d in r["differs"].items()}
+        if any(within.values()):
+            out.append(f"{name}: within tolerance " + ", ".join(f"{f} {n} days" for f, n in within.items() if n))
     return out
 
 

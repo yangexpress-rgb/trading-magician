@@ -3,13 +3,23 @@ import {
   addDays,
   nyDate,
   STORE_BUSY_TEXT,
+  TOLERANCES,
+  tolerancesText,
   type MarketStoreActivity,
   type MarketStorePriceCheck,
   type MarketStorePriceCount,
 } from '@tm/domain';
 import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
 import { indexDays, MEMBERS_FROM, membersReport } from './index-days';
-import { checkDaily, mismatchText, nightlyPriceCheck, openBars, seriesText } from './compare-wide';
+import {
+  checkDaily,
+  gateOf,
+  mismatchText,
+  nightlyPriceCheck,
+  openBars,
+  seriesText,
+  withinBars,
+} from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
 import {
@@ -32,7 +42,7 @@ import {
 import { indicesBehind, pullIndexHistories } from './index-history';
 import { pullChainMirror } from './mirror';
 import type { StoreReadOptions } from './read';
-import { coveragePush, lastPriceCheck, type StoredPriceCheck } from './report';
+import { coveragePush, lastPriceCheck, recentWithin, type StoredPriceCheck } from './report';
 import {
   ingestOptionBars,
   listAll,
@@ -231,13 +241,24 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
   });
 }
 
-/** What the full daily check found: the bars compared, and the stocks with an unknown difference. */
+/**
+ * What the full daily check found: the bars compared, the stocks with a difference beyond T1's
+ * tolerance, and whether the check passes (N884): a command stops only when it does not.
+ */
 export interface EveryStockCheck {
   stocks: number;
   bars: number;
   reproduced: number;
   open: { symbol: string; bars: number }[];
+  /** Bars within tolerance, and T1's verdict in a line. */
+  within?: number;
+  passed?: boolean;
+  gate?: string;
 }
+
+/** Whether a command that ran the full check stops on it: a check from before N884 stops on any open stock. */
+export const everyStockStops = (c: Pick<EveryStockCheck, 'open' | 'passed'> | null | undefined) =>
+  !!c && (c.passed === undefined ? c.open.length > 0 : !c.passed);
 
 /**
  * Every stock's daily bars as the store works them out against Alpaca's, no request (N875): after a
@@ -246,13 +267,27 @@ export interface EveryStockCheck {
 export async function checkEveryStock(ctx: RunContext): Promise<EveryStockCheck> {
   const r = await checkDaily(ctx.sql, await scopeInstruments(ctx.sql), nyDate(ctx.now()));
   const open = [...openBars(r)].map(([symbol, bars]) => ({ symbol, bars }));
+  const gate = gateOf([r]);
+  const within = withinBars(r.mismatches);
   ctx.log(seriesText('Daily bars', r));
   ctx.log(
     open.length
-      ? `DIFFERS from Alpaca: ${open.map((o) => `${o.symbol} (${o.bars} bars)`).join(', ')}.`
-      : 'No stock differs from Alpaca, but for known ties.',
+      ? `${gate.passed ? 'Beyond tolerance, allowed by the pass rule' : 'DIFFERS from Alpaca'}: ${open
+          .slice(0, 50)
+          .map((o) => `${o.symbol} (${o.bars} bars)`)
+          .join(', ')}${open.length > 50 ? ` and ${open.length - 50} more` : ''}.`
+      : 'No stock differs from Alpaca beyond tolerance, but for known ties.',
   );
-  return { stocks: r.stocks, bars: r.bars, reproduced: r.reproduced, open };
+  ctx.log(`${gate.line} ${within} bars within tolerance. ${tolerancesText('t1')}`);
+  return {
+    stocks: r.stocks,
+    bars: r.bars,
+    reproduced: r.reproduced,
+    open,
+    within,
+    passed: gate.passed,
+    gate: gate.line,
+  };
 }
 
 /**
@@ -888,6 +923,7 @@ async function nightlyPrices(
       ...(ctx.minuteFrom ? { minuteFrom: ctx.minuteFrom } : {}),
       read: ctx.read ?? { rounding: { priceDecimals: null, roundVolume: true } },
       previous,
+      withinBefore: await recentWithin(ctx.sql, TOLERANCES.drift.nights),
     });
     const { daily, fiveMinute, failed } = r.check;
     ctx.log(
@@ -896,6 +932,11 @@ async function nightlyPrices(
           ? `5-minute bars ${fiveMinute.reproduced}/${fiveMinute.bars} over ${fiveMinute.stocks} stocks.`
           : `no 5-minute bars compared${failed ? ` (${failed})` : ''}.`),
     );
+    const tol = r.check.known?.tolerance;
+    if (tol) {
+      ctx.log(`  ${tol.line} ${tol.within} bars within tolerance; ${tol.rule}`);
+      if (tol.drift) ctx.log(`  ${tol.drift}`);
+    }
     // What counts first, then what is known (N865).
     const lines = [...r.mismatches].sort((a, b) => Number(!!a.known) - Number(!!b.known));
     for (const m of lines.slice(0, PRICE_LINES_MAX))

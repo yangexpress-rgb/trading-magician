@@ -15,7 +15,13 @@ store that changes meanwhile can't change them.
     python -m lab.stability --run-id <id> --change 0
 
 repeats a stored run and its reruns with no change, writes nothing to the store, and says whether
-every rerun equals the run and the run equals its stored ledger.
+every rerun equals the run and the run equals its stored ledger. Since N884 (ADR 0225) that
+comparison passes on T3, not on equal hashes: at least 99.9% of the trials equal the stored ledger
+(figures within T3's feature tolerance count as equal) and the same rules hold up in every rerun
+(each rule that holds up on one side has one on the other sharing at least half of the larger
+rule's trades, the measure of `shared`). Whether the hashes were equal is still said ("exact").
+The gate's own change of one part in a million and its four of five are its definition, not a
+comparison, and stay.
 """
 
 from __future__ import annotations
@@ -38,6 +44,8 @@ from typing import Any, Callable
 import numpy as np
 
 from .engine import Atom, Dataset, Ledger, atom_mask, run_discovery, thresholds
+from .tolerances import same_feature, share_line
+from .tolerances import settings as tolerance_settings
 
 RERUNS = 5
 CHANGE = 1e-6
@@ -83,6 +91,33 @@ def rule_mask(ds: Dataset, atoms: list[dict[str, Any]]) -> np.ndarray:
 def shared(a: np.ndarray, b: np.ndarray) -> float:
     """Trades both rules make, against the larger of the two."""
     return float((a & b).sum()) / max(int(a.sum()), int(b.sum()), 1)
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    """Two ledger figures equal within T3's feature tolerance; anything else equal as it is."""
+    if isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+        if isinstance(a, dict) and isinstance(b, dict):
+            return a.keys() == b.keys() and all(_same_value(a[k], b[k]) for k in a)
+        if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+            return len(a) == len(b) and all(_same_value(x, y) for x, y in zip(a, b))
+        return a == b
+    return same_feature(float(a), float(b))
+
+
+def same_trial(a: tuple[Any, ...], b: tuple[Any, ...]) -> bool:
+    """A trial as computed against one as stored, within T3 (N884)."""
+    return len(a) == len(b) and all(_same_value(x, y) for x, y in zip(a, b))
+
+
+def rules_match(ours: list[np.ndarray], theirs: list[np.ndarray], share: float | None = None) -> bool:
+    """Whether every rule that holds up on one side has one on the other that shares at least
+    ``share`` of the larger rule's trades (T3's discovery line, N884)."""
+    need = tolerance_settings()["t3"]["discoverySharedTrades"] if share is None else share
+    if len(ours) != len(theirs) and (not ours or not theirs):
+        return False
+    one = all(max((shared(a, b) for b in theirs), default=0.0) >= need for a in ours)
+    two = all(max((shared(b, a) for a in ours), default=0.0) >= need for b in theirs)
+    return one and two
 
 
 def held_up(tested: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -289,17 +324,33 @@ def compare(run_id: str, change: float) -> dict[str, Any]:
     normal = digest(result, ledger, ds.columns)
     rows = ledger_rows(ledger, ds.columns)
     answers = side_by_side(ds, settings, change, lambda done, total: None)
+    unlike = sum(a != tuple(b) for a, b in zip(rows, stored)) + abs(len(rows) - len(stored))
+    # N884: T3, not equal hashes. Trials within tolerance count as equal.
+    same = sum(same_trial(a, tuple(b)) for a, b in zip(rows, stored))
+    trials_ok, trials_line = share_line("trials", same, max(len(rows), len(stored)), tolerance_settings()["t3"]["discoverySameShare"])
+    own = [rule_mask(ds, c["atoms"]) for c in held_up(ledger.tested)]
+    rules = [rules_match(own, [rule_mask(ds, atoms) for atoms in a["holdUp"]]) for a in answers]
+    passed = trials_ok and all(rules)
+    exact = unlike == 0 and all(a["digest"] == normal for a in answers)
     return {
         "fingerprint": db.fingerprint(ds, spec),
         "trials": len(rows),
         "storedTrials": len(stored),
-        "trialsUnlikeStored": sum(a != tuple(b) for a, b in zip(rows, stored)) + abs(len(rows) - len(stored)),
+        "trialsUnlikeStored": unlike,
         "holdUp": len(held_up(ledger.tested)),
         "change": change,
         "digest": normal,
         "rerunDigests": [a["digest"] for a in answers],
         "rerunsEqual": sum(a["digest"] == normal for a in answers),
         "rerunsHoldUp": [len(a["holdUp"]) for a in answers],
+        "t3": {
+            "passed": passed,
+            "exact": exact,
+            "trialsSame": same,
+            "rerunsSameRules": sum(rules),
+            "line": f"{trials_line} The same rules hold up in {sum(rules)} of {len(rules)} reruns. "
+                    f"{'PASSES' if passed else 'STOPS'}; exact: {'yes' if exact else 'no'}.",
+        },
     }
 
 

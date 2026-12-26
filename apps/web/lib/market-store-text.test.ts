@@ -43,6 +43,27 @@ describe('Market data store words (N816)', () => {
       '1 bar with a price exactly between two values, which Alpaca rounded the other way',
       'CCEP on 2017-04-06: counted twice',
     ]);
+    expect(
+      knownDifferenceTexts({
+        ...check,
+        known: {
+          ties: 0,
+          accepted: [],
+          tolerance: {
+            within: 12,
+            allowed: 1,
+            passed: true,
+            line: 'PASSES on T1',
+            rule: 'T1',
+            drift: 'Drift: a note',
+          },
+        },
+      }),
+    ).toEqual([
+      '12 bars the same within the tolerance (a price within $0.01 or 0.1%, a volume within 1%)',
+      '1 bar beyond it that the pass rule allows (no stock over five, 99.99% the same)',
+      'Drift: a note',
+    ]);
   });
 
   it('says whether every index member has its own bars (N879)', () => {

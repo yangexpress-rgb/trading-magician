@@ -225,3 +225,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0221](0221-ml-host-silent-alert.md)                                | Telling the admin when the ML host goes silent before a scheduled run (N810)                                                          |
 | [0222](0222-index-outlook-released-once.md)                         | Daily index outlook: each row released once, before the period it describes (N811)                                                    |
 | [0223](0223-studio-local-market-data-store.md)                      | One local market-data store on the Mac Studio, fed by Alpaca, for all back tests and ML (N813)                                        |
+| [0225](0225-comparison-tolerances.md)                               | Comparisons pass on a tolerance, not an exact match (N884)                                                                            |

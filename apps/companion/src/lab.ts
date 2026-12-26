@@ -23,6 +23,7 @@ import {
   nyDate,
   regularSession,
   rowDifferences,
+  sameFeature,
   sameBasis,
   sp500ChangesDue,
   tradingDays,
@@ -1348,7 +1349,8 @@ async function runChecks(
         const want = app ? app.toNumber() : NaN;
         const got = num(v[k]);
         compared++;
-        if (rowDifferences([want], [got], 1e-5).length > 0) {
+        // N884: T3's feature tolerance, never stricter than the check's own 1e-5 before it.
+        if (rowDifferences([want], [got], 1e-5).length > 0 && !sameFeature(want, got)) {
           mismatched++;
           parityNames.push(`${p.symbol} ${s.days[i]} ${c.key}`);
         }

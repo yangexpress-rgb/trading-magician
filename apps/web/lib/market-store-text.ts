@@ -130,5 +130,25 @@ export function knownDifferenceTexts(p: MarketStorePriceCheck): string[] {
       : []),
     ...accepted.map((a) => `${a.symbol} on ${a.day}: ${a.why}`),
     ...(p.members?.known ?? []).map((s) => `${memberStayText(s)}. ${s.why}`),
+    ...toleranceTexts(p),
+  ];
+}
+
+/** N884: bars the same within the tolerance, those the pass rule allows, and a drift note. */
+function toleranceTexts(p: MarketStorePriceCheck): string[] {
+  const t = p.known?.tolerance;
+  if (!t) return [];
+  return [
+    ...(t.within > 0
+      ? [
+          `${count(t.within)} ${t.within === 1 ? 'bar' : 'bars'} the same within the tolerance (a price within $0.01 or 0.1%, a volume within 1%)`,
+        ]
+      : []),
+    ...(t.allowed > 0
+      ? [
+          `${count(t.allowed)} ${t.allowed === 1 ? 'bar' : 'bars'} beyond it that the pass rule allows (no stock over five, 99.99% the same)`,
+        ]
+      : []),
+    ...(t.drift ? [t.drift] : []),
   ];
 }

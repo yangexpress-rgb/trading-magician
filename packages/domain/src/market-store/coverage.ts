@@ -127,6 +127,21 @@ export const MarketStorePriceCheck = z.object({
     .object({
       ties: z.number().int().min(0),
       accepted: z.array(z.object({ symbol: text(40).min(1), day, why: text(200) })).max(20),
+      /**
+       * N884 (ADR 0225): figures within T1's tolerance, the bars beyond it that the pass rule still
+       * allows, whether the check passed, the rule used, and a drift note when tonight's count is
+       * more than twice the average of the seven nights before (a note, not a stop).
+       */
+      tolerance: z
+        .object({
+          within: z.number().int().min(0),
+          allowed: z.number().int().min(0),
+          passed: z.boolean(),
+          line: text(400),
+          rule: text(400),
+          drift: text(300).nullable(),
+        })
+        .optional(),
     })
     .optional(),
   /**

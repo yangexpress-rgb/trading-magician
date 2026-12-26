@@ -177,6 +177,19 @@ export async function lastPriceCheck(sql: Sql): Promise<StoredPriceCheck | null>
   return row?.prices ?? null;
 }
 
+/**
+ * Bars within tolerance on the last `nights` price checks, oldest first (N884): the drift note's
+ * baseline. Checks from before N884 carry no count and are left out.
+ */
+export async function recentWithin(sql: Sql, nights: number): Promise<number[]> {
+  const rows = await sql<{ within: string | null }[]>`
+    SELECT detail->'prices'->'check'->'known'->'tolerance'->>'within' AS within
+      FROM store.store_version
+     WHERE status = 'done' AND detail ? 'prices'
+     ORDER BY version DESC LIMIT ${nights}`;
+  return rows.flatMap((r) => (r.within === null ? [] : [Number(r.within)])).reverse();
+}
+
 /** The coverage summary for the app (`market_store_coverage`), from the finished store version. */
 export async function coveragePush(
   sql: Sql,

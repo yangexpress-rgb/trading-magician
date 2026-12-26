@@ -7,6 +7,13 @@ import {
   type MarketStorePriceCheck,
   type MarketStorePriceCount,
   type MarketStorePriceDifference,
+  driftNote,
+  oneSideWithin,
+  priceGate,
+  samePrice,
+  sameVolume,
+  tolerancesText,
+  type PriceGate,
 } from '@tm/domain';
 import { adjustBars, rawToVendor, type Adjustment, type StoredBar, type VendorBar } from './adjust';
 import type { Sql } from './db';
@@ -27,7 +34,10 @@ import type { IntradayVendor } from './vendor';
  *    rounded by the same code) against Alpaca's own adjusted 5Min bars, asked now.
  *
  * `compare --wide` runs both over the whole store and a fixed choice of stocks; the nightly update
- * runs the daily one on every stock (N875) and the other on a sample that moves. Prices and volume must be equal to the last digit.
+ * runs the daily one on every stock (N875) and the other on a sample that moves. Since N884 (ADR
+ * 0225) a figure passes within T1 of `@tm/domain`'s tolerances: a price within the larger of $0.01
+ * and 0.1%, a volume within 1%, at most two days a year held by one side only; the check passes with
+ * 99.99% of bars the same and no stock with more than five that are not (`gateOf`).
  * VWAP and trade counts are counted apart: no back test reads them. So are 5-minute bars outside
  * the regular session, which the app never uses. It reads; it writes nothing to the store.
  */
@@ -57,8 +67,11 @@ export interface Mismatch {
   field: 'o' | 'h' | 'l' | 'c' | 'v' | 'bar';
   alpaca: number | null;
   store: number | null;
-  /** Why the difference is known and raises no alert (N865); absent for every other one. */
-  known?: 'tie' | 'accepted';
+  /**
+   * Why the difference is known and raises no alert (N865); absent for every other one. A figure
+   * within T1's tolerance is `tolerance` (N884): the same, counted apart.
+   */
+  known?: 'tie' | 'accepted' | 'tolerance';
 }
 
 /**
@@ -97,6 +110,46 @@ function markKnown(list: Mismatch[], from: number, exact: ReadonlyMap<number, Ve
   }
 }
 const byTime = (bars: readonly VendorBar[]) => new Map(bars.map((b) => [Date.parse(b.t), b]));
+
+/**
+ * Marks figures within T1 (N884): a price or volume close enough, and the bars of a stock held by
+ * one side only while at most two days a year are. Ties and accepted bars keep their own mark.
+ */
+export function markTolerance(list: Mismatch[], from = 0): void {
+  const oneSide = new Map<string, Mismatch[]>();
+  for (const m of list.slice(from)) {
+    if (m.known) continue;
+    if (m.field === 'bar') {
+      const key = `${m.symbol}|${m.series}|${m.adjustment}`;
+      oneSide.set(key, [...(oneSide.get(key) ?? []), m]);
+    } else if (m.alpaca !== null && m.store !== null) {
+      const same = m.field === 'v' ? sameVolume(m.alpaca, m.store) : samePrice(m.alpaca, m.store);
+      if (same) m.known = 'tolerance';
+    }
+  }
+  for (const bars of oneSide.values())
+    if (oneSideWithin(bars.map((m) => nyDate(new Date(m.t)))))
+      for (const m of bars) m.known = 'tolerance';
+}
+
+/** T1's pass rule over a check's bars: 99.99% the same, no stock with more than five that are not. */
+export function gateOf(parts: readonly Pick<SeriesResult, 'bars' | 'mismatches'>[]): PriceGate {
+  const off = new Map<string, number>();
+  for (const p of parts)
+    for (const [symbol, bars] of openBars(p)) off.set(symbol, (off.get(symbol) ?? 0) + bars);
+  return priceGate(
+    parts.reduce((a, p) => a + p.bars, 0),
+    off,
+  );
+}
+
+/** Figures within tolerance, counted by bar. */
+export const withinBars = (mismatches: readonly Mismatch[]): number =>
+  new Set(
+    mismatches
+      .filter((m) => m.known === 'tolerance')
+      .map((m) => `${m.symbol}|${m.series}|${m.adjustment}|${m.t}`),
+  ).size;
 
 /** A stock with a bar that differs (N855): every one of them, however many figures differ. */
 export interface StockOff {
@@ -325,7 +378,7 @@ export async function checkDaily(
           }),
           (t) => changed[adjustment].has(dayOf.get(t) ?? ''),
         );
-        if (tally.result.mismatches.length > seen)
+        if (tally.result.mismatches.length > seen) {
           markKnown(
             tally.result.mismatches,
             seen,
@@ -333,6 +386,8 @@ export async function checkDaily(
               adjustBars(raw, own, adjustment, asOf, { priceDecimals: null, roundVolume: true }),
             ),
           );
+          markTolerance(tally.result.mismatches, seen);
+        }
       }
       if (!compared) tally.result.notHeld.push(i.symbol);
     }
@@ -485,8 +540,10 @@ export async function checkFiveMinute(
         (t) => changed[adjustment].has(nyDayOf(t)),
         inRegularSession,
       );
-      if (tally.result.mismatches.length > seen)
+      if (tally.result.mismatches.length > seen) {
         markKnown(tally.result.mismatches, seen, byTime(await read(unrounded)));
+        markTolerance(tally.result.mismatches, seen);
+      }
     }
   }
   return tally.done();
@@ -743,6 +800,8 @@ export async function nightlyPriceCheck(
     minuteFrom?: string;
     read: StoreReadOptions;
     previous: Pick<NightlyResult, 'check' | 'again'> | null;
+    /** Bars within tolerance on the nights before, oldest first, for the drift note (N884). */
+    withinBefore?: readonly number[];
   },
 ): Promise<NightlyResult> {
   const night = Math.floor(Date.parse(input.asOf) / 86_400_000);
@@ -779,13 +838,19 @@ export async function nightlyPriceCheck(
     }
   }
   const mismatches = [...daily.mismatches, ...(five?.mismatches ?? [])];
-  const open = mismatches.filter((m) => !m.known);
+  // T1 (N884): a check that passes raises nothing; what lies beyond a figure's tolerance but within
+  // the pass rule (no stock over five bars, 99.99% the same) is counted as allowed and logged.
+  const gate = gateOf([daily, ...(five ? [five] : [])]);
+  const beyond = mismatches.filter((m) => !m.known);
+  const open = gate.passed ? [] : beyond;
   const known = mismatches.filter((m) => m.known);
+  const within = withinBars(mismatches);
   const off = new Set(five?.mismatches.filter((m) => !m.known).map((m) => m.symbol));
   const wrong = five
     ? samples.filter((s) => off.has(s.symbol)).map(({ symbol, from, to }) => ({ symbol, from, to }))
     : // Not asked tonight: what differed before still counts as differing.
       again;
+  // Not asked tonight: what differed beyond tolerance before still counts.
   const kept = five ? [] : before.filter((d) => d.series === '5m');
   const differences = [...summarise(open), ...kept];
   return {
@@ -802,6 +867,14 @@ export async function nightlyPriceCheck(
             (m) => m.known === 'accepted' && m.symbol === a.symbol && m.t.startsWith(a.day),
           ),
         ).map((a) => ({ symbol: a.symbol, day: a.day, why: a.why })),
+        tolerance: {
+          within,
+          allowed: gate.passed ? summarise(beyond).reduce((a, d) => a + d.bars, 0) : 0,
+          passed: gate.passed,
+          line: gate.line.slice(0, 400),
+          rule: tolerancesText('t1').slice(0, 400),
+          drift: driftNote(within, input.withinBefore ?? [])?.slice(0, 300) ?? null,
+        },
       },
       failed,
     },

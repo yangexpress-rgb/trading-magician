@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareFiveMinute, emptyStudy, recommendFive } from './compare-5m';
+import { compareFiveMinute, emptyStudy, exactFive, gateFive, recommendFive } from './compare-5m';
 import {
   aggregateBars,
   canonicalT,
@@ -285,7 +285,7 @@ describe('options backfill units (N818)', () => {
 });
 
 describe('compare-5m and the plan (N818)', () => {
-  it('recommends the built bars only when every field matches Alpaca', () => {
+  it('recommends the built bars only when every field matches; reports T1 beside it (N884)', () => {
     const built = aggregateBars([row('2024-06-10T13:30:00Z', 1, 2, 1, 2, 10, 1.5, 2)], 5);
     const same = compareFiveMinute(
       'X',
@@ -301,7 +301,26 @@ describe('compare-5m and the plan (N818)', () => {
       emptyStudy(),
     );
     expect(off.differing.vw).toBe(1);
+    // A choice of source stays exact; the VWAP is within T1 all the same.
     expect(recommendFive(off)).toBe('stored');
+    expect(gateFive(off).passed).toBe(true);
+    expect(exactFive(off)).toBe(false);
+    expect(exactFive(same)).toBe(true);
+    const near = compareFiveMinute(
+      'X',
+      [{ t: '2024-06-10T13:30:00Z', o: 1, h: 2, l: 1, c: 2.01, v: 10, n: 2, vw: 1.5 }],
+      built,
+      emptyStudy(),
+    );
+    expect(gateFive(near).passed).toBe(true); // one cent: within T1
+    const far = compareFiveMinute(
+      'X',
+      [{ t: '2024-06-10T13:30:00Z', o: 1, h: 2, l: 1, c: 2.02, v: 10, n: 2, vw: 1.5 }],
+      built,
+      emptyStudy(),
+    );
+    // Beyond T1 on one bar of one bar compared: under 99.99% the same.
+    expect(gateFive(far).passed).toBe(false);
   });
 
   it('estimates scope (b) without a request', () => {

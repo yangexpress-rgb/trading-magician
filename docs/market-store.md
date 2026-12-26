@@ -420,7 +420,13 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
 ## Checking the adjusted prices (N849)
 
 Alpaca's rounding rule (N843) was measured, not published, so it is checked against Alpaca, bar by
-bar. Prices and volume must be equal to the last digit.
+bar. Since N884 (ADR 0225, the owner's decision of 2026-12-26) the check passes on **T1's
+tolerance**, not on an exact match: a price within the larger of $0.01 and 0.1%, a volume within 1%,
+at most two days a year held by one side only; the whole check passes with at least 99.99% of the bars
+the same and no stock with more than five that are not (the second line stops a fault like LLL's,
+2,354 bars of one stock at 1/15 of the price, 0.03% of all bars). The numbers are in
+`packages/domain/src/tolerances/tolerances.json` (see `docs/tolerances.md`); each report prints the
+rule it used and whether the comparison was exact.
 
 ```bash
 pnpm --filter @tm/market-store cli compare --wide            # both checks below
@@ -438,8 +444,15 @@ It prints the counts per price range and writes every differing figure to
 `compare-wide-<time>.csv` in the log folder (the daily list ends at 500,000 figures).
 `compare-wide-<time>-stocks.csv` names every stock that differs, however long that list is: how many
 of its bars, the largest price difference in percent and when. A missing factor shows there as
-percents, a rounding difference as hundredths of one (N855). Exit code 0 means all equal, 2 means a difference or a
-sampled stock the store does not hold. It changes nothing in the store.
+percents, a rounding difference as hundredths of one (N855). Exit code 0 means the check passes on
+T1 (`PASSES on T1 …`, with `exact: yes|no`), 2 means it stops or a sampled stock the store does not
+hold. It changes nothing in the store. The full check after `update`, `factors`, `sources --apply`
+and `tickers --split` (exit 2) and the nightly alert follow the same rule: a check that passes raises
+nothing; the nightly report counts the bars within tolerance and the bars beyond it that the rule
+allows, and notes drift when tonight's count is more than twice the average of the seven nights
+before (a note, not a stop). Index members (`compare --index-days`, the nightly member check):
+prices and volume on T1; a membership's missing days, days only the store has and days its company
+counts twice pass while at most two a year are; another company's prices still stop.
 
 `compare --wide --refit` runs the daily part with every factor worked out anew by the version that
 runs it, in memory. So a change to the factors is measured on every stock before it is installed. It
@@ -688,7 +701,8 @@ tm-companion lab-bars compare --symbols SPY,QQQ,AAPL,KO,NVDA,GE,MMM --out ~/tm-l
 tm-companion lab-bars compare --out ~/tm-lab-bars-compare-all.json
 ```
 
-`compare` changes nothing in either database. It compares every figure of every day exactly, and
+`compare` changes nothing in either database. It compares every figure of every day, counts per
+figure the days beyond T1's tolerance (N884) apart from those within it, and
 per instrument says **identical**, **prices identical, volume differs**, **explained by
 re-adjustments** (at the store's ex-dates the factor `lab.bar` implies is **not applied in lab.bar**
 or **differs**), **unexplained differences** or **not in the store**, with the days only one side
@@ -703,9 +717,11 @@ tm-companion lab-bars switch lab     # back to lab.bar
 ```
 
 `switch store` first compares every instrument the research readers ask for (the stocks with ML
-feature rows as index members). It switches only when each is in the store, holds the same days and
-has the same open and close, the two figures those readers use; otherwise it says "Not switched",
-names what differs and changes nothing. Each exception is the
+feature rows as index members). Since N884 it switches when the comparison passes on T1: opens and
+closes (the two figures those readers use) within the larger of $0.01 and 0.1%, days held by one side
+only at most two a year, 99.99% of the days the same and no instrument with more than five that are
+not; otherwise it says "Not switched", names what differs beyond tolerance and changes nothing. New
+exceptions of the kinds below should no longer be needed; those given stay. Each exception is the
 owner's word, for at most so many stocks, which are listed; one that would cover more covers none:
 
 - `--accept-opens 2021-10-25:41` (given 2026-12-25): opens may differ on that day alone. Alpaca
