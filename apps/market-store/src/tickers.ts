@@ -1,9 +1,16 @@
 import { addDays, nyDate } from '@tm/domain';
+import type { MadeWorse } from './compare-wide';
 import { lastFinalDay, refreshCoverage } from './coverage';
 import { closeBatch, closeVersion, openBatch, openVersion, type Sql } from './db';
 import { recomputeFactors } from './ingest';
 import { nyDayStart, SERIES } from './intraday';
-import { publishCoverage, withRunLock, type RunContext } from './run';
+import {
+  checkEveryStock,
+  publishCoverage,
+  withRunLock,
+  type EveryStockCheck,
+  type RunContext,
+} from './run';
 import {
   findGaps,
   findQuickChanges,
@@ -236,7 +243,9 @@ export async function splitTicker(
 /**
  * `tickers --split`: checks every gap and splits those that Alpaca's records show to be another
  * company, then works out the factors and coverage of both sides. Gaps already split are not
- * found again, so it can be run again. Bars read by ticker (back tests) do not change.
+ * found again, so it can be run again. Bars read by ticker (back tests) do not change. A ticker
+ * whose new factors fit Alpaca's bars worse keeps the ones it had, and every stock is checked before
+ * the version ends (N875).
  */
 export async function splitReusedTickers(ctx: RunContext, symbols?: readonly string[]) {
   return withRunLock(ctx.sql, async () => {
@@ -246,7 +255,14 @@ export async function splitReusedTickers(ctx: RunContext, symbols?: readonly str
     const wanted = check.checked
       .filter((c) => c.verdict === 'reused')
       .sort((a, b) => (a.first < b.first ? -1 : a.first > b.first ? 1 : 0));
-    if (wanted.length === 0) return { ...check, version: null, splits: [] as SplitResult[] };
+    if (wanted.length === 0)
+      return {
+        ...check,
+        version: null,
+        splits: [] as SplitResult[],
+        everyStock: null as EveryStockCheck | null,
+        keptFormer: [] as MadeWorse[],
+      };
     const version = await openVersion(
       sql,
       'recompute',
@@ -258,7 +274,12 @@ export async function splitReusedTickers(ctx: RunContext, symbols?: readonly str
       for (const c of wanted) splits.push(await splitTicker(sql, c, version));
       const source = { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed };
       const instrumentIds = [...new Set(splits.map((s) => s.holder))];
-      await recomputeFactors(sql, { ...source, asOf: nyDate(ctx.now()), instrumentIds }, ctx.log);
+      const { keptFormer } = await recomputeFactors(
+        sql,
+        { ...source, asOf: nyDate(ctx.now()), instrumentIds },
+        ctx.log,
+      );
+      const everyStock = await checkEveryStock(ctx);
       const [read] = await sql<{ through: string | null }[]>`
         SELECT min(wanted_to)::text AS through FROM store.coverage
          WHERE series = 'bar_1d' AND instrument_id IN ${sql(instrumentIds)}`;
@@ -268,10 +289,10 @@ export async function splitReusedTickers(ctx: RunContext, symbols?: readonly str
         through: read?.through ?? lastFinalDay(ctx.now()),
         instrumentIds,
       });
-      await closeVersion(sql, version, 'done', { splits });
+      await closeVersion(sql, version, 'done', { splits, everyStock, keptFormer });
       ctx.log(`${splits.length} reused tickers split: ${splits.map((s) => s.symbol).join(', ')}.`);
       await publishCoverage(ctx);
-      return { ...check, version, splits };
+      return { ...check, version, splits, everyStock, keptFormer };
     } catch (e) {
       await closeVersion(sql, version, 'failed', {
         error: e instanceof Error ? e.message : String(e),

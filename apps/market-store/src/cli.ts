@@ -498,7 +498,7 @@ async function main(argv: string[]): Promise<number> {
           ...(symbols?.length ? { symbols } : {}),
         });
         out(`Store version ${r.version} done.`);
-        return 0;
+        return r.check.open.length || r.factors.keptFormer.length ? 2 : 0;
       });
     }
     case 'backfill-minute': {
@@ -759,7 +759,13 @@ async function main(argv: string[]): Promise<number> {
         const ctx = await runContext(e, sql, true);
         const r = f.has('split')
           ? await splitReusedTickers(ctx, symbols)
-          : { ...(await checkTickers(ctx, symbols)), version: null, splits: [] };
+          : {
+              ...(await checkTickers(ctx, symbols)),
+              version: null,
+              splits: [],
+              everyStock: null,
+              keptFormer: [],
+            };
         const of = (v: string) => r.checked.filter((c) => c.verdict === v);
         out(
           `${r.checked.length} stretches of more than 20 sessions without a trade in ` +
@@ -789,7 +795,7 @@ async function main(argv: string[]): Promise<number> {
                 `(${s.dailyBars} daily bars, ${s.actions} actions), instrument ${s.holder} the one since`,
             );
         }
-        return 0;
+        return r.everyStock?.open.length || r.keptFormer.length ? 2 : 0;
       });
     }
     case 'status': {

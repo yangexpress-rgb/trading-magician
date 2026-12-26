@@ -7,7 +7,7 @@ import {
   type MarketStorePriceCount,
 } from '@tm/domain';
 import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
-import { mismatchText, nightlyPriceCheck } from './compare-wide';
+import { checkDaily, mismatchText, nightlyPriceCheck, openBars, seriesText } from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
 import {
@@ -16,6 +16,7 @@ import {
   ingestCorporateActions,
   ingestDailyBars,
   ingestListings,
+  keptText,
   recomputeFactors,
   lineageRow,
 } from './ingest';
@@ -194,6 +195,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
         { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: today },
         ctx.log,
       );
+      const check = await checkEveryStock(ctx);
       const coverage = await refreshCoverage(ctx.sql, {
         version,
         vendor: ctx.vendor.vendor,
@@ -208,6 +210,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
         auctions,
         actions: { requests: actions.requests, rows: actions.actions },
         factors,
+        check,
         coverage,
       };
       await closeVersion(ctx.sql, version, 'done', detail);
@@ -224,6 +227,30 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
       throw e;
     }
   });
+}
+
+/** What the full daily check found: the bars compared, and the stocks with an unknown difference. */
+export interface EveryStockCheck {
+  stocks: number;
+  bars: number;
+  reproduced: number;
+  open: { symbol: string; bars: number }[];
+}
+
+/**
+ * Every stock's daily bars as the store works them out against Alpaca's, no request (N875): after a
+ * ticker split and after a backfill, before their version ends.
+ */
+export async function checkEveryStock(ctx: RunContext): Promise<EveryStockCheck> {
+  const r = await checkDaily(ctx.sql, await scopeInstruments(ctx.sql), nyDate(ctx.now()));
+  const open = [...openBars(r)].map(([symbol, bars]) => ({ symbol, bars }));
+  ctx.log(seriesText('Daily bars', r));
+  ctx.log(
+    open.length
+      ? `DIFFERS from Alpaca: ${open.map((o) => `${o.symbol} (${o.bars} bars)`).join(', ')}.`
+      : 'No stock differs from Alpaca, but for known ties.',
+  );
+  return { stocks: r.stocks, bars: r.bars, reproduced: r.reproduced, open };
 }
 
 /**
@@ -502,6 +529,7 @@ export async function updateNightly(ctx: RunContext) {
         { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: today },
         ctx.log,
       );
+      for (const k of factors.keptFormer) errors.push(keptText(k));
       // A ticker that may have changed hands is told, not split: `tickers --check` asks (N837).
       const gaps = await unsettledGaps(ctx.sql);
       if (gaps.length)
