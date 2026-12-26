@@ -25,6 +25,7 @@ from lab import bars as lb
 from lab.bars import adjust as ad
 from lab.bars import seals as sl
 from lab.bars import settings as st
+from lab.bars import sources as sr
 from lab.bars import spinoff as sp
 from lab.bars.compare import compare_instrument, run_compare
 
@@ -227,6 +228,30 @@ def test_the_spinoff_repair_is_lab_ts_s() -> None:
     assert sp.breaks([100.0, 10.0], [100.0, 10.0]) == []  # a real split's raw move
     assert sp.breaks([250.0, 50.0], [50.0, None]) == []
     assert sp.breaks([125.0, 47.0], [50.0, 47.0]) == []  # 2.5 times: no whole multiple
+
+
+def test_members_under_several_tickers_join_as_lab_ts_joins_them() -> None:
+    def bar(day: str, close: float, raw: float) -> lb.LabBar:
+        return lb.LabBar("x", day, close, close, close, close, 100.0, raw, 100.0)
+
+    old, new = [bar("2017-06-30", 40.0, 50.0)], [bar("2017-07-05", 30.0, 33.0)]
+    for join, m, volume in (("continue", 30 / 33 / (40 / 50), 100.0), (17.5, 30 / 33 / (40 / 50) * ((50 - 17.5) / 50), 100.0),
+                            ("flat", 30 / 40, 100 * (1 / (30 / 40)))):
+        got = sr.joined([list(old), list(new)], [lb.Segment("BHI", "2017-07-05", join), lb.Segment("BKR")])
+        assert (got[0].close, got[0].volume, got[0].close_raw) == (40.0 * m, volume, 50.0), join
+        assert got[1] == new[0]
+    assert sr.joined([[], list(new)], [lb.Segment("BHI", "2017-07-05"), lb.Segment("BKR")]) == new
+
+
+def test_a_history_ends_and_starts_where_lab_ts_ends_and_starts_it() -> None:
+    days = ["2016-01-04", "2016-01-05", "2016-06-01", "2016-06-02", "2017-01-03"]
+    bars = [lbar("x", d, 10.0, 10.0) for d in days]
+    kept = lambda **k: [b.day for b in sr.as_lab_ts(lb.Ref("x", "XX", **k), bars)]  # noqa: E731
+    assert kept() == days
+    assert kept(cut_after="2016-06-01") == days[:3]
+    assert kept(member_from="2016-05-15") == days[2:]  # another company until January, and this one joined in May
+    assert kept(member_from="2016-01-04") == days  # a gap long after it joined is its own
+    assert kept(member_from="2016-05-15", market=True) == days
 
 
 # ---------------------------------------------------------------------------
@@ -645,7 +670,7 @@ def test_the_switch_moves_the_readers_only_on_an_exact_match(dbs, tmp_path: Path
     before = settings.read_text()
     assert main(["switch", "store"]) == 3  # no instrument read by research: nothing to compare
     with psycopg.connect(lab_url, autocommit=True) as lc:
-        lc.execute("insert into lab.ml_feature values (%s, '2024-12-20')", (U_AAA,))
+        lc.execute("insert into lab.ml_feature values (%s, '2024-12-20'), (%s, '2024-12-20')", (U_AAA, U_SPY))  # SPY is context: not read
         # lab.bar has not applied the last dividend: one close differs, and nothing moves.
         assert main(["switch", "store"]) == 3
         out = capsys.readouterr().out
@@ -692,3 +717,25 @@ def test_a_spinoff_adjusted_as_a_split_reads_as_lab_ts_repairs_it(dbs) -> None:
     after = store_close("2024-12-30")
     assert by["2024-12-27"].close == pytest.approx(after, rel=1e-12) and by["2024-12-27"].volume == 6000.0
     assert (by["2024-12-30"].close, by["2024-12-30"].volume) == (after, 1000.0)
+
+
+@needs_db
+def test_a_former_member_is_read_by_its_tickers_and_cut_after_it_left(dbs) -> None:
+    import psycopg
+
+    lab_url, store_url = dbs
+    source = json.dumps([{"ticker": "OLDCO", "until": "2024-12-30"}, {"ticker": "TLT"}])
+    with psycopg.connect(lab_url, autocommit=True) as lc, psycopg.connect(store_url, autocommit=True) as sc:
+        lc.execute("update lab.former_member set member_to = '2024-09-22', source = %s where symbol = 'OLDCO'", (source,))
+        (ref,) = lb.lab_refs(lc, [U_OLD])
+        assert (ref.cut_after, ref.member_from) == ("2024-12-31", "2016-01-04")
+        assert ref.segments == (lb.Segment("OLDCO", "2024-12-30"), lb.Segment("TLT"))
+        sc.execute("update store.bar_1d_adj set c = c * 2 where symbol = 'TLT'")  # the later ticker on another scale
+        rows = lb.read_daily(lb.MarketStoreSource(sc, ad.Rounding(), AS_OF), "evaluate", [ref], "2024-12-20", "2025-01-01").rows
+        assert [r.day for r in rows] == [d for d in DAYS if d <= "2024-12-31"]
+        by = {r.day: r.close for r in rows}
+        assert by["2024-12-30"] == 2 * store_close("2024-12-30")
+        assert by["2024-12-27"] == pytest.approx(2 * store_close("2024-12-27"), rel=1e-4)
+        lc.execute("update lab.former_member set source = %s where symbol = 'OLDCO'", (json.dumps([{"ticker": "GONE"}]),))
+        with pytest.raises(lb.NotInStoreError, match="GONE"):
+            lb.read_daily(lb.MarketStoreSource(sc, ad.Rounding(), AS_OF), "train", lb.lab_refs(lc, [U_OLD]), "2024-12-20", "2024-12-31")

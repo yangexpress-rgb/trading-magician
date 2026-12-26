@@ -540,10 +540,15 @@ every reader keeps reading `lab.bar` exactly as before.
   close, volume; raw close and raw volume), keyed by the lab's instrument ids: the app's id where
   the store has it, else the symbol the lab priced it under (former members and context tickers
   have local ids in the lab). A stock's zero-volume day is no bar, as in `lab.ts`; an instrument
-  `lab.bar_state` keeps split-only stays split-only. Adjusted prices are computed exactly as the
-  store computes them (a port of `factors.ts`/`adjust.ts` at 40 digits, half-up, then the store's
-  `priceDecimals`), checked against golden cases that `src/ml-fixtures.test.ts` holds equal to the
-  store's own code. A symbol the store lacks is refused, never answered empty. Intraday bars are
+  `lab.bar_state` keeps split-only stays split-only. Adjusted prices are Alpaca's own adjusted
+  bars as the store holds them (N866; `store.bar_1d_adj`), with what the companion does to them:
+  spin-offs scaled out (`lab-spinoff.ts`), a former member cut 100 days after it left, a ticker's
+  earlier company dropped, a member priced under several tickers joined (`lab-former.ts`). A day
+  held raw without its adjusted bar is refused. Intraday bars are still raw bars times factors (a
+  port of `factors.ts`/`adjust.ts` at 40 digits, half-up, then the store's `priceDecimals`), checked
+  against golden cases that `src/ml-fixtures.test.ts` holds equal to the store's own code. The
+  universe holds the few former tickers only Pattern Lab reads (BHI, CBS, CDAY, COG, LB, PSKY, TSO,
+  XLC, XLRE). A symbol the store lacks is refused, never answered empty. Intraday bars are
   read once the store holds them (migration 2, N818), sealed by their New York day.
 - **The 2025 seals are in the readers** (ADR 0223 decision 8). Every read names its purpose, and
   the window is cut before the query runs:
@@ -569,44 +574,37 @@ every reader keeps reading `lab.bar` exactly as before.
 
 ### Before switching: the parity check (on the Studio)
 
-From the companion's checkout, with the store running (`pnpm --filter @tm/market-store cli start`
-in `~/tm-market-store`) and the companion's research database address in `DATABASE_URL` (the one
-the companion passes its `lab` jobs):
+With the store running, from the companion's checkout:
 
 ```sh
-cd "<companion checkout>/apps/ml-trainer"
-python -m lab.bars status
-python -m lab.bars compare --symbols SPY,QQQ,AAPL,KO,NVDA,GE,MMM --out ~/tm-lab-bars-compare-sample.json
-python -m lab.bars compare --out ~/tm-lab-bars-compare-all.json
+tm-companion lab-bars status
+tm-companion lab-bars compare --symbols SPY,QQQ,AAPL,KO,NVDA,GE,MMM --out ~/tm-lab-bars-compare-sample.json
+tm-companion lab-bars compare --out ~/tm-lab-bars-compare-all.json
 ```
 
-`compare` changes nothing in either database. Per instrument it reports the days held by one
-side only, raw closes that differ (a vendor correction, not an adjustment), adjusted closes beyond
-one unit of the store's rounding, and at each of the store's ex-dates the factor `lab.bar`
-implies beside the store's: **same**, **not applied in lab.bar** (an ex-date after `lab.bar`'s
-download), or **differs** (a re-adjustment, e.g. a corrected dividend or a spin-off `lab.ts`
-scaled as a split), with the store's dated re-adjustments since. Expected: every instrument
-"identical", "identical within rounding" or "explained by re-adjustments"; anything "unexplained"
-is looked at before switching. It prints no prices; the JSON file holds days, counts and factors.
+`compare` changes nothing in either database. It compares every figure of every day exactly, and
+per instrument says **identical**, **prices identical, volume differs**, **explained by
+re-adjustments** (at the store's ex-dates the factor `lab.bar` implies is **not applied in lab.bar**
+or **differs**), **unexplained differences** or **not in the store**, with the days only one side
+holds. The first lines count the verdicts and the days that differ per figure. It prints no prices;
+the JSON file holds days, counts and factors.
 
 ### Switching (the owner's go, after the parity check)
 
-The switch is `lab-bars.json` in the companion's folder
-(`~/Library/Application Support/Trading Magician Companion/lab-bars.json`). Research only:
-
 ```sh
-printf '{"bar_source": "market_store", "outlook_bar_source": "lab"}\n' \
-  > ~/Library/Application\ Support/Trading\ Magician\ Companion/lab-bars.json
+tm-companion lab-bars switch store   # research readers only
+tm-companion lab-bars switch lab     # back to lab.bar
 ```
 
-The outlook runs as well, only once their own parity check is accepted:
+`switch store` first compares every instrument the research readers ask for (the stocks with ML
+feature rows as index members). It switches only when each is in the store, holds the same days and
+has the same open and close, the two figures those readers use; otherwise it says "Not switched",
+names what differs and changes nothing. The setting is `lab-bars.json` in the companion's folder
+(`~/Library/Application Support/Trading Magician Companion/lab-bars.json`). The command never
+touches the outlook runs' own setting (`outlook_bar_source`), which stays `lab` until their own
+parity check is accepted.
 
-```sh
-printf '{"bar_source": "market_store", "outlook_bar_source": "market_store"}\n' \
-  > ~/Library/Application\ Support/Trading\ Magician\ Companion/lab-bars.json
-```
-
-Back to `lab.bar`: delete the file. The store's address comes from its own settings (port) and
+Without the file every reader is on `lab.bar`. The store's address comes from its own settings (port) and
 its Keychain password `tm-market-store-postgres`, read with `security` and never printed;
 `TM_MARKET_STORE_DSN` overrides both. The store must be running when a switched reader runs (the
 nightly LaunchAgent stops an instance it started itself), so start it, or keep the outlook on

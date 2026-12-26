@@ -1,4 +1,4 @@
-"""``python -m lab.bars status|compare|switch`` (N819, N862).
+"""``python -m lab.bars status|compare|switch`` (N819, N866).
 
     python -m lab.bars status
     python -m lab.bars compare [--symbols AAPL,KO] [--from 2016-01-04] [--to 2026-12-23] [--out report.json]

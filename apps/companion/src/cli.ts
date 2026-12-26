@@ -49,7 +49,7 @@ import type * as OutlookBackup from './outlook-backup';
  *   tm-companion ml-features <check|correct> [--from YYYY-MM-DD] [--json] (N856: compares ml_v1's volume columns with
  *                                                         the bars; correct replaces them and keeps the rows before)
  *   tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--out FILE]
- *                                                         (N862: whether the ML and research readers read this lab's own
+ *                                                         (N866: whether the ML and research readers read this lab's own
  *                                                         bars or the Mac Studio's market store; `switch store` compares
  *                                                         every bar they read first and moves them only on an exact match)
  *   tm-companion lab-corrections [--from YYYY-MM-DD] [--json] (N860: which daily bars a later read changed, and by
@@ -1859,7 +1859,7 @@ async function labCorrections(args: string[], home: string): Promise<number> {
 }
 
 /**
- * Where the ML and research readers take their daily bars from (`python -m lab.bars`, N862).
+ * Where the ML and research readers take their daily bars from (`python -m lab.bars`, N866).
  * Neither database is written; `switch` writes the small settings file the readers look at.
  */
 async function labBars(args: string[], home: string): Promise<number> {

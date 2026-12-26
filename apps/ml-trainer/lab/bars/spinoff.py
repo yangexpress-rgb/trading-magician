@@ -1,4 +1,4 @@
-"""lab.ts's repair of spin-offs that Alpaca adjusts as if they were splits (N862).
+"""lab.ts's repair of spin-offs that Alpaca adjusts as if they were splits (N866).
 
 A port of ``apps/companion/src/lab-spinoff.ts``: on such a day Alpaca multiplies every earlier
 price by a whole number (WRK 2016-05-16, 6 times), so the adjusted series is right on each side

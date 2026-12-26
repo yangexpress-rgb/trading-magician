@@ -18,6 +18,8 @@ from . import spinoff
 from .adjust import Adjustment, EventFactors, RawBar, Rounding, adjust_bars
 
 NY = ZoneInfo("America/New_York")
+#: The first day the lab holds (lab.ts LAB_FROM).
+LAB_FROM = "2016-01-04"
 
 
 class NotInStoreError(LookupError):
@@ -192,7 +194,7 @@ def as_lab_ts(ref: Ref, bars: list[LabBar]) -> list[LabBar]:
 class MarketStoreSource:
     """The Studio's market store (apps/market-store).
 
-    Daily bars are Alpaca's own adjusted ones as the store keeps them (``store.bar_1d_adj``, N862),
+    Daily bars are Alpaca's own adjusted ones as the store keeps them (``store.bar_1d_adj``, N866),
     which is what back tests read and what lab.ts downloads, with lab.ts's repair of spin-offs
     adjusted as splits. Intraday bars are raw bars x the current factor set.
     """

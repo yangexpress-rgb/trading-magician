@@ -32,6 +32,7 @@ from .seals import (
 )
 from .settings import BarSettings, load_settings, store_conninfo, store_rounding
 from .sources import (
+    LAB_FROM,
     IntradayBar,
     LabBar,
     LabBarSource,
@@ -44,7 +45,7 @@ from .sources import (
 )
 
 __all__ = [
-    "PURPOSES", "SEAL_FROM", "BarRead", "BarSettings", "HoldoutGrant", "IntradayBar", "LabBar", "LabBarSource",
+    "PURPOSES", "SEAL_FROM", "BarRead", "BarSettings", "LAB_FROM", "HoldoutGrant", "IntradayBar", "LabBar", "LabBarSource",
     "LiveGrant", "MarketStoreSource", "NotHeldError", "NotInStoreError", "Ref", "SealedError", "Segment", "StoreNotReadyError",
     "Window", "lab_refs", "live_grant", "load_settings", "open_holdout", "open_source", "read_daily", "read_intraday",
     "read_lab_shape", "Rounding",
@@ -54,8 +55,7 @@ Source = LabBarSource | MarketStoreSource
 
 #: lab.ts's market targets (packages/domain LAB_MARKET_SYMBOLS).
 LAB_MARKET_SYMBOLS = frozenset({"SPY", "QQQ", "VIX"})
-#: The first day the lab holds (lab.ts LAB_FROM), and how long it keeps a former member (lab-former.ts).
-LAB_FROM = "2016-01-04"
+#: How long the lab keeps a former member's bars after it left (lab-former.ts).
 FORMER_TAIL_DAYS = 100
 
 

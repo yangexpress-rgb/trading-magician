@@ -1,4 +1,4 @@
-"""``compare``: the same instruments and days from lab.bar and from the market store (N819, N862).
+"""``compare``: the same instruments and days from lab.bar and from the market store (N819, N866).
 
 Both sides hold Alpaca's own adjusted daily bars, each as of the day it was read: lab.ts downloads
 a history again when a new dividend or split re-bases it, the store re-reads one at night. So the
@@ -30,7 +30,7 @@ import math
 from dataclasses import asdict, dataclass, field
 from typing import Any, Sequence
 
-from .sources import LabBar, LabBarSource, MarketStoreSource, Ref
+from .sources import LAB_FROM, LabBar, LabBarSource, MarketStoreSource, Ref
 
 #: Two factors closer than this are the same (relative), besides what the prices' rounding leaves open.
 FACTOR_TOL = 1e-4
@@ -289,8 +289,15 @@ def run_compare(
 
 
 def research_ids(lab_conn: Any) -> list[str]:
-    """The instruments the research readers ask for: those with ML feature rows (``lab.ml_feature``)."""
-    return [r[0] for r in lab_conn.execute("select distinct instrument_id::text from lab.ml_feature order by 1").fetchall()]
+    """The instruments the research readers ask for: stocks with ML feature rows as index members.
+
+    The feature files hold member days only, so context tickers and app listings that were never a
+    member under that id are not read."""
+    return [r[0] for r in lab_conn.execute(
+        "select distinct f.instrument_id::text from lab.ml_feature f join lab.ml_instrument i using (instrument_id) "
+        "join lab.membership m using (instrument_id) where i.role = 'stock' and (m.to_date is null or m.to_date > %s::date) order by 1",
+        (LAB_FROM,),
+    ).fetchall()]
 
 
 def switch_blockers(result: dict[str, Any]) -> list[str]:

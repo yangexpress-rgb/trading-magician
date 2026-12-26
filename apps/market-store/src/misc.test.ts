@@ -7,7 +7,7 @@ import { coverageOf } from './coverage';
 import { cloudSyncedReason } from './export';
 import { computeFactors } from './factors';
 import { KEY_ID_SERVICE, readAlpacaKey, SECRET_SERVICE } from './keychain';
-import { buildUniverse } from './universe';
+import { LAB_TICKERS, buildUniverse } from './universe';
 import { lastFinalDay, nightOf, nyHHMM } from './run';
 import Decimal from 'decimal.js';
 
@@ -48,14 +48,25 @@ describe('universe (scope b)', () => {
         // A symbol-only member the app lists elsewhere is the listed one.
         { groupId: 'ndx', symbol: 'SPY', instrumentId: null, fromDate: '2016-01-04', toDate: null },
       ],
+      LAB_TICKERS,
     );
-    expect(u.map((e) => [e.symbol, e.appInstrumentId, e.groups.join('+')])).toEqual([
+    const lab = u.filter((e) => e.groups.includes('lab'));
+    expect(lab.map((e) => [e.symbol, e.appInstrumentId, e.assetClass])).toEqual(
+      LAB_TICKERS.map((t) => [t.symbol, null, t.assetClass]),
+    );
+    const rest = u.filter((e) => !lab.includes(e));
+    expect(rest.map((e) => [e.symbol, e.appInstrumentId, e.groups.join('+')])).toEqual([
       ['AAPL', '1', 'sp500+ndx'],
       ['ATVI', null, 'sp500'],
       ['SPY', '2', 'etf'],
       // In no group, but the app lists it, so a strategy may name it (N834).
       ['ZZZ', '4', 'app'],
     ]);
+  });
+  it('takes a ticker Pattern Lab reads as the app lists it, once the app does (N866)', () => {
+    const u = buildUniverse([inst('9', 'XLRE', 'etf')], [], LAB_TICKERS);
+    expect(u.filter((e) => e.symbol === 'XLRE').map((e) => e.appInstrumentId)).toEqual(['9']);
+    expect(u).toHaveLength(LAB_TICKERS.length);
   });
 });
 
