@@ -17,6 +17,8 @@ export interface InstrumentOption {
 export interface OptionUnderlying {
   id: string;
   symbol: string;
+  /** Its company or fund name, for type-to-pick (N885). */
+  displayName?: string | null | undefined;
   latestAsOf: string | null;
   /** Its latest recorded close, a Wheel's strike estimate (G7); null or absent when unknown. */
   latestClose?: string | null | undefined;

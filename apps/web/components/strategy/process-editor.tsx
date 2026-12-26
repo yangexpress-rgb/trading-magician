@@ -55,6 +55,7 @@ import { OptionLegFields } from './orders-editor';
 import { ScheduleField } from './slots-editor';
 import { ConditionTreeEditor } from './condition-editor';
 import { TriggerSettings } from './settings-editor';
+import { UnderlyingPicker } from './underlying-picker';
 import { HintedCheck } from '@/components/hinted-check';
 
 /**
@@ -74,7 +75,15 @@ export function ProcessEditor({
   definition: StrategyDefinition;
   onChange: (def: StrategyDefinition) => void;
 }) {
-  const { accounts, optionUnderlyings = [], editable, issueAt, baseCurrency } = useEditor();
+  const {
+    accounts,
+    instruments,
+    addInstrument,
+    optionUnderlyings = [],
+    editable,
+    issueAt,
+    baseCurrency,
+  } = useEditor();
   const process = definition.process ?? { units: 1, blocks: [] };
   const blocks = processBlocks(definition);
   const underlyingId =
@@ -198,20 +207,19 @@ export function ProcessEditor({
       </div>
       <fieldset disabled={!editable} className="space-y-4">
         <div className="grid-fields-wide gap-2">
-          <MiniSelect
+          <UnderlyingPicker
             id="wheel-underlying"
-            label="Underlying"
+            compact
+            choices={optionUnderlyings}
             value={underlyingId}
+            valueSymbol={instruments.find((i) => i.id === underlyingId)?.symbol}
             error={issueAt(['entry', 'orders', 0, 'instrumentId'])}
-            onChange={(e) => setLegs((o) => ({ ...o, instrumentId: e.target.value }))}
-          >
-            {!underlying && <option value={underlyingId}>Choose an underlying</option>}
-            {optionUnderlyings.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.symbol}
-              </option>
-            ))}
-          </MiniSelect>
+            disabled={!editable}
+            onPick={(choice, looked) => {
+              if (looked) addInstrument?.(looked);
+              setLegs((o) => ({ ...o, instrumentId: choice.id }));
+            }}
+          />
           <MiniSelect
             id="wheel-account"
             label="Account"
@@ -331,13 +339,15 @@ export function ProcessEditor({
                 {stressLimits ? (
                   <>
                     {process.units} × the set&rsquo;s stress loss, a 15% move in{' '}
-                    {underlying?.symbol} (about {money(estimate ?? 0)}) either way with every leg at
-                    the money, plus 10% for the price to move, rounded up.
+                    {underlying?.symbol ?? instruments.find((i) => i.id === underlyingId)?.symbol}{' '}
+                    (about {money(estimate ?? 0)}) either way with every leg at the money, plus 10%
+                    for the price to move, rounded up.
                   </>
                 ) : (
                   <>
-                    {process.units} × {underlying?.symbol} about {money(estimate ?? 0)} × 100, plus
-                    10% for the price to move, rounded up.
+                    {process.units} ×{' '}
+                    {underlying?.symbol ?? instruments.find((i) => i.id === underlyingId)?.symbol}{' '}
+                    about {money(estimate ?? 0)} × 100, plus 10% for the price to move, rounded up.
                   </>
                 )}{' '}
                 There is no daily loss limit and no strategy trailing stop.
