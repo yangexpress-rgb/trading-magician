@@ -504,11 +504,12 @@ data-through day is the day its own stocks were read through. What was read for 
 is recorded on it (`store_fetched`) and shown beside where it ran; a failure names the missing days.
 
 **What goes to Railway while the setting is the Mac Studio (N836).** A run with option legs, or one
-that reads hourly or 5-minute bars, is marked `railway_only` when it is queued, and only Railway
-claims it. It shows "Ran on: Railway staging worker" and why it went there. Every other run still
-waits for the Studio, with no fallback. 5-minute runs join the Studio once a 5-minute pair matches
-and the minute bars are filled, and hourly runs likewise (N844); until then an admin can pin one of
-either to the Studio for a pair. The same holds for a run with option legs (N846): pinned, it reads
+that reads hourly bars, is marked `railway_only` when it is queued, and only Railway claims it. It
+shows "Ran on: Railway staging worker" and why it went there. Every other run still waits for the
+Studio, with no fallback. 5-minute runs joined the Studio on 2026-12-26 (N862), once their pairs
+matched and the minute bars were filled; one that reads 5-minute bars from before 2020-01-02, its
+warm-up included, still goes to Railway. Hourly runs join once their pairs match (N844); until then
+an admin can pin one to the Studio for a pair. The same holds for a run with option legs (N846): pinned, it reads
 contracts, their daily bars and the first 30 minutes' prices from the store, which first fetches what
 it lacks of the underlyings the run trades.
 
