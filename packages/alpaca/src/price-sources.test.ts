@@ -201,7 +201,7 @@ describe('each company under its own symbol (N880)', () => {
     await get('/v2/stocks/bars', q);
     expect(asked).toEqual([{ path: '/v2/stocks/bars', ...q }]);
     asked.length = 0;
-    const both = await get<Bars>('/v2/stocks/bars', { ...q, symbols: 'SPY,NEW' });
+    const both = await get<Bars>('/v2/stocks/bars', { ...q, start: '2021-09-01T00:00:00Z', symbols: 'SPY,AAA.2017' });
     expect(Object.keys(both.bars)).toEqual(['SPY', 'NEW']);
     expect(asked.map((a) => [a.symbols, a.adjustment, a.asof])).toEqual([
       ['SPY', 'all', undefined],
@@ -227,5 +227,24 @@ describe('each company under its own symbol (N880)', () => {
       '2021-10-05',
     ]);
     expect(got.auctions).not.toHaveProperty('AAA.2017');
+  });
+
+  it('asks once and as it was asked when only today’s ticker is needed', async () => {
+    const { ask, asked } = fake();
+    await sourcedData(ask, sourceOf)(
+      '/v2/stocks/bars',
+      daily('NEW,SPY', 'all', '2024-06-03', '2024-06-28'),
+    );
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ symbols: 'NEW,SPY', adjustment: 'all' });
+  });
+
+  it('never asks for splits or snapshots of a former company', async () => {
+    const { ask, asked } = fake();
+    const data = sourcedData(ask, sourceOf);
+    expect(await data('/v1/corporate-actions', { symbols: 'AAA.2017' })).toEqual({});
+    expect(asked).toHaveLength(0);
+    await data('/v2/stocks/snapshots', { symbols: 'AAA.2017,SPY' });
+    expect(asked[0]).toMatchObject({ symbols: 'SPY' });
   });
 });

@@ -1,4 +1,11 @@
-import { addDays, nyDate, priceSourceOf, type PriceSegment, type PriceSource } from '@tm/domain';
+import {
+  addDays,
+  isFormerCompany,
+  nyDate,
+  priceSourceOf,
+  type PriceSegment,
+  type PriceSource,
+} from '@tm/domain';
 import { asAlpacaRounds, ownAdjustment } from './price-adjustment';
 import type { AlpacaBar } from './types';
 
@@ -216,13 +223,31 @@ export function sourcedData(
     return lists.flat();
   }
 
+  /** Whether a request's days reach a part that today's ticker does not give. */
+  const reaches = (source: PriceSource, query: Query) => {
+    const from = String(query.start ?? FIRST_DAY).slice(0, 10);
+    return partsOf(source).some((p, i, all) => (p.asOf || i < all.length - 1) && p.to >= from);
+  };
+
   return async <T>(path: string, query: Query = {}): Promise<T> => {
     const named = typeof query.symbols === 'string' ? query.symbols.split(',') : [];
-    const sources = named.flatMap((s) => sourceOf(s.trim()) ?? []);
+    if (path !== BARS && path !== AUCTIONS) {
+      // Splits, snapshots and the like: no feed knows a former company by the name it has here.
+      const known = named.filter((s) => !isFormerCompany(s.trim()));
+      if (known.length === named.length) return ask<T>(path, query);
+      return known.length ? ask<T>(path, { ...query, symbols: known.join(',') }) : ({} as T);
+    }
     // A request that names its day asks for a ticker, not for a company.
-    if ((path !== BARS && path !== AUCTIONS) || query.asof !== undefined || !sources.length)
-      return ask<T>(path, query);
-    const others = named.filter((s) => !sourceOf(s.trim()));
+    if (query.asof !== undefined) return ask<T>(path, query);
+    const apart = (s: string) => {
+      const source = sourceOf(s.trim());
+      return source && (isFormerCompany(source.symbol) || reaches(source, query))
+        ? source
+        : undefined;
+    };
+    const sources = named.flatMap((s) => apart(s) ?? []);
+    if (!sources.length) return ask<T>(path, query);
+    const others = named.filter((s) => !apart(s));
     const key = path === BARS ? 'bars' : 'auctions';
     const page: Page = others.length
       ? await ask<Page>(path, { ...query, symbols: others.join(',') })

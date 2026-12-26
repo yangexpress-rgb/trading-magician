@@ -357,4 +357,27 @@ describe('delisted former index members (N770)', () => {
       .where(eq(schema.instruments.id, found.get('SGEN')!));
     expect(row).toMatchObject({ symbol: 'SGEN', venue: 'US', displayName: 'SGEN' });
   });
+
+  it('registers a company whose ticker is another company’s now by its own name (N880)', async () => {
+    fake.addBarsOnly('DD');
+    const found = await resolveStockSymbols(
+      {
+        db: t.worker.db,
+        userId: userA,
+        providers,
+        privateKey: keys.privateKey,
+        now: () => NOW,
+        former: true,
+      },
+      ['DD.2017'],
+    );
+    const [row] = await t.owner.db
+      .select()
+      .from(schema.instruments)
+      .where(eq(schema.instruments.id, found.get('DD.2017')!));
+    expect(row).toMatchObject({
+      symbol: 'DD.2017',
+      displayName: 'E. I. du Pont de Nemours (to August 2017)',
+    });
+  });
 });

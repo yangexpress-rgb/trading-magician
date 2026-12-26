@@ -1,3 +1,4 @@
+import { priceSourceOf } from '@tm/domain';
 import type { Sql } from './db';
 
 /**
@@ -6,6 +7,9 @@ import type { Sql } from './db';
  * former owner for each company before it (`ticker_of` names the holder, `ticker_until` the last
  * day the ticker counts as its own). Alpaca answers by ticker, so what comes back for a ticker is
  * written to the owner of each day; whoever reads one instrument reads one company.
+ *
+ * A symbol of `PRICE_SOURCES` (N880) has no former owners: what comes back for it is already one
+ * company's, its days under earlier tickers included.
  */
 
 export interface FormerOwner {
@@ -19,14 +23,14 @@ export type TickerOwners = ReadonlyMap<number, readonly FormerOwner[]>;
 
 export async function tickerOwners(sql: Sql, holders?: readonly number[]): Promise<TickerOwners> {
   if (holders?.length === 0) return new Map();
-  const rows = await sql<{ id: string; holder: string; until: string }[]>`
-    SELECT instrument_id AS id, ticker_of AS holder, ticker_until::text AS until
-      FROM store.instrument
-     WHERE ticker_of IS NOT NULL
-       ${holders ? sql`AND ticker_of IN ${sql(holders as number[])}` : sql``}
-     ORDER BY ticker_of, ticker_until`;
+  const rows = await sql<{ id: string; holder: string; until: string; symbol: string }[]>`
+    SELECT i.instrument_id AS id, i.ticker_of AS holder, i.ticker_until::text AS until, h.symbol
+      FROM store.instrument i JOIN store.instrument h ON h.instrument_id = i.ticker_of
+     WHERE TRUE ${holders ? sql`AND i.ticker_of IN ${sql(holders as number[])}` : sql``}
+     ORDER BY i.ticker_of, i.ticker_until`;
   const out = new Map<number, FormerOwner[]>();
   for (const r of rows) {
+    if (priceSourceOf(r.symbol)) continue;
     const holder = Number(r.holder);
     const list = out.get(holder) ?? [];
     list.push({ instrumentId: Number(r.id), until: r.until });

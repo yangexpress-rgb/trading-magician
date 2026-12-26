@@ -356,6 +356,12 @@ export async function membersCheck(
 }> {
   const stretches = await memberStretches(sql, input.from, input.to);
   const { checks, requests } = await checkStretches(sql, vendor, stretches);
+  // The stays that back tests, which go by the app's instrument, read rightly.
+  const right = new Map(
+    checks
+      .filter((c) => !isOff(c) && (c.by === 'instrument' || c.by === 'both'))
+      .map((c) => [`${c.symbol}|${c.to}` as string, c.heldAs] as const),
+  );
   // One line a stay, by the reader that is furthest off, whichever index it was in.
   const by = new Map<string, StretchCheck>();
   const days = (c: StretchCheck) => c.price + c.onlyHeld + c.onlyAsked;
@@ -369,7 +375,11 @@ export async function membersCheck(
   );
   const lines = [...by].map(([key, c]) => ({
     line: { symbol: c.symbol, from: c.from, to: c.to, days: days(c) },
-    why: known.get(key),
+    why:
+      known.get(key) ??
+      (right.has(key)
+        ? `Another company has the ticker today; back tests read this one as ${right.get(key)} and are right.`
+        : undefined),
     check: c,
   }));
   return {

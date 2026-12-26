@@ -99,6 +99,8 @@ import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
 import { findGaps, type TickerGap } from './ticker-gaps';
 import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
+import { indexDays, indexDaysClean, indexDaysCsv, indexDaysText } from './index-days';
+import { applySources } from './joined';
 import { copyMembers, sourceBars, tickerBars } from './sources';
 import { scopeInstruments } from './universe';
 
@@ -161,6 +163,9 @@ import { scopeInstruments } from './universe';
  *                                  days and 5 symbols). With --ticker-on D, or - for no renames,
  *                                  also the raw bars of the company that had the ticker that day
  *                                  (N877)
+ *   compare --index-days [--by app|code] [--from D] [--to D]
+ *                                  every index and member-day: a bar, the right company's, no company
+ *                                  twice (N880); members by the app's list or by this code's; reads only
  *   compare --companies [--from D] [--symbols A,B]
  *                                  every stay of a member in the S&P 500 or the Nasdaq-100 since
  *                                  D (2016-01-04): Alpaca's raw daily bars of the company that had
@@ -174,6 +179,8 @@ import { scopeInstruments } from './universe';
  *                                  and adjusted. Asks Alpaca, reads and writes no store
  *   sources --tickers A,B --from D --to D [--ticker-on D]
  *                                  raw daily bars of tickers, as of a day; the same
+ *   sources --apply [--symbols CTRA]
+ *                                  gives each of those companies its own days, minute bars included
  *   sources --copy DIR [--also SPY] [--to D]
  *                                  the index members' daily bars as back tests read them, and the
  *                                  corrected ones, in files for a measurement; the store is only
@@ -963,6 +970,25 @@ async function main(argv: string[]): Promise<number> {
             ? compareCompanies(e, sql, { symbols: list(f.str('symbols')), from })
             : exportCompanies(e, sql, resolve(dir), from);
         });
+      if (f.has('index-days'))
+        return withStore(e, async (sql) => {
+          const by = f.str('by') ?? 'app';
+          if (by !== 'app' && by !== 'code') throw new Error('--by is app or code');
+          const now = new Date();
+          const r = await indexDays(sql, await vendorFor(e, true), {
+            from: date(f.str('from'), 'from') ?? MEMBERS_FROM,
+            to: date(f.str('to'), 'to') ?? lastFinalDay(now),
+            by,
+          });
+          for (const l of indexDaysText(r)) out(l);
+          const file = join(
+            logDir(e.home),
+            `index-days-${by}-${now.toISOString().replace(/[:.]/g, '')}.csv`,
+          );
+          await writeFile(file, indexDaysCsv(r), { mode: 0o600 });
+          out(`${r.requests} requests. Every range: ${file}`);
+          return indexDaysClean(r) ? 0 : 2;
+        });
       if (f.has('explain'))
         return withStore(e, (sql) =>
           compareExplain(e, sql, {
@@ -1022,6 +1048,17 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'sources': {
       const e = await env();
+      if (f.has('apply'))
+        return withStore(e, async (sql) => {
+          const r = await applySources(await runContext(e, sql, true), list(f.str('symbols')));
+          out(`Store version ${r.version}: ${r.companies.length} companies.`);
+          for (const c of r.companies)
+            out(
+              `  ${c.symbol}: instrument ${c.instrumentId}` +
+                (c.moved ? `; ${c.moved.dailyBars} daily bars moved to ${c.moved.symbol}` : ''),
+            );
+          return r.everyStock.open.length || r.keptFormer.length ? 2 : 0;
+        });
       const now = new Date();
       const vendor = await vendorFor(e, true);
       const tickers = list(f.str('tickers'));

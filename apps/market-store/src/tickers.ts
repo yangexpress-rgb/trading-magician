@@ -1,4 +1,5 @@
 import { addDays, nyDate } from '@tm/domain';
+import type { TransactionSql } from 'postgres';
 import type { MadeWorse } from './compare-wide';
 import { lastFinalDay, refreshCoverage } from './coverage';
 import { closeBatch, closeVersion, openBatch, openVersion, type Sql } from './db';
@@ -115,6 +116,42 @@ export interface SplitResult {
 }
 
 /**
+ * Moves an instrument's bars and auctions of the days before `first` to another one, untouched, with
+ * their batches and versions, and brings both ledgers of minute bars up to date. Returns the daily bars.
+ */
+export async function moveDays(
+  tx: Sql | TransactionSql,
+  source: number,
+  former: number,
+  first: string,
+): Promise<number> {
+  const moved: Record<string, number> = {};
+  for (const table of MOVED_BY_DAY) {
+    const r = await tx`UPDATE ${tx(table)} SET instrument_id = ${former}
+      WHERE instrument_id = ${source} AND day < ${first}`;
+    moved[table] = r.count;
+  }
+  for (const [series, spec] of Object.entries(SERIES)) {
+    const asked = await tx`
+      INSERT INTO store.intraday_progress
+        (series, instrument_id, month, through, rows, store_version, vendor, feed, fetched_at, batch_id)
+      SELECT series, ${former}, month, through, 0, store_version, vendor, feed, fetched_at, batch_id
+        FROM store.intraday_progress
+       WHERE series = ${series} AND instrument_id = ${source} AND month < ${first}`;
+    if (!asked.count) continue;
+    await tx`UPDATE ${tx(spec.table)} SET instrument_id = ${former}
+      WHERE instrument_id = ${source} AND ts < ${nyDayStart(first)}`;
+    await tx`UPDATE store.intraday_progress p SET rows = coalesce(
+        (SELECT sum(d.rows) FROM store.intraday_day d
+          WHERE d.series = p.series AND d.instrument_id = p.instrument_id
+            AND d.day >= p.month AND d.day < p.month + interval '1 month'), 0)::int
+      WHERE p.series = ${series} AND p.instrument_id IN ${tx([source, former])}
+        AND p.month < ${first}`;
+  }
+  return moved['store.bar_1d_raw'] ?? 0;
+}
+
+/**
  * Gives the company before the gap an instrument of its own, in one transaction: its bars,
  * auctions, corporate actions and minute bars from before `first` move there untouched, with
  * their batches and versions. The instrument the app knows keeps the ticker and everything from
@@ -201,38 +238,16 @@ export async function splitTicker(
         AND NOT EXISTS (SELECT 1 FROM store.symbol_history o WHERE o.instrument_id = ${source}
                            AND o.vendor = h.vendor AND o.valid_from = ${first}::date)`;
 
-    const moved: Record<string, number> = {};
-    for (const table of MOVED_BY_DAY) {
-      const r = await tx`UPDATE ${tx(table)} SET instrument_id = ${former}
-        WHERE instrument_id = ${source} AND day < ${first}`;
-      moved[table] = r.count;
-    }
+    const dailyBars = await moveDays(tx, source, former, first);
     const actions = await tx`UPDATE store.corporate_action SET instrument_id = ${former}
       WHERE instrument_id = ${source} AND ex_date < ${first}
         AND symbol IN (SELECT symbol FROM store.symbol_history WHERE instrument_id = ${former})`;
-    for (const [series, spec] of Object.entries(SERIES)) {
-      const asked = await tx`
-        INSERT INTO store.intraday_progress
-          (series, instrument_id, month, through, rows, store_version, vendor, feed, fetched_at, batch_id)
-        SELECT series, ${former}, month, through, 0, store_version, vendor, feed, fetched_at, batch_id
-          FROM store.intraday_progress
-         WHERE series = ${series} AND instrument_id = ${source} AND month < ${first}`;
-      if (!asked.count) continue;
-      await tx`UPDATE ${tx(spec.table)} SET instrument_id = ${former}
-        WHERE instrument_id = ${source} AND ts < ${nyDayStart(first)}`;
-      await tx`UPDATE store.intraday_progress p SET rows = coalesce(
-          (SELECT sum(d.rows) FROM store.intraday_day d
-            WHERE d.series = p.series AND d.instrument_id = p.instrument_id
-              AND d.day >= p.month AND d.day < p.month + interval '1 month'), 0)::int
-        WHERE p.series = ${series} AND p.instrument_id IN ${tx([source, former])}
-          AND p.month < ${first}`;
-    }
     return {
       symbol,
       holder,
       former,
       first,
-      dailyBars: moved['store.bar_1d_raw'] ?? 0,
+      dailyBars,
       actions: actions.count,
     };
   });

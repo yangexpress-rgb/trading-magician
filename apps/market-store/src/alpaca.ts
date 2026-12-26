@@ -183,6 +183,8 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
     ...(options.tradingUrl ? { tradingUrl: options.tradingUrl } : {}),
     allowLocal: local,
     timeoutMs: 30_000,
+    // `data` below puts the companies together, so that each of its requests passes the cap.
+    byTicker: true,
     // The store's own cap (the bucket) paces requests; the client's budget only counts them.
     budget: new AlpacaRequestBudget({ perMinute: 100_000 }),
   });

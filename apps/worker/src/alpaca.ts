@@ -35,6 +35,7 @@ import {
   nyDate,
   tradingDaysBetween,
   optionsTradingEnabled,
+  priceSourceOf,
   regularSession,
   SCREEN_HISTORY_DAYS,
   type AccountCapabilities,
@@ -326,7 +327,8 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
           assetClass: 'stock' as const,
           symbol,
           venue: FORMER_VENUE,
-          displayName: symbol,
+          // A company whose ticker is another's now has its name on record here (N880).
+          displayName: priceSourceOf(symbol)?.name ?? symbol,
           providerId: symbol,
           shortable: false,
         });
