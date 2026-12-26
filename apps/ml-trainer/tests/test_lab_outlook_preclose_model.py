@@ -1,0 +1,353 @@
+"""Index outlook, the overnight number, phase 2 (spec reading 65): the day up to 15:50 and the test's rules."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+from lab import bars as lb
+from lab import outlook as ol
+from lab import outlook_discovery as d
+from lab import outlook_features as of
+from lab import outlook_model as m
+from lab import outlook_preclose_model as pm
+from lab.bars import marks as mk
+
+N = (pm.CUT - mk.OPEN_MINUTE) // 5
+SHA = "d" * 64
+ACCEPTED = {"feature_version": "test", "features_sha256": "f" * 64}
+
+
+# ---------------------------------------------------------------------------
+# The day's columns
+
+
+def flat(*prices: float) -> np.ndarray:
+    return np.tile(np.array(prices, float)[:, None], (1, N))
+
+
+def test_the_days_columns_by_hand() -> None:
+    w, base = np.array([0.6, 0.4]), np.array([100.0, 50.0])
+    a = flat(101, 50)
+    a[0, 30], a[1, 40] = 98, 53  # different members make the low and the high
+    a[0, -13], a[0, -1], a[1, -1] = 100, 102, 49
+    c = pm.day_columns(w, base, a, pm.CUT)
+    level = lambda x, y: 0.6 * x / 100 + 0.4 * y / 50
+    assert c["day_move"] == pytest.approx(level(102, 49) - 1)
+    assert c["move_0935"] == pytest.approx(level(101, 50) - 1)
+    assert c["day_since_0935"] == pytest.approx(level(102, 49) / level(101, 50) - 1)
+    assert c["day_last_hour"] == pytest.approx(level(102, 49) / level(100, 50) - 1)  # 14:50 is twelve marks back
+    lo, hi = level(98, 50), level(101, 53)  # the index's own path
+    assert c["day_range_pos"] == pytest.approx((level(102, 49) - lo) / (hi - lo))
+    assert c["breadth_up"] == pytest.approx(0.6) and c["breadth_above_0935"] == pytest.approx(0.6)
+    assert c["weight"] == pytest.approx(1.0)
+
+
+def test_one_set_of_members_a_stale_or_late_one_is_left_out_and_a_quiet_one_keeps_its_price() -> None:
+    a = flat(101, 101, 101, 101, 400)
+    a[0, 1:-1] = np.nan  # quiet all day, traded in the last five minutes
+    a[1, -6:] = np.nan  # last trade before 15:20
+    a[2, 0] = np.nan  # no trade in the first five minutes
+    a[3, -5:] = np.nan  # last trade between 15:20 and 15:25: still a price
+    c = pm.day_columns(np.full(5, 0.2), np.full(5, 100.0), a, pm.CUT)
+    assert c["used"] == 2 and c["weight"] == pytest.approx(0.4) and c["day_move"] == pytest.approx(0.01)
+    assert c["dropped"].tolist() == [4]  # four times its prior close: another company or a bad print
+    b = flat(101, 101)
+    b[0, 20] = 900  # one bad mark in the middle: the member's last good price stands in
+    assert pm.day_columns(np.full(2, 0.5), np.full(2, 100.0), b, pm.CUT)["day_range_pos"] is not None
+    assert np.isnan(pm.day_columns(np.full(2, 0.5), np.full(2, 100.0), b, pm.CUT)["day_range_pos"])  # a flat path has no place in its range
+
+
+def test_nothing_after_the_cut_is_looked_at_on_a_half_day() -> None:
+    a = flat(101, 99)
+    a[:, 7] = [102, 99]
+    half = pm.day_columns(np.full(2, 0.5), np.full(2, 100.0), a, pm.HALF_DAY_CUT)
+    b = a.copy()
+    b[:, 40:] = [[500], [np.nan]]  # 12:55 on
+    again = pm.day_columns(np.full(2, 0.5), np.full(2, 100.0), b, pm.HALF_DAY_CUT)
+    np.testing.assert_equal(half, again)
+    stale = a.copy()
+    stale[0, 34:40] = np.nan  # traded after 12:50 only: no price at 12:50
+    assert pm.day_columns(np.full(2, 0.5), np.full(2, 100.0), stale, pm.HALF_DAY_CUT)["used"] == 1
+    assert pm.cut_of(dt.date(2024, 11, 29)) == pm.HALF_DAY_CUT and pm.cut_of(dt.date(2024, 11, 27)) == pm.CUT
+
+
+def lake(days: list[str], raw: list[list[float]], adjusted: list[list[float]] | None = None) -> ol.Lake:
+    R = np.array(raw, float)
+    n, t = R.shape
+    member = {i: np.ones((n, t), bool) for i in ol.INDEXES}
+    return ol.Lake(np.array(days, dtype="datetime64[D]"), [f"id{k}" for k in range(n)], [f"S{k}" for k in range(n)], R, np.array(adjusted or raw, float), R,
+                   member, np.arange(n), np.full((n, t), 1e9), np.zeros((n, t), int), [], lambda k, t: f"S{k}")
+
+
+def test_the_prior_close_is_in_the_days_units_and_todays_close_cancels() -> None:
+    # A 2-for-1 split, a dividend too small to be one, and nothing.
+    raw = [[100, 51], [100, 100], [100, 103]]
+    adj = [[50, 51], [99, 100], [100, 103]]
+    base = pm.prior_close(lake(["2020-01-02", "2020-01-03"], raw, adj), 1)
+    assert base.tolist() == pytest.approx([50, 100, 100])
+    other = pm.prior_close(lake(["2020-01-02", "2020-01-03"], [[100, 60], [100, 80], [100, 90]], [[50, 60], [99, 80], [100, 90]]), 1)
+    assert other.tolist() == pytest.approx(base.tolist())
+
+
+def test_the_calendar_is_of_the_session_the_number_is_made_in() -> None:
+    c = pm.calendar(dt.date(2024, 7, 3))  # Wednesday, the day before Independence Day
+    assert c["cal_dow_2"] == 1 and c["cal_before_holiday"] == 1 and c["cal_month_first"] == 0
+    assert pm.calendar(dt.date(2024, 7, 5))["cal_before_holiday"] == 0  # an ordinary weekend
+    assert pm.calendar(dt.date(2024, 7, 1))["cal_month_first"] == 1 and pm.calendar(dt.date(2024, 7, 31))["cal_month_last"] == 1
+    assert pm.calendar(dt.date(2024, 7, 19))["cal_opex_day"] == 1
+    assert set(c) == set(pm.CAL_COLUMNS)
+
+
+def test_the_rows_name_what_was_dropped_and_count_the_gaps() -> None:
+    lk = lake(["2020-01-02", "2020-01-03", "2020-01-06"], [[100, 100, 100], [100, 100, 100]])
+
+    def price(t: int, rows: np.ndarray) -> np.ndarray:
+        a = flat(101, 101)
+        if t == 2:
+            a[1] = 400
+        return a[rows]
+
+    rows = pm.day_rows(lk, price)
+    assert [str(r["day"]) for r in rows if r["index"] == "spx"] == ["2020-01-03", "2020-01-06"]  # the first has no prior close
+    assert [r["dropped"] for r in rows if r["index"] == "spx"] == [[], ["S1"]]
+    g = pm.gaps(rows)
+    assert g["spx"][2020]["left_out"] == ["2020-01-06"] and g["spx"][2020]["sessions"] == 2
+    assert pm.too_many_gaps(g) == ["spx 2020: 1 of 2 sessions", "ndx 2020: 1 of 2 sessions"]
+
+
+def test_another_companys_prices_are_named_for_the_reader() -> None:
+    lk = lake(["2020-01-02", "2020-01-03", "2020-01-06"], [[100, 100, 100], [100, 100, 100]])
+    assert pm.company_check(lk, lambda t, r: flat(101, 80 if t == 2 else 99)[r]) == ["S1: 1 days, 2020-01-06 to 2020-01-06"]
+
+
+def test_holes_in_the_download_are_named_and_members_only() -> None:
+    lk = lake(["2020-01-31", "2020-02-03"], [[1, 1], [1, 1]])
+    for v in lk.member.values():
+        v[1, 1] = False
+    got = pm.not_held(lk, {"id0": [(1, "2020-02-01"), (2, None)], "id1": [(3, None)]}, mk.Marks({}, [(1, "2020-02"), (2, "2020-02"), (3, "2020-02")]))
+    assert got == ["S0 2020-02"]
+
+
+# ---------------------------------------------------------------------------
+# The series, the pre-commit and the second look
+
+FAMILY = {"own_ret_1": ("own", "close"), "vol_vix": ("vol", "close"), "vol_vix_chg_1": ("vol", "close"), "mem_breadth_50": ("members", "close"),
+          "x_tlt_1": ("cross", "close"), "setup_washout": ("setups", "close"), "cal_fomc": ("calendar", "close"), "pre_move": ("premarket", "preopen"),
+          "ah_move": ("afterhours", "close"), "label_co": ("label", "label")}
+
+
+@pytest.fixture
+def small(monkeypatch):
+    monkeypatch.setattr(m, "C_GRID", (0.03, 0.3))
+    monkeypatch.setattr(m, "LGBM_GRID", ({"n_estimators": 60, "learning_rate": 0.05, "min_child_samples": 50},))
+    monkeypatch.setattr(m, "SHRINK_GRID", (0.5, 0.75, 1.0))
+
+
+def made(edge: float = 0.0, seed: int = 5):
+    """Both indexes on real sessions from 2016 to June 2025. ``edge``: how much likelier an up overnight is
+    after a strong day up to 15:50."""
+    rng = np.random.default_rng(seed)
+    days, day = [], dt.date(2016, 1, 5)
+    while day <= dt.date(2025, 6, 30):
+        if of.is_session(day):
+            days.append(day)
+        day += dt.timedelta(days=1)
+    n = len(days)
+    frames, table = {}, {}
+    for index in ol.INDEXES:
+        X = {c: rng.normal(size=n) for c, (f, _) in FAMILY.items() if f != "label"}
+        move = rng.normal(0, 0.01, n)
+        up = 0.54 + edge * np.concatenate([[0], np.sign(move[:-1])])
+        co = np.where(rng.uniform(size=n) < up, 0.002, -0.002)
+        frames[index] = d.Frame(np.array(days, dtype="datetime64[D]"), X, {k: co.copy() for k in ("cc", "oc", "co")}, 0)
+        table[index] = {
+            x: {**{c: float(rng.normal()) for c in (*pm.DAY_COLUMNS, *pm.BREADTH_COLUMNS)}, "day_move": float(move[i]), **pm.calendar(x),
+                "move_0935": 0.0, "weight": 0.99} for i, x in enumerate(days) if x.year < 2025}
+    return d.Data(frames, FAMILY, dict(ACCEPTED)), table
+
+
+def test_a_row_reads_the_session_before_and_nothing_of_its_own_but_the_outcome() -> None:
+    data, table = made()
+    s = pm.build_series(data, table, "spx")
+    f = data.frames["spx"]
+    assert not [c for c in s.columns if "pre_move" in c or "ah_" in c or "fomc" in c or "label" in c]
+    i = 700
+    r = s.rows[i]
+    assert s.X[i, s.columns.index("prev_own_ret_1")] == f.X["own_ret_1"][r - 1]
+    p = f.days[r - 1].astype(object)
+    assert s.X[i, s.columns.index("day_move")] == table["spx"][p]["day_move"]
+    assert s.X[i, s.columns.index(f"cal_dow_{p.weekday()}")] == 1
+    assert s.days[0] == np.datetime64("2016-01-06")
+    # Changing the row's own columns, or the day's own prices, changes nothing the row reads.
+    D = f.days[r].astype(object)
+    changed = d.Data({k: d.Frame(v.days, {c: np.where(np.arange(len(x)) == r, 99.0, x) for c, x in v.X.items()}, v.labels, 0) for k, v in data.frames.items()},
+                     data.columns, data.inputs)
+    t2 = {k: {**v, D: {**v[D], "day_move": 99.0}} for k, v in table.items()}
+    np.testing.assert_array_equal(pm.build_series(changed, t2, "spx").X[i], s.X[i])
+    # A thin session leaves its row out for the model and the baselines alike.
+    thin = {k: {**v, p: {**v[p], "weight": 0.94}} for k, v in table.items()}
+    assert D not in pm.build_series(data, thin, "spx").days.astype(object)
+
+
+def test_the_precommit_reads_no_label_from_2022_on_and_says_what_it_fixed(small, tmp_path) -> None:
+    data, table = made()
+    pc, report = pm.precommit(data, table, SHA, ("c0ffee", True), ACCEPTED)
+    cut = np.datetime64("2022-01-01")
+    flipped = d.Data({i: d.Frame(f.days, f.X, {k: np.where(f.days >= cut, -v, v) for k, v in f.labels.items()}, 0) for i, f in data.frames.items()},
+                     data.columns, data.inputs)
+    pc2, report2 = pm.precommit(flipped, table, SHA, ("c0ffee", True), ACCEPTED)
+    assert m.canonical(pc) == m.canonical(pc2) and m.canonical(report) == m.canonical(report2)
+    e = pc["series"]["spx-co-preclose"]
+    assert e["champion_folds"] == [2018, 2019, 2020, 2021] and set(e["baseline_log_loss"]) == set(pm.BASELINES) and max(e["rows"]) == 2021
+    assert set(e["new_families"]) == {"day", "breadth", "today"}
+    assert not any(e["beats"].values())  # nothing planted, nothing found
+    assert pc["inputs"]["days_sha256"] == SHA and "flags" not in pc["settings"]
+    assert "families" in pc["settings"]["changed_from_model_3"] and "logistic" not in pc["settings"]["changed_from_model_3"]
+    assert all(isinstance(x, str) for x in pm.summary(json.loads(json.dumps(pc, default=m._plain))))
+
+
+def test_the_precommit_refuses_another_table_and_too_many_gaps(small) -> None:
+    data, table = made()
+    with pytest.raises(SystemExit, match="accepted"):
+        pm.precommit(data, table, SHA, ("c", True))
+    days_2019 = [x for x in table["ndx"] if x.year == 2019]
+    for x in days_2019[:13]:  # 13 of 252 is just over 5%
+        table["ndx"][x]["weight"] = 0.9
+    with pytest.raises(SystemExit, match="ndx 2019: 13 of 252"):
+        pm.precommit(data, table, SHA, ("c", True), ACCEPTED)
+
+
+def test_a_planted_edge_is_found_and_the_second_look_runs_once(small, tmp_path) -> None:
+    data, table = made(edge=0.16)
+    # The planted edge is the day's own move, so the model can match that baseline but not beat it.
+    pc, report = pm.precommit(data, table, SHA, ("c0ffee", True), ACCEPTED)
+    e = pc["series"]["spx-co-preclose"]
+    assert e["beats"]["base"] and e["beats"]["vix_prev"] and e["best_baseline"] == "day_move"
+    assert e["day_move_vs_base"]["interval"][1] < 0 and e["new_families"]["day"]["interval"][1] < 0
+    path, sha = m.write(tmp_path, pc, report)
+    back = json.loads(path.read_text())
+    prepared = pm.prepare_second_look(data, table, SHA, back)
+    doc, daily, models = pm.second_look(prepared, data, sha)
+    r = doc["series"]["spx-co-preclose"]
+    champion = r["candidates"][r["champion"]]
+    assert champion["section8"]["days"] == sum(x.year in (2022, 2023, 2024) for x in data.frames["spx"].days.astype(object))
+    assert set(champion["section8"]["baseline_log_loss"]) == set(pm.BASELINES) and champion["section8"]["brier_skill"] > 0
+    assert max(daily["date"]) < np.datetime64("2025-01-01") and min(daily["date"]) >= np.datetime64("2022-01-01")
+    # Labels of 2025 on change nothing: they are never read.
+    cut = np.datetime64("2025-01-02")
+    later = d.Data({i: d.Frame(f.days, f.X, {k: np.where(f.days >= cut, -v, v) for k, v in f.labels.items()}, 0) for i, f in data.frames.items()},
+                   data.columns, data.inputs)
+    assert m.canonical(pm.second_look(pm.prepare_second_look(later, table, SHA, back), later, sha)[0]) == m.canonical(doc)
+    from lab import outlook_model4 as m4
+
+    files = m4.wf_write(tmp_path, sha, doc, daily, models)
+    assert files["days"]["rows"] == len(daily["date"])
+    assert m.wf_summary(json.loads((tmp_path / files["result"]["file"]).read_text()))
+    with pytest.raises(SystemExit, match="already ran"):
+        m.wf_ledger_start(tmp_path / "ledger.jsonl", sha, "c", m.wf_outputs(tmp_path, sha))
+
+
+def test_the_second_look_refuses_changed_rules_inputs_or_numbers(small) -> None:
+    data, table = made()
+    pc, _ = pm.precommit(data, table, SHA, ("c0ffee", True), ACCEPTED)
+    back = json.loads(json.dumps(pc, default=m._plain))
+    for change, words in (({"settings": {**back["settings"], "purge_days": 0}}, "settings differs"),
+                          ({"inputs": {**back["inputs"], "days_sha256": "e" * 64}}, "inputs differs")):
+        with pytest.raises(SystemExit, match=words):
+            pm.prepare_second_look(data, table, SHA, {**back, **change})
+    s = back["series"]["spx-co-preclose"]
+    s["cv_log_loss"][s["champion"]] += 1e-4
+    with pytest.raises(SystemExit, match="CV log loss"):
+        pm.prepare_second_look(data, table, SHA, back)
+
+
+def test_the_day_table_is_read_back_by_its_whole_hash_only(tmp_path) -> None:
+    lk = lake(["2020-01-02", "2020-01-03"], [[100, 100], [100, 100]])
+    rows = pm.day_rows(lk, lambda t, r: flat(101, 99)[r])
+    path, sha = pm.write_days(tmp_path, rows, {"gaps": pm.gaps(rows)})
+    assert pm.write_days(tmp_path, rows, {})[1] == sha
+    got = pm.load_days(tmp_path, sha)["ndx"][dt.date(2020, 1, 3)]
+    assert got["breadth_up"] == pytest.approx(0.5) and np.isnan(got["day_range_pos"])
+    with pytest.raises(SystemExit, match="no table"):
+        pm.load_days(tmp_path, sha[:12])
+    path.write_bytes(path.read_bytes() + b"x")
+    with pytest.raises(SystemExit, match="not the file it was"):
+        pm.load_days(tmp_path, sha)
+
+
+def test_the_store_is_held_to_the_feature_tables_0935_level_through_2021_only() -> None:
+    data, table = made()
+    held = dict(zip(data.frames["spx"].days.astype(object), data.frames["spx"].labels["co"]))
+    rows = [{"index": i, "day": x, "move_0935": held[x] + (2e-4 if x.year == 2019 else 0)} for i in ol.INDEXES for x in table["spx"]]
+    c = pm.outcome_check(data, rows)["spx"]
+    assert c[2018]["over_1bp"] == 0 and c[2019]["over_1bp"] == c[2019]["days"] and max(c) == 2021
+
+
+def test_the_minute_files_give_the_same_marks(tmp_path, monkeypatch) -> None:
+    from lab.vp import events, store
+
+    minute = np.array([560, 570, 574, 575, 700, 949, 950])
+    price = np.arange(100.0, 107.0)
+    bars = events.Bars(minute, price, price, price, price, price, price)
+    monkeypatch.setattr(store, "manifests", lambda folder: [store.Day("2019-01-03", 570, 960, {"S0": 7}, "", Path("x"))])
+    monkeypatch.setattr(store, "read_day", lambda day: {"S0": bars})
+    lk = lake(["2019-01-02", "2019-01-03"], [[100, 100], [100, 100]])
+    a = pm.file_price(lk, tmp_path)(1, np.array([0, 1]))
+    assert a[0, 0] == 102 and a[0, 1] == 103 and a[0, 26] == 104 and a[0, 75] == 105 and np.isfinite(a[0]).sum() == 4
+    assert np.isnan(a[1]).all()
+
+
+# ---------------------------------------------------------------------------
+# The store's marks
+
+from test_lab_bars import BATCH, INTRADAY_DDL, U_AAA, dbs, needs_db  # noqa: F401
+
+
+@needs_db
+def test_marks_end_at_the_cut_and_at_the_seal(dbs, monkeypatch, tmp_path) -> None:  # noqa: F811
+    import psycopg
+
+    _, store_url = dbs
+    with psycopg.connect(store_url, autocommit=True) as c:
+        with pytest.raises(lb.NotHeldError):
+            mk.read_marks(c, "research", [1], "2024-12-30", "2024-12-31")
+        c.execute(INTRADAY_DDL)
+        sid = c.execute("select instrument_id from store.instrument where symbol = 'AAA'").fetchone()[0]
+        tag = "'alpaca', 'sip', now(), %s"
+        bars = (("14:29", 1), ("14:30", 2), ("14:34", 3), ("14:35", 4), ("20:49", 5), ("20:50", 6), ("21:30", 7))  # 09:29 to 16:30 New York
+        for at, px in bars:
+            c.execute(f"insert into store.bar_1m_raw (instrument_id, ts, o, h, l, c, v, vendor, feed, fetched_at, batch_id) values (%s, %s, 1, 1, 1, %s, 1, {tag})",
+                      (sid, f"2024-12-31T{at}:00Z", px, BATCH))
+        c.execute(f"insert into store.bar_1m_raw (instrument_id, ts, o, h, l, c, v, vendor, feed, fetched_at, batch_id) values (%s, '2024-07-02T13:32Z', 1, 1, 1, 9, 1, {tag})",
+                  (sid, BATCH))  # 09:32 in summer time
+        c.execute(f"insert into store.intraday_progress values ('bar_1m', %s, '2024-12-01', '2024-12-31', 7, 1, {tag})", (sid, BATCH))
+        got = mk.read_marks(c, "research", [sid], "2024-12-02", "2024-12-31")
+        a = got.days["2024-12-31"][sid]
+        assert len(a) == N and (a[0], a[1], a[75]) == (3, 4, 5) and np.isfinite(a).sum() == 3
+        assert got.not_held == []
+        with pytest.raises(lb.SealedError):
+            mk.read_marks(c, "research", [sid], "2024-12-30", "2025-01-02")
+        summer = mk.read_marks(c, "research", [sid], "2024-07-01", "2024-07-31")
+        assert summer.days["2024-07-02"][sid][0] == 9 and summer.not_held == [(sid, "2024-07")]
+        source = lb.MarketStoreSource(c, lb.Rounding())
+        parts, missing = mk.resolve(source, [lb.Ref(U_AAA, "AAA"), lb.Ref("00000000-0000-0000-0000-0000000000ff", "GONE")])
+        assert parts == {U_AAA: [(sid, None)]} and missing == ["GONE"]
+    # The same through the settings, two months side by side.
+    monkeypatch.setenv("TM_LAB_BARS_SETTINGS", str(tmp_path / "none.json"))
+    monkeypatch.setenv("TM_MARKET_STORE_DSN", store_url)
+    both = pm.read_all([sid], "2024-11-01", "2024-12-31", 2)
+    assert both.days["2024-12-31"][sid][75] == 5 and both.not_held == [(sid, "2024-11")]
+
+
+def test_a_member_is_read_under_the_ticker_of_the_day() -> None:
+    parts = [(1, "2017-06-19"), (2, None)]
+    assert [mk.on_day(parts, x) for x in ("2017-06-16", "2017-06-19")] == [1, 2]
+    assert mk.month_ends("2016-01-04", "2016-03-02") == [("2016-01-04", "2016-01-31"), ("2016-02-01", "2016-02-29"), ("2016-03-01", "2016-03-02")]
