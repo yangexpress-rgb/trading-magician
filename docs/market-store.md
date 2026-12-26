@@ -405,7 +405,8 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
 - `update` (and so the nightly LaunchAgent) now also extends each N818 dataset **once its backfill
   has started**: 1-minute (and stored 5Min) bars from a week before the store's newest minute day,
   history for instruments new in scope, new option listings of every underlying, option bars from
-  a week back for live contracts, and the chain mirror. A failure of one of these is recorded in the
+  a week back for live contracts, and the chain mirror. The options of an underlying one back test
+  had fetched, such as a sector ETF, are kept up with the others (N873). A failure of one of these is recorded in the
   version's detail and does not stop the others or fail the daily update. `status` shows how far
   each one is held.
 - `drill` and `export` cover the new tables (exports copy the partitioned tables by query; restores
@@ -525,7 +526,8 @@ Minute bars fetched for one run do not start the nightly minute update; only `ba
 work, the run does not fail: the app marks it `railway_only`, drops any pin to the Studio, and
 Railway runs it. Its page shows "Ran on: Railway staging worker" and a note saying why. The app does
 this on the Studio's own sentence, so it needs no install there. A run whose data the store holds is
-not affected: it runs on the Studio during a download.
+not affected: it runs on the Studio during a download. The nightly update records how far it read each
+stock only as it ends (N873), so a run it does not concern is not affected by it either.
 
 **Days after the last update are read first (N836).** A run may end after the last day the store
 read. Its bars would then stop early, and the run would complete as if the later days had not

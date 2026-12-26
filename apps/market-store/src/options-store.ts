@@ -23,7 +23,9 @@ import { insertParts } from './util';
  *
  * The underlyings are the app's options seed list (OPTION_SEED_SYMBOLS) and
  * every S&P 500 member since February 2024 (the universe's `sp500` periods,
- * and the app's current list), as Railway records chains for (ADR 0134).
+ * and the app's current list), as Railway records chains for (ADR 0134). An
+ * underlying a back test had fetched (N846), such as a sector ETF, is kept up
+ * with them (N873).
  *
  * Resumable and idempotent: contracts per underlying, bars per underlying and
  * expiry month, each a row in `store.option_progress` with the last day asked.
@@ -75,7 +77,8 @@ export function optionUnderlyings(
 export async function storeOptionUnderlyings(sql: Sql): Promise<string[]> {
   const rows = await sql<{ symbol: string; to_date: string | null }[]>`
     SELECT symbol, to_date::text AS to_date FROM store.membership_period WHERE group_id = 'sp500'`;
-  return optionUnderlyings(rows.map((r) => ({ symbol: r.symbol, toDate: r.to_date })));
+  const listed = optionUnderlyings(rows.map((r) => ({ symbol: r.symbol, toDate: r.to_date })));
+  return [...new Set([...listed, ...(await listedThrough(sql)).keys()])].sort();
 }
 
 async function tag(

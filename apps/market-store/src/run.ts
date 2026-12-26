@@ -502,13 +502,6 @@ export async function updateNightly(ctx: RunContext) {
         { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: today },
         ctx.log,
       );
-      const coverage = await refreshCoverage(ctx.sql, {
-        version,
-        vendor: ctx.vendor.vendor,
-        feed: ctx.vendor.feed,
-        scopeFrom: ctx.scopeFrom,
-        through: to,
-      });
       // A ticker that may have changed hands is told, not split: `tickers --check` asks (N837).
       const gaps = await unsettledGaps(ctx.sql);
       if (gaps.length)
@@ -520,19 +513,34 @@ export async function updateNightly(ctx: RunContext) {
       errors.push(...extras.errors);
       const prices = await nightlyPrices(ctx, { today, to });
       if (prices.check.failed) errors.push(`price check: ${prices.check.failed}`);
-      const detail = {
-        fresh: fresh.length,
-        bars,
-        adjusted,
-        auctions,
-        actions: actions && { requests: actions.requests, rows: actions.actions },
-        factors,
-        coverage,
-        ...extras.detail,
-        prices,
-        ...(errors.length ? { errors } : {}),
-      };
-      await closeVersion(ctx.sql, version, 'done', detail);
+      // Coverage last, and in one step with the version's end (N873): a back test counts a stock
+      // read by a version that has not finished as not held. Written before the hour of minute and
+      // option bars, it sent every back test asked for in that hour to Railway.
+      const detail = await ctx.sql.begin(async (tx) => {
+        const sql = tx as unknown as Sql;
+        const coverage = await refreshCoverage(sql, {
+          version,
+          vendor: ctx.vendor.vendor,
+          feed: ctx.vendor.feed,
+          scopeFrom: ctx.scopeFrom,
+          through: to,
+        });
+        const done = {
+          fresh: fresh.length,
+          bars,
+          adjusted,
+          auctions,
+          actions: actions && { requests: actions.requests, rows: actions.actions },
+          factors,
+          coverage,
+          ...extras.detail,
+          prices,
+          ...(errors.length ? { errors } : {}),
+        };
+        await closeVersion(sql, version, 'done', done);
+        return done;
+      });
+      const { coverage } = detail;
       ctx.log(
         `Update done: ${bars?.inserted ?? 0} bars new, ${bars?.changed ?? 0} changed, ` +
           `${factors.readjusted} re-adjusted, ${coverage.misses} misses.`,
