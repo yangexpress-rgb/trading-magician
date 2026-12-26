@@ -88,6 +88,32 @@ describe('adjusted prices as Alpaca rounds them (N843)', () => {
     expect(got.map((b) => b.c)).toEqual([47.26, 47.264]);
   });
 
+  it('keeps the decimals of a former company’s bars that Alpaca left out of a later split (N870)', () => {
+    // STR: Questar until 2016, another company since 2022-06-06, whose 1-for-4 reverse split is not
+    // in Questar's bars. The move read from the bars undoes it. Alpaca's lows, read 2026-12-25.
+    const events: EventFactors[] = [
+      { ...event('2022-06-06', '0.25'), status: 'vendor_adjusted' },
+      event('2022-06-07', '4'),
+    ];
+    const lows = ['18.6516', '18.375', '24.8201', '24.805', '25.115'];
+    const bars = lows.map((l, k) => stored(`2016-02-0${k + 1}`, l, l, l, l));
+    const got = adjustBars(bars, events, 'split', '2026-12-25', served);
+    expect(got.map((b) => b.l)).toEqual(lows.map(Number));
+    // Both can stand on one day, in either order.
+    const sameDay = events.map((e) => ({ ...e, exDate: '2022-06-06' }));
+    for (const list of [sameDay, [...sameDay].reverse()])
+      expect(adjustBars(bars, list, 'split', '2026-12-25', served)).toEqual(got);
+    // The later company's own bars before its split are adjusted and rounded as ever.
+    const [own] = adjustBars(
+      [stored('2022-06-06', '6.805', '6.805', '6.805', '6.805')],
+      events,
+      'split',
+      '2026-12-25',
+      served,
+    );
+    expect(own?.c).toBe(27.22);
+  });
+
   it('gives every cent of a 2:1, 3:2, 4:1, 10:1 and 1:8 split within half a unit', () => {
     for (const ratio of ['0.5', '0.66666666666666666667', '0.25', '0.1', '8']) {
       const split = new FactorDecimal(ratio);
