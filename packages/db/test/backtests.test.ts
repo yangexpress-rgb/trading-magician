@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { DEFAULT_BACKTEST_INPUTS, ENGINE_VERSION, type BacktestResult } from '@tm/backtest';
 import { createDefinition, newWheelDefinition, type StrategyDefinition } from '@tm/domain';
 import { eq, sql } from 'drizzle-orm';
@@ -33,6 +34,7 @@ import {
   createStrategy,
   getStrategy,
   listStrategies,
+  pinDraftVersion,
   startStrategy,
   StrategyError,
   updateStrategy,
@@ -536,6 +538,47 @@ describe('the queue', () => {
     expect(await asA((tx) => completeRun(tx, userA, run.id, 'crashed', fakeResult()))).toBeNull();
     expect(await asA((tx) => failRun(tx, run.id, 'crashed', 'boom'))).toBe(false);
     expect(await asA((tx) => completeRun(tx, userA, run.id, 'w2', fakeResult()))).toBe('completed');
+  });
+
+  it('migration 0202 names the members a stored index run read wrongly (N880)', async () => {
+    const definition = createDefinition();
+    definition.trade = { kind: 'group', universe: { type: 'builtin', id: 'sp500' } };
+    const s = await asA((tx) => createStrategy(tx, userA, { name: 'An index', definition }));
+    const { versionId } = await asA((tx) => pinDraftVersion(tx, userA, s.id));
+    const stored = async (from: string, to: string, more: object = {}, runNote?: string) => {
+      const [row] = await asA((tx) =>
+        tx
+          .insert(backtestRuns)
+          .values({
+            userId: userA,
+            strategyId: s.id,
+            versionId,
+            definitionHash: 'hash',
+            status: 'completed',
+            finishedAt: new Date(),
+            inputs: { ...inputs, from, to, ...more },
+            dataSource: 'demo',
+            createdBy: userA,
+            runNote: runNote ?? null,
+          })
+          .returning({ id: backtestRuns.id }),
+      );
+      return row!.id;
+    };
+    const five = await stored('2021-12-24', '2026-12-23', {}, 'An older note.');
+    const recent = await stored('2026-10-10', '2026-12-15');
+    const clean = await stored('2024-06-03', '2025-06-02', { symbols: ['AAPL', 'DD'] });
+    await t.ownerSql.unsafe(
+      readFileSync(new URL('../migrations/0202_member_prices_noted.sql', import.meta.url), 'utf8'),
+    );
+    const note = async (id: string) => (await asA((tx) => getBacktest(tx, id))).runNote;
+    expect(await note(five)).toMatch(/^An older note\. In this run's window/);
+    // The year before the window counts: what a stock's return over a year is read from.
+    expect(await note(five)).toContain(
+      'counted twice: CDAY, COG, FBHS, LB, PARA, SATS, VIAC. That',
+    );
+    expect(await note(recent)).toContain('counted twice: SATS. That');
+    expect(await note(clean)).toBeNull();
   });
 
   it('keeps which runner ran it and its commit after the run ends, the last claim winning (N812)', async () => {

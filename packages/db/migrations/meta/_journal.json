@@ -1408,6 +1408,13 @@
       "when": 1798207999245,
       "tag": "0201_backtest_studio_options",
       "breakpoints": true
+    },
+    {
+      "idx": 201,
+      "version": "7",
+      "when": 1798289597871,
+      "tag": "0202_member_prices_noted",
+      "breakpoints": true
     }
   ]
 }

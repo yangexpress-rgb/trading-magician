@@ -1,0 +1,52 @@
+-- N880: back tests of the S&P 500 and the Nasdaq-100 made before some members' prices were
+-- corrected. Until then these members had no bars on the days below, another company's bars, or
+-- were in the index twice. The results stay as they are; the note names the stocks a run could
+-- meet: an index member's stretch that the run's window, or the year of prices before it, reaches.
+-- The runs are those stored when this migration runs, right before the first corrected version.
+WITH stretch ("group", symbol, first_day, last_day) AS (
+  VALUES
+    ('sp500', 'AABA', '2016-01-04', '2017-06-16'),
+    ('sp500', 'ANDV', '2016-01-04', '2017-07-31'),
+    ('sp500', 'APTV', '2016-01-04', '2017-12-04'),
+    ('sp500', 'ARNC', '2016-01-04', '2016-10-31'),
+    ('sp500', 'ARNC', '2020-04-01', '2020-04-03'),
+    ('sp500', 'BHGE', '2016-01-04', '2017-07-03'),
+    ('sp500', 'CBS', '2016-01-04', '2019-12-04'),
+    ('sp500', 'CCEP', '2016-01-04', '2016-05-27'),
+    ('sp500', 'CDAY', '2021-09-20', '2024-01-31'),
+    ('sp500', 'COG', '2016-01-04', '2021-10-01'),
+    ('sp500', 'CPRI', '2016-01-04', '2018-09-18'),
+    ('sp500', 'DD', '2016-01-04', '2017-08-31'),
+    ('sp500', 'DOW', '2016-01-04', '2017-08-31'),
+    ('sp500', 'FBHS', '2022-12-15', '2022-12-16'),
+    ('sp500', 'FTI', '2016-01-04', '2017-01-13'),
+    ('sp500', 'LB', '2016-01-04', '2021-08-02'),
+    ('sp500', 'PARA', '2022-02-17', '2025-08-06'),
+    ('sp500', 'SATS', '2026-03-23', '2026-06-23'),
+    ('sp500', 'SNDK', '2016-01-04', '2016-05-11'),
+    ('sp500', 'STI', '2016-01-04', '2019-12-06'),
+    ('sp500', 'TE', '2016-01-04', '2016-06-30'),
+    ('sp500', 'UAA', '2016-01-04', '2016-04-07'),
+    ('sp500', 'VIAC', '2019-12-05', '2022-02-16'),
+    ('sp500', 'WYND', '2016-01-04', '2018-05-30'),
+    ('ndx', 'QVCA', '2018-03-12', '2018-04-06'),
+    ('ndx', 'SNDK', '2016-01-04', '2016-03-15')
+), met AS (
+  SELECT r."id", string_agg(DISTINCT s.symbol, ', ' ORDER BY s.symbol) AS symbols
+    FROM "backtest_run" AS r
+    JOIN "strategy_version" AS v ON v."id" = r."version_id"
+    JOIN stretch AS s ON s."group" = v."definition" #>> '{trade,universe,id}'
+   WHERE r."status" = 'completed'
+     AND v."definition" #>> '{trade,universe,type}' = 'builtin'
+     AND s.first_day <= r."inputs"->>'to'
+     AND s.last_day >= to_char((r."inputs"->>'from')::date - 366, 'YYYY-MM-DD')
+     AND (r."inputs"->'symbols' IS NULL OR r."inputs"->'symbols' ? s.symbol)
+   GROUP BY r."id"
+)
+UPDATE "backtest_run" AS r
+   SET "run_note" = left(
+         coalesce(r."run_note" || ' ', '') ||
+         'In this run''s window, or in the year of prices before it, these index members had no prices, another company''s, or were counted twice: ' ||
+         met.symbols || '. That was corrected later (N880); this result is kept as it was.', 500)
+  FROM met
+ WHERE met."id" = r."id";

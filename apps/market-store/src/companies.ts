@@ -303,34 +303,10 @@ export const MEMBERS_FROM = '2016-01-04';
  * and the last day as a member. A stay leaves this list when its bars are corrected.
  */
 export const KNOWN_STAYS: readonly { symbol: string; to: string; why: string }[] = [
-  ...[
-    ['ANDV', '2018-09-30'],
-    ['CBS', '2019-12-04'],
-    ['CDAY', '2024-01-31'],
-    ['COG', '2021-10-03'],
-    ['DD', '2017-08-31'],
-    ['LB', '2021-08-02'],
-    ['PARA', '2025-08-07'],
-    ['SATS', '2026-06-23'],
-    ['SNDK', '2016-03-15'],
-    ['SNDK', '2016-05-11'],
-    ['STI', '2019-12-08'],
-    ['TE', '2016-06-30'],
-    ['VIAC', '2022-02-16'],
-  ].map(([symbol = '', to = '']) => ({
-    symbol,
-    to,
-    why: 'Found on 2026-12-26; its correction is prepared.',
-  })),
   {
     symbol: 'BBT',
     to: '2019-12-08',
     why: 'Another company has the ticker today; back tests read BB&T under TFC and are right.',
-  },
-  {
-    symbol: 'CCEP',
-    to: '2016-05-30',
-    why: 'The S&P 500 list has the company twice, as CCE and as CCEP; the ticker did not exist yet.',
   },
   {
     symbol: 'IR',

@@ -498,7 +498,9 @@ lists the companies whose prices are not simply what a ticker gives today: those
 company's now, kept under the ticker and their last year (`DD.2017` is E. I. du Pont), and those Alpaca
 keeps in parts under two tickers (Coterra: COG to 2021-10-01, then CTRA). `sourcedData` in `@tm/alpaca`
 answers a request for such a symbol from the right tickers, each as of its own day, and works out the
-adjusted prices from the raw ones. The app's Alpaca client and the store both ask through it, so Railway
+adjusted prices from the raw ones. What a share received at a join (`worth`: a payment, a spun-off
+company) lowers the prices before it in the split-and-dividend series alone; a reverse split at a join
+(`shares`: Alcoa, one for three on 2016-10-06) moves prices and share counts. The app's Alpaca client and the store both ask through it, so Railway
 and the Studio get the same bars. No other request changes.
 
 ```bash
@@ -518,7 +520,9 @@ Alpaca's as of a day inside the stay, and companies in an index twice on one day
 the first and the last day of each stay; a day on which the two name different companies is a case too. It
 does not start from a list of known faults. `--by code` takes the members' companies from this checkout,
 `--by app` (the default) from the app's list as the store has it. Each remaining case needs its cause in
-`EXPLAINED_DAYS`; the command exits 2 while one is open.
+`EXPLAINED_DAYS`; the command exits 2 while one is open. Where the list gives a member a ticker it did
+not trade under then, `TICKERS_THEN` names the one of the time (Dr Pepper Snapple is KDP in the list and
+was DPS), so Alpaca can be asked for it.
 
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every

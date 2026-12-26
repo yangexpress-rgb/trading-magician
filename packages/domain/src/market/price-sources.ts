@@ -112,6 +112,8 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     symbol: 'APTV',
     name: 'Aptiv',
     segments: [
+      // The feed gives Delphi Automotive's last days before the spin-off under another entry.
+      { ticker: 'DLPH', asOf: '2017-11-16', until: '2017-11-17' },
       // DLPH closed at 56.50 and APTV at 88.77 on 2017-12-05: 104.30 x 18.8333 / 107.6033.
       { ticker: 'DLPH', asOf: '2017-12-04', until: '2017-12-05', worth: 18.2553 },
       { ticker: 'APTV' },
