@@ -7,6 +7,8 @@ import {
   gapsText,
   isBehind,
   knownDifferenceTexts,
+  membersCheckText,
+  memberStayText,
   knownText,
   sourceText,
   studioContact,
@@ -41,6 +43,20 @@ describe('Market data store words (N816)', () => {
       '1 bar with a price exactly between two values, which Alpaca rounded the other way',
       'CCEP on 2017-04-06: counted twice',
     ]);
+  });
+
+  it('says whether every index member has its own bars (N879)', () => {
+    const stay = { symbol: 'PARA', from: '2022-02-17', to: '2025-08-07', days: 869 };
+    const members = { stays: 987, differing: [stay], known: [], failed: null };
+    expect(membersCheckText(members)).toBe(
+      '986 of 987 stays in the S&P 500 and the Nasdaq-100 since 2016 hold the right company’s bars',
+    );
+    expect(membersCheckText({ ...members, failed: 'Alpaca went away' })).toBe(
+      'Not finished: Alpaca went away',
+    );
+    expect(memberStayText(stay)).toBe(
+      'PARA, a member 2022-02-17 to 2025-08-07: 869 days with another company’s bars or none',
+    );
   });
 
   it('counts and samples gaps', () => {

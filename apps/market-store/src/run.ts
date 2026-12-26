@@ -4,9 +4,11 @@ import {
   nyDate,
   STORE_BUSY_TEXT,
   type MarketStoreActivity,
+  type MarketStorePriceCheck,
   type MarketStorePriceCount,
 } from '@tm/domain';
 import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
+import { MEMBERS_FROM, membersCheck, stayText } from './companies';
 import { checkDaily, mismatchText, nightlyPriceCheck, openBars, seriesText } from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
@@ -541,6 +543,8 @@ export async function updateNightly(ctx: RunContext) {
       errors.push(...extras.errors);
       const prices = await nightlyPrices(ctx, { today, to });
       if (prices.check.failed) errors.push(`price check: ${prices.check.failed}`);
+      if (prices.check.members?.failed)
+        errors.push(`index members: ${prices.check.members.failed}`);
       // Coverage last, and in one step with the version's end (N873): a back test counts a stock
       // read by a version that has not finished as not held. Written before the hour of minute and
       // option bars, it sent every back test asked for in that hour to Railway.
@@ -898,7 +902,8 @@ async function nightlyPrices(
       ctx.log(`  ${m.known ? 'KNOWN' : 'DIFFERS'} ${mismatchText(m)}`);
     if (lines.length > PRICE_LINES_MAX)
       ctx.log(`  and ${lines.length - PRICE_LINES_MAX} more figures.`);
-    return { check: r.check, again: r.again };
+    const members = await nightlyMembers(ctx, days.to, previous?.check.members);
+    return { check: { ...r.check, ...(members ? { members } : {}) }, again: r.again };
   } catch (e) {
     const failed = message(e).slice(0, 300);
     ctx.log(`The price check was not made (${failed}).`);
@@ -915,6 +920,32 @@ async function nightlyPrices(
       },
       again: previous?.again ?? [],
     };
+  }
+}
+
+/**
+ * Whether every index member's bars are that company's (N879). Null while no member list is held.
+ * When Alpaca cannot be asked, what was found the last time still counts.
+ */
+async function nightlyMembers(
+  ctx: RunContext,
+  to: string,
+  previous: MarketStorePriceCheck['members'],
+): Promise<NonNullable<MarketStorePriceCheck['members']> | null> {
+  const from = ctx.scopeFrom > MEMBERS_FROM ? ctx.scopeFrom : MEMBERS_FROM;
+  try {
+    const { members, off, requests } = await membersCheck(ctx.sql, ctx.vendor, { from, to });
+    if (!members.stays) return null;
+    ctx.log(
+      `Index members: ${members.stays} stays since ${from} asked for by date (${requests} requests), ` +
+        `${members.differing.length} hold another company's bars or none, ${members.known.length} known.`,
+    );
+    for (const c of off) ctx.log(`  DIFFERS ${stayText(c)}`);
+    return members;
+  } catch (e) {
+    const failed = message(e).slice(0, 300);
+    ctx.log(`The index members were not checked (${failed}).`);
+    return { ...(previous ?? { stays: 0, differing: [], known: [] }), failed };
   }
 }
 

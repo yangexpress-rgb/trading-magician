@@ -484,6 +484,15 @@ for twice more, as of ten days before its end and of its first day, since the li
 With `--export DIR` it writes the own bars of the former members the first run found (`FORMER_MEMBERS`),
 daily and by the minute, to files for trials on copies; it stores nothing.
 
+The nightly update makes the same check (N879). A stay that differs is pushed to the app, raises the
+price check's alert and is named on the Market data store page. `KNOWN_STAYS` lists the ones looked into,
+each with its reason; they raise no alert. Take a stay off that list when its bars are corrected.
+
+**A former member's adjusted prices (N879).** Asked as of a day, Alpaca gives the right raw bars but
+adjusts them for the later owner of the ticker as well: Paramount Global's come back a thousand times
+too high. `ownAdjustment` sets the last day to 1 and keeps the moves before it, which are the company's
+own splits and dividends.
+
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every
 stock whose factors would change is first checked on all its daily bars, without a request. If more

@@ -88,7 +88,7 @@ export const MARKET_STORE_SUBJECT = '00000000-0000-4000-8000-00000000c0a3';
 
 /**
  * The admin's rule on the store's nightly price check (N849): one incident while any bar differs
- * from Alpaca's, one notice when all match again. A check that could not be made and knows of no
+ * from Alpaca's or a former index member's are another company's, one notice when all match again. A check that could not be made and knows of no
  * difference says nothing either way.
  */
 async function judgePrices(
@@ -97,8 +97,18 @@ async function judgePrices(
   summary: MarketStoreCoveragePush,
 ): Promise<string | undefined> {
   const { prices } = summary;
-  if (!prices || (prices.failed !== null && prices.differing === 0)) return undefined;
-  const names = [...new Set(prices.differences.map((d) => d.symbol))];
+  // A member's stay under another company's bars counts too (N879): asking by ticker, as the rest
+  // of the check does, finds the same wrong bars on both sides.
+  const stays = prices?.members?.differing ?? [];
+  const differing = (prices?.differing ?? 0) + stays.reduce((a, s) => a + s.days, 0);
+  const failed = prices?.failed ?? prices?.members?.failed ?? null;
+  if (!prices || (failed !== null && differing === 0)) return undefined;
+  const names = [
+    ...new Set([
+      ...stays.map((s) => `${s.symbol} (another company’s bars, or none, while an index member)`),
+      ...prices.differences.map((d) => d.symbol),
+    ]),
+  ];
   const judged = await evaluateRules(
     tx,
     {
@@ -107,7 +117,7 @@ async function judgePrices(
       subjectId: MARKET_STORE_SUBJECT,
       label: 'The market data store',
       link: '/admin/market-data-store',
-      readings: { store_bars_differing: String(prices.differing) },
+      readings: { store_bars_differing: String(differing) },
       detail: names.length
         ? `Stocks: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}.`
         : `${(prices.daily.bars + (prices.fiveMinute?.bars ?? 0)).toLocaleString('en-US')} bars compared, all the same as Alpaca’s.`,

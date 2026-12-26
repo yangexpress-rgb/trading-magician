@@ -78,6 +78,7 @@ import {
   FORMER_MEMBERS,
   isOff,
   memberBars,
+  MEMBERS_FROM,
   memberStretches,
   stretchCsv,
   stretchText,
@@ -441,12 +442,14 @@ async function compareCompanies(
 async function exportCompanies(e: Env, sql: Sql, dir: string, from: string): Promise<number> {
   const daily = ['ticker,day,adjustment,open,high,low,close,volume'];
   const minutes = ['ticker,day,minute,close,volume'];
-  const { requests } = await withRunLock(sql, async () =>
+  const { requests, moves } = await withRunLock(sql, async () =>
     memberBars(await vendorFor(e, true), FORMER_MEMBERS, from, {
       daily: (lines) => void lines.forEach((l) => daily.push(l)),
       minutes: (lines) => void lines.forEach((l) => minutes.push(l)),
     }),
   );
+  for (const x of moves)
+    out(`  ${x.ticker} ${x.adjustment}: prices before ${x.day} times ${x.ratio.toFixed(6)}`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   for (const [name, lines] of [
     ['members-daily.csv', daily],
@@ -943,7 +946,7 @@ async function main(argv: string[]): Promise<number> {
         );
       if (f.has('companies'))
         return withStore(e, (sql) => {
-          const from = date(f.str('from'), 'from') ?? '2016-01-04';
+          const from = date(f.str('from'), 'from') ?? MEMBERS_FROM;
           const dir = f.str('export');
           return dir === undefined
             ? compareCompanies(e, sql, { symbols: list(f.str('symbols')), from })

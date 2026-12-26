@@ -4,6 +4,7 @@ import {
   type MarketStoreActivity,
   type MarketStoreDatasetCoverage,
   type MarketStoreGap,
+  type MarketStoreMemberStay,
   type MarketStorePriceCheck,
   type MarketStorePriceCount,
   type MarketStorePriceDifference,
@@ -106,6 +107,18 @@ export function differenceText(d: MarketStorePriceDifference): string {
   return `${d.symbol} · ${size}, ${how}: ${count(d.bars)} ${d.bars === 1 ? 'bar' : 'bars'}, the first on ${d.first.slice(0, 10)}`;
 }
 
+/** "PARA, a member 2022-02-17 to 2025-08-06: 869 days with another company's bars or none" (N879) */
+export function memberStayText(s: MarketStoreMemberStay): string {
+  return `${s.symbol}, a member ${s.from} to ${s.to}: ${count(s.days)} ${s.days === 1 ? 'day' : 'days'} with another company’s bars or none`;
+}
+
+/** What the check of index members did (N879). */
+export function membersCheckText(m: NonNullable<MarketStorePriceCheck['members']>): string {
+  if (m.failed) return `Not finished: ${m.failed}`;
+  const off = m.differing.length + m.known.length;
+  return `${count(m.stays - off)} of ${count(m.stays)} stays in the S&P 500 and the Nasdaq-100 since 2016 hold the right company’s bars`;
+}
+
 /** What differs for a known reason and raises no alert, one line each (N865). */
 export function knownDifferenceTexts(p: MarketStorePriceCheck): string[] {
   const { ties = 0, accepted = [] } = p.known ?? {};
@@ -116,5 +129,6 @@ export function knownDifferenceTexts(p: MarketStorePriceCheck): string[] {
         ]
       : []),
     ...accepted.map((a) => `${a.symbol} on ${a.day}: ${a.why}`),
+    ...(p.members?.known ?? []).map((s) => `${memberStayText(s)}. ${s.why}`),
   ];
 }
