@@ -48,6 +48,10 @@ import type * as OutlookBackup from './outlook-backup';
  *                                                         differ and the running companion works them out again)
  *   tm-companion ml-features <check|correct> [--from YYYY-MM-DD] [--json] (N856: compares ml_v1's volume columns with
  *                                                         the bars; correct replaces them and keeps the rows before)
+ *   tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--out FILE]
+ *                                                         (N866: whether the ML and research readers read this lab's own
+ *                                                         bars or the Mac Studio's market store; `switch store` compares
+ *                                                         every bar they read first and moves them only on an exact match)
  *   tm-companion lab-corrections [--from YYYY-MM-DD] [--json] (N860: which daily bars a later read changed, and by
  *                                                         how much; read-only, the last 14 days by default)
  */
@@ -1854,6 +1858,54 @@ async function labCorrections(args: string[], home: string): Promise<number> {
   }
 }
 
+/**
+ * Where the ML and research readers take their daily bars from (`python -m lab.bars`, N866).
+ * Neither database is written; `switch` writes the small settings file the readers look at.
+ */
+async function labBars(args: string[], home: string): Promise<number> {
+  const what = args[0] ?? '';
+  if (
+    !['status', 'compare', 'switch'].includes(what) ||
+    (what === 'switch' && args[1] !== 'store' && args[1] !== 'lab')
+  ) {
+    err(
+      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--out FILE]',
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: true,
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+    const result = await runProcess(await ensurePython(home, out), ['-m', 'lab.bars', ...args], {
+      cwd: TRAINER_DIR,
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        TM_COMPANION_HOME: home,
+        DATABASE_URL: store.url,
+      },
+      log: out,
+    });
+    return result.code;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   const home = companionHome();
@@ -1919,13 +1971,15 @@ async function main(argv: string[]): Promise<number> {
       return storeRead(args, home);
     case 'lab-features':
       return labFeatures(args, home);
+    case 'lab-bars':
+      return labBars(args, home);
     case 'lab-corrections':
       return labCorrections(args, home);
     case 'ml-features':
       return mlFeatures(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read|lab-features|ml-features|lab-corrections>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|store-read|lab-features|ml-features|lab-corrections|lab-bars>',
       );
       return 2;
   }

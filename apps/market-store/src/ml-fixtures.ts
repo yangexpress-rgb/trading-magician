@@ -9,7 +9,7 @@ import { MIGRATIONS } from './migrations';
  *
  * - `goldenCases()`: inputs from real factor arithmetic (computeFactors) and the expected bars
  *   from adjustBars; the Python port of the adjustment must reproduce them exactly.
- * - `storeSchemaSql()`: the statements of migration 1 (the daily store) and 6 (a reused ticker's
+ * - `storeSchemaSql()`: the statements of migrations 1 (the daily store), 3 and 4 (Alpaca adjusted bars) and 6 (a reused ticker's
  *   owners), which are never edited once applied: the Python reader tests build their throwaway
  *   store from them.
  *
@@ -181,10 +181,10 @@ export function goldenCases(): GoldenCase[] {
   return out;
 }
 
-/** Migrations 1 and 6 as one SQL script, one statement per `;`-terminated block. */
+/** Migrations 1, 3, 4 and 6 as one SQL script, one statement per `;`-terminated block. */
 export function storeSchemaSql(): string {
-  const wanted = MIGRATIONS.filter((m) => m.id === 1 || m.id === 6);
-  if (wanted.length !== 2) throw new Error('migration 1 or 6 is missing');
+  const wanted = MIGRATIONS.filter((m) => [1, 3, 4, 6].includes(m.id));
+  if (wanted.length !== 4) throw new Error('migration 1, 3, 4 or 6 is missing');
   return `${wanted.flatMap((m) => m.statements.map((s) => `${s.trim()};`)).join('\n\n')}\n`;
 }
 

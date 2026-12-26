@@ -304,6 +304,7 @@ describe('Market data store coverage (N816)', () => {
   });
 
   it('keeps only the newest report of a running download (N850)', async () => {
+    const from = Date.now() + 2 * 86_400_000;
     const activity = {
       what: '1-minute bars from 2020-01-02 to 2026-12-24',
       startedAt: '2026-12-31T18:00:00Z',
@@ -325,7 +326,7 @@ describe('Market data store coverage (N816)', () => {
           connectionId: adminConn,
           source: 'Local companion',
           payload: summary({ activity: { ...activity, done }, prices, storeVersion: `at-${done}` }),
-          receivedAt: new Date(Date.parse('2026-12-31T18:00:00Z') + minute * 60_000),
+          receivedAt: new Date(from + minute * 60_000),
         }),
       );
     await report(0, 0);
