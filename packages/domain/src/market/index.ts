@@ -13,6 +13,7 @@ export * from './stock-groups';
 export * from './range-52w';
 export * from './watch-list';
 export * from './membership';
+export * from './price-sources';
 export * from './index-quotes';
 export * from './news';
 export * from './index-series';

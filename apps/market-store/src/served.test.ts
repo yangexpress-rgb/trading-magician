@@ -96,6 +96,19 @@ const B = '2022-09-15';
 const C = '2023-05-11';
 
 describe('factors as Alpaca applied them (N852)', () => {
+  it('finds a move no list names that only a stock’s first weeks are under (N880)', () => {
+    // UAA: a class C share for each share, 66 of 2,700 days after the first bar, and no other event.
+    const m = market(85, [
+      { day: '2021-02-01', rest: (c) => new Decimal(1).minus(c.div(2).div(c)) },
+    ]);
+    const r = read(m, []);
+    expect(r.rows).toMatchObject([{ exDate: '2021-02-01', status: 'vendor_adjusted' }]);
+    expect(error(m, r.rows)).toBeLessThan(1e-6);
+    expect(r.after).toBe(r.prices);
+    // The next night keeps it.
+    expect(read(m, [], r.rows).rows).toEqual(r.rows);
+  });
+
   it('leaves the arithmetic alone where it gives Alpaca’s prices', () => {
     const m = market(61, [
       { day: A, rest: paid('0.41') },

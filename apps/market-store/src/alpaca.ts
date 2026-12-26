@@ -5,6 +5,7 @@ import {
   AlpacaRequestBudget,
   AlpacaRequestError,
   AlpacaUnavailableError,
+  sourcedData,
   type AlpacaCredentials,
   type Fetch,
 } from '@tm/alpaca';
@@ -182,14 +183,16 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
     ...(options.tradingUrl ? { tradingUrl: options.tradingUrl } : {}),
     allowLocal: local,
     timeoutMs: 30_000,
+    // `data` below puts the companies together, so that each of its requests passes the cap.
+    byTicker: true,
     // The store's own cap (the bucket) paces requests; the client's budget only counts them.
     budget: new AlpacaRequestBudget({ perMinute: 100_000 }),
   });
   const log = options.log ?? (() => {});
 
-  async function data<T>(
+  async function request<T>(
     path: string,
-    query: Record<string, string | number | boolean | undefined>,
+    query: Record<string, string | number | boolean | undefined> = {},
   ): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       await options.guard.clear();
@@ -214,6 +217,9 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
       }
     }
   }
+
+  /** Bars and auctions with every company under its own symbol (N880), as the app asks for them. */
+  const data = sourcedData(request);
 
   /** A trading-host GET behind the same guard and cap (the contracts list lives there). */
   async function trading<T>(

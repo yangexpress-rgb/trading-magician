@@ -28,6 +28,13 @@ export function storeHome(
   return join(env.XDG_DATA_HOME || join(home, '.local', 'share'), 'trading-magician-market-store');
 }
 
+/**
+ * Whether this is a copy of the store for a trial (`TM_MARKET_STORE_TRIAL=1`): it reads what the
+ * store reads and sends the app nothing, so the Market data store page keeps showing the real one.
+ */
+export const isTrialStore = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  env.TM_MARKET_STORE_TRIAL?.trim() === '1';
+
 /** The companion's folder (apps/companion/src/paths.ts), read only. */
 export function companionHome(
   env: NodeJS.ProcessEnv = process.env,

@@ -103,6 +103,16 @@ describe('Local Companion API (ADR 0116)', () => {
     ).toBe(400);
     const m = await handleMembership(req('membership', companionToken), { db: t.app.db });
     expect(m.status).toBe(200);
+    // The market store asks for the corrected list; without a name the held one answers (N880).
+    for (const [list, status] of [
+      ['corrected', 200],
+      ['held', 200],
+      ['newest', 400],
+    ] as const)
+      expect(
+        (await handleMembership(req(`membership?list=${list}`, companionToken), { db: t.app.db }))
+          .status,
+      ).toBe(status);
   });
 
   it('a pairing token is refused by the AI agent endpoint', async () => {

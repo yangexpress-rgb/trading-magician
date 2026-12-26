@@ -473,25 +473,62 @@ pnpm --filter @tm/market-store cli compare --explain --symbols CCEP --from 2017-
   (N877, one more request a symbol). Alpaca joins a company's days under all its tickers, so DD before
   2017-09-01 is Dow Chemical there, not DuPont.
 
-**Is a member's bar that member's? (N877)** `compare --companies` asks Alpaca for every stay of a
-ticker in the S&P 500 or the Nasdaq-100 since 2016-01-04 (`--from`, `--symbols`), as of the stay's last
-day, and compares all its raw daily bars with what the store holds: under the app's instrument for the
-member and under today's holder of the ticker. It prints each stay that differs, and each pair of
-members that hold the same bars, which is one company held twice (CCE and CCEP in early 2016). A check
-that asks by ticker cannot see such a fault, because Alpaca gives it the same answer the store got. It
-takes one request a stay, only reads, and ends with 2 when a stay differs. A stay that differs is asked
-for twice more, as of ten days before its end and of its first day, since the lists are a few days off.
-With `--export DIR` it writes the own bars of the former members the first run found (`FORMER_MEMBERS`),
-daily and by the minute, to files for trials on copies; it stores nothing.
-
-The nightly update makes the same check (N879). A stay that differs is pushed to the app, raises the
-price check's alert and is named on the Market data store page. `KNOWN_STAYS` lists the ones looked into,
-each with its reason; they raise no alert. Take a stay off that list when its bars are corrected.
+**Is a member's bar that member's? (N877, N879)** A check that asks Alpaca by ticker cannot see a
+ticker that changed hands, because it gets the same answer the store got. So the nightly update runs the
+completeness test below (`compare --index-days`), which asks as of days inside each stay, for the app's
+member lists: about 1,900 requests in two minutes. A stay without its company's own bars, or a company
+counted twice, is pushed to the app, raises the price check's alert and is named on the Market data store
+page. Days in `EXPLAINED_DAYS`, and days for which Alpaca has no bar either, are listed there and raise
+no alert. `compare --companies --export DIR` writes the own bars of the former members the first run
+found (`FORMER_MEMBERS`), daily and by the minute, to files for trials on copies; it stores nothing.
 
 **A former member's adjusted prices (N879).** Asked as of a day, Alpaca gives the right raw bars but
 adjusts them for the later owner of the ticker as well: Paramount Global's come back a thousand times
 too high. `ownAdjustment` sets the last day to 1 and keeps the moves before it, which are the company's
 own splits and dividends.
+
+**Every company under its own symbol (N880).** `PRICE_SOURCES` (`packages/domain/src/market/price-sources.ts`)
+lists the companies whose prices are not simply what a ticker gives today: those whose ticker is another
+company's now, kept under the ticker and their last year (`DD.2017` is E. I. du Pont), and those Alpaca
+keeps in parts under two tickers (Coterra: COG to 2021-10-01, then CTRA). `sourcedData` in `@tm/alpaca`
+answers a request for such a symbol from the right tickers, each as of its own day, and works out the
+adjusted prices from the raw ones. What a share received at a join (`worth`: a payment, a spun-off
+company) lowers the prices before it in the split-and-dividend series alone; a reverse split at a join
+(`shares`: Alcoa, one for three on 2016-10-06) moves prices and share counts. The app's Alpaca client and the store both ask through it, so Railway
+and the Studio get the same bars. No other request changes.
+
+```bash
+pnpm --filter @tm/market-store cli sources                     # the bars around every join; look before adding one
+pnpm --filter @tm/market-store cli sources --apply             # the store reads those companies' own days
+pnpm --filter @tm/market-store cli compare --index-days        # the completeness test below
+```
+
+To try it on a copy of the store, set `TM_MARKET_STORE_TRIAL=1` beside the copy's
+`TM_MARKET_STORE_HOME`: a trial sends the app nothing, so its page keeps showing the real store.
+
+`sources --apply` deletes nothing. Days a symbol held by ticker before a join move to an instrument
+outside the scope (`CTRA.2021` keeps Contura Energy's), then daily bars, auctions, actions and minute
+bars are read again, and every stock is checked at the end. It exits 2 when a stock differs. Run again,
+it moves nothing.
+
+**Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
+Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
+Alpaca's as of a day inside the stay, and companies in an index twice on one day. Alpaca is asked as of
+the first and the last day of each stay; a day on which the two name different companies is a case too. It
+does not start from a list of known faults. `--by code` takes the members' companies from this checkout,
+`--by app` (the default) from the app's list as the store has it. Each remaining case needs its cause in
+`EXPLAINED_DAYS`; the command exits 2 while one is open. Where the list gives a member a ticker it did
+not trade under then, `TICKERS_THEN` names the one of the time (Dr Pepper Snapple is KDP in the list and
+was DPS), so Alpaca can be asked for it.
+
+**Which member list the app gives (N882).** The store asks the app for `membership?list=corrected`. Without
+a name the app answers with the list from before N880, which the Local Companion's Pattern Lab and index
+outlook keep, with their bars by ticker, until the owner adopts the corrected ones.
+
+**A move only the oldest days are under (N880).** Factors are read off Alpaca's adjusted bars. A stock
+with no listed event whose first weeks alone are under a move (Under Armour's class C shares, 66 of
+2,700 days) agreed in more than 97% of its prices, so the move was passed over. Three days on end that
+agree in no price now start a search from there.
 
 **Before new factors are stored (N875).** Back tests use a stored factor at once. So each time factors
 are worked out again (a ticker split, a backfill, the nightly update, a fetch for a back test), every

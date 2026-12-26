@@ -1,3 +1,4 @@
+import { overlap, priceRanges, type Overlap, type PriceDay, type Range } from '@tm/alpaca';
 import { addDays, nextTradingDay } from '@tm/domain';
 import { alpacaPrice, wholeShares } from './adjust';
 import { FactorDecimal, type FactorAction, type FactorRow, type ServedMove } from './factors';
@@ -45,13 +46,6 @@ export interface ServedDay {
   volume?: readonly [number, number];
 }
 
-/** One day's prices of one adjustment. */
-export interface PriceDay {
-  day: string;
-  raw: readonly number[];
-  served: readonly number[];
-}
-
 export interface KnownMove {
   exDate: string;
   /** What the store's own arithmetic says the event multiplies earlier prices by. */
@@ -73,15 +67,6 @@ export interface MovesRead {
   after: number;
 }
 
-export interface Range {
-  lo: number;
-  hi: number;
-}
-export interface Overlap extends Range {
-  /** How many of the ranges hold at the best point. */
-  count: number;
-}
-
 const EPS = 1e-12;
 /** Days read at once where a whole stretch does not agree on one constant. */
 const WINDOWS = [20, 10, 5, 3, 2, 1];
@@ -98,64 +83,6 @@ const FINAL_SLACK = 0.001;
 const ENDED_DAYS = 7;
 /** An unlisted move found earlier gives way to a listed event this close. */
 export const UNLISTED_NEAR_DAYS = 10;
-
-/** The constants one served price allows: half a unit of its last decimal either way. */
-export function priceRanges(d: PriceDay): Range[] {
-  const out: Range[] = [];
-  d.raw.forEach((raw, i) => {
-    const served = d.served[i] as number;
-    if (!(raw > 0) || !(served > 0)) return;
-    const half = served >= 10 ? 0.005 : served >= 1 ? 0.0005 : 0.00005;
-    out.push({
-      lo: ((served - half) / raw) * (1 - EPS),
-      hi: ((served + half) / raw) * (1 + EPS),
-    });
-  });
-  return out;
-}
-
-/** Where most ranges overlap, widened to where at most `slack` fewer do; within `within` only. */
-export function overlap(ranges: readonly Range[], slack: number, within?: Range): Overlap | null {
-  const los: number[] = [];
-  const his: number[] = [];
-  for (const r of ranges) {
-    const lo = within ? Math.max(r.lo, within.lo) : r.lo;
-    const hi = within ? Math.min(r.hi, within.hi) : r.hi;
-    if (lo > hi) continue;
-    los.push(lo);
-    his.push(hi);
-  }
-  if (!los.length) return null;
-  const a = Float64Array.from(los).sort();
-  const b = Float64Array.from(his).sort();
-  // The steps of the count along the line: from xs[k] to xs[k + 1] it is counts[k].
-  const xs: number[] = [];
-  const counts: number[] = [];
-  let i = 0;
-  let j = 0;
-  let n = 0;
-  let best = 0;
-  let at = 0;
-  while (j < b.length) {
-    const opens = i < a.length && (a[i] as number) <= (b[j] as number);
-    xs.push(opens ? (a[i++] as number) : (b[j++] as number));
-    n += opens ? 1 : -1;
-    counts.push(n);
-    if (n > best) {
-      best = n;
-      at = counts.length - 1;
-    }
-  }
-  let left = at;
-  while (left > 0 && (counts[left - 1] as number) >= best - slack) left -= 1;
-  let right = at;
-  while (right + 1 < counts.length && (counts[right + 1] as number) >= best - slack) right += 1;
-  return {
-    lo: xs[left] as number,
-    hi: xs[Math.min(right + 1, xs.length - 1)] as number,
-    count: best,
-  };
-}
 
 const holds = (ranges: readonly Range[], x: number) => {
   let n = 0;
@@ -294,8 +221,11 @@ export function readMoves(
         i += 1;
         continue;
       }
-      i += size;
-      while (i < end) {
+      // Nearly all of a long stretch can agree and its oldest days, or days inside, still be under a
+      // move that no list names (UAA's first 66 of 2,700 days, N880): the walk goes on from there.
+      const next = elsewhere(ranges, i, i + size, region);
+      i = next ?? i + size;
+      while (next === null && i < end) {
         const day = ranges[i] as Range[];
         if (day.length && (overlap(day, 0, region)?.count ?? 0) < day.length) break;
         i += 1;
@@ -358,6 +288,18 @@ export function readMoves(
   const was = new Map(events.map((k) => [k.exDate, k.factor]));
   for (const [exDate, f] of factors) if (!was.get(exDate)?.eq(f)) out.moves.set(exDate, f);
   return out;
+}
+
+/** The first of `UNLISTED_DAYS` days or more on end, from `i` on, with no price that allows `at`. */
+function elsewhere(ranges: readonly Range[][], i: number, end: number, at: Range): number | null {
+  let days = 0;
+  for (let k = i; k < end; k++) {
+    const day = ranges[k] as Range[];
+    const off = day.length > 0 && !day.some((r) => r.lo <= at.hi && r.hi >= at.lo);
+    days = off ? days + 1 : 0;
+    if (days === UNLISTED_DAYS) return k - UNLISTED_DAYS + 1;
+  }
+  return null;
 }
 
 const ratioIn = (r: Range): Dec[] => {

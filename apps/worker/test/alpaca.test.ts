@@ -232,6 +232,49 @@ describe('routing a real instrument', () => {
     expect(warnings.join(' ')).not.toMatch(/IEX/); // SIP feed (N609)
   });
 
+  it('puts a member company together from its tickers, or reads it by ticker for the companion (N882)', async () => {
+    const [row] = await t.owner.db
+      .insert(schema.instruments)
+      .values({
+        assetClass: 'stock',
+        kind: 'tradable',
+        symbol: 'BBWI',
+        tickSize: '0.01',
+        venue: 'NYSE',
+        displayName: 'Bath & Body Works',
+        currency: 'USD',
+      })
+      .returning({ id: schema.instruments.id });
+    const asked = async (byTicker: boolean) => {
+      const from = fake.requests.length;
+      await createRoutedHistory({
+        inTenant: (fn) => withTenant(t.worker.db, { userId: userA }, fn),
+        userId: userA,
+        now: () => NOW,
+        providers,
+        privateKey: keys.privateKey,
+        byTicker,
+      })
+        .getBars({
+          instrumentId: row!.id,
+          symbol: 'BBWI',
+          assetClass: 'stock',
+          interval: '1d',
+          from: '2021-07-01',
+          to: '2021-09-30',
+          adjustment: 'split_and_dividend',
+          session: 'regular',
+        })
+        .catch(() => undefined);
+      const urls = fake.requests.slice(from).map((r) => JSON.stringify(r));
+      return { lb: urls.some((u) => /[=/]LB\b/.test(u)), n: urls.length };
+    };
+    expect(await asked(false)).toMatchObject({ lb: true });
+    const plain = await asked(true);
+    expect(plain.n).toBeGreaterThan(0);
+    expect(plain.lb).toBe(false);
+  });
+
   it('prices many instruments in one request, and bars them in one (ADR 0087)', async () => {
     const a = (await lookUp(userA, 'ZTSTA')).instrument!;
     const b = (await lookUp(userA, 'ZTSTB')).instrument!;
@@ -356,5 +399,28 @@ describe('delisted former index members (N770)', () => {
       .from(schema.instruments)
       .where(eq(schema.instruments.id, found.get('SGEN')!));
     expect(row).toMatchObject({ symbol: 'SGEN', venue: 'US', displayName: 'SGEN' });
+  });
+
+  it('registers a company whose ticker is another company’s now by its own name (N880)', async () => {
+    fake.addBarsOnly('DD');
+    const found = await resolveStockSymbols(
+      {
+        db: t.worker.db,
+        userId: userA,
+        providers,
+        privateKey: keys.privateKey,
+        now: () => NOW,
+        former: true,
+      },
+      ['DD.2017'],
+    );
+    const [row] = await t.owner.db
+      .select()
+      .from(schema.instruments)
+      .where(eq(schema.instruments.id, found.get('DD.2017')!));
+    expect(row).toMatchObject({
+      symbol: 'DD.2017',
+      displayName: 'E. I. du Pont de Nemours (to August 2017)',
+    });
   });
 });

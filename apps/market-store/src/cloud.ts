@@ -232,7 +232,8 @@ export class CloudClient
   }
 
   async membership(): Promise<MembershipPeriod[]> {
-    return (await this.get('/membership', MembershipReply)).periods;
+    // Without `list` the app answers with the list from before N880, which the companion keeps.
+    return (await this.get('/membership?list=corrected', MembershipReply)).periods;
   }
 
   /** Queues the coverage summary; the worker applies it and the page shows it. */

@@ -168,9 +168,69 @@ export function splitPeriods(
   return out;
 }
 
+/**
+ * Periods of the imported file that count a company twice (N880), under the ticker it had then and
+ * under one it got later. Such a period starts on `now`, or is left out when `now` is null.
+ */
+export const SP500_HISTORY_DOUBLES: readonly {
+  symbol: string;
+  from: string;
+  now: string | null;
+  note: string;
+}[] = [
+  {
+    symbol: 'CCEP',
+    from: '2016-01-04',
+    now: null,
+    note: 'Coca-Cola Enterprises, a member as CCE to 2016-05-30; Coca-Cola European Partners was never one',
+  },
+  {
+    symbol: 'CPRI',
+    from: '2016-01-04',
+    now: '2018-09-19',
+    note: 'Michael Kors, in the file as KORS to 2018-09-18; Capri Holdings from then on',
+  },
+];
+
+/**
+ * Members the imported file leaves out (N880). It has ACE under CB, the ticker ACE took on buying the
+ * Chubb Corporation, and so no Chubb Corporation. Named by its own symbol (`PRICE_SOURCES`), because
+ * the file's CB period covers the same days.
+ */
+export const SP500_HISTORY_MISSING: readonly (MembershipPeriod & { note: string })[] = [
+  {
+    symbol: 'CB.2016',
+    from: '2016-01-04',
+    to: '2016-01-15',
+    note: 'The Chubb Corporation, a member until ACE bought it on 2016-01-14',
+  },
+];
+
+/** Applies the doubles above. Throws when one matches nothing. */
+export function withoutDoubles(
+  periods: readonly MembershipPeriod[],
+  doubles: readonly { symbol: string; from: string; now: string | null }[],
+): MembershipPeriod[] {
+  const out = periods.map((p) => ({ ...p }));
+  for (const d of doubles) {
+    const i = out.findIndex((p) => p.symbol === d.symbol && p.from === d.from);
+    const p = out[i];
+    if (!p) throw new Error(`no ${d.symbol} period starts on ${d.from}`);
+    if (d.now === null) out.splice(i, 1);
+    else p.from = d.now;
+  }
+  return out;
+}
+
 export const SP500_PERIODS: readonly MembershipPeriod[] = applyIndexChanges(
   splitPeriods(
-    SP500_HISTORY_PERIODS.map(([symbol, from, to]) => ({ symbol, from, to })),
+    [
+      ...withoutDoubles(
+        SP500_HISTORY_PERIODS.map(([symbol, from, to]) => ({ symbol, from, to })),
+        SP500_HISTORY_DOUBLES,
+      ),
+      ...SP500_HISTORY_MISSING.map(({ symbol, from, to }) => ({ symbol, from, to })),
+    ],
     SP500_HISTORY_SPLITS,
   ),
   SP500_CHANGES_AFTER_IMPORT,
@@ -225,13 +285,15 @@ export function membersOn(periods: readonly MembershipPeriod[], date: string): s
 }
 
 /**
- * Ticker changes of one company inside the file, each a same-day swap there
+ * Ticker changes of one company inside the files, each a same-day swap there
  * (FB out, META in on 2022-06-09). A period under the old symbol resolves to
  * the instrument under the newest one, so one company is one instrument.
  * Mergers that made a new company (MYL to VTRS, WRK to SW, PARA to PSKY) are
  * not renames and stay apart.
  */
 export const SYMBOL_RENAMES: readonly { from: string; to: string; on: string }[] = [
+  { from: 'QVCA', to: 'QRTEA', on: '2018-04-09' }, // Nasdaq-100
+  { from: 'KORS', to: 'CPRI', on: '2018-09-19' },
   { from: 'HRS', to: 'LHX', on: '2019-06-01' },
   { from: 'DWDP', to: 'DD', on: '2019-06-03' },
   { from: 'TMK', to: 'GL', on: '2019-08-08' },
@@ -244,6 +306,8 @@ export const SYMBOL_RENAMES: readonly { from: string; to: string; on: string }[]
   // Ingersoll-Rand plc's IR period before the split day above is today's TT.
   { from: 'IR', to: 'TT', on: '2020-03-03' },
   { from: 'UTX', to: 'RTX', on: '2020-04-03' },
+  // Arconic Inc. became Howmet on 2020-04-01; the file changes the ticker three sessions later.
+  { from: 'ARNC', to: 'HWM', on: '2020-04-06' },
   { from: 'CTL', to: 'LUMN', on: '2020-09-18' },
   { from: 'LB', to: 'BBWI', on: '2021-08-03' },
   { from: 'COG', to: 'CTRA', on: '2021-10-04' },
@@ -263,37 +327,50 @@ export const SYMBOL_RENAMES: readonly { from: string; to: string; on: string }[]
   { from: 'FI', to: 'FISV', on: '2025-11-11' },
   { from: 'MMC', to: 'MRSH', on: '2026-01-14' },
   { from: 'BK', to: 'BNY', on: '2026-05-21' },
+  { from: 'SATS', to: 'ECHO', on: '2026-06-24' },
   { from: 'PSKY', to: 'SKYD', on: '2026-10-06' },
 ];
 
 /**
- * Symbols reused by a different company: a period under the symbol that ended
- * on or before `until` is another company's, so it never resolves to today's
- * instrument (old DuPont and Dow Chemical before the 2017 merger).
+ * Tickers another company took over later: a period under the ticker that ended on or before `until`
+ * is the former company's, which has a symbol of its own (N880, `PRICE_SOURCES`), so it never
+ * resolves to today's instrument.
  */
-export const REUSED_SYMBOLS: readonly { symbol: string; until: string }[] = [
-  { symbol: 'DD', until: '2017-09-01' },
-  { symbol: 'DOW', until: '2017-09-01' },
+export const REUSED_SYMBOLS: readonly { symbol: string; until: string; as: string }[] = [
+  { symbol: 'DD', until: '2017-09-01', as: 'DD.2017' },
+  { symbol: 'DOW', until: '2017-09-01', as: 'DOW.2017' },
+  { symbol: 'PARA', until: '2025-08-08', as: 'PARA.2025' },
+  { symbol: 'SNDK', until: '2016-05-12', as: 'SNDK.2016' },
+  { symbol: 'STI', until: '2019-12-09', as: 'STI.2019' },
+  { symbol: 'TE', until: '2016-07-01', as: 'TE.2016' },
 ];
 
 /**
- * The symbol a period's company trades under now, following renames from the
- * period's own symbol; undefined when the symbol then belonged to another
- * company than today's holder of it.
+ * Tickers a member's period has although the company traded under another one, which is where the
+ * price feed keeps its days (N880): the file gives Yahoo and Wyndham Worldwide tickers they got only
+ * on leaving the index. Fortune Brands left it as FBHS two sessions after becoming FBIN.
  */
-export function currentSymbolFor(period: MembershipPeriod): string | undefined {
-  if (
-    REUSED_SYMBOLS.some(
-      (r) => r.symbol === period.symbol && period.to !== null && period.to <= r.until,
-    )
-  )
-    return undefined;
+export const PRICED_UNDER: Readonly<Record<string, string>> = {
+  AABA: 'YHOO',
+  FBHS: 'FBIN',
+  WYND: 'TNL',
+};
+
+/**
+ * The symbol a period's company is priced under now, following renames from the period's own
+ * symbol; a former company whose ticker is another's now has its own symbol.
+ */
+export function currentSymbolFor(period: MembershipPeriod): string {
   let symbol = period.symbol;
   let since = period.from;
   for (;;) {
+    const reused = REUSED_SYMBOLS.find(
+      (r) => r.symbol === symbol && period.to !== null && period.to <= r.until,
+    );
+    if (reused) return reused.as;
     // A period that starts on the rename day is the ticker's new holder (IR from 2020-03-03).
     const next = SYMBOL_RENAMES.find((r) => r.from === symbol && r.on > since);
-    if (!next) return symbol;
+    if (!next) return PRICED_UNDER[symbol] ?? symbol;
     symbol = next.to;
     since = next.on;
   }

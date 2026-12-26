@@ -13,6 +13,7 @@ import {
   type AlpacaRequestBudget,
   type RequestClass,
 } from './budget';
+import { sourcedData, type DataCall } from './price-sources';
 
 /**
  * A small Alpaca REST client (ADR 0017). It signs requests with the paper key,
@@ -57,6 +58,11 @@ export interface AlpacaClientOptions {
   optionsQuotes?: boolean | undefined;
   /** Tests only: a budget of their own in place of the process's shared one. */
   budget?: AlpacaRequestBudget | undefined;
+  /**
+   * Bars and auctions exactly as Alpaca gives them for a ticker, without `sourcedData` (N880): for
+   * the market store, which puts the companies together itself behind its own request cap.
+   */
+  byTicker?: boolean | undefined;
 }
 
 /**
@@ -133,6 +139,7 @@ export class AlpacaClient {
   private readonly background: boolean;
   private readonly requestClass: RequestClass;
   private readonly budget: AlpacaRequestBudget;
+  private readonly marketData: DataCall;
 
   constructor(options: AlpacaClientOptions) {
     const environment = options.environment ?? 'paper';
@@ -153,6 +160,8 @@ export class AlpacaClient {
     this.background = options.background ?? false;
     this.requestClass = options.optionsQuotes ? 'options' : this.background;
     this.budget = options.budget ?? sharedAlpacaBudget;
+    const ask: DataCall = (path, query = {}) => this.request(this.dataUrl, 'GET', path, { query });
+    this.marketData = options.byTicker ? ask : sourcedData(ask);
   }
 
   /** Never print the key, whatever logs the client. */
@@ -168,8 +177,9 @@ export class AlpacaClient {
     return this.request<T>(this.tradingUrl, method, path, options);
   }
 
+  /** Market data; the bars of a company in `PRICE_SOURCES` are put together from its tickers. */
   data<T>(path: string, query: Query = {}) {
-    return this.request<T>(this.dataUrl, 'GET', path, { query });
+    return this.marketData<T>(path, query);
   }
 
   private async request<T>(

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { DEFAULT_BACKTEST_INPUTS, ENGINE_VERSION, type BacktestResult } from '@tm/backtest';
 import { createDefinition, newWheelDefinition, type StrategyDefinition } from '@tm/domain';
 import { eq, sql } from 'drizzle-orm';
@@ -33,6 +34,7 @@ import {
   createStrategy,
   getStrategy,
   listStrategies,
+  pinDraftVersion,
   startStrategy,
   StrategyError,
   updateStrategy,
@@ -536,6 +538,69 @@ describe('the queue', () => {
     expect(await asA((tx) => completeRun(tx, userA, run.id, 'crashed', fakeResult()))).toBeNull();
     expect(await asA((tx) => failRun(tx, run.id, 'crashed', 'boom'))).toBe(false);
     expect(await asA((tx) => completeRun(tx, userA, run.id, 'w2', fakeResult()))).toBe('completed');
+  });
+
+  it('migration 0202 names the members a stored index run read wrongly (N880)', async () => {
+    const definition = createDefinition();
+    definition.trade = { kind: 'group', universe: { type: 'builtin', id: 'sp500' } };
+    const s = await asA((tx) => createStrategy(tx, userA, { name: 'An index', definition }));
+    const { versionId } = await asA((tx) => pinDraftVersion(tx, userA, s.id));
+    const stored = async (
+      from: string,
+      to: string,
+      more: object = {},
+      runNote?: string,
+      createdAt = '2026-12-10T15:00:00Z',
+    ) => {
+      const [row] = await asA((tx) =>
+        tx
+          .insert(backtestRuns)
+          .values({
+            userId: userA,
+            strategyId: s.id,
+            versionId,
+            definitionHash: 'hash',
+            status: 'completed',
+            finishedAt: new Date(),
+            inputs: { ...inputs, from, to, ...more },
+            dataSource: 'demo',
+            createdBy: userA,
+            runNote: runNote ?? null,
+            createdAt: new Date(createdAt),
+          })
+          .returning({ id: backtestRuns.id }),
+      );
+      return row!.id;
+    };
+    const five = await stored('2021-12-24', '2026-12-23', {}, 'An older note.');
+    const recent = await stored('2026-10-10', '2026-12-15');
+    const clean = await stored('2024-06-03', '2025-06-02', { symbols: ['AAPL', 'DD'] });
+    // Before the dated list, a run read the members of its own day.
+    const early = await stored('2021-12-24', '2026-11-20', {}, undefined, '2026-11-20T15:00:00Z');
+    const small = await stored('2023-12-24', '2026-12-23', { initialCapital: '5000' });
+    // Numbers are given in order and never change, so the migration is told this strategy's.
+    const number = (await asA((tx) => getStrategy(tx, s.id))).labNumber!.split('-')[0]!;
+    await t.ownerSql.unsafe(
+      readFileSync(new URL('../migrations/0202_member_prices_noted.sql', import.meta.url), 'utf8')
+        .split('--> statement-breakpoint')
+        .filter((statement) => statement.includes('UPDATE "backtest_run"'))
+        .join(';')
+        .replaceAll('S00112', number),
+    );
+    const note = async (id: string) => (await asA((tx) => getBacktest(tx, id))).runNote;
+    expect(await note(five)).toMatch(/^An older note\. In this run's window/);
+    // The year before the window counts: what a stock's return over a year is read from.
+    expect(await note(five)).toContain(
+      'counted twice: CDAY, COG, FBHS, LB, PARA, SATS, VIAC. That',
+    );
+    expect(await note(recent)).toContain('counted twice: SATS. That');
+    expect(await note(clean)).toBeNull();
+    expect(await note(early)).toBeNull();
+    // S00112 at $5,000: which orders fill first decides what is bought later.
+    expect(await note(small)).toMatch(
+      /^In this run's window.*kept as it was\. This result depends on the order of fills: .* ended between \$9,505\.43 and \$10,689\.29 on slightly different prices\. With every signal taken, a trade returned 0\.90% on average \(t = 2\.0, errors clustered by entry month\); SPY returned 0\.95% over the same days, so the gain was the market's own\. The signals did not choose better moments either: over all stretches of the same length in that window SPY returned 0\.72%, so their timing added 0\.23% \(t = 0\.5\)\.$/,
+    );
+    expect(await note(five)).not.toContain('order of fills');
   });
 
   it('keeps which runner ran it and its commit after the run ends, the last claim winning (N812)', async () => {

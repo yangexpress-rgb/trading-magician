@@ -1,4 +1,4 @@
-import { addDays } from '@tm/domain';
+import { addDays, PRICE_SOURCES } from '@tm/domain';
 import type { Instrument, MembershipPeriod, UniverseSource } from './cloud';
 import { closeBatch, openBatch, type Sql } from './db';
 import { must } from './util';
@@ -21,6 +21,7 @@ export const CLOUD_FEED = 'companion-api';
 export interface LabTicker {
   symbol: string;
   assetClass: 'stock' | 'etf';
+  name?: string;
 }
 
 /**
@@ -39,6 +40,8 @@ export const LAB_TICKERS: readonly LabTicker[] = [
   { symbol: 'TSO', assetClass: 'stock' },
   { symbol: 'XLC', assetClass: 'etf' },
   { symbol: 'XLRE', assetClass: 'etf' },
+  // Every company whose prices are put together here, whether or not the app lists it yet (N880).
+  ...PRICE_SOURCES.map((s) => ({ symbol: s.symbol, assetClass: 'stock' as const, name: s.name })),
 ];
 
 export interface UniverseEntry {
@@ -103,7 +106,13 @@ export function buildUniverse(
   for (const t of labTickers)
     add(
       `sym:${t.symbol}`,
-      { appInstrumentId: null, symbol: t.symbol, assetClass: t.assetClass, name: null, groups: [] },
+      {
+        appInstrumentId: null,
+        symbol: t.symbol,
+        assetClass: t.assetClass,
+        name: t.name ?? null,
+        groups: [],
+      },
       'lab',
     );
   // A symbol-only member whose symbol the app lists is the same instrument.

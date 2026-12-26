@@ -1,3 +1,4 @@
+import { overlap, priceRanges, type Overlap, type PriceDay, type Range } from '@tm/alpaca';
 import { addDays } from '@tm/domain';
 import { adjustBars, rawToVendor, type Adjustment, type StoredBar, type VendorBar } from './adjust';
 import { checkDaily, type Mismatch } from './compare-wide';
@@ -5,7 +6,6 @@ import type { Sql } from './db';
 import { FactorDecimal, multipliers, type EventFactors, type Multiplier } from './factors';
 import { holderIndex, tickerOwners } from './owners';
 import { tickerEvents } from './read';
-import { overlap, priceRanges, type Overlap, type PriceDay, type Range } from './served';
 import type { ScopeInstrument } from './universe';
 import type { MarketDataVendor } from './vendor';
 

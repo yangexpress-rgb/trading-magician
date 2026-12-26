@@ -1,3 +1,4 @@
+import { ownAdjustment } from '@tm/alpaca';
 import type { MarketStoreCoveragePush } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Adjustment, VendorBar } from '../src/adjust';
@@ -20,20 +21,9 @@ import {
   explainedText,
   isTie,
 } from '../src/explain';
-import {
-  checkStretches,
-  compareStretch,
-  FORMER_MEMBERS,
-  findTwins,
-  isOff,
-  memberBars,
-  membersCheck,
-  ownAdjustment,
-  memberStretches,
-  stretchCsv,
-  stretchText,
-} from '../src/companies';
+import { FORMER_MEMBERS, memberBars } from '../src/companies';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
+import { indexDays, indexDaysClean, membersReport } from '../src/index-days';
 import { lastPriceCheck } from '../src/report';
 import {
   ACTIVITY_EVERY_MS,
@@ -459,39 +449,31 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
             return { ...r, data: new Map([[symbols[0]!, list]]) };
           },
         };
-        const stretches = await memberStretches(db, '2024-06-04', '2024-06-14');
-        const { checks, requests } = await checkStretches(db, then, stretches);
-        // MID differs and is asked again as of ten days before and of its first day, the same here.
-        expect(requests).toBe(6);
-        // Each is asked who had the ticker on its last day in the index.
+        const input = { from: '2024-06-04', to: '2024-06-14', by: 'app' as const };
+        const r = await indexDays(db, then, input);
+        // Each stay is asked who had the ticker on its last day, and on its first.
         expect(asked).toContain('AAA 2024-06-04 2024-06-06 raw 2024-06-06');
         expect(asked).toContain('OLD 2024-06-04 2024-06-05 raw 2024-06-05');
         expect(asked).toContain('BIG 2024-06-06 2024-06-14 raw 2024-06-14');
-        const of = (s: string) => checks.find((c) => c.symbol === s)!;
-        expect(of('AAA')).toMatchObject({ by: 'both', held: 3, same: 3, price: 0 });
-        expect(of('OLD')).toMatchObject({ by: 'instrument', heldAs: 'BIG', held: 2, same: 2 });
-        expect(checks.filter(isOff).map((c) => c.symbol)).toEqual(['MID']);
-        expect(of('MID')).toMatchObject({
-          price: 9,
-          firstOff: '2024-06-04',
-          lastOff: '2024-06-14',
-        });
-        const twins = await findTwins(db, '2024-06-04');
-        expect(twins).toMatchObject([{ days: 9, first: '2024-06-04', last: '2024-06-14' }]);
-        expect([twins[0]!.a, twins[0]!.b].sort()).toEqual(['BIG', 'MID']);
-        const text = stretchText(checks, twins).join('\n');
-        expect(text).toContain('5 membership stretches, 5 comparisons: 1 differ');
-        expect(text).toContain('MID sp500 2024-06-04 to 2024-06-14, held as MID (by both): 9 days');
-        expect(stretchCsv(checks).trim().split('\n')).toHaveLength(6);
-        // The nightly check tells it, unless the stay is a known one (N879).
-        const input = { from: '2024-06-04', to: '2024-06-14' };
+        expect(asked).toContain('BIG 2024-06-06 2024-06-14 raw 2024-06-06');
+        expect(indexDaysClean(r)).toBe(false);
+        // The app's instrument is what counts: OLD is read as BIG.
+        expect(r.stays.find((s) => s.symbol === 'OLD')).toMatchObject({ heldAs: 'BIG' });
+        expect(r.ranges.map((x) => [x.finding, x.from, x.to, x.days])).toEqual([
+          ['other prices', '2024-06-04', '2024-06-14', 9],
+          ['twice', '2024-06-04', '2024-06-05', 2],
+          ['twice', '2024-06-06', '2024-06-14', 7],
+        ]);
+        // The nightly check tells it, unless the days are explained (N879).
         const line = { symbol: 'MID', from: '2024-06-04', to: '2024-06-14', days: 9 };
-        const night = await membersCheck(db, then, input);
-        expect(night.members).toEqual({ stays: 5, differing: [line], known: [], failed: null });
-        expect(night.off).toHaveLength(1);
-        const known = [{ symbol: 'MID', to: '2024-06-14', why: 'looked into' }];
-        expect((await membersCheck(db, then, { ...input, known })).members).toMatchObject({
-          differing: [],
+        const night = membersReport(r);
+        expect(night).toMatchObject({ stays: 5, known: [], failed: null });
+        expect(night.differing).toHaveLength(3);
+        expect(night.differing[0]).toEqual(line);
+        expect(night.open[0]).toContain('sp500 MID 2024-06-04 to 2024-06-14, 9 days: other prices');
+        const explained = [{ ...line, finding: 'other prices' as const, why: 'looked into' }];
+        expect(membersReport(await indexDays(db, then, { ...input, explained }))).toMatchObject({
+          differing: [{ days: 2 }, { days: 7 }],
           known: [{ ...line, why: 'looked into' }],
         });
         throw new Error('rolled back');
@@ -563,43 +545,7 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     list[7]!.served = list[7]!.served.map((p) => p * 1.02);
     expect(ownAdjustment(list).moves).toEqual(moves);
     expect(ownAdjustment(list).factors.get('2024-07-08')).toBe(1);
-    expect(ownAdjustment([])).toEqual({ factors: new Map(), moves: [] });
-  });
-
-  it('counts days only one side has, and volumes apart from prices (N877)', () => {
-    const b = (day: string, c: number, v = 100) => ({
-      t: `${day}T04:00:00Z`,
-      o: 1,
-      h: 9,
-      l: 1,
-      c,
-      v,
-      n: 1,
-      vw: 1,
-    });
-    const held = [b('2024-06-04', 5), b('2024-06-05', 5, 101), b('2024-06-06', 6)].map((x) => ({
-      day: x.t.slice(0, 10),
-      t: x.t,
-      o: '1',
-      h: '9.00',
-      l: '1',
-      c: String(x.c),
-      v: String(x.v),
-    }));
-    expect(
-      compareStretch(held, [[b('2024-06-04', 4), b('2024-06-05', 5), b('2024-06-07', 6)]]),
-    ).toEqual({
-      held: 3,
-      asked: 3,
-      same: 0,
-      price: 1,
-      volume: 1,
-      onlyHeld: 1,
-      onlyAsked: 1,
-      firstOff: '2024-06-04',
-      lastOff: '2024-06-07',
-      worst: 0.25,
-    });
+    expect(ownAdjustment([])).toEqual({ factors: new Map(), moves: [], level: 1 });
   });
 
   it('checks a sample every night, and asks again until what differed matches', async () => {
@@ -609,7 +555,8 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
       daily: { stocks: 4, bars: 72, reproduced: 72 },
       differing: 0,
       differences: [],
-      members: { stays: 4, differing: [], known: [], failed: null },
+      // Alpaca's first bar of the stand-in is of June 4: a day it has none for either raises nothing.
+      members: { stays: 4, differing: [], failed: null },
       failed: null,
     });
     expect(sent.at(-1)?.prices?.fiveMinute?.stocks).toBe(4);

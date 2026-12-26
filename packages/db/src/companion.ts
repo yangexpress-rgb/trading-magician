@@ -7,7 +7,13 @@ import {
 } from './agents';
 import type { Database, Transaction } from './client';
 import { recordAudit } from './audit';
-import { agentConnections, groupMembershipPeriod, instruments, researchCompanions } from './schema';
+import {
+  agentConnections,
+  groupMembershipHeld,
+  groupMembershipPeriod,
+  instruments,
+  researchCompanions,
+} from './schema';
 
 /**
  * The Local Companion's pairing and status (storage separation S2, ADR 0116).
@@ -248,28 +254,43 @@ export async function companionInstruments(
   return rows;
 }
 
-/** Point-in-time group membership (ADR 0112), every period, for a companion. */
-export async function companionMembership(tx: Transaction): Promise<
-  {
-    groupId: string;
-    symbol: string;
-    instrumentId: string | null;
-    fromDate: string;
-    toDate: string | null;
-  }[]
-> {
-  return tx
+export interface CompanionMembershipPeriod {
+  groupId: string;
+  symbol: string;
+  instrumentId: string | null;
+  fromDate: string;
+  toDate: string | null;
+}
+
+/**
+ * Point-in-time group membership (ADR 0112), every period, for the Mac Studio. `corrected` is the
+ * list as it is stored, which the market store reads. `held` is that list with the periods N880
+ * corrected as they were before, which Pattern Lab and the index outlook keep until the owner
+ * adopts the corrected list.
+ */
+export async function companionMembership(
+  tx: Transaction,
+  list: 'corrected' | 'held',
+): Promise<CompanionMembershipPeriod[]> {
+  const p = groupMembershipPeriod;
+  const h = groupMembershipHeld;
+  const stored = await tx
     .select({
-      groupId: groupMembershipPeriod.groupId,
-      symbol: groupMembershipPeriod.symbol,
-      instrumentId: groupMembershipPeriod.instrumentId,
-      fromDate: groupMembershipPeriod.fromDate,
-      toDate: groupMembershipPeriod.toDate,
+      groupId: p.groupId,
+      symbol: p.symbol,
+      instrumentId: p.instrumentId,
+      fromDate: p.fromDate,
+      toDate: p.toDate,
     })
-    .from(groupMembershipPeriod)
-    .orderBy(
-      asc(groupMembershipPeriod.groupId),
-      asc(groupMembershipPeriod.symbol),
-      asc(groupMembershipPeriod.fromDate),
-    );
+    .from(p)
+    .orderBy(asc(p.groupId), asc(p.symbol), asc(p.fromDate));
+  if (list === 'corrected') return stored;
+  const key = (r: { groupId: string; symbol: string; fromDate: string }) =>
+    `${r.groupId}|${r.symbol}|${r.fromDate}`;
+  const held = await tx.select().from(h);
+  const replaced = new Set(held.map(key));
+  return [
+    ...stored.filter((r) => !replaced.has(key(r))),
+    ...held.filter((r) => r.served).map(({ served: _, ...r }) => r),
+  ].sort((a, b) => (key(a) < key(b) ? -1 : 1));
 }

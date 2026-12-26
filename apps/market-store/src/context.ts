@@ -2,7 +2,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAlpacaVendor } from './alpaca';
 import { CloudClient } from './cloud';
-import { companionHome, readCompanionSettings, type StoreSettings } from './config';
+import { companionHome, isTrialStore, readCompanionSettings, type StoreSettings } from './config';
 import type { Sql } from './db';
 import { readAlpacaKey } from './keychain';
 import { realClock, TokenBucket } from './rate-limit';
@@ -45,7 +45,7 @@ export async function openRunContext(
     universe: cloud,
     chains: cloud,
     indices: cloud,
-    coverage: cloud,
+    coverage: isTrialStore() ? null : cloud,
     quiet: () => quiet.clear(),
     now: () => new Date(),
     log,

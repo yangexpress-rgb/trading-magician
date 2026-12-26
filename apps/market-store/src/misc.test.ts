@@ -53,7 +53,9 @@ describe('universe (scope b)', () => {
     );
     const lab = u.filter((e) => e.groups.includes('lab'));
     expect(lab.map((e) => [e.symbol, e.appInstrumentId, e.assetClass])).toEqual(
-      LAB_TICKERS.map((t) => [t.symbol, null, t.assetClass]),
+      LAB_TICKERS.map((t) => [t.symbol, null, t.assetClass]).sort((a, b) =>
+        a[0]! < b[0]! ? -1 : 1,
+      ),
     );
     const rest = u.filter((e) => !lab.includes(e));
     expect(rest.map((e) => [e.symbol, e.appInstrumentId, e.groups.join('+')])).toEqual([

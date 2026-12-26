@@ -176,11 +176,16 @@ export function handleInstruments(request: Request, deps: CompanionDeps): Promis
   });
 }
 
-/** GET /api/companion/v1/membership: point-in-time group membership periods. */
+/**
+ * GET /api/companion/v1/membership: point-in-time group membership periods. The market store asks
+ * with `?list=corrected`; without it the answer keeps the periods N880 corrected as they were.
+ */
 export function handleMembership(request: Request, deps: CompanionDeps): Promise<Response> {
-  return withCompanion(request, deps, async ({ asUser }) =>
-    json({ periods: await asUser((tx) => companionMembership(tx)) }),
-  );
+  return withCompanion(request, deps, async ({ asUser }) => {
+    const list = new URL(request.url).searchParams.get('list') ?? 'held';
+    if (list !== 'held' && list !== 'corrected') return refuse(400, 'bad_request', 'Unknown list');
+    return json({ periods: await asUser((tx) => companionMembership(tx, list)) });
+  });
 }
 
 /** GET /api/companion/v1/ml/state: the model registry and every active run, for the local mirror. */

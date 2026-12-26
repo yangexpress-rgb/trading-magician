@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { gzipSync } from 'node:zlib';
-import { addDays, nyDate } from '@tm/domain';
+import { addDays, nyDate, PRICE_SOURCES } from '@tm/domain';
 import { COMPARE_SAMPLE, ROUNDING_CANDIDATES, runCompare } from './compare';
 import {
   companionHome,
@@ -72,17 +72,7 @@ import {
   type GapRow,
 } from './report';
 import { must } from './util';
-import {
-  checkStretches,
-  findTwins,
-  FORMER_MEMBERS,
-  isOff,
-  memberBars,
-  MEMBERS_FROM,
-  memberStretches,
-  stretchCsv,
-  stretchText,
-} from './companies';
+import { FORMER_MEMBERS, memberBars } from './companies';
 import { FIVE_MIN_SAMPLE, runCompareFive } from './compare-5m';
 import {
   mismatchCsv,
@@ -99,6 +89,9 @@ import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
 import { findGaps, type TickerGap } from './ticker-gaps';
 import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
+import { indexDays, indexDaysClean, indexDaysCsv, indexDaysText, MEMBERS_FROM } from './index-days';
+import { applySources } from './joined';
+import { copyMembers, sourceBars, tickerBars } from './sources';
 import { scopeInstruments } from './universe';
 
 /**
@@ -160,13 +153,26 @@ import { scopeInstruments } from './universe';
  *                                  days and 5 symbols). With --ticker-on D, or - for no renames,
  *                                  also the raw bars of the company that had the ticker that day
  *                                  (N877)
- *   compare --companies [--from D] [--symbols A,B]
- *                                  every stay of a member in the S&P 500 or the Nasdaq-100 since
- *                                  D (2016-01-04): Alpaca's raw daily bars of the company that had
- *                                  the ticker on the stay's last day against the stored ones, and
- *                                  the members held twice; ends with 2 if one differs (N877).
- *                                  With --export DIR instead: the own bars of the former members
- *                                  found so, daily and by the minute, in files; stores nothing
+ *   compare --index-days [--by app|code] [--from D] [--to D]
+ *                                  every index and member-day: a bar, the right company's, no company
+ *                                  twice (N880); members by the app's list or by this code's; reads only
+ *   compare --companies --export DIR [--from D]
+ *                                  the own bars of the former members (N877), asked as of their
+ *                                  last day, daily and by the minute, in files; stores nothing
+ *   sources [--symbols DD.2017,CTRA]
+ *                                  the companies whose bars are put together from more than a
+ *                                  ticker (N880): their days, and the bars around every join, raw
+ *                                  and adjusted. Asks Alpaca, reads and writes no store
+ *   sources --tickers A,B --from D --to D [--ticker-on D]
+ *                                  raw daily bars of tickers, as of a day; the same
+ *   sources --apply [--symbols CTRA]
+ *                                  gives each of those companies its own days, minute bars included
+ *   sources --copy DIR [--also SPY] [--to D] [--from-store]
+ *                [--five-minute A,B]
+ *                                  the index members' daily bars as back tests read them, and the
+ *                                  corrected ones (from Alpaca, or the store's own), in files for a
+ *                                  measurement, with the last 210 days' 5-minute bars of the symbols
+ *                                  named; the store is only read
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -408,34 +414,6 @@ async function compareExplain(
   for (const line of explainedText(rows)) out(line);
   out(`Every figure: ${name}.csv`);
   return 0;
-}
-
-/** `compare --companies` (N877): are the members' bars those of the member? Only reads. */
-async function compareCompanies(
-  e: Env,
-  sql: Sql,
-  input: { symbols: string[] | undefined; from: string },
-): Promise<number> {
-  const now = new Date();
-  const name = join(logDir(e.home), `compare-companies-${now.toISOString().replace(/[:.]/g, '')}`);
-  const stretches = await memberStretches(sql, input.from, lastFinalDay(now), input.symbols);
-  if (!stretches.length) throw new Error('No membership stretch in those days');
-  const bars = ['index,ticker,asked_on,day,open,high,low,close,volume'];
-  const { checks, requests } = await withRunLock(sql, async () =>
-    checkStretches(sql, await vendorFor(e, true), stretches, (s, asked, found) => {
-      if (found.some(isOff))
-        for (const b of asked)
-          bars.push([s.group, s.symbol, s.to, b.t.slice(0, 10), b.o, b.h, b.l, b.c, b.v].join(','));
-    }),
-  );
-  const twins = await findTwins(sql, input.from);
-  await writeFile(`${name}.csv`, stretchCsv(checks), { mode: 0o600 });
-  await writeFile(`${name}-bars.csv`, `${bars.join('\n')}\n`, { mode: 0o600 });
-  for (const line of stretchText(checks, twins)) out(line);
-  out(
-    `${requests} requests. Every stretch: ${name}.csv; Alpaca's bars where they differ: ${name}-bars.csv`,
-  );
-  return checks.some(isOff) ? 2 : 0;
 }
 
 /** `compare --companies --export DIR` (N877): the former members' own bars in files, for trials. */
@@ -946,11 +924,30 @@ async function main(argv: string[]): Promise<number> {
         );
       if (f.has('companies'))
         return withStore(e, (sql) => {
-          const from = date(f.str('from'), 'from') ?? MEMBERS_FROM;
           const dir = f.str('export');
-          return dir === undefined
-            ? compareCompanies(e, sql, { symbols: list(f.str('symbols')), from })
-            : exportCompanies(e, sql, resolve(dir), from);
+          if (dir === undefined)
+            throw new Error('compare --companies needs --export DIR; compare --index-days checks');
+          const from = date(f.str('from'), 'from') ?? MEMBERS_FROM;
+          return exportCompanies(e, sql, resolve(dir), from);
+        });
+      if (f.has('index-days'))
+        return withStore(e, async (sql) => {
+          const by = f.str('by') ?? 'app';
+          if (by !== 'app' && by !== 'code') throw new Error('--by is app or code');
+          const now = new Date();
+          const r = await indexDays(sql, await vendorFor(e, true), {
+            from: date(f.str('from'), 'from') ?? MEMBERS_FROM,
+            to: date(f.str('to'), 'to') ?? lastFinalDay(now),
+            by,
+          });
+          for (const l of indexDaysText(r)) out(l);
+          const file = join(
+            logDir(e.home),
+            `index-days-${by}-${now.toISOString().replace(/[:.]/g, '')}.csv`,
+          );
+          await writeFile(file, indexDaysCsv(r), { mode: 0o600 });
+          out(`${r.requests} requests. Every range: ${file}`);
+          return indexDaysClean(r) ? 0 : 2;
         });
       if (f.has('explain'))
         return withStore(e, (sql) =>
@@ -1007,6 +1004,67 @@ async function main(argv: string[]): Promise<number> {
           }
         }
         return identical === report.series.length ? 0 : 2;
+      });
+    }
+    case 'sources': {
+      const e = await env();
+      if (f.has('apply'))
+        return withStore(e, async (sql) => {
+          const r = await applySources(await runContext(e, sql, true), list(f.str('symbols')));
+          out(`Store version ${r.version}: ${r.companies.length} companies.`);
+          for (const c of r.companies)
+            out(
+              `  ${c.symbol}: instrument ${c.instrumentId}` +
+                (c.moved ? `; ${c.moved.dailyBars} daily bars moved to ${c.moved.symbol}` : ''),
+            );
+          return r.everyStock.open.length || r.keptFormer.length ? 2 : 0;
+        });
+      const now = new Date();
+      const vendor = await vendorFor(e, true);
+      const tickers = list(f.str('tickers'));
+      if (tickers) {
+        const from = must(date(f.str('from'), 'from'), '--from');
+        const to = must(date(f.str('to'), 'to'), '--to');
+        const on = date(f.str('ticker-on'), 'ticker-on');
+        for (const l of await tickerBars(vendor, tickers, from, to, on)) out(l);
+        return 0;
+      }
+      const copy = f.str('copy');
+      if (copy === undefined) {
+        const only = list(f.str('symbols'));
+        for (const s of PRICE_SOURCES.filter((x) => !only || only.includes(x.symbol)))
+          for (const l of await sourceBars(vendor, s, lastFinalDay(now))) out(l);
+        return 0;
+      }
+      return withStore(e, async (sql) => {
+        const c = await copyMembers(
+          sql,
+          vendor,
+          {
+            dir: resolve(copy),
+            from: '2016-01-01',
+            to: date(f.str('to'), 'to') ?? lastFinalDay(now),
+            rounding: {
+              priceDecimals: e.settings.priceDecimals,
+              roundVolume: e.settings.roundVolume,
+            },
+            now: () => now,
+            also: list(f.str('also')) ?? ['SPY'],
+            correctedFromStore: f.has('from-store'),
+            fiveMinute: {
+              symbols: list(f.str('five-minute')) ?? [],
+              source: e.settings.fiveMinuteSource,
+            },
+          },
+          out,
+        );
+        out(`Copied from store version ${c.storeVersion ?? 'none'} to ${resolve(copy)}.`);
+        out(
+          `Corrected bars from ${f.has('from-store') ? 'the store' : 'Alpaca'}: ${c.fetched.join(', ')}`,
+        );
+        out(`Without a bar in the store: ${c.empty.store.join(', ') || 'none'}`);
+        out(`Without a corrected bar: ${c.empty.corrected.join(', ') || 'none'}`);
+        return 0;
       });
     }
     case 'drill': {

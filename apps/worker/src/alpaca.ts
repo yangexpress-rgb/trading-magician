@@ -35,6 +35,7 @@ import {
   nyDate,
   tradingDaysBetween,
   optionsTradingEnabled,
+  priceSourceOf,
   regularSession,
   SCREEN_HISTORY_DAYS,
   type AccountCapabilities,
@@ -159,7 +160,7 @@ export class AlpacaStreams {
 
 function clientFactory(options: AlpacaProviderOptions) {
   return (
-    ctx: Pick<ProviderContext, 'credential' | 'background'> & {
+    ctx: Pick<ProviderContext, 'credential' | 'background' | 'byTicker'> & {
       environment?: 'paper' | 'live' | undefined;
       /** The options share of the key's budget (ADR 0123). */
       optionsQuotes?: boolean | undefined;
@@ -173,6 +174,7 @@ function clientFactory(options: AlpacaProviderOptions) {
       credentials: { keyId: fields.keyId, secretKey: fields.secretKey },
       fetch: options.fetch,
       background: ctx.background ?? false,
+      byTicker: ctx.byTicker ?? false,
       optionsQuotes: ctx.optionsQuotes ?? false,
       ...(options.budget ? { budget: options.budget } : {}),
       // A live account's host only while the server's flag is on (ADR 0109).
@@ -326,7 +328,8 @@ export function alpacaProvider(options: AlpacaProviderOptions = {}): MarketDataP
           assetClass: 'stock' as const,
           symbol,
           venue: FORMER_VENUE,
-          displayName: symbol,
+          // A company whose ticker is another's now has its name on record here (N880).
+          displayName: priceSourceOf(symbol)?.name ?? symbol,
           providerId: symbol,
           shortable: false,
         });
