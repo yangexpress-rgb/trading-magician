@@ -1829,6 +1829,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N876                                               | A rule that holds up must do so again in 4 of 5 slightly changed reruns (provisional)                                       | §16.9               |
 | N880                                               | Every index member is priced as the company it was, in the app and in the store, and a test counts every member-day         | §16.10              |
 | N879                                               | The nightly check compares every index member's bars with that company's and alerts on a difference                         | §16.10              |
+| N881                                               | Market-store commands started side by side no longer stop on the Keychain program                                           | §16.10              |
 | N877                                               | Every index member's stored days are checked against the company that had the ticker then                                   | §16.10              |
 | N875                                               | New factors are checked on every daily bar before anything reads them; the nightly check takes every stock                  | §16.10              |
 | N874                                               | A split from before a company took its ticker over is worked out with the earlier company's days                            | §16.10              |
