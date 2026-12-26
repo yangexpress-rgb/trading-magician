@@ -66,13 +66,17 @@ def table(runs):
     return out
 
 
-def choose(rows):
-    """Yong's rule, fixed before the first run: no shuffled copy with a rule that holds up, and
-    more planted effects found than today's search. Of several, the one that finds the most; at a
-    tie the simpler one (1, then 2, then 1+2)."""
-    fit = [v for v in ("1", "2", "1+2") if v in rows and rows[v]["falseAlarms"]["bars"] == 0
-           and rows[v]["total"] > rows["today"]["total"]]
-    return max(fit, key=lambda v: rows[v]["total"], default=None)
+def choose(rows, strengths=("2.5", "4.0")):
+    """Yong's rule of 2026-12-26 14:52 New York: the version that finds the most planted rules at
+    strengths 2.5 and 4 together, among versions with no false finding on the shuffled copies; a
+    tie goes to the simpler one (today, 1, 2, 1+2). strengths=None: the rule of 06:54, every
+    strength counted; there too today's search stays unless a version finds more."""
+    def found(v):
+        return sum(f["gate"] > 0 for copy, f in rows[v]["found"].items() if strengths is None or copy[1:] in strengths)
+
+    fit = [v for v in ("today", "1", "2", "1+2") if v in rows
+           and (v == "today" or rows[v]["falseAlarms"]["bars"] == 0)]
+    return max(fit, key=found, default=None)
 
 
 def by_strength(row):
