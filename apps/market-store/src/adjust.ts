@@ -60,6 +60,10 @@ export interface Rounding {
  * `shares` is what one share became over all later splits (`Multiplier.shares`, N859): Alpaca
  * multiplies the splits' ratios in floating point as well, and divides once. After two 1-for-5
  * reverse splits that is 0.2 × 0.2 = 0.04000000000000001, and 34.375 is 859.37, not 859.38.
+ *
+ * Dividends are divided out the same way (N865). Measured on 9.2 million daily bars on 2026-12-25:
+ * multiplying by the factor in decimals left seven prices of AKR, FBRT and MIDD one unit too high,
+ * dividing leaves none of them and makes no other price wrong.
  */
 export function alpacaPrice(
   raw: number,
@@ -69,7 +73,7 @@ export function alpacaPrice(
 ): number {
   const x = all.eq(split)
     ? raw / (shares ?? new FactorDecimal(1).div(split).toNumber())
-    : new FactorDecimal(raw).times(all).toNumber();
+    : raw / new FactorDecimal(1).div(all).toNumber();
   const unit = x >= 10 ? 100 : x >= 1 ? 1_000 : 10_000;
   return Math.round(x * unit) / unit;
 }

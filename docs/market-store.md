@@ -90,7 +90,9 @@ recompute compares the factors with Alpaca's own adjusted daily bars (`served.ts
   price on the wrong side of a half cent. So where a stretch between two ex-dates has a figure left
   over, volumes included, the event after it takes the factor that gives them all (at most one part
   in ten thousand away), and the next older event takes the difference back where its own days need
-  the old constant. A factor taken before stays while none does better.
+  the old constant. A factor taken before stays while none does better. A dividend is divided out in
+  binary floating point, as a split is. Measured on the whole store on 2026-12-25: 645 differing
+  daily bars become 4, three of SNT on an exact half and CCEP's one.
 
 An event without a price that no served bar tells anything about stays `unpriced`, its factor 1. The
 update's log says how many of Alpaca's adjusted prices the factors reproduce.
