@@ -378,8 +378,8 @@ def held(lake: ol.Lake, price: Any, t: int, rows: np.ndarray) -> np.ndarray:
 
 def one_sided(lake: ol.Lake, price: Any, other: Any, first: str, last: str) -> dict[str, list[str]]:
     """The S&P 500 members only one source prices, with their days and how far that source's last price
-    before the cut is from the same day's official close, which comes from neither: a wrong company would
-    be far off day after day."""
+    before the cut is from the Pattern Lab's daily close. A former member's daily bars are asked for by the
+    same ticker, so this alone can't tell a ticker that holds another company: ``filed_check`` does."""
     only: dict[str, dict[str, list[tuple[str, float]]]] = {"store": {}, "files": {}}
     for t in range(1, len(lake.dates)):
         if not first <= str(lake.dates[t]) <= last:
@@ -395,6 +395,40 @@ def one_sided(lake: ol.Lake, price: Any, other: Any, first: str, last: str) -> d
     return {name: [f"{sym}: {len(v)} days, {v[0][0]} to {v[-1][0]}; from the day's close: median {100 * np.nanmedian([x for _, x in v]):.2f}%, "
                    f"largest {100 * np.nanmax([x for _, x in v]):.2f}%" for sym, v in sorted(got.items(), key=lambda x: (-len(x[1]), x[0]))]
             for name, got in only.items()}
+
+
+#: What two companies whose tickers changed hands on 2017-09-01 filed themselves about their share price:
+#: ticker, first and last day, lowest and highest price. DuPont: Item 5 of the 10-K for 2016
+#: (0000030554-17-000004). Dow Chemical: the closing price on the cover of its own (0000029915-17-000011).
+FILED_PRICES = (
+    ("DD", "2016-01-01", "2016-03-31", 50.71, 65.70),
+    ("DD", "2016-04-01", "2016-06-30", 61.62, 69.40),
+    ("DD", "2016-07-01", "2016-09-30", 61.12, 71.09),
+    ("DD", "2016-10-01", "2016-12-31", 66.19, 75.86),
+    ("DOW", "2016-06-30", "2016-06-30", 49.71, 49.71),
+)
+
+
+def filed_check(lake: ol.Lake, price: Any) -> list[str]:
+    """The minute prices of ``FILED_PRICES``' tickers against what the companies filed, in percent: the
+    lowest and highest five-minute price of a quarter, or the last one before the cut against a close."""
+    out = []
+    for symbol, first, last, low, high in FILED_PRICES:
+        seen: list[np.ndarray] = []
+        for t in range(1, len(lake.dates)):
+            if first <= str(lake.dates[t]) <= last:
+                ks = [k for k in np.flatnonzero(lake.member["spx"][:, t]) if lake.symbol_on(int(k), t) == symbol]
+                p = price(t, np.array(ks, int))
+                seen += [q[np.isfinite(q)] for q in p if np.isfinite(q).any()]
+        if not seen:
+            out.append(f"{symbol} {first} to {last}: no prices")
+        elif first == last:
+            out.append(f"{symbol} {first}: last price before the cut {100 * (seen[-1][-1] / low - 1):+.1f}% from the filed close")
+        else:
+            every = np.concatenate(seen)
+            out.append(f"{symbol} {first} to {last}: {len(seen)} days, lowest {100 * (every.min() / low - 1):+.1f}% and "
+                       f"highest {100 * (every.max() / high - 1):+.1f}% from the filed ones")
+    return out
 
 
 def gaps(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -751,7 +785,7 @@ def main_days(a: argparse.Namespace, home: Path, out_dir: Path, data: disc.Data,
     notes = {
         "model_version": MODEL_VERSION, "code_commit": code[0], "code_clean": code[1], "first": FIRST_DAY, "last": LAST_DAY, "store_version": version[0],
         "gaps": g, "members_not_in_store": missing, "member_months_not_held": not_held(lake, parts, marks),
-        "check_company": company_check(lake, price), "check_0935": outcome_check(data, rows), "check_0935_days": why,
+        "check_company": company_check(lake, price), "check_filed_prices": filed_check(lake, price), "check_0935": outcome_check(data, rows), "check_0935_days": why,
         **({"check_files_spx_2016_2019": files_check(lake, price, rows, Path(a.files).expanduser())} if a.files else {}),
     }
     path, sha = write_days(out_dir, rows, notes)

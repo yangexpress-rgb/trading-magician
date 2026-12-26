@@ -368,6 +368,22 @@ def test_members_only_one_source_prices_are_named_and_are_the_whole_difference(m
     assert pm.files_check(lk, store, pm.day_rows(lk, store), tmp_path)["over_the_members_both_price"]["day_move"]["over_1bp"] == 2
 
 
+def test_a_tickers_prices_are_held_to_what_the_company_filed(monkeypatch) -> None:
+    lk = lake(["2016-01-04", "2016-01-05", "2016-06-30"], [[100] * 3, [100] * 3, [100] * 3, [100] * 3])
+    monkeypatch.setattr(pm, "FILED_PRICES", (("S0", "2016-01-01", "2016-03-31", 50.0, 60.0), ("S1", "2016-06-30", "2016-06-30", 50.0, 50.0),
+                                             ("S2", "2017-01-01", "2017-01-31", 1.0, 2.0)))
+
+    def price(t: int, r: np.ndarray) -> np.ndarray:
+        a = flat(50.5, 75, 9, 9)
+        a[0, 40] = 60
+        return a[r]
+
+    assert pm.filed_check(lk, price) == [
+        "S0 2016-01-01 to 2016-03-31: 1 days, lowest +1.0% and highest +0.0% from the filed ones",
+        "S1 2016-06-30: last price before the cut +50.0% from the filed close",
+        "S2 2017-01-01 to 2017-01-31: no prices"]
+
+
 def test_the_minute_files_give_the_same_marks(tmp_path, monkeypatch) -> None:
     from lab.vp import events, store
 
