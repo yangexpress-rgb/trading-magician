@@ -230,15 +230,15 @@ describe('Market data store coverage (N816)', () => {
   });
 
   it('keeps a short history per pairing', async () => {
-    // Ahead of the clock, so these stay the newest whatever day the test runs.
-    const from = Date.now() + 86_400_000;
+    // After the reports the tests above sent: a fixed day would one day lie before them.
+    const start = Date.now();
     await t.worker.db.transaction(async (tx) => {
       for (let i = 0; i < MARKET_STORE_COVERAGE_KEEP + 3; i += 1) {
         await applyMarketStoreCoverage(tx, {
           connectionId: adminConn,
           source: 'Local companion',
           payload: summary({ storeVersion: `bulk-${i}` }),
-          receivedAt: new Date(from + i * 1000),
+          receivedAt: new Date(start + i * 1000),
         });
       }
     });
