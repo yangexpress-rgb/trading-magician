@@ -1,0 +1,21 @@
+{
+  "name": "@tm/studies",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "hmm-regime": "tsx src/hmm-regime/cli.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tm/backtest": "workspace:*",
+    "@tm/domain": "workspace:*",
+    "@tm/market-store": "workspace:*",
+    "decimal.js": "^10.6.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
+  }
+}

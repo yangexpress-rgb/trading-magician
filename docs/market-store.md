@@ -86,6 +86,8 @@ recompute compares the factors with Alpaca's own adjusted daily bars (`served.ts
 - Events after the last bar of a stock that stopped trading are judged by its bars too (N859):
   Alpaca leaves out some last dividends, and splits of a company that took the ticker over later.
   One it left out counts as 1.
+- A former company's bars that Alpaca left out of a later company's split keep their own decimals
+  (N870): the move read from the bars undoes the split, and nothing is rounded (STR before 2022).
 - **The last ties (N865).** The arithmetic can be right to one part in ten million and still leave a
   price on the wrong side of a half cent. So where a stretch between two ex-dates has a figure left
   over, volumes included, the event after it takes the factor that gives them all (at most one part
@@ -389,10 +391,15 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
   finished symbol-month in `store.intraday_progress`; a stopped run is simply run again and asks
   only for what is not done. `--concurrency` (default the setting `backfillConcurrency`, 4) runs
   units side by side, all under the one cap and the outlook windows.
+- Rows are written in parts of 2,000 and then in powers of two (N872). The driver keeps one prepared
+  statement per number of rows on each connection, and with any number each one grew to 7 GB.
 - `backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]` lists each
   underlying's contracts once (expired, then active) and fetches bars by underlying and expiry
   month, resumable the same way (`store.option_progress`). `--without-opening` leaves out the
-  opening 30-minute bars (options back tests then could not fill as Railway does).
+  opening 30-minute bars (options back tests then could not fill as Railway does). A name Alpaca
+  lists no options for, such as a former ticker (BK, now BNY), is left out and named at the end, and
+  the others go on (N869); the nightly update does the same. A back test on such a name still says
+  that the store does not hold its options.
 - `mirror-chains [--full]` pulls through the companion's fetch queue with its pairing token (the
   owner is a platform admin; the request is admin-only).
 - `update` (and so the nightly LaunchAgent) now also extends each N818 dataset **once its backfill
@@ -624,9 +631,17 @@ tm-companion lab-bars switch lab     # back to lab.bar
 `switch store` first compares every instrument the research readers ask for (the stocks with ML
 feature rows as index members). It switches only when each is in the store, holds the same days and
 has the same open and close, the two figures those readers use; otherwise it says "Not switched",
-names what differs and changes nothing. `--accept-opens 2021-10-25:41` is the
-owner's one exception (2026-12-25): opens may differ on that day alone, in at most 41 stocks, each
-listed; Alpaca corrected them after Pattern Lab's download. The setting is `lab-bars.json` in the companion's folder
+names what differs and changes nothing. Each exception is the
+owner's word, for at most so many stocks, which are listed; one that would cover more covers none:
+
+- `--accept-opens 2021-10-25:41` (given 2026-12-25): opens may differ on that day alone. Alpaca
+  corrected them after Pattern Lab's download.
+- `--accept-after-membership N`: days only `lab.bar` has, every one more than 100 days after the
+  stock's last index membership. There the ticker belongs to a later company, which `lab.bar` goes
+  on reading and the store keeps apart. No research trade reaches them.
+- `--accept-scaled N`: every open and close differs by one and the same ratio, so returns are equal.
+
+The setting is `lab-bars.json` in the companion's folder
 (`~/Library/Application Support/Trading Magician Companion/lab-bars.json`). The command never
 touches the outlook runs' own setting (`outlook_bar_source`), which stays `lab` until their own
 parity check is accepted.

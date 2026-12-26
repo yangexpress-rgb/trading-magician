@@ -1,0 +1,14 @@
+{
+  "version": "hmm-regime 1.1",
+  "sha256": "918f465790fd42471c8766871a18b1c91a322619f85374f4ca4300ed788507bc",
+  "note": "Frozen on 2026-12-25 after stage 1 passed on counts alone, before any profit or loss was computed. One trial: the candidate is arm E, judged by passRule. A change to the definitions after this commit is a new trial.",
+  "stage1": {
+    "code": "ee39e260bc5f67ad20a32f8550110b8b63fcc5ac",
+    "data": "3d677f2bec27d65b1c1b31352154fed8bda85e607980be5c3620b35c1e860b79",
+    "storeVersion": 16,
+    "lookaheadDatesPassed": 60,
+    "entries": 434,
+    "entriesInStress": 155,
+    "spellsWithEntries": 10
+  }
+}

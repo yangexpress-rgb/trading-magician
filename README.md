@@ -15,6 +15,7 @@ apps/web        Next.js UI and REST API
 apps/worker     Background worker: runs queued back tests and paper strategies (needs DATABASE_APP_URL)
 apps/ml-trainer Python batch service: ML trainer and pattern miner
 apps/companion  Local research companion (runs on the admin's own computer, ADR 0116)
+apps/studies    One-off research studies run by hand; nothing in the app uses them
 packages/config Environment validation helpers
 packages/domain Pure domain logic shared by web, backtester and runtime
 packages/market-data Demo market data: generated history and a simulated live feed

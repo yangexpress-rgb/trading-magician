@@ -1,6 +1,7 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import {
+  AlpacaRequestError,
   createAlpacaHistory,
   fetchOptionBars,
   fetchOptionContracts,
@@ -23,6 +24,7 @@ import { runDrill } from '../src/drill';
 import { exportCopy, importCopy } from '../src/export';
 import { readTickerRows } from '../src/intraday';
 import { MIGRATIONS, TAGGED_TABLES } from '../src/migrations';
+import { fetchOptions, lackingOptions, listedThrough } from '../src/options-store';
 import { createStoreHistory, createStoreOptionsHistory, storeTransport } from '../src/read';
 import {
   backfillDaily,
@@ -319,6 +321,9 @@ const optionsVendor: OptionsVendor = {
   optionsFeed: 'opra',
   async optionContracts(underlying, q, onPage) {
     optionCalls.push(`contracts ${underlying} ${q.status}`);
+    if (underlying === 'BK')
+      throw new AlpacaRequestError(422, 42210000, 'invalid underlying symbols: BK');
+    if (underlying === 'ERR') throw new AlpacaRequestError(400, undefined, 'limit is invalid');
     const list = contractList.filter(
       (c) =>
         c.underlying === underlying &&
@@ -791,6 +796,30 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     optionCalls.length = 0;
     await backfillOptions(ctx(), { underlyings: ['SPY'], to: ASOF });
     expect(optionCalls.filter((c) => c.startsWith('bars'))).toEqual([]);
+  });
+
+  it('leaves out a name Alpaca lists no options for, and goes on with the others (N869)', async () => {
+    const lines: string[] = [];
+    const r = await backfillOptions(
+      { ...ctx(), log: (l) => lines.push(l) },
+      { underlyings: ['BK', 'SPY'], to: ASOF },
+    );
+    expect(r.refused).toEqual(['BK']);
+    expect(lines).toContain('Contracts BK: left out, Alpaca lists no options under this name.');
+    const [v] = await sql<{ status: string; refused: string[] }[]>`
+      SELECT status, detail->'contracts'->'refused' AS refused FROM store.store_version
+       WHERE version = ${r.version}`;
+    expect(v).toEqual({ status: 'done', refused: ['BK'] });
+    // Not marked as listed: a back test on it is told the store lacks its options, and why.
+    expect((await listedThrough(sql)).has('BK')).toBe(false);
+    expect(await lackingOptions(sql, [{ underlying: 'BK', to: ASOF }], ASOF)).toEqual(['BK']);
+    await expect(
+      fetchOptions(sql, optionsVendor, ['BK'], { today: ASOF, to: ASOF, version: r.version }),
+    ).rejects.toThrow('invalid underlying symbols: BK');
+    // Any other refusal still stops the backfill.
+    await expect(backfillOptions(ctx(), { underlyings: ['ERR', 'SPY'], to: ASOF })).rejects.toThrow(
+      'limit is invalid',
+    );
   });
 
   it('mirrors Railway’s recorded chains page by page, then only what changed', async () => {
