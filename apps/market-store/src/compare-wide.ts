@@ -10,9 +10,9 @@ import {
 } from '@tm/domain';
 import { adjustBars, rawToVendor, type Adjustment, type StoredBar, type VendorBar } from './adjust';
 import type { Sql } from './db';
-import { multipliers } from './factors';
+import { multipliers, type EventFactors } from './factors';
 import { dayWindow, MINUTE_FROM, missingIntraday } from './intraday';
-import { holderIndex, tickerOwners } from './owners';
+import { holderIndex, tickerOwners, withFormers } from './owners';
 import { storeTransport, tickerEvents, type StoreReadOptions } from './read';
 import type { ScopeInstrument } from './universe';
 import type { IntradayVendor } from './vendor';
@@ -235,6 +235,8 @@ export async function checkDaily(
   sql: Sql,
   instruments: readonly ScopeInstrument[],
   asOf: string,
+  /** Factors by instrument to use instead of the stored ones (`--refit`). */
+  factors?: ReadonlyMap<number, readonly EventFactors[]>,
 ): Promise<SeriesResult> {
   const tally = new Tally('1d');
   for (let at = 0; at < instruments.length; at += DAILY_BATCH) {
@@ -242,7 +244,11 @@ export async function checkDaily(
     const ids = batch.map((i) => i.instrumentId);
     const owners = await tickerOwners(sql, ids);
     const holderOf = holderIndex(owners, ids);
-    const events = await tickerEvents(sql, owners, ids);
+    const events = factors
+      ? new Map(
+          ids.map((id) => [id, withFormers(owners, [id]).flatMap((x) => factors.get(x) ?? [])]),
+        )
+      : await tickerEvents(sql, owners, ids);
     const rows = await sql<(StoredBar & { id: string; adjustment: Adjustment })[]>`
       SELECT instrument_id AS id, 'raw' AS adjustment, day::text AS day, t, o::text AS o,
              h::text AS h, l::text AS l, c::text AS c, v::text AS v, n::text AS n, vw::text AS vw
@@ -519,11 +525,17 @@ export async function runWide(
   sql: Sql,
   vendor: IntradayVendor | null,
   instruments: readonly ScopeInstrument[],
-  input: { asOf: string; to: string; minuteFrom?: string; read: StoreReadOptions },
+  input: {
+    asOf: string;
+    to: string;
+    minuteFrom?: string;
+    read: StoreReadOptions;
+    factors?: ReadonlyMap<number, readonly EventFactors[]>;
+  },
   log: (line: string) => void = () => {},
 ): Promise<WideReport> {
   const splitsSince = `${Number(input.asOf.slice(0, 4)) - 2}${input.asOf.slice(4)}`;
-  const daily = await checkDaily(sql, instruments, input.asOf);
+  const daily = await checkDaily(sql, instruments, input.asOf, input.factors);
   log(seriesText('Daily bars', daily));
   const samples = vendor
     ? await wideSample(sql, instruments, {

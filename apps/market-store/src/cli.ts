@@ -80,6 +80,8 @@ import {
   type SeriesResult,
 } from './compare-wide';
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
+import { ALPACA_VENDOR } from './alpaca';
+import { refitEvents } from './ingest';
 import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
 import { findGaps, type TickerGap } from './ticker-gaps';
@@ -133,6 +135,8 @@ import { scopeInstruments } from './universe';
  *                                  prices under $1 and under $10 (N849). Every difference goes to
  *                                  a file; --offline asks Alpaca nothing (daily bars only). The
  *                                  nightly update checks a sample that moves every night
+ *   compare --wide --refit         the daily part with every factor worked out anew by this version,
+ *                                  before it is installed (N865). Writes nothing, asks nothing
  *   compare --explain [--symbols A,B]
  *                                  what each differing daily figure is worked out from: raw figure,
  *                                  factor, the result before rounding, how far it is from Alpaca's,
@@ -255,9 +259,17 @@ async function ask(question: string): Promise<string> {
 }
 
 /** `compare --wide` (N849): the counts here, every differing figure in a file beside the report. */
-async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> {
+async function compareWide(
+  e: Env,
+  sql: Sql,
+  { offline, refit }: { offline: boolean; refit: boolean },
+): Promise<number> {
   const now = new Date();
   const instruments = await scopeInstruments(sql);
+  const factors = refit
+    ? await refitEvents(sql, { vendor: ALPACA_VENDOR, asOf: nyDate(now) })
+    : undefined;
+  if (factors) out(`Factors worked out anew for ${factors.size} instruments; none is stored.`);
   const run = async () =>
     runWide(
       sql,
@@ -267,6 +279,7 @@ async function compareWide(e: Env, sql: Sql, offline: boolean): Promise<number> 
         asOf: nyDate(now),
         to: lastFinalDay(now),
         minuteFrom: e.settings.minuteFrom,
+        ...(factors ? { factors } : {}),
         read: {
           rounding: {
             priceDecimals: e.settings.priceDecimals,
@@ -830,7 +843,13 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'compare': {
       const e = await env();
-      if (f.has('wide')) return withStore(e, (sql) => compareWide(e, sql, f.has('offline')));
+      if (f.has('wide'))
+        return withStore(e, (sql) =>
+          compareWide(e, sql, {
+            offline: f.has('offline') || f.has('refit'),
+            refit: f.has('refit'),
+          }),
+        );
       if (f.has('explain'))
         return withStore(e, (sql) =>
           compareExplain(e, sql, {

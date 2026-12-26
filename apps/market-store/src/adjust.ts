@@ -81,7 +81,7 @@ export function alpacaPrice(
  * cut off each minute (`minuteShares`). A ratio such as 1/3 leaves the last digits short of a whole
  * share, hence the millionth.
  */
-const wholeShares = (v: Decimal) => v.plus('0.000001').floor();
+export const wholeShares = (v: Decimal) => v.plus('0.000001').floor();
 
 /**
  * The adjusted volume of bars built from 1-minute bars, by the bar's start, for the days where
