@@ -942,7 +942,8 @@ def section8(p: np.ndarray, y: np.ndarray, days: np.ndarray, base: dict[str, np.
     section 7 baseline's probabilities on the same days ("base" is the base rate). ``setups``: per
     day +1 / -1 when an established up / down setup fired, else 0 (for the tiers of reading 9).
     ``rules``: the pass bar's numbers (default this version's ``SECTION8``; outlook-model 4's second
-    look needs DM t >= 2.5)."""
+    look needs DM t >= 2.5). Its Diebold-Mariano test runs against the base rate; ``against`` in its
+    rules names further baselines it must also pass, each as a check of its own."""
     rules = SECTION8 if rules is None else rules
     q = clip(p)
     order = np.argsort(days, kind="stable")
@@ -971,6 +972,8 @@ def section8(p: np.ndarray, y: np.ndarray, days: np.ndarray, base: dict[str, np.
         "tails": all(t["ok"] for t in tl.values()),
         "years": sum(v["beats_base"] for v in by_year.values()) >= rules["years"]["need"],
     }
+    dms = {k: dm if k == "base" else dm_t((base[k] - y) ** 2 - brier_t) for k in rules["diebold_mariano"].get("against", ())}
+    checks |= {f"dm_vs_{k}": t is not None and t >= rules["diebold_mariano"]["pass_t"] for k, t in dms.items() if k != "base"}
     out = {
         "days": len(y), "brier": _r(float(brier_t.mean()), 6), "brier_skill": _r(bss, 6), "dm_t": _r(dm, 3),
         "log_loss": _r(ll, 6), "baseline_log_loss": {k: _r(v, 6) for k, v in ll_b.items()}, "calibration_slope": slope,
@@ -978,6 +981,8 @@ def section8(p: np.ndarray, y: np.ndarray, days: np.ndarray, base: dict[str, np.
         "never_beyond_40_60": bool(((q >= 0.4) & (q <= 0.6)).all()), "accuracy": _r(float(((q > 0.5) == (y == 1)).mean())), "auc": _r(auc(q, y)),
         "tiers": tiers(q, y), "checks": checks, "passed": all(checks.values()),
     }
+    if dms:
+        out["dm_t_against"] = {k: _r(t, 3) for k, t in dms.items()}
     if setups is not None:
         out["tiers_with_setups"] = tiers(q, y, np.asarray(setups)[order])
     return out

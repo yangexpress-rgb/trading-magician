@@ -86,6 +86,13 @@ BASELINE_RULE = (
 )
 SECTION8: dict[str, Any] = copy.deepcopy(m4.SECTION8)
 SECTION8["log_loss"] = "pooled log loss below each of base, vix_prev and day_move on the same days"
+#: The card leads with one of these two per index, so the model must beat each with the same t.
+SECTION8["diebold_mariano"] |= {
+    "loss_differential": "daily Brier of the baseline minus daily Brier of the model, in date order, against each of base and vix_prev",
+    "against": ["base", "vix_prev"],
+}
+SECTION8["pass"] = ("brier_skill (with the DM t against base), dm_vs_vix_prev (the same t against vix_prev), log_loss, calibration_slope, "
+                    "buckets, tails and years all hold")
 DISCLOSURE = (
     "2022-2024 has been read before: by the setup report of 2026-12-18 and by the walk-forwards of outlook-models 3 and 4, "
     "whose evening overnight series used the same outcome with other inputs. The card's own fit reads 2016-2024. The rules "

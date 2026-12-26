@@ -240,6 +240,7 @@ def test_a_planted_edge_is_found_and_the_second_look_runs_once(small, tmp_path) 
     champion = r["candidates"][r["champion"]]
     assert champion["section8"]["days"] == sum(x.year in (2022, 2023, 2024) for x in data.frames["spx"].days.astype(object))
     assert set(champion["section8"]["baseline_log_loss"]) == set(pm.BASELINES) and champion["section8"]["brier_skill"] > 0
+    assert set(champion["section8"]["dm_t_against"]) == {"base", "vix_prev"} and "dm_vs_vix_prev" in r["checks"]
     assert max(daily["date"]) < np.datetime64("2025-01-01") and min(daily["date"]) >= np.datetime64("2022-01-01")
     # Labels of 2025 on change nothing: they are never read.
     cut = np.datetime64("2025-01-02")
@@ -253,6 +254,28 @@ def test_a_planted_edge_is_found_and_the_second_look_runs_once(small, tmp_path) 
     assert m.wf_summary(json.loads((tmp_path / files["result"]["file"]).read_text()))
     with pytest.raises(SystemExit, match="already ran"):
         m.wf_ledger_start(tmp_path / "ledger.jsonl", sha, "c", m.wf_outputs(tmp_path, sha))
+
+
+def test_beating_the_average_clearly_and_the_vix_number_only_slightly_does_not_pass() -> None:
+    from lab import outlook_model4 as m4
+
+    days = np.arange(np.datetime64("2022-01-03"), np.datetime64("2025-01-01"))
+    days = days[np.is_busday(days)]
+    rng = np.random.default_rng(11)
+    p = np.clip(0.55 + 0.11 * rng.standard_normal(len(days)), 0.2, 0.85)
+    y = (rng.random(len(days)) < p).astype(float)
+    base, day_move = np.full(len(days), 0.55), np.clip(p + 0.15 * rng.standard_normal(len(days)), 0.05, 0.95)
+    close = np.clip(p + 0.02 * rng.standard_normal(len(days)), 0.05, 0.95)  # a VIX number almost as good as the model
+    r = m.section8(p, y, days, {"base": base, "vix_prev": close, "day_move": day_move}, None, pm.SECTION8)
+    assert r["dm_t_against"]["base"] == r["dm_t"] >= 2.5 > r["dm_t_against"]["vix_prev"] > 0
+    assert r["checks"].pop("dm_vs_vix_prev") is False and all(r["checks"].values()) and not r["passed"]
+    # Beating both clearly passes, so the new check is what stopped the one above.
+    far = m.section8(p, y, days, {"base": base, "vix_prev": base - 0.01, "day_move": day_move}, None, pm.SECTION8)
+    assert far["dm_t_against"]["vix_prev"] >= 2.5 and far["passed"]
+    # outlook-models 3 and 4 keep their bar: the same numbers pass there, with nothing new in the result.
+    for rules in (None, m4.SECTION8):
+        old = m.section8(p, y, days, {"base": base, "vix_prev": close, "day_move": day_move}, None, rules)
+        assert old["passed"] and "dm_t_against" not in old and "dm_vs_vix_prev" not in old["checks"]
 
 
 def test_the_second_look_refuses_changed_rules_inputs_or_numbers(small) -> None:
