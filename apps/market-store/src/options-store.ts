@@ -6,6 +6,7 @@ import {
   regularSession,
   stockGroupSymbols,
 } from '@tm/domain';
+import { AlpacaRequestError } from '@tm/alpaca';
 import { lastTradingDayOnOrBefore } from './coverage';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
 import { monthEnd, monthOf, monthsBetween, pool } from './intraday';
@@ -152,7 +153,19 @@ export interface ContractCounts {
   requests: number;
   contracts: number;
   underlyings: number;
+  /** The names Alpaca does not list options for, left out of the listing (N869). */
+  refused?: string[];
 }
+
+/**
+ * Alpaca's answer to a name it lists no options for, such as a former ticker (BK since it became
+ * BNY): "invalid underlying symbols: BK". Every other error stays an error.
+ */
+export const isRefusedUnderlying = (e: unknown): boolean =>
+  e instanceof AlpacaRequestError &&
+  e.status >= 400 &&
+  e.status < 500 &&
+  /invalid underlying symbol/i.test(e.message);
 
 /**
  * Lists each underlying's contracts (expired, then active) with expiries from
@@ -160,12 +173,22 @@ export interface ContractCounts {
  * lists only active contracts expiring from `today` on, for new listings, and
  * after a night missed also those that expired since the last listing (N846).
  * Underlyings already listed are skipped unless `refresh`.
+ *
+ * With `skipRefused` (the backfill and the nightly update) a name Alpaca refuses is left out and
+ * named in the counts, and the others go on (N869). It is not marked as listed, so a back test on
+ * it still says that the store does not hold its options.
  */
 export async function discoverContracts(
   sql: Sql,
   vendor: OptionsVendor,
   underlyings: readonly string[],
-  input: { today: string; version: number; activeOnly?: boolean; refresh?: boolean },
+  input: {
+    today: string;
+    version: number;
+    activeOnly?: boolean;
+    refresh?: boolean;
+    skipRefused?: boolean | undefined;
+  },
   options: { concurrency?: number } = {},
   log: (line: string) => void = () => {},
 ): Promise<ContractCounts> {
@@ -225,9 +248,12 @@ export async function discoverContracts(
       log(`Contracts ${underlying}: ${rows} new or changed, ${requests} requests.`);
     } catch (e) {
       await closeBatch(sql, batch, { status: 'failed', requests: 0, rows: 0 }).catch(() => {});
-      throw e;
+      if (!input.skipRefused || !isRefusedUnderlying(e)) throw e;
+      (total.refused ??= []).push(underlying);
+      log(`Contracts ${underlying}: left out, Alpaca lists no options under this name.`);
     }
   });
+  total.refused?.sort();
   return total;
 }
 
@@ -413,21 +439,28 @@ export async function listAll(
   sql: Sql,
   vendor: OptionsVendor,
   underlyings: readonly string[],
-  input: { today: string; version: number },
+  input: { today: string; version: number; skipRefused?: boolean },
   options: { concurrency?: number } = {},
   log: (line: string) => void = () => {},
 ): Promise<{ added: ContractCounts; listedAgain: ContractCounts }> {
   const listed = await listedThrough(sql);
-  const { today, version } = input;
+  const { today, version, skipRefused } = input;
   const fresh = underlyings.filter((u) => !listed.has(u));
   const known = underlyings.filter((u) => (listed.get(u) ?? today) < today);
   return {
-    added: await discoverContracts(sql, vendor, fresh, { today, version }, options, log),
+    added: await discoverContracts(
+      sql,
+      vendor,
+      fresh,
+      { today, version, skipRefused },
+      options,
+      log,
+    ),
     listedAgain: await discoverContracts(
       sql,
       vendor,
       known,
-      { today, version, activeOnly: true },
+      { today, version, activeOnly: true, skipRefused },
       options,
       log,
     ),
