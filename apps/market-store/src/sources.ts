@@ -101,7 +101,7 @@ export interface MembersCopy {
   /** The members as back tests read them now, and with every company under its own symbol. */
   before: CopiedMember[];
   after: CopiedMember[];
-  /** Symbols whose corrected bars came from Alpaca, not from the store. */
+  /** Symbols whose bars are corrected: from Alpaca, or with `correctedFromStore` from the store. */
   fetched: string[];
   /** Symbols without a bar, by file. */
   empty: { store: string[]; corrected: string[] };
@@ -135,6 +135,8 @@ export async function copyMembers(
     now: () => Date;
     /** Symbols besides the members that the strategies read. */
     also: readonly string[];
+    /** Takes the corrected bars from the store too, to measure a store that holds them. */
+    correctedFromStore?: boolean;
   },
   log: (line: string) => void,
 ): Promise<MembersCopy> {
@@ -235,7 +237,11 @@ export async function copyMembers(
     'store',
     [...new Set([...held, ...[...symbolsOf(after)].filter((s) => bySymbol.has(s))])].sort(),
   );
-  const emptyCorrected = await write(alpaca, 'corrected', fetched);
+  const emptyCorrected = await write(
+    input.correctedFromStore ? store : alpaca,
+    'corrected',
+    fetched,
+  );
   const copy: MembersCopy = {
     storeVersion: version,
     from: input.from,

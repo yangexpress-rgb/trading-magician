@@ -167,10 +167,10 @@ import { scopeInstruments } from './universe';
  *                                  raw daily bars of tickers, as of a day; the same
  *   sources --apply [--symbols CTRA]
  *                                  gives each of those companies its own days, minute bars included
- *   sources --copy DIR [--also SPY] [--to D]
+ *   sources --copy DIR [--also SPY] [--to D] [--from-store]
  *                                  the index members' daily bars as back tests read them, and the
- *                                  corrected ones, in files for a measurement; the store is only
- *                                  read
+ *                                  corrected ones (from Alpaca, or the store's own), in files for a
+ *                                  measurement; the store is only read
  *   drill [--vendor alpaca] [--keep-copy]          deletion drill on a copy of the store
  *   drill --live --vendor alpaca [--wipe-instance] real deletion (asks for the vendor typed back);
  *                                                  --wipe-instance also removes the whole instance
@@ -1048,11 +1048,14 @@ async function main(argv: string[]): Promise<number> {
             },
             now: () => now,
             also: list(f.str('also')) ?? ['SPY'],
+            correctedFromStore: f.has('from-store'),
           },
           out,
         );
         out(`Copied from store version ${c.storeVersion ?? 'none'} to ${resolve(copy)}.`);
-        out(`Corrected bars from Alpaca: ${c.fetched.join(', ')}`);
+        out(
+          `Corrected bars from ${f.has('from-store') ? 'the store' : 'Alpaca'}: ${c.fetched.join(', ')}`,
+        );
         out(`Without a bar in the store: ${c.empty.store.join(', ') || 'none'}`);
         out(`Without a corrected bar: ${c.empty.corrected.join(', ') || 'none'}`);
         return 0;
