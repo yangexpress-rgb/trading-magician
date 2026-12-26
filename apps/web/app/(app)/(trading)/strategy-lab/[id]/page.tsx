@@ -336,6 +336,7 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           optionUnderlyings={optionUnderlyings.map((u) => ({
             id: u.id,
             symbol: u.symbol,
+            displayName: u.displayName,
             latestAsOf: u.latestAsOf,
             latestClose: u.latestClose ?? null,
           }))}

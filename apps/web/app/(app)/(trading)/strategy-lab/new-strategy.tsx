@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { apiClient } from '@/lib/api-client';
 import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
+import { UnderlyingPicker, type UnderlyingChoice } from '@/components/strategy/underlying-picker';
 
 /** A strategy the new one can be copied from. */
 export interface CopySource {
@@ -20,7 +21,12 @@ export interface CopySource {
 
 /** What a new Wheel can start on (ADR 0126): recorded options underlyings and accounts. */
 export interface WheelChoices {
-  underlyings: { id: string; symbol: string; latestClose: string | null }[];
+  underlyings: {
+    id: string;
+    symbol: string;
+    displayName?: string | null;
+    latestClose: string | null;
+  }[];
   accounts: { id: string; nickname: string }[];
   preferredAccountId: string | null;
 }
@@ -59,6 +65,8 @@ export function NewStrategyButton({
   // Once the person types a name or description, picking another source keeps it.
   const [touched, setTouched] = useState({ name: false, description: false });
   const [underlyingId, setUnderlyingId] = useState(wheel?.underlyings[0]?.id ?? '');
+  // A symbol looked up in the picker that the options recording doesn't list yet (N885).
+  const [looked, setLooked] = useState<UnderlyingChoice | null>(null);
   const [accountId, setAccountId] = useState(
     wheel?.accounts.find((a) => a.id === wheel.preferredAccountId)?.id ??
       wheel?.accounts[0]?.id ??
@@ -214,19 +222,17 @@ export function NewStrategyButton({
           )}
           {startFrom === 'wheel' && wheel && (
             <>
-              <SelectField
-                label="Underlying"
-                name="new-strategy-wheel-underlying"
+              <UnderlyingPicker
+                id="new-strategy-wheel-underlying"
+                choices={wheel.underlyings}
                 value={underlyingId}
-                onChange={(e) => setUnderlyingId(e.target.value)}
-                hint="Underlyings in the options recording. You can change the put, the call and the units on the strategy page."
-              >
-                {wheel.underlyings.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.symbol}
-                  </option>
-                ))}
-              </SelectField>
+                valueSymbol={looked?.id === underlyingId ? looked.symbol : undefined}
+                onPick={(choice) => {
+                  setUnderlyingId(choice.id);
+                  setLooked(wheel.underlyings.some((u) => u.id === choice.id) ? null : choice);
+                }}
+                hint="Type to narrow the list, or look up any US stock or ETF. You can change the put, the call and the units on the strategy page."
+              />
               <SelectField
                 label="Account"
                 name="new-strategy-wheel-account"
