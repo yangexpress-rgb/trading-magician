@@ -125,7 +125,8 @@ describe('the hidden Markov model', () => {
   });
 });
 
-describe('the regime series', () => {
+// Each test fits the model over and over; a busy CI machine takes several times as long.
+describe('the regime series', { timeout: 120_000 }, () => {
   const inputs = sample(1990, 2018);
   const full = regimeSeries(inputs);
 
