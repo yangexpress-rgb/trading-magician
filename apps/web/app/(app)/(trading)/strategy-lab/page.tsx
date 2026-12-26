@@ -273,7 +273,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function wheelChoices(tx: Transaction): Promise<WheelChoices | undefined> {
   const underlyings = (await optionUnderlyingOptions(tx))
     .filter((u) => u.kind === 'tradable')
-    .map((u) => ({ id: u.id, symbol: u.symbol, latestClose: u.latestClose ?? null }));
+    .map((u) => ({
+      id: u.id,
+      symbol: u.symbol,
+      displayName: u.displayName,
+      latestClose: u.latestClose ?? null,
+    }));
   const accounts = await tx
     .select({ id: schema.tradingAccounts.id, nickname: schema.tradingAccounts.nickname })
     .from(schema.tradingAccounts)
