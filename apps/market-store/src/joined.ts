@@ -31,7 +31,7 @@ const ALWAYS = '2000-01-01';
 /** The first day a symbol's own ticker gives the company; null when the last part names its day. */
 export function joinedOn(source: PriceSource): string | null {
   const last = source.segments.at(-1);
-  return last?.asOf ? null : (source.segments.at(-2)?.until ?? null);
+  return last?.asOf ? null : (source.segments.at(-2)?.until ?? source.first ?? null);
 }
 
 export interface PreparedCompany {
@@ -127,7 +127,7 @@ async function prepare(
       }
     }
     // Alpaca lists a split or dividend under the ticker of its day.
-    let from = ALWAYS;
+    let from = source.first ?? ALWAYS;
     for (const s of source.segments) {
       const until = s.until ? addDays(s.until, -1) : (source.last ?? null);
       if (s.ticker !== symbol && until)
