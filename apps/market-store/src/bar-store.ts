@@ -70,7 +70,7 @@ export async function openBarStore() {
           onFetched: (what) => fetched.push(what),
         },
       );
-      // N898: a run that ends before a ticker's present share began is Railway's.
+      // N902: a run that ends before a ticker's present share began is Railway's.
       return lacks ?? earlierShareLacks(sql, requests);
     },
     optionsHistory: () => createStoreOptionsHistory(sql),
