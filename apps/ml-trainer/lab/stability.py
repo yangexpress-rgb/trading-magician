@@ -43,6 +43,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from .objective import source_of, win_bars
 from .engine import Atom, Dataset, Ledger, atom_mask, run_discovery, thresholds
 from .tolerances import same_feature, share_line
 from .tolerances import settings as tolerance_settings
@@ -128,7 +129,7 @@ def check(
     ds: Dataset,
     result: dict[str, Any],
     ledger: Ledger,
-    settings: dict[str, int],
+    settings: dict[str, Any],
     progress: Progress = lambda done, total: None,
     reruns: Reruns | None = None,
 ) -> None:
@@ -205,7 +206,7 @@ def digest(result: dict[str, Any], ledger: Ledger, columns: list[str]) -> str:
 
 
 def side_by_side(
-    ds: Dataset, settings: dict[str, int], change: float, progress: Progress
+    ds: Dataset, settings: dict[str, Any], change: float, progress: Progress
 ) -> list[dict[str, Any]]:
     """The reruns, each in its own process with its share of the cores."""
     folder = Path(tempfile.mkdtemp(prefix="tm-lab-stability-"))
@@ -282,11 +283,14 @@ def _end_with_parent(folder: Path) -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
-def rerun(folder: Path, n: int, change: float, seed: int, trial_cap: int, max_conditions: int) -> None:
+def rerun(
+    folder: Path, n: int, change: float, seed: int, trial_cap: int, max_conditions: int,
+    source: dict[str, Any] | None = None,
+) -> None:
     ds = load(folder)
     ds.X = perturb(ds.X, ds.columns, n, change)
     result, ledger = run_discovery(
-        ds, seed, trial_cap, max_conditions,
+        ds, seed, trial_cap, max_conditions, source=source,
         progress=lambda stage, done, total: (folder / f"{n}.progress").write_text(f"{done} {total}"),
     )
     answer = {
@@ -310,7 +314,7 @@ def compare(run_id: str, change: float) -> dict[str, Any]:
         obj = spec["objective"]
         with db.finished_store(conn):
             ds = db.load_dataset(conn, run_id, obj["searchFrom"], obj["searchTo"])
-        ds.horizon = int(obj["win"]["sessions"])
+        ds.horizon = win_bars(obj["win"])
         stored = conn.execute(
             f"select trial_no, fold, control, rule, levels, train, test from {db.LEDGER} where run_id = %s order by trial_no",
             (run_id,),
@@ -319,6 +323,7 @@ def compare(run_id: str, change: float) -> dict[str, Any]:
         "seed": int(spec["seed"]),
         "trial_cap": int(spec["trialCap"]),
         "max_conditions": int(spec["maxConditions"]),
+        "source": source_of(obj),
     }
     result, ledger = run_discovery(ds, **settings)
     normal = digest(result, ledger, ds.columns)

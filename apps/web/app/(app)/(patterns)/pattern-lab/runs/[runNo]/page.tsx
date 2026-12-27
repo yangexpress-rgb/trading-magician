@@ -5,6 +5,7 @@ import {
   labCostsLine,
   labDay,
   labObjectiveLine,
+  labRunTypeLine,
   labRunStateLine,
   type DisplayPreferences,
 } from '@tm/domain';
@@ -110,6 +111,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
       <Card className="space-y-2">
         <h2 className="section-title">Objective</h2>
         <ul className="space-y-1 text-sm">
+          <li data-testid="lab-run-type">{labRunTypeLine(o)}.</li>
           <li>{labObjectiveLine(o)}.</li>
           <li>{labCostsLine(o)}</li>
           <li>

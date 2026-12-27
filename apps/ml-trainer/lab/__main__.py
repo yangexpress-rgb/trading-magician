@@ -21,6 +21,7 @@ import psycopg
 
 from . import db, stability
 from .engine import lockbox_figures, run_discovery
+from .objective import check_runnable, source_of, win_bars
 
 ENGINE_VERSION = "lab-engine 1"
 #: The store is being worked out again (N842): the companion lets the run wait and starts it later.
@@ -60,12 +61,13 @@ def main() -> None:
         source = spec.get("benchmarkOf")
         inputs = db.load_spec(conn, source["id"]) if source else spec
         obj = inputs["objective"]
+        check_runnable(obj)
         emit(stage="preparing", done=0, total=1, message="Loading features and labels")
         with db.finished_store(conn):
             ds = db.load_dataset(conn, source["id"] if source else a.run_id, obj["searchFrom"], obj["searchTo"])
         if len(ds.day) == 0:
             raise SystemExit("No labelled member rows in the search period")
-        ds.horizon = int(obj["win"]["sessions"])
+        ds.horizon = win_bars(obj["win"])
         loaded = time.time()
         fp = db.fingerprint(ds, inputs)
         emit(stage="screening", done=0, total=1, message=f"{len(ds.day):,} rows, {ds.X.shape[1]} features")
@@ -73,6 +75,7 @@ def main() -> None:
             "seed": int(inputs["seed"]),
             "trial_cap": int(inputs["trialCap"]),
             "max_conditions": int(inputs["maxConditions"]),
+            "source": source_of(obj),
         }
         result, ledger = run_discovery(
             ds,

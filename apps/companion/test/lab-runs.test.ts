@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { LabRunsAnswer } from '@tm/db';
 import {
   LAB_DEFAULT_OBJECTIVE,
+  LAB_ENGINE_KNOWS,
   LAB_LIBRARY_VERSION,
   LabRunStatePush,
   type LabRunSpec,
@@ -75,7 +76,7 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     const runs = new LabRuns(store.sql, client, cloud, noEngine);
     expect(await runs.pass()).toEqual({ host: false });
     // It says it can repeat a run as a benchmark, so the cloud may hand it one (N807).
-    expect(asked).toEqual([{ benchmarks: true }]);
+    expect(asked).toEqual([{ benchmarks: true, knows: LAB_ENGINE_KNOWS }]);
     expect(pushes).toHaveLength(0);
   });
 
