@@ -48,6 +48,44 @@ export const LabWin = z.discriminatedUnion('kind', [
 ]);
 export type LabWin = z.infer<typeof LabWin>;
 
+/** The win kinds every ML host knows: a host that names no others is handed only these. */
+export const LAB_FIRST_WIN_KINDS: readonly LabWin['kind'][] = ['triple_barrier', 'forward_return'];
+
+/** How many bars of the run's period a label is held at most (the engine's horizon). */
+export function labWinBars(win: LabWin): number {
+  return win.sessions;
+}
+
+/**
+ * The bar a run works in (discovery common design v1 §3, N898). Only `day` runs now; `1h` and
+ * `5m` are reserved names. Everything counted in sessions is counted in bars of the period, and
+ * for `day` a bar is a session.
+ */
+export const LAB_PERIODS = ['day', '1h', '5m'] as const;
+export const LabPeriod = z.enum(LAB_PERIODS);
+export type LabPeriod = z.infer<typeof LabPeriod>;
+/** The periods a run can be asked for today. */
+export const LAB_RUNNING_PERIODS: readonly LabPeriod[] = ['day'];
+export const LAB_PERIOD_WORDS: Record<LabPeriod, string> = {
+  day: 'Day',
+  '1h': 'Hour',
+  '5m': '5 minutes',
+};
+
+/**
+ * Where a fold's rules come from (common design v1 §3). Everything after the rules is shared:
+ * test-year scoring, the shuffled control, the verdict, the stability gate and the lockbox.
+ */
+export const LabSource = z.discriminatedUnion('kind', [
+  /** Today's feature screen and beam search. */
+  z.object({ kind: z.literal('search') }),
+]);
+export type LabSource = z.infer<typeof LabSource>;
+export type LabSourceKind = LabSource['kind'];
+export const LAB_SOURCE_WORDS: Record<LabSourceKind, string> = {
+  search: 'Search combinations',
+};
+
 export const LabObjective = z
   .object({
     universe: z.literal('sp500'),
@@ -57,6 +95,16 @@ export const LabObjective = z
     costs: z.object({ slippageBps: z.number().min(0).max(100) }),
     searchFrom: day,
     searchTo: day,
+    /**
+     * Left out on objectives stored before N898: they read as `day` and a search. Never given a
+     * Zod default, so a stored objective reads back exactly as it was written.
+     */
+    period: LabPeriod.optional(),
+    source: LabSource.optional(),
+  })
+  .refine((o) => LAB_RUNNING_PERIODS.includes(o.period ?? 'day'), {
+    message: 'Only daily bars can be used for now; hour and 5-minute bars are not available yet',
+    path: ['period'],
   })
   .refine((o) => o.searchFrom >= LAB_SEARCH_FIRST_DAY, {
     message: `The search can't start before ${labDay(LAB_SEARCH_FIRST_DAY)}`,
@@ -80,6 +128,35 @@ export const LAB_DEFAULT_OBJECTIVE: LabObjective = {
   costs: { slippageBps: LAB_APP_SLIPPAGE_BPS },
   searchFrom: LAB_SEARCH_FIRST_DAY,
   searchTo: LAB_SEARCH_LAST_DAY,
+  period: 'day',
+  source: { kind: 'search' },
+};
+
+/** The run's period, `day` when the objective predates N898. */
+export function labObjectivePeriod(o: Pick<LabObjective, 'period'>): LabPeriod {
+  return o.period ?? 'day';
+}
+
+/** The run's source of rules, a search when the objective predates N898. */
+export function labObjectiveSource(o: Pick<LabObjective, 'source'>): LabSource {
+  return o.source ?? { kind: 'search' };
+}
+
+/** "Search combinations, daily bars": the run's type and bar in words. */
+export function labRunTypeLine(o: Pick<LabObjective, 'period' | 'source'>): string {
+  const p = labObjectivePeriod(o);
+  const bar = p === 'day' ? 'daily bars' : p === '1h' ? 'hourly bars' : '5-minute bars';
+  return `${LAB_SOURCE_WORDS[labObjectiveSource(o).kind]}, ${bar}`;
+}
+
+/**
+ * What this build's engine runs, sent by the ML host when it asks for runs (N898): the cloud
+ * hands a run only to a host that knows its period, source and win.
+ */
+export const LAB_ENGINE_KNOWS = {
+  periods: [...LAB_RUNNING_PERIODS],
+  sources: Object.keys(LAB_SOURCE_WORDS) as LabSourceKind[],
+  wins: [...LAB_FIRST_WIN_KINDS],
 };
 
 const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, ''));

@@ -15,6 +15,7 @@ import {
   labHostState,
   labMlLine,
   labObjectiveLine,
+  labRunTypeLine,
   LAB_RUN_STATUS_WORDS,
   type DisplayPreferences,
 } from '@tm/domain';
@@ -131,6 +132,7 @@ export default async function DiscoveryPage() {
             <thead>
               <tr>
                 <Th>Run</Th>
+                <Th>Type</Th>
                 <Th>Objective</Th>
                 <Th>Requested</Th>
                 <Th>Status</Th>
@@ -144,6 +146,7 @@ export default async function DiscoveryPage() {
                       Run {r.runNo}
                     </Link>
                   </Td>
+                  <Td>{labRunTypeLine(r.objective)}</Td>
                   <Td>{labObjectiveLine(r.objective)}</Td>
                   <Td>{formatDateTime(r.requestedAt, prefs)}</Td>
                   <Td>{LAB_RUN_STATUS_WORDS[r.status]}</Td>

@@ -18,6 +18,7 @@ import numpy as np
 import psycopg
 
 from .engine import Dataset, Ledger
+from .objective import canonical_spec
 
 LIBRARY_VERSION = 1
 GROUP = "sp500"
@@ -199,9 +200,11 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
 
 
 def fingerprint(ds: Dataset, spec: dict[str, Any]) -> str:
-    """The dataset's snapshot fingerprint: same data and spec, same fingerprint."""
+    """The dataset's snapshot fingerprint: same data and spec, same fingerprint. A default
+    period and source are left out of the spec first (N898), so a daily search keeps the
+    fingerprint it had before those fields existed."""
     h = hashlib.sha256()
-    h.update(json.dumps(spec, sort_keys=True).encode())
+    h.update(json.dumps(canonical_spec(spec), sort_keys=True).encode())
     h.update(json.dumps(ds.columns).encode())
     h.update(np.ascontiguousarray(ds.day).tobytes())
     h.update(np.ascontiguousarray(ds.inst).tobytes())

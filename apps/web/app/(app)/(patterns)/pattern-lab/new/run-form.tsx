@@ -2,6 +2,9 @@
 
 import {
   LAB_DEFAULT_OBJECTIVE,
+  LAB_PERIODS,
+  LAB_PERIOD_WORDS,
+  LAB_RUNNING_PERIODS,
   LAB_SEARCH_FIRST_DAY,
   LAB_SEARCH_LAST_DAY,
   labDay,
@@ -33,6 +36,22 @@ export function RunForm({
     <form action={action} className="space-y-6" data-testid="lab-run-form">
       {blocked && <Alert tone="warn">{blocked}</Alert>}
       {state.error && <Alert tone="danger">{state.error}</Alert>}
+      <fieldset className="space-y-3">
+        <legend className="section-title">Type of run</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <SelectField label="Type" name="sourceKind" defaultValue="search" error={f.source}>
+            <option value="search">Search combinations</option>
+          </SelectField>
+          <SelectField label="Bar" name="period" defaultValue="day" error={f.period}>
+            {LAB_PERIODS.map((p) => (
+              <option key={p} value={p} disabled={!LAB_RUNNING_PERIODS.includes(p)}>
+                {LAB_PERIOD_WORDS[p]}
+                {LAB_RUNNING_PERIODS.includes(p) ? '' : ' (not available yet)'}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+      </fieldset>
       <fieldset className="space-y-3">
         <legend className="section-title">What counts as a win</legend>
         <SelectField label="Stocks" name="universe" defaultValue="sp500" disabled>

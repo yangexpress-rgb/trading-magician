@@ -228,3 +228,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0224](0224-back-tests-against-the-market.md)                       | Every back test set against the market after it has run: SPY over the same days, timing, out-of-sample split (N883)                   |
 | [0225](0225-comparison-tolerances.md)                               | Comparisons pass on a tolerance, not an exact match (N884)                                                                            |
 | [0227](0227-pattern-lab-bars-from-the-store.md)                     | Pattern Lab's daily bars are copied from the market store after each night update, old values kept (N896)                             |
+| [0228](0228-discovery-common-design.md)                             | One design for every type of discovery run: period and source in the objective (N898)                                                 |
