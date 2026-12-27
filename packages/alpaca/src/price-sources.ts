@@ -151,7 +151,8 @@ export function sourcedData(
       const own = new Map(kinds.map((k, n) => [k, adjustmentOf(raw, served[n] ?? [])]));
       const first = raw[0]?.t.slice(0, 10) ?? from;
       const close = raw.at(-1)?.c ?? 0;
-      const paid = part.worth && close > 0 ? (close - part.worth) / close : 1;
+      const given = part.part ?? (part.worth && close > 0 ? part.worth / close : 0);
+      const paid = 1 - given;
       // A payment or a spin-off is no split: it lowers neither the split-adjusted prices nor the
       // share counts, as with Alpaca's own.
       const times = (k: 'split' | 'all') =>

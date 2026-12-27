@@ -67,6 +67,15 @@ const SOURCES: PriceSource[] = [
     note: '',
   },
   {
+    symbol: 'PART',
+    name: 'New, with shares worth a quarter of the last price given at the join',
+    segments: [
+      { ticker: 'OLD', asOf: '2021-10-01', until: '2021-10-04', part: 0.25 },
+      { ticker: 'NEW' },
+    ],
+    note: '',
+  },
+  {
     symbol: 'THIRD',
     name: 'New, one share for three',
     segments: [
@@ -204,6 +213,18 @@ describe('each company under its own symbol (N880)', () => {
     const close = rawOf(COMPANIES[2]!, '2021-10-01')[3]!;
     expect(paid[0]!.c / plain[0]!.c).toBeCloseTo((close - 2) / close, 3);
     expect(paid[1]).toEqual(plain[1]);
+  });
+
+  it('lowers them by a part of the last price where that is given (N905)', async () => {
+    const get = sourcedData(fake().ask, sourceOf);
+    const ask = async (s: string, adjustment: string) =>
+      (await get<Bars>('/v2/stocks/bars', daily(s, adjustment, '2021-10-01', '2021-10-04'))).bars[
+        s
+      ]!;
+    const [plain, given] = [await ask('NEW', 'all'), await ask('PART', 'all')];
+    expect(given[0]!.c / plain[0]!.c).toBeCloseTo(0.75, 3);
+    expect(given[1]).toEqual(plain[1]);
+    expect(await ask('PART', 'split')).toEqual(await ask('NEW', 'split'));
   });
 
   it('leaves split-adjusted prices and share counts alone where a share was paid', async () => {
