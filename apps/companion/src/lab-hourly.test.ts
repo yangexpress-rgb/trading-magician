@@ -8,6 +8,7 @@ import {
   packRow,
   scaleHours,
   unpackRow,
+  storeSymbol,
 } from './lab-hourly';
 
 const bar = (start: string, close: number) => ({
@@ -115,5 +116,12 @@ describe('hourly features (N913)', () => {
     expect(at('day:ret[n=1]')[0]).toBe(1);
     expect(at('day:ret[n=1]')[7]).toBe(2);
     expect(at('ret[n=1]')[1]).toBeCloseTo(101 / 100 - 1);
+  });
+});
+
+describe('storeSymbol', () => {
+  it('asks the store for a stitched stock under its newest ticker', () => {
+    expect(storeSymbol('BHGE')).toBe('BKR');
+    expect(storeSymbol('AAPL')).toBe('AAPL');
   });
 });
