@@ -49,15 +49,68 @@ const took = (s: number | null) =>
         ? `${Math.round(s / 60)} min`
         : `${(s / 3600).toFixed(1)} h`;
 
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+function Section({
+  id,
+  title,
+  hint,
+  collapsed,
+  children,
+}: {
+  id: string;
+  title: string;
+  /** What a closed section still says, e.g. how many jobs are late. */
+  hint?: string;
+  /** Closed until opened (the owner, 2026-12-27). */
+  collapsed?: boolean;
+  children: ReactNode;
+}) {
+  if (!collapsed)
+    return (
+      <Card aria-labelledby={`${id}-heading`}>
+        <h2 id={`${id}-heading`} className="section-title mb-3">
+          {title}
+        </h2>
+        {children}
+      </Card>
+    );
   return (
     <Card aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`} className="section-title mb-3">
-        {title}
-      </h2>
-      {children}
+      <details data-section={id}>
+        <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h2 id={`${id}-heading`} className="section-title inline">
+            {title}
+          </h2>
+          {hint && <span className="text-sm text-ink-muted">{hint}</span>}
+        </summary>
+        <div className="mt-3">{children}</div>
+      </details>
     </Card>
   );
+}
+
+/** A part of a section, closed until opened, with what it still says when closed. */
+function Part({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <details className="mb-3 last:mb-0" data-part={title}>
+      <summary className="cursor-pointer py-1">
+        <h3 className="inline text-sm font-semibold">{title}</h3>
+        {hint && <span className="ml-2 text-xs text-ink-muted">{hint}</span>}
+      </summary>
+      <div className="mt-1">{children}</div>
+    </details>
+  );
+}
+
+/** "12 jobs · 1 late, 2 failed": the count and what needs a look. */
+function jobsHint(rows: JobRow[]): string {
+  const count = (s: JobRow['status']) => rows.filter((j) => j.status === s).length;
+  const look = (['failed', 'late'] as const)
+    .map((s) => [count(s), STATUS_LABEL[s].toLowerCase()] as const)
+    .filter(([c]) => c > 0)
+    .map(([c, l]) => `${c} ${l}`);
+  return [`${rows.length} ${rows.length === 1 ? 'job' : 'jobs'}`, look.join(', ')]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function StatusBadge({ status }: { status: JobRow['status'] }) {
@@ -181,12 +234,11 @@ export function SetupView({
       </Section>
 
       {/* 3.2 Scheduled jobs */}
-      <Section id="jobs" title="Scheduled jobs">
+      <Section id="jobs" title="Scheduled jobs" collapsed hint={jobsHint(jobs)}>
         {groups.map((g) => {
           const rows = jobs.filter((j) => j.group === g);
           return (
-            <div key={g} className="mb-5 last:mb-0">
-              <h3 className="mb-1 text-sm font-semibold">{g}</h3>
+            <Part key={g} title={g} hint={jobsHint(rows)}>
               <div className="hidden overflow-x-auto sm:block">
                 <table className="w-full border-collapse" aria-label={`${g} jobs`}>
                   <thead>
@@ -273,19 +325,31 @@ export function SetupView({
                   </li>
                 ))}
               </ul>
-            </div>
+            </Part>
           );
         })}
-        <h3 className="mt-4 mb-1 text-sm font-semibold">Rules that affect when jobs run</h3>
-        <ul className="list-disc space-y-1 pl-5 text-sm">
-          {rules.map((r) => (
-            <li key={r}>{r}</li>
-          ))}
-        </ul>
+        <Part title="Rules that affect when jobs run" hint={`${rules.length} rules`}>
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            {rules.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </Part>
       </Section>
 
       {/* 3.3 Data */}
-      <Section id="data" title="Data">
+      <Section
+        id="data"
+        title="Data"
+        collapsed
+        hint={[
+          `${data.length} data sets`,
+          data.some((d) => d.behind) ? `${data.filter((d) => d.behind).length} behind` : null,
+          backupWarning ? 'no backup outside the Studio' : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      >
         {backupWarning && <Alert tone="warn">{backupWarning}</Alert>}
         <div className="hidden overflow-x-auto sm:block">
           <table className="w-full border-collapse" aria-label="Data sets">
@@ -374,7 +438,7 @@ export function SetupView({
       </Section>
 
       {/* 3.4 Choices in force */}
-      <Section id="switches" title="Choices in force">
+      <Section id="switches" title="Choices in force" collapsed hint={`${switches.length} choices`}>
         <div className="hidden overflow-x-auto sm:block">
           <table className="w-full border-collapse" aria-label="Choices in force">
             <thead>
