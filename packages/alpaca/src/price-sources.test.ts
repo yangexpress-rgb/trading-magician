@@ -198,7 +198,7 @@ describe('each company under its own symbol (N880)', () => {
     expect(ratio('2020-06-01')).toBeCloseTo(0.98 * 0.97 * 0.96, 3);
   });
 
-  it('leaves out the days of the company that had the ticker before (N909)', async () => {
+  it('leaves out the days of the company that had the ticker before (N910)', async () => {
     const { ask, asked } = fake();
     const get = sourcedData(ask, sourceOf);
     for (const adjustment of ['raw', 'split', 'all']) {

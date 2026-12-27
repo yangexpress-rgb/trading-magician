@@ -10,8 +10,8 @@
  * - One that the feed keeps in parts under two tickers (Coterra: COG to 2021-10-01, then CTRA).
  * - One whose spin-off or dividend the feed takes for something else, so that its adjusted prices
  *   jump on a day its holders made nothing of the kind (N905): RTX, TGNA, WRK, EQT and AIV. Or
- *   which the feed passes over altogether (N909): JCI, MRK, PFE, PNR and YUM.
- * - One on a ticker another company had before, whose days the feed gives too (N909): LB, DV.
+ *   which the feed passes over altogether (N910): JCI, MRK, PFE, PNR and YUM.
+ * - One on a ticker another company had before, whose days the feed gives too (N910): LB, DV.
  *
  * Both the app and the Mac Studio's market store ask for these symbols through `sourcedData` in
  * @tm/alpaca, so both get the same bars. Hand-kept: add an entry only after `tm-store sources` has
@@ -135,7 +135,7 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
       { ticker: 'DLPH', asOf: '2017-11-16', until: '2017-11-17' },
       // DLPH closed at 56.50 and APTV at 88.77 on 2017-12-05: 104.30 x 18.8333 / 107.6033.
       { ticker: 'DLPH', asOf: '2017-12-04', until: '2017-12-05', worth: 18.2553 },
-      // One share of Versigent for three (N909).
+      // One share of Versigent for three (N910).
       { ticker: 'APTV', asOf: '2026-03-31', until: '2026-04-01', part: 0.1301 },
       { ticker: 'APTV' },
     ],
@@ -165,7 +165,7 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     name: 'TechnipFMC',
     segments: [
       { ticker: 'FTI', asOf: '2017-01-13', until: '2017-01-17' },
-      // One share of Technip Energies for five, quoted at 12.875 euros in Paris that afternoon (N909).
+      // One share of Technip Energies for five, quoted at 12.875 euros in Paris that afternoon (N910).
       { ticker: 'FTI', asOf: '2021-02-12', until: '2021-02-16', part: 0.2781 },
       { ticker: 'FTI' },
     ],
@@ -427,7 +427,7 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     ],
     note: 'Ten depositary shares became three ordinary shares on 2026-10-21',
   },
-  // Days the feed does not adjust at all, or takes from another company (N909).
+  // Days the feed does not adjust at all, or takes from another company (N910).
   {
     symbol: 'ADEA',
     name: 'Adeia',

@@ -553,7 +553,7 @@ days are asked for as of the day before, which leaves the false factor out, and 
 lowers them by what the shares given, or the dividend, stood for in the last price. The other 18 stocks
 of the first run of `--jumps` follow in the list, each with its cause.
 
-**Days the feed passes over (N909).** `--jumps` counts a move with no event but cannot say whether it was
+**Days the feed passes over (N910).** `--jumps` counts a move with no event but cannot say whether it was
 real. So each spin-off, stock dividend and exchange of shares since 2016, those the feed lists and the
 known ones it does not, was set beside what a holder made: the value of all parts by the raw closes of
 the first day over the close before. Where the adjusted close-to-close move was off by more than one

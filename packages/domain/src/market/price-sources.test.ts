@@ -4,7 +4,7 @@ import { PRICE_SOURCES } from './price-sources';
 
 const sessionBefore = (day: string) => tradingDays(addDays(day, -10), addDays(day, -1)).at(-1);
 
-describe('the companies put together by hand (N880, N905, N909)', () => {
+describe('the companies put together by hand (N880, N905, N910)', () => {
   it('names each once, its parts in order, each read as of the last day before the next', () => {
     expect(new Set(PRICE_SOURCES.map((s) => s.symbol)).size).toBe(PRICE_SOURCES.length);
     for (const s of PRICE_SOURCES) {
