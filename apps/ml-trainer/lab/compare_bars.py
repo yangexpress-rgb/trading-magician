@@ -31,7 +31,7 @@ from typing import Any
 
 import numpy as np
 
-from .db import GROUP, LEDGER, LIBRARY_VERSION, _NAN_ARRAY, fingerprint, finished_store, load_dataset, load_spec
+from .db import GROUP, LIBRARY_VERSION, _NAN_ARRAY, fingerprint, finished_store, load_dataset, load_spec
 from .engine import run_discovery
 from .stability import held_up, ledger_rows, rule_mask, rules_match, same_trial
 from .tolerances import settings as tolerance_settings
@@ -218,6 +218,22 @@ def search(dsn: str, run_id: str, spec: dict[str, Any]) -> dict[str, Any]:
     return {"rows": ledger_rows(ledger, ds.columns), "holdUp": rules, "fingerprint": fingerprint(ds, spec)}
 
 
+def trials_same(a: list[tuple[Any, ...]], b: list[tuple[Any, ...]]) -> int:
+    """How many trials both searches tried with the same figures (T3), wherever each came in its order."""
+    waiting: dict[str, list[tuple[Any, ...]]] = {}
+    for row in b:
+        waiting.setdefault(repr(row[1:4]), []).append(row[4:])
+    same = 0
+    for row in a:
+        left = waiting.get(repr(row[1:4]), [])
+        for k, other in enumerate(left):
+            if same_trial(row[4:], other):
+                del left[k]
+                same += 1
+                break
+    return same
+
+
 def verdict(what: str, total: int, off: int, by_cause: dict[str, int], needed: float) -> dict[str, Any]:
     share = 1 - off / total if total else 1.0
     met = share >= needed
@@ -262,7 +278,6 @@ def main(argv: list[str] | None = None) -> int:
         exact = f["different"] == 0 and f["only_old"] == f["only_new"] == 0 and lab["exact"]
         lines = [f["verdict"]["line"], lab["verdict"]["line"]]
         if a.search:
-            stored = old.execute(f"select trial_no, fold, control, rule, levels, train, test from {LEDGER} where run_id = %s order by trial_no", (a.run_id,)).fetchall()
             # Both sides at once: the pair before and after the change.
             with ProcessPoolExecutor(2, mp_context=get_context("spawn")) as pool:
                 before, after = pool.map(search, (a.old, a.new), (a.run_id, new_run), (spec, spec))
@@ -271,14 +286,13 @@ def main(argv: list[str] | None = None) -> int:
             same = rules_match(*masks)
             now = after["holdUp"]
             out["search"] = {"rulesHoldUp": len(now), "rulesHeldUpBefore": len(before["holdUp"]), "sameRules": same,
-                             "trials": len(after["rows"]), "storedTrials": len(stored),
-                             "trialsSame": sum(same_trial(x, tuple(y)) for x, y in zip(after["rows"], stored)),
-                             "trialsSameBefore": sum(same_trial(x, tuple(y)) for x, y in zip(before["rows"], stored)),
+                             "trials": len(after["rows"]), "trialsBefore": len(before["rows"]),
+                             "trialsSame": trials_same(after["rows"], before["rows"]),
                              "fingerprint": after["fingerprint"], "fingerprintBefore": before["fingerprint"]}
             passed = passed and same
             exact = exact and out["search"]["fingerprint"] == out["search"]["fingerprintBefore"]
             lines.append(f"{len(now)} rules hold up; the same rules: {'yes' if same else 'NO'}. Fingerprint {out['search']['fingerprint']}, "
-                         f"{out['search']['trialsSame']} of {len(stored)} trials equal (reported, not gated).")
+                         f"{out['search']['trialsSame']} of {len(before['rows'])} trials equal (reported, not gated).")
         out["passed"], out["exact"] = passed, exact
         lines.append(f"{'PASSES' if passed else 'STOPS'}; exact: {'yes' if exact else 'no'}.")
     if a.out:
@@ -286,3 +300,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dump(out, h, indent=1)
     print("\n".join(lines))
     return 0 if passed else 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

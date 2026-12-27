@@ -5,6 +5,8 @@ from __future__ import annotations
 import datetime as dt
 import os
 import secrets
+import subprocess
+import sys
 
 import numpy as np
 import psycopg
@@ -44,6 +46,17 @@ def test_the_shortfall_may_be_the_stores_corrections_but_nothing_else() -> None:
     assert not cb.verdict("values", 1000, 9, {"unexplained": 0, "other": 1}, 0.999)["passed"]
     stopped = cb.verdict("values", 1000, 9, {"unexplained": 2, "other": 0}, 0.999)
     assert not stopped["passed"] and "corrections: 2," in stopped["line"]
+
+
+def test_trials_are_matched_by_rule_not_by_place() -> None:
+    a = [(1, 2020, 0, "x >= q0.9", [1.0], {"n": 5}, {"n": 2}), (2, 2020, 0, "y >= q0.9", [2.0], {"n": 5}, {"n": 2})]
+    moved = [(7, 2020, 0, "y >= q0.9", [2.0], {"n": 5}, {"n": 2}), (8, 2020, 0, "x >= q0.9", [1.5], {"n": 5}, {"n": 2})]
+    assert cb.trials_same(a, a) == 2 and cb.trials_same(a, moved) == 1
+
+
+def test_it_runs_as_a_command() -> None:
+    run = subprocess.run([sys.executable, "-m", "lab.compare_bars", "--run-id", "r"], capture_output=True, text=True, env={**os.environ, "TM_COMPARE_OLD": "", "TM_COMPARE_NEW": ""})
+    assert run.returncode == 2 and "--old and --new are needed" in run.stderr
 
 
 @needs_db
