@@ -56,7 +56,17 @@ import {
   mlStoreCheck,
   mlStoreStatus,
   refreshMlInstruments,
+  relabelMl,
 } from './lab-ml';
+import {
+  copyCheck,
+  LAB_COPY_SCHEMA,
+  runCopy,
+  undoneDays,
+  type CopyMarks,
+  type LabCopyJob,
+  type LabCopySettings,
+} from './lab-copy';
 import { markSpinoffRebases, SPINOFF_NOTE, spinoffBreaks, spinoffScales } from './lab-spinoff';
 import { pushOnce } from './ml';
 
@@ -246,6 +256,7 @@ export const LAB_SCHEMA = [
   ...LAB_LISTING_SCHEMA,
   ...LAB_FORMER_SCHEMA,
   ...LAB_ML_SCHEMA,
+  ...LAB_COPY_SCHEMA,
 ];
 
 export interface LabPassOptions {
@@ -266,6 +277,8 @@ export interface LabPassOptions {
   random?: () => number;
   /** Alpaca bars by ticker, for former members the app has no listing for (N749). */
   symbolBars?: LabSymbolBars;
+  /** Daily bars from the Mac Studio's market store (lab-copy.ts, N896); absent or off: none. */
+  copy?: LabCopyJob;
   /** Pattern Lab's daily summary file (lab-summary.ts, ADR 0213), sent with the status. */
   mlSummaryFile?: string;
   /**
@@ -279,6 +292,8 @@ export interface LabPassOptions {
 export interface LabPassResult {
   barsFetched: number;
   rebased: number;
+  /** The store version whose bars were copied in this pass (N896); absent when none was. */
+  copiedVersion?: number;
   featureRows: number;
   /** ML feature store rows written this pass (ADR 0210). */
   mlFeatureRows: number;
@@ -430,6 +445,8 @@ async function fetchBars(
   expected: string,
   now: Date,
   options: LabPassOptions,
+  /** Whether replaced feature rows are kept (while the bars come from the store, N896). */
+  keep: boolean,
 ): Promise<{ fetched: number; rebased: number; pending: number }> {
   // A stored dividend-adjusted history with a price at or below zero is
   // downloaded again, split-adjusted only.
@@ -500,7 +517,7 @@ async function fetchBars(
     for (const [k, plan] of plans.entries()) {
       const adjusted = answers[2 * k];
       const raw = answers[2 * k + 1];
-      const out = await storeBars(sql, plan, adjusted, raw, expected, options.log);
+      const out = await storeBars(sql, plan, adjusted, raw, expected, options.log, keep);
       if (final && out !== 'rebase')
         await sql`
           update lab.bar_state set settled_for = ${expected}::date
@@ -616,6 +633,7 @@ async function storeBars(
   raw: BarSeries | Error | undefined,
   expected: string,
   log?: (line: string) => void,
+  keep = false,
 ): Promise<number | 'rebase'> {
   const id = plan.t.id;
   if (!adjusted || adjusted instanceof Error) {
@@ -702,6 +720,7 @@ async function storeBars(
     if (plan.full && (plan.adjustment === 'split_only' || breaks.length > 0)) {
       // A history on a new basis: its features are worked out again, and with them
       // every day's ranks.
+      if (keep) await keepAllRows(tx as unknown as postgres.Sql, id);
       await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
       await tx`delete from lab.ml_feature where instrument_id = ${id}::uuid`;
       await tx`delete from lab.ml_label where instrument_id = ${id}::uuid`;
@@ -739,6 +758,14 @@ async function storeBars(
         on conflict (instrument_id, bar_size, day) do update set open = excluded.open,
           high = excluded.high, low = excluded.low, close = excluded.close,
           volume = excluded.volume, close_raw = excluded.close_raw, volume_raw = excluded.volume_raw`;
+    if (plan.full) {
+      // The way back from the store's bars (N896): what rested on them is worked out again.
+      const undone = await undoneDays(tx as unknown as postgres.Sql, id);
+      if (undone[0]) {
+        await markMlFrom(tx as unknown as postgres.Sql, id, undone[0]);
+        await relabelMl(tx as unknown as postgres.Sql, id, new Set(undone), loadSeries);
+      }
+    }
   });
   await setState(
     sql,
@@ -836,6 +863,47 @@ async function markMlFrom(tx: postgres.Sql, id: string | null, from: string): Pr
                       and f.instrument_id = s.instrument_id and f.day >= ${from}::date)`;
 }
 
+/** Keeps every feature and label row of a stock before its history is replaced whole (N896). */
+async function keepAllRows(tx: postgres.Sql, id: string): Promise<void> {
+  const reason = 'history downloaded again on a new basis';
+  await tx`
+    insert into lab.feature_prior (instrument_id, bar_size, version, day, v)
+    select instrument_id, bar_size, version, day, v from lab.feature
+     where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
+  await tx`
+    insert into lab.ml_feature_prior (version, instrument_id, day, revision, v, reason)
+    select version, instrument_id, day, revision, v, ${reason} from lab.ml_feature
+     where instrument_id = ${id}::uuid`;
+  await tx`
+    insert into lab.ml_label_prior (version, instrument_id, day, y_fwd_ret_5, y_fwd_ret_10,
+      y_hit_up3_dn3_10, label_end_5, label_end_10, reason)
+    select version, instrument_id, day, y_fwd_ret_5, y_fwd_ret_10, y_hit_up3_dn3_10, label_end_5,
+           label_end_10, ${reason} from lab.ml_label where instrument_id = ${id}::uuid`;
+}
+
+/** Keeps a stock's feature rows from a day on that the new ones change or no longer have (N896). */
+async function keepFeatures(
+  tx: postgres.Sql,
+  id: string,
+  from: string | null,
+  rows: readonly { day: string; v: (number | null)[] }[],
+): Promise<void> {
+  await tx`create temp table if not exists lab_feature_new (day date primary key, v real[] not null) on commit drop`;
+  await tx`truncate lab_feature_new`;
+  for (let i = 0; i < rows.length; i += 1_000) {
+    const part = rows.slice(i, i + 1_000);
+    await tx`
+      insert into lab_feature_new (day, v) select day, v::real[] from unnest(
+        ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => arrayText(r.v))}::text[]) as t(day, v)`;
+  }
+  await tx`
+    insert into lab.feature_prior (instrument_id, bar_size, version, day, v)
+    select f.instrument_id, f.bar_size, f.version, f.day, f.v
+      from lab.feature f left join lab_feature_new n on n.day = f.day
+     where f.instrument_id = ${id}::uuid and f.bar_size = ${BAR} and f.version = ${LAB_LIBRARY_VERSION}
+       ${from ? tx`and f.day >= ${from}::date` : tx``} and f.v is distinct from n.v`;
+}
+
 /** The first of the last days held whose volume as traded the fresh download changes. */
 async function firstNewVolume(
   tx: postgres.Sql,
@@ -864,6 +932,12 @@ async function redoRanksFrom(tx: postgres.Sql, from: string): Promise<void> {
        and exists (select 1 from lab.market where bar_size = ${BAR}
                       and version = ${LAB_LIBRARY_VERSION} and day >= ${from}::date)`;
 }
+
+const COPY_MARKS: CopyMarks = {
+  ml: markMlFrom,
+  labels: (tx, id, days) => relabelMl(tx, id, days, loadSeries),
+  ranks: redoRanksFrom,
+};
 
 /** One instrument's stored bars as a Lab series. */
 export async function loadSeries(
@@ -910,6 +984,7 @@ const OWN = () => labColumns().filter((c) => c.kind === 'own');
 async function computeFeatures(
   sql: postgres.Sql,
   options: LabPassOptions,
+  keep: boolean,
 ): Promise<{ rows: number; pending: number }> {
   const behind = await sql<
     { id: string; after: string | null; stale: boolean; from: string | null }[]
@@ -949,6 +1024,8 @@ async function computeFeatures(
     });
     // One transaction: a discovery run reading meanwhile sees the old rows or the new ones.
     await sql.begin(async (tx) => {
+      if (keep && (stale || from))
+        await keepFeatures(tx as unknown as postgres.Sql, id, stale ? null : from, out);
       if (stale) {
         await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
         await tx`
@@ -1789,10 +1866,25 @@ export async function runLabPass(
       `lab listings: ${before.cleaned.length} histories cleaned, ${before.changed} periods re-judged`,
     );
   const all = await targets(sql);
-  const fetched = await fetchBars(sql, bars, all, expected, now, options);
+  const copying: LabCopySettings | null = options.copy ? await options.copy.settings() : null;
+  const keep = copying?.on ?? false;
+  const fetched = await fetchBars(sql, bars, all, expected, now, options, keep);
   // New first downloads are judged in the same pass.
   if (fetched.fetched) await vetListings(sql, LAB_LAKE_GROUPS, LAB_FROM, expected, marketIds, BAR);
-  const features = await computeFeatures(sql, options);
+  let copied: number | undefined;
+  let copyError: string | null = null;
+  if (options.copy && copying) {
+    const market = new Set(all.filter((t) => t.market).map((t) => t.id));
+    try {
+      copied = (await runCopy(sql, options.copy, copying, now, market, COPY_MARKS, options.log))
+        ?.version;
+    } catch (error) {
+      // The companion's own bars stand; the status says so until a copy goes through.
+      copyError = error instanceof Error ? error.message : String(error);
+      options.log?.(`lab bars from the store: not copied: ${copyError}`);
+    }
+  }
+  const features = await computeFeatures(sql, options, keep);
   // The ML feature store's per-stock features (ADR 0210), beside the discovery library.
   await ensureMlColumns(sql);
   await refreshMlInstruments(sql, LAB_LAKE_GROUPS, LAB_MARKET_SYMBOLS);
@@ -1834,6 +1926,8 @@ export async function runLabPass(
   // Read after beforeStatus, so a Parquet build or summary made this pass goes out now.
   const mlStore = await mlStoreStatus(sql);
   base.checks.push(mlStoreCheck(mlStore));
+  const fromStore = copying ? await copyCheck(sql, copying, copyError) : null;
+  if (fromStore) base.checks.push(fromStore);
   const mlSummary = options.mlSummaryFile ? await readMlSummary(options.mlSummaryFile) : null;
   const status = {
     ...base,
@@ -1856,6 +1950,7 @@ export async function runLabPass(
   return {
     barsFetched: fetched.fetched,
     rebased: fetched.rebased,
+    ...(copied === undefined ? {} : { copiedVersion: copied }),
     featureRows: features.rows,
     mlFeatureRows: ml.rows,
     pendingMlFeatures: ml.pending + mlLabels.pending,

@@ -12,6 +12,7 @@ import { FLOW_FILL_EVERY_MS, FLOW_FILL_JOB, runFlowFill } from './flow';
 import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
 import { runLabPass } from './lab';
+import { readLabCopy, storeLayOut, type LabCopyJob } from './lab-copy';
 import { exportMlParquet, type MlExport } from './lab-ml';
 import { mlSummaryFile, refreshMlSummary, type MlSummaryJob } from './lab-summary';
 import { join } from 'node:path';
@@ -74,6 +75,8 @@ export function companionJobs(
   mlSummary?: MlSummaryJob,
   /** N817: the code commit this companion runs, sent with each hello. */
   commit: string | null = null,
+  /** N896: Pattern Lab's daily bars from the Mac Studio's market store; tests leave it out. */
+  labCopy?: LabCopyJob,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -189,6 +192,7 @@ export function companionJobs(
             symbolBars: async (request) =>
               (await cloud.ask<LabSymbolBarsAnswer>('lab_symbol_bars', request)).bars,
             ...(mlSummary ? { mlSummaryFile: mlSummary.file } : {}),
+            ...(labCopy ? { copy: labCopy } : {}),
             // The feature store's Parquet files, once every instrument has caught up, then
             // the daily summary; both before the status push so it carries them this pass.
             beforeStatus: async (ready) => {
@@ -383,6 +387,26 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             return undefined;
           })
         : undefined;
+    // N896: the store's daily bars for Pattern Lab, once `lab-bars copy on` says so.
+    const labCopy: LabCopyJob | undefined =
+      options.labExecutor || options.trainer
+        ? undefined
+        : {
+            settings: () => readLabCopy(options.home),
+            layOut: storeLayOut({
+              openStore,
+              run: async (args) =>
+                runProcess(await ensurePython(options.home, options.log), args, {
+                  cwd: TRAINER_DIR,
+                  env: {
+                    PATH: process.env.PATH,
+                    HOME: process.env.HOME,
+                    TM_COMPANION_HOME: options.home,
+                    DATABASE_URL: store.url,
+                  },
+                }),
+            }),
+          };
     const backtests =
       storeModule && openStore
         ? new StudioBacktests({
@@ -483,6 +507,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
           mlBackup,
           mlSummary,
           commit,
+          labCopy,
         ),
         options.signal,
         {

@@ -55,6 +55,9 @@ import type * as OutlookBackup from './outlook-backup';
  *                                                         (N866: whether the ML and research readers read this lab's own
  *                                                         bars or the Mac Studio's market store; `switch store` compares
  *                                                         every bar they read first and moves them only on an exact match)
+ *   tm-companion lab-bars copy <status|on|off> [--accept A,B]
+ *                                                         (N896: Pattern Lab's daily bars copied from the market store
+ *                                                         after each night update; off puts the kept values back)
  *   tm-companion lab-corrections [--from YYYY-MM-DD] [--json] (N860: which daily bars a later read changed, and by
  *                                                         how much; read-only, the last 14 days by default)
  */
@@ -1942,17 +1945,46 @@ async function labCorrections(args: string[], home: string): Promise<number> {
 }
 
 /**
+ * Whether Pattern Lab's daily bars are copied from the market store each night (N896). Writes the
+ * small settings file only; the running companion acts on it in its next lab pass.
+ */
+async function labBarsCopy(args: string[], home: string): Promise<number> {
+  const { labCopyFile, readLabCopy, writeLabCopy } = await import('./lab-copy');
+  const what = args[0] ?? 'status';
+  if (!['status', 'on', 'off'].includes(what)) {
+    err('Usage: tm-companion lab-bars copy <status|on|off> [--accept A,B]');
+    return 2;
+  }
+  const at = args.indexOf('--accept');
+  const settings = await readLabCopy(home);
+  if (what !== 'status') {
+    settings.on = what === 'on';
+    if (at >= 0)
+      settings.accept = (args[at + 1] ?? '')
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean);
+    await writeLabCopy(home, settings);
+  }
+  out(
+    `Pattern Lab's daily bars are ${settings.on ? 'copied from the market store after each night update' : "the companion's own"}${settings.accept.length ? ` (accepted: ${settings.accept.join(', ')})` : ''}. ${labCopyFile(home)}`,
+  );
+  return 0;
+}
+
+/**
  * Where the ML and research readers take their daily bars from (`python -m lab.bars`, N866).
  * Neither database is written; `switch` writes the small settings file the readers look at.
  */
 async function labBars(args: string[], home: string): Promise<number> {
   const what = args[0] ?? '';
+  if (what === 'copy') return labBarsCopy(args.slice(1), home);
   if (
     !['status', 'compare', 'switch'].includes(what) ||
     (what === 'switch' && args[1] !== 'store' && args[1] !== 'lab')
   ) {
     err(
-      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--accept-opens DAY:N] [--accept-after-membership N] [--accept-scaled N] [--out FILE]',
+      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--accept-opens DAY:N] [--accept-after-membership N] [--accept-scaled N] [--out FILE]\n       tm-companion lab-bars copy <status|on|off> [--accept A,B]',
     );
     return 2;
   }
