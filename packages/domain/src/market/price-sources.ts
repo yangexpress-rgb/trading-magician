@@ -693,10 +693,10 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     symbol: 'FBIN',
     name: 'Fortune Brands Innovations',
     segments: [
-      { ticker: 'FBHS', asOf: '2022-12-14', until: '2022-12-15', part: 0.1179 },
+      { ticker: 'FBIN', asOf: '2022-12-15', until: '2022-12-15', part: 0.1179 },
       { ticker: 'FBIN' },
     ],
-    note: 'Fortune Brands Home & Security (FBHS) to 2022-12-14; one share of MasterBrand for each was spun off',
+    note: 'Fortune Brands Home & Security (FBHS) to 2022-12-14; one share of MasterBrand for each was spun off. As of the last day of FBHS the feed leaves out its dividend of 2022-11-23, so those days are read as of the first day of FBIN',
   },
   {
     symbol: 'FTV',

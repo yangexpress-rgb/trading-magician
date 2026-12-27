@@ -14,7 +14,9 @@ describe('the companies put together by hand (N880, N905, N910)', () => {
       expect(joins, at).toHaveLength(s.segments.length - 1);
       for (const x of s.segments.slice(0, -1)) {
         expect(isTradingDay(x.until as string), `${at} ${x.until}`).toBe(true);
-        expect(x.asOf, `${at} ${x.until}`).toBe(sessionBefore(x.until as string));
+        // Fortune Brands' last dividend is only on its new ticker, the one of the join day itself.
+        const read = at === 'FBIN' ? x.until : sessionBefore(x.until as string);
+        expect(x.asOf, `${at} ${x.until}`).toBe(read);
       }
       for (const x of s.segments) {
         if (x.part !== undefined) expect(x.part > 0 && x.part < 1, at).toBe(true);
