@@ -11,6 +11,7 @@ import {
 } from '../src/companion-push';
 import {
   applyMarketStoreCoverage,
+  checkStoreUpdate,
   marketStoreCoverageCount,
   marketStoreCoverageView,
 } from '../src/market-store';
@@ -309,6 +310,73 @@ describe('Market data store coverage (N816)', () => {
     expect(wrong).toHaveLength(3);
     expect(wrong[2]).toContain('DD (another company’s bars, or none, while an index member)');
     expect(await night({ ...good, members })).toHaveLength(4);
+  });
+
+  it('tells the admin once when last night’s update has not finished by 6 AM (N892)', async () => {
+    // The history test above left reports from the coming minute.
+    await t.owner.db.execute(sql`delete from market_store_coverage`);
+    const count = { stocks: 200, bars: 5_560, reproduced: 5_560, adjustedBars: 40 };
+    let n = 0;
+    // The store reports: its last finished update's price check, and the day it is through.
+    const report = async (checkedAt: string, dataThrough: string) => {
+      n += 1;
+      const prices = {
+        checkedAt,
+        daily: count,
+        fiveMinute: null,
+        differing: 0,
+        differences: [],
+        failed: null,
+      };
+      await asUser(admin, (tx) =>
+        queueCompanionPush(
+          tx,
+          { connectionId: adminConn, userId: admin },
+          {
+            kind: 'market_store_coverage',
+            clientKey: `late:${n}`,
+            payload: summary({ prices, dataThrough }),
+          },
+        ),
+      );
+      const [done] = await apply();
+      expect(done?.error).toBeUndefined();
+    };
+    const look = async (iso: string) => (await checkStoreUpdate(t.worker.db, new Date(iso)))?.late;
+    const notes = async () =>
+      (
+        await t.owner.db.execute<{ title: string; body: string }>(
+          sql`select title, body from notification where user_id = ${admin}
+               and title like '%arket store%update%' order by created_at, id`,
+        )
+      ).map((r) => `${r.title} ${r.body}`);
+
+    // Tuesday night's update, for Tuesday's prices: in time for Wednesday, and not looked at again
+    // before Thursday 6 AM.
+    await report('2027-01-06T04:10:00Z', '2027-01-05');
+    expect(await look('2027-01-06T11:00:00Z')).toBe(false);
+    expect(await look('2027-01-07T10:59:00Z')).toBe(false);
+    expect(await notes()).toEqual([]);
+    // Wednesday night's never ended. A download that ended since reports the newest day it finds
+    // but keeps the old price check: that is no finished update.
+    await report('2027-01-06T04:10:00Z', '2027-01-06');
+    expect(await look('2027-01-07T11:00:00Z')).toBe(true);
+    expect(await look('2027-01-07T11:01:00Z')).toBe(true);
+    const opened = await notes();
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toContain('needed through 2027-01-06');
+    // The 7:30 AM try ends well: one notice that it has finished.
+    await report('2027-01-07T13:05:00Z', '2027-01-06');
+    expect(await look('2027-01-07T13:06:00Z')).toBe(false);
+    expect(await look('2027-01-07T13:07:00Z')).toBe(false);
+    expect(await notes()).toHaveLength(2);
+    // Over the weekend nothing is due; on Monday a finished update without Friday's prices is late.
+    await report('2027-01-11T04:10:00Z', '2027-01-07');
+    expect(await look('2027-01-10T15:00:00Z')).toBe(false);
+    expect(await look('2027-01-11T11:00:00Z')).toBe(true);
+    await report('2027-01-11T11:40:00Z', '2027-01-08');
+    expect(await look('2027-01-11T11:41:00Z')).toBe(false);
+    expect(await notes()).toHaveLength(4);
   });
 
   it('keeps only the newest report of a running download (N850)', async () => {
