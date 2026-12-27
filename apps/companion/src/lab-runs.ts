@@ -6,6 +6,7 @@ import {
   type LabRunStage,
   type LabRunStatePush,
 } from '@tm/domain';
+import { cpus, totalmem } from 'node:os';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
@@ -64,6 +65,36 @@ export const noEngine: LabRunExecutor = async () => {
 
 const PROGRESS_EVERY_MS = 60_000;
 
+/** The most discovery runs a computer may be set to run side by side (N906). */
+export const MAX_LAB_RUN_SLOTS = 8;
+/** Side by side at most while the number is not set. */
+const MAX_AUTO_LAB_SLOTS = 4;
+/** What one run is given of the computer when the number is worked out. */
+const CORES_PER_LAB_RUN = 4;
+const MEMORY_PER_LAB_RUN_BYTES = 12 * 1024 ** 3;
+
+/**
+ * How many discovery runs work side by side (N906): the number set in the config, else a quarter
+ * of the cores and one for each 12 GB of memory, whichever is fewer, from 1 to 4 (4 on the Mac
+ * Studio: 18 cores, 64 GB). A search run's model step takes many cores for a few minutes; named
+ * and precursor runs work mostly on one. Each run keeps its own labels and ledger rows, so runs
+ * side by side change no run's result.
+ */
+export function labRunSlots(
+  configured: number | undefined,
+  machine: { cores: number; memoryBytes: number } = {
+    cores: cpus().length,
+    memoryBytes: totalmem(),
+  },
+): number {
+  if (configured !== undefined) return Math.min(Math.max(1, configured), MAX_LAB_RUN_SLOTS);
+  const fits = Math.min(
+    Math.floor(machine.cores / CORES_PER_LAB_RUN),
+    Math.floor(machine.memoryBytes / MEMORY_PER_LAB_RUN_BYTES),
+  );
+  return Math.min(Math.max(1, fits), MAX_AUTO_LAB_SLOTS);
+}
+
 /** Scores a frozen candidate on the lockbox and pushes the answer (V2, N748). */
 export type LabLockboxScorer = (task: LabLockboxTask, sql: postgres.Sql) => Promise<void>;
 
@@ -72,14 +103,20 @@ export interface LabRunsOptions {
   log?: (line: string) => void;
   /** Answers lockbox openings; without one they wait for a companion that has the engine. */
   lockbox?: LabLockboxScorer;
+  /** Runs side by side (N906); 1 when absent, as before. */
+  slots?: number;
 }
 
 /**
  * Keeps the host's runs: asks for new ones, hands cancels to a running run,
- * and starts the next one when none is running.
+ * and starts the next ones, in run order, while fewer than `slots` are running (N906).
  */
 export class LabRuns {
-  private current: { id: string; abort: AbortController; done: Promise<void> } | undefined;
+  private readonly current = new Map<string, { abort: AbortController; done: Promise<void> }>();
+  private readonly slots: number;
+  private stopped = false;
+  /** The last refill after a run ended (tests wait on it). */
+  private refilling: Promise<void> = Promise.resolve();
   /** The waiting line last sent, so it goes up once and not on every pass. */
   private toldWaiting: string | undefined;
   private readonly now: () => Date;
@@ -96,6 +133,7 @@ export class LabRuns {
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? (() => undefined);
     this.lockbox = options.lockbox;
+    this.slots = Math.max(1, options.slots ?? 1);
   }
 
   async ensureSchema(): Promise<void> {
@@ -103,14 +141,23 @@ export class LabRuns {
     for (const statement of LAB_RUN_SCHEMA) await this.sql.unsafe(statement);
   }
 
-  /** The id of the run working now, if any. */
+  /** The id of the first run working now, if any. */
   get running(): string | undefined {
-    return this.current?.id;
+    return this.current.keys().next().value;
   }
 
-  /** Waits for the run in progress to end (tests and shutdown). */
+  /** The ids of every run working now, in the order they began. */
+  get runningIds(): string[] {
+    return [...this.current.keys()];
+  }
+
+  /** Waits for the runs in progress to end (tests and shutdown). */
   async settle(): Promise<void> {
-    await this.current?.done;
+    while (this.current.size > 0) {
+      await Promise.all([...this.current.values()].map((r) => r.done));
+      await this.refilling;
+    }
+    await this.refilling;
   }
 
   /** One pass of the job: ask, record, cancel, start. */
@@ -151,12 +198,13 @@ export class LabRuns {
         update lab.run set status = 'cancelled', finished_at = now()
          where id = ${id} and status in ('received', 'running') returning id`;
       cancelled += gone.length;
-      if (this.current?.id === id) this.current.abort.abort();
+      this.current.get(id)?.abort.abort();
     }
     // Lockbox openings are short: answered here, one pass at a time, never alongside a run.
     let lockboxes = 0;
-    const waiting = this.current ? null : await labNotReady(this.sql);
-    if (this.lockbox && !this.current && !waiting)
+    const busy = this.current.size > 0;
+    const waiting = this.current.size >= this.slots ? null : await labNotReady(this.sql);
+    if (this.lockbox && !busy && !waiting)
       for (const task of answer.openings ?? []) {
         const [sent] = await this.sql<{ n: number }[]>`
           select count(*)::int as n from companion.pushed
@@ -172,22 +220,31 @@ export class LabRuns {
         }
         lockboxes += 1;
       }
-    let started: string | undefined;
-    if (!this.current) started = await this.startNext(waiting);
+    const started: string[] = [];
+    while (this.current.size < this.slots) {
+      const id = await this.startNext(waiting);
+      if (!id) break;
+      started.push(id);
+    }
+    const ids = this.runningIds;
     return {
       host: true,
       received,
       cancelled,
       lockboxes,
-      running: this.current?.id ?? null,
-      started: started ?? null,
+      running: ids[0] ?? null,
+      started: started[0] ?? null,
+      ...(ids.length > 1 ? { alongside: ids.slice(1) } : {}),
+      ...(started.length > 1 ? { alsoStarted: started.slice(1) } : {}),
       ...(waiting ? { waiting } : {}),
     };
   }
 
   private async startNext(waiting: string | null): Promise<string | undefined> {
+    const taken = this.runningIds;
     const [next] = await this.sql<{ id: string; spec: unknown }[]>`
       select id, spec from lab.run where status in ('received', 'running')
+       ${taken.length > 0 ? this.sql`and id not in ${this.sql(taken)}` : this.sql``}
        order by run_no limit 1`;
     if (!next) return undefined;
     const spec = LabRunSpec.parse(next.spec);
@@ -197,11 +254,38 @@ export class LabRuns {
     }
     this.toldWaiting = undefined;
     const abort = new AbortController();
-    const done = this.execute(spec, abort).finally(() => {
-      if (this.current?.id === spec.id) this.current = undefined;
-    });
-    this.current = { id: spec.id, abort, done };
+    const entry = { abort, done: Promise.resolve() };
+    this.current.set(spec.id, entry);
+    entry.done = this.execute(spec, abort).then(
+      (ended) => {
+        if (this.current.get(spec.id) === entry) this.current.delete(spec.id);
+        // The next run already here starts now, not at the next pass five minutes on (N906).
+        // A run sent back to wait leaves the restart to the next pass, so it can't spin.
+        if (ended !== 'waits')
+          this.refilling = this.refill().catch((error: unknown) => {
+            this.log(`lab runs: the next run could not start: ${String(error)}`);
+          });
+      },
+      (error: unknown) => {
+        if (this.current.get(spec.id) === entry) this.current.delete(spec.id);
+        throw error;
+      },
+    );
     return spec.id;
+  }
+
+  /** Fills the free slots from the runs already received, as a pass would. */
+  private async refill(): Promise<void> {
+    if (this.stopped || this.current.size >= this.slots) return;
+    const waiting = await labNotReady(this.sql);
+    while (!this.stopped && this.current.size < this.slots) {
+      if (!(await this.startNext(waiting))) break;
+    }
+  }
+
+  /** No run starts after this (tests and shutdown); runs in progress go on. */
+  stop(): void {
+    this.stopped = true;
   }
 
   /** Says on the run's page why it waits. A run that had begun stays `running` in the cloud. */
@@ -221,7 +305,10 @@ export class LabRuns {
     this.log(`lab run ${spec.runNo}: ${message}`);
   }
 
-  private async execute(spec: LabRunSpec, abort: AbortController): Promise<void> {
+  private async execute(
+    spec: LabRunSpec,
+    abort: AbortController,
+  ): Promise<'done' | 'cancelled' | 'waits' | 'failed'> {
     await this.sql`update lab.run set status = 'running', started_at = coalesce(started_at, now())
       where id = ${spec.id}`;
     let stage: LabRunStage = 'preparing';
@@ -262,13 +349,14 @@ export class LabRuns {
       await this.executor(spec, { sql: this.sql, report });
       await this.sql`update lab.run set status = 'done', finished_at = now() where id = ${spec.id}`;
       this.log(`lab run ${spec.runNo} finished`);
+      return 'done';
     } catch (error) {
       if (error instanceof LabRunCancelled || abort.signal.aborted) {
         await this
           .sql`update lab.run set status = 'cancelled', finished_at = coalesce(finished_at, now())
           where id = ${spec.id}`;
         this.log(`lab run ${spec.runNo} cancelled`);
-        return;
+        return 'cancelled';
       }
       if (error instanceof LabRunWaits) {
         // The store changed as the run began to read it: a later pass starts it again.
@@ -279,7 +367,7 @@ export class LabRuns {
         } catch (e) {
           this.log(`lab run ${spec.runNo}: the wait could not be reported: ${String(e)}`);
         }
-        return;
+        return 'waits';
       }
       const message = (error instanceof Error ? error.message : String(error))
         .replace(/\s+/g, ' ')
@@ -298,6 +386,7 @@ export class LabRuns {
       } catch (e) {
         this.log(`lab run ${spec.runNo}: the failure could not be reported: ${String(e)}`);
       }
+      return 'failed';
     }
   }
 
