@@ -26,9 +26,9 @@ export const LAB_LABEL_SCHEMA = [
      reason text NOT NULL,
      PRIMARY KEY (run_id, instrument_id, day)
    )`,
-  // Hourly runs (N914) and 5-minute runs (N915): a label per stock and bar, the holding counted
-  // in bars of the period.
-  ...(['1h', '5m'] as const).map(
+  // Hourly (N914), 5-minute (N915) and 1-minute (N916) runs: a label per stock and bar, the
+  // holding counted in bars of the period.
+  ...(['1h', '5m', '1m'] as const).map(
     (p) => `CREATE TABLE IF NOT EXISTS lab.label_${p} (
      run_id text NOT NULL,
      instrument_id uuid NOT NULL,
@@ -70,7 +70,7 @@ export async function labelRun(
 ): Promise<LabLabelSummary> {
   for (const ddl of LAB_LABEL_SCHEMA) await sql.unsafe(ddl);
   const period = labObjectivePeriod(spec.objective);
-  if (period === '1h' || period === '5m') return labelIntraday(sql, spec, period, report);
+  if (period !== 'day') return labelIntraday(sql, spec, period, report);
   const { win, costs, searchFrom, searchTo } = spec.objective;
   await sql`delete from lab.label where run_id = ${spec.id}`;
   const ids = await sql<{ instrument_id: string }[]>`
@@ -143,12 +143,12 @@ export async function labelRun(
 async function labelIntraday(
   sql: postgres.Sql,
   spec: { id: string; objective: Pick<LabObjective, 'win' | 'costs' | 'searchFrom' | 'searchTo'> },
-  period: '1h' | '5m',
+  period: '1h' | '5m' | '1m',
   report: Pick<LabRunReporter, 'progress' | 'signal'>,
 ): Promise<LabLabelSummary> {
   const { win, costs, searchFrom, searchTo } = spec.objective;
   const T = (name: string) => sql.unsafe(`lab.${name}_${period}`);
-  const words = period === '1h' ? 'hourly' : '5-minute';
+  const words = { '1h': 'hourly', '5m': '5-minute', '1m': '1-minute' }[period];
   await sql`delete from ${T('label')} where run_id = ${spec.id}`;
   const ids = await sql<{ instrument_id: string }[]>`
     select distinct instrument_id::text from ${T('bar_state')} where bars > 0

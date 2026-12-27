@@ -20,6 +20,7 @@ import {
   type LabBarSeries,
   type LabColumn,
   type LabIntradayPeriod,
+  LAB_1M_STOCKS,
 } from '@tm/domain';
 import type postgres from 'postgres';
 import type { StudioBarStore } from './backtest-store';
@@ -238,10 +239,72 @@ export const FIVE_MINUTE_BARS: IntradayBar = {
   slotOf: fiveMinuteSlot,
   barsIn: fiveMinutesIn,
 };
+/** The slot of a regular-hours 1-minute bar: 0 for 9:30, 389 for 15:59. */
+export function minuteSlot(startIso: string): number {
+  return nyMinutes(startIso) - 570;
+}
+
+/** The 1-minute bars a regular session holds: 390 on a full day, 210 on a 13:00 close. */
+export function minutesIn(day: string): number {
+  const s = regularSession(day);
+  if (!s) return 0;
+  return Math.round((Date.parse(s.close) - Date.parse(s.open)) / 60_000);
+}
+
+export const ONE_MINUTE_BARS: IntradayBar = {
+  period: '1m',
+  words: '1-minute',
+  slotOf: minuteSlot,
+  barsIn: minutesIn,
+};
 export const INTRADAY_BARS: Record<LabIntradayPeriod, IntradayBar> = {
   '1h': HOURLY_BARS,
   '5m': FIVE_MINUTE_BARS,
+  '1m': ONE_MINUTE_BARS,
 };
+
+/** Sessions of a stock's first year that choose 1-minute stocks when there is no year before. */
+export const MINUTE_CHOICE_SESSIONS = 20;
+
+/**
+ * The stocks that get 1-minute bars in a year (N916), with the day their bars start: the
+ * `LAB_1M_STOCKS` S&P 500 members with the most dollar volume a day (as traded) over the year
+ * before, members on the year's first session, and SPY and QQQ for the market context. Chosen
+ * only from days before the bars, so the choice looks at nothing it then tests. The first year
+ * has no year before: its first 20 sessions choose, and its bars start the session after them.
+ */
+export async function minuteUniverse(
+  sql: postgres.Sql,
+  year: number,
+): Promise<Map<string, string>> {
+  const first = Number(LAB_FROM.slice(0, 4));
+  const sessions = await sql<{ day: string }[]>`
+    select distinct day::text as day from lab.bar
+     where bar_size = '1d' and day between ${`${year === first ? year : year - 1}-01-01`}::date
+       and ${`${year}-12-31`}::date
+     order by day`;
+  const inYear = sessions.map((d) => d.day).filter((d) => d >= `${year}-01-01`);
+  const start = year === first ? inYear[MINUTE_CHOICE_SESSIONS] : (inYear[0] as string | undefined);
+  if (!start) return new Map();
+  const windowFrom = year === first ? `${year}-01-01` : `${year - 1}-01-01`;
+  const rows = await sql<{ id: string }[]>`
+    select b.instrument_id::text as id from lab.bar b
+     where b.bar_size = '1d' and b.day >= ${windowFrom}::date and b.day < ${start}::date
+       and b.close_raw > 0 and b.volume_raw > 0
+       and exists (select 1 from lab.pattern_membership p
+                    where p.group_id = ${LAB_GROUP} and p.instrument_id = b.instrument_id
+                      and p.from_date <= ${start}::date
+                      and (p.to_date is null or ${start}::date < p.to_date))
+     group by b.instrument_id
+    having count(*) >= 10
+     order by avg(b.close_raw * b.volume_raw) desc
+     limit ${LAB_1M_STOCKS}`;
+  const out = new Map(rows.map((r) => [r.id, start]));
+  const market = await sql<{ id: string }[]>`
+    select i.id::text as id from companion.instrument i where i.symbol in ('SPY', 'QQQ')`;
+  for (const m of market) out.set(m.id, start);
+  return out;
+}
 
 /** Each day's last intraday close against the daily close, both as traded (pure). */
 export function checkDays(
@@ -299,6 +362,8 @@ export interface HourlyBuildResult {
 interface Job {
   t: Target;
   year: number;
+  /** The first day to lay out, when not the year's first (1-minute bars' first year). */
+  from?: string;
 }
 
 /** Lays the hourly bars out from the store, stock by stock and year by year. */
@@ -330,9 +395,18 @@ export async function buildHourly(
         ).map((r) => r.k),
   );
   const jobs: Job[] = [];
-  for (const t of all)
-    for (let year = first; year <= last; year++)
-      if (!done.has(`${t.id}:${year}`)) jobs.push({ t, year });
+  for (let year = first; year <= last; year++) {
+    // 1-minute bars: only each year's most traded members (N916).
+    const chosen = bar.period === '1m' ? await minuteUniverse(sql, year) : null;
+    for (const t of all) {
+      if (done.has(`${t.id}:${year}`)) continue;
+      if (!chosen) jobs.push({ t, year });
+      else if (chosen.has(t.id)) {
+        const from = chosen.get(t.id) as string;
+        jobs.push(from > `${year}-01-01` ? { t, year, from } : { t, year });
+      }
+    }
+  }
   const result: HourlyBuildResult = {
     storeVersion,
     stockYears: jobs.length,
@@ -382,7 +456,7 @@ async function buildOne(
   sql: postgres.Sql,
   store: StudioBarStore,
   bar: IntradayBar,
-  { t, year }: Job,
+  { t, year, from }: Job,
   storeVersion: string | null,
   result: HourlyBuildResult,
 ): Promise<number | null> {
@@ -397,7 +471,7 @@ async function buildOne(
   >`
     select day::text as day, close, close_raw, volume, volume_raw from lab.bar
      where instrument_id = ${t.id}::uuid and bar_size = '1d'
-       and day between ${`${year}-01-01`}::date and ${`${year}-12-31`}::date
+       and day between ${from ?? `${year}-01-01`}::date and ${`${year}-12-31`}::date
      order by day`;
   if (daily.length === 0) return null;
   const factors = new Map<string, DayFactor>();
@@ -420,23 +494,9 @@ async function buildOne(
     adjustment: 'none',
     session: 'regular',
   };
-  const series = await store.bars.getBars(request).catch((error: unknown) => {
-    const other = storeSymbol(t.symbol);
-    if (other === t.symbol) throw error;
-    return store.bars.getBars({ ...request, symbol: other });
-  });
-  const rows = scaleHours(
-    series.bars.map((b) => ({
-      start: b.start,
-      open: b.open.toNumber(),
-      high: b.high.toNumber(),
-      low: b.low.toNumber(),
-      close: b.close.toNumber(),
-      volume: b.volume.toNumber(),
-    })),
-    factors,
-    bar,
-  );
+  const raw =
+    bar.period === '1m' ? await storeMinutes(store, request) : await storeBars(store, request);
+  const rows = scaleHours(raw, factors, bar);
   const check = checkDays(t.symbol, rows, closes, bar);
   result.check.days += check.days;
   result.check.matched += check.matched;
@@ -472,6 +532,48 @@ async function buildOne(
              bars = excluded.bars, note = null, built_at = now()`;
   });
   return rows.length;
+}
+
+type RawBar = {
+  start: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+};
+
+/** The app's own hourly or 5-minute bars from the store, as traded. */
+async function storeBars(store: StudioBarStore, request: BarRequest): Promise<RawBar[]> {
+  const series = await store.bars.getBars(request).catch((error: unknown) => {
+    const other = storeSymbol(request.symbol);
+    if (other === request.symbol) throw error;
+    return store.bars.getBars({ ...request, symbol: other });
+  });
+  return series.bars.map((b) => ({
+    start: b.start,
+    open: b.open.toNumber(),
+    high: b.high.toNumber(),
+    low: b.low.toNumber(),
+    close: b.close.toNumber(),
+    volume: b.volume.toNumber(),
+  }));
+}
+
+/**
+ * The store's 1-minute bars, as traded (N916). The first minute opens at its first trade, not at
+ * the opening auction as the hourly and 5-minute bars do.
+ */
+async function storeMinutes(store: StudioBarStore, request: BarRequest): Promise<RawBar[]> {
+  if (!store.minutes) throw new Error('This market store has no 1-minute bars for Pattern Lab yet');
+  const read = (symbol: string) =>
+    (store.minutes as NonNullable<StudioBarStore['minutes']>)(symbol, request.from, request.to);
+  const rows = await read(request.symbol).catch((error: unknown) => {
+    const other = storeSymbol(request.symbol);
+    if (other === request.symbol) throw error;
+    return read(other);
+  });
+  return rows.map((b) => ({ start: b.t, open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }));
 }
 
 /** What is laid out: stock-years, bars, the newest store version, failures by note. */

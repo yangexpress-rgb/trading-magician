@@ -72,18 +72,20 @@ export const LAB_DEFAULT_SPIKE = { kind: 'spike', movePct: 5, bars: 3 } as const
 
 /**
  * The bar a run works in (discovery common design v1 §3, N898): `day`, `1h` since N914
- * (regular hours on clock hours, 7 bars a session) and `5m` since N915 (78 bars a session). Everything counted
+ * (regular hours on clock hours, 7 bars a session), `5m` since N915 (78 bars a session) and `1m`
+ * since N916 (390 bars a session, on each year's most traded members only). Everything counted
  * in sessions is counted in bars of the period, and for `day` a bar is a session.
  */
-export const LAB_PERIODS = ['day', '1h', '5m'] as const;
+export const LAB_PERIODS = ['day', '1h', '5m', '1m'] as const;
 export const LabPeriod = z.enum(LAB_PERIODS);
 export type LabPeriod = z.infer<typeof LabPeriod>;
 /** The periods a run can be asked for today. */
-export const LAB_RUNNING_PERIODS: readonly LabPeriod[] = ['day', '1h', '5m'];
+export const LAB_RUNNING_PERIODS: readonly LabPeriod[] = ['day', '1h', '5m', '1m'];
 export const LAB_PERIOD_WORDS: Record<LabPeriod, string> = {
   day: 'Day',
   '1h': 'Hour',
   '5m': '5 minutes',
+  '1m': '1 minute',
 };
 
 /**
@@ -96,11 +98,25 @@ const LAB_DAY_KEYS = new Set(labColumns().map((c) => c.key));
 const LAB_HOUR_KEYS = new Set(labHourlyColumns().map((c) => c.key));
 /** The 5-minute columns' keys (N915): the same layout in 5-minute bars, `bar` for the hour. */
 const LAB_5M_KEYS = new Set(labIntradayColumns('5m').map((c) => c.key));
-const LAB_COLUMN_KEYS = new Set([...LAB_DAY_KEYS, ...LAB_HOUR_KEYS, ...LAB_5M_KEYS]);
+/** The 1-minute columns' keys (N916): the same layout in 1-minute bars, `minute` for the hour. */
+const LAB_1M_KEYS = new Set(labIntradayColumns('1m').map((c) => c.key));
+const LAB_COLUMN_KEYS = new Set([
+  ...LAB_DAY_KEYS,
+  ...LAB_HOUR_KEYS,
+  ...LAB_5M_KEYS,
+  ...LAB_1M_KEYS,
+]);
 
 /** Whether a column key is one of the period's columns. */
 export function labPeriodHasColumn(period: LabPeriod, key: string): boolean {
-  const keys = period === '1h' ? LAB_HOUR_KEYS : period === '5m' ? LAB_5M_KEYS : LAB_DAY_KEYS;
+  const keys =
+    period === '1h'
+      ? LAB_HOUR_KEYS
+      : period === '5m'
+        ? LAB_5M_KEYS
+        : period === '1m'
+          ? LAB_1M_KEYS
+          : LAB_DAY_KEYS;
   return keys.has(key);
 }
 /** The cut points a condition may use: tenths, as the engine's rule keys write them. */
@@ -218,6 +234,7 @@ export const LAB_DEFAULT_OBJECTIVE: LabObjective = {
 };
 
 const COLUMN_LABELS = new Map([
+  ...labIntradayColumns('1m').map((c) => [c.key, c.label] as const),
   ...labIntradayColumns('5m').map((c) => [c.key, c.label] as const),
   ...labHourlyColumns().map((c) => [c.key, c.label] as const),
   ...labColumns().map((c) => [c.key, c.label] as const),
@@ -244,7 +261,12 @@ export function labObjectiveSource(o: Pick<LabObjective, 'source'>): LabSource {
 /** "Search combinations, daily bars": the run's type and bar in words. */
 export function labRunTypeLine(o: Pick<LabObjective, 'period' | 'source'>): string {
   const p = labObjectivePeriod(o);
-  const bar = p === 'day' ? 'daily bars' : p === '1h' ? 'hourly bars' : '5-minute bars';
+  const bar = {
+    day: 'daily bars',
+    '1h': 'hourly bars',
+    '5m': '5-minute bars',
+    '1m': '1-minute bars',
+  }[p];
   return `${LAB_SOURCE_WORDS[labObjectiveSource(o).kind]}, ${bar}`;
 }
 

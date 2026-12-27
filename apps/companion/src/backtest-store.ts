@@ -40,6 +40,15 @@ export interface StudioBarStore {
     requests: readonly BarRequest[],
     optionNeeds?: readonly OptionNeed[],
   ): Promise<string | null>;
+  /**
+   * One ticker's 1-minute bars as traded, oldest first (N916, Pattern Lab's 1-minute discovery
+   * bars); absent in an older store.
+   */
+  minutes?(
+    symbol: string,
+    from: string,
+    to: string,
+  ): Promise<{ t: string; o: number; h: number; l: number; c: number; v: number }[]>;
   /** Option contracts and their bars from the store alone (N846); absent in an older store. */
   optionsHistory?(): OptionsHistory;
   /** The newest finished store version, or null when the store has none yet. */

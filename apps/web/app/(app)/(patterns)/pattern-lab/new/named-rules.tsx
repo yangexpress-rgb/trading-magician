@@ -16,6 +16,14 @@ import { useState } from 'react';
 const DAY_COLUMNS = labColumns();
 const HOUR_COLUMNS = labHourlyColumns();
 const FIVE_COLUMNS = labIntradayColumns('5m');
+const MINUTE_COLUMNS = labIntradayColumns('1m');
+const PERIOD_COLUMNS = {
+  day: DAY_COLUMNS,
+  '1h': HOUR_COLUMNS,
+  '5m': FIVE_COLUMNS,
+  '1m': MINUTE_COLUMNS,
+};
+const PERIOD_BAR = { day: 'session', '1h': 'hour', '5m': '5-minute bar', '1m': 'minute' };
 const FIRST: LabCondition = { column: 'ret[n=1]', side: 'ge', q: 0.9 };
 /** "Top 10%" is ge 0.9; "bottom 10%" is le 0.1. */
 const share = (c: LabCondition) => Math.round((c.side === 'ge' ? 1 - c.q : c.q) * 10) / 10;
@@ -34,7 +42,7 @@ export function NamedRules({
   /** Hourly and 5-minute runs name their own columns (N913, N915). */
   period?: LabPeriod;
 }) {
-  const COLUMNS = period === '1h' ? HOUR_COLUMNS : period === '5m' ? FIVE_COLUMNS : DAY_COLUMNS;
+  const COLUMNS = PERIOD_COLUMNS[period];
   const [rules, setRules] = useState<LabCondition[][]>([[FIRST]]);
   const set = (r: number, c: number, next: Partial<LabCondition>) =>
     setRules((all) =>
@@ -47,8 +55,8 @@ export function NamedRules({
       <input type="hidden" name="namedRules" value={JSON.stringify(rules)} />
       <p className="text-sm text-ink-muted">
         Each rule is tested in every year, with its cut points worked out from the years before. A
-        stock that meets every condition of a rule is bought at the next{' '}
-        {period === '1h' ? 'hour' : period === '5m' ? '5-minute bar' : 'session'}&rsquo;s open.
+        stock that meets every condition of a rule is bought at the next {PERIOD_BAR[period]}
+        &rsquo;s open.
       </p>
       {error && <p className="text-xs font-medium text-danger">{error}</p>}
       {rules.map((rule, r) => (

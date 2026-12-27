@@ -35,8 +35,8 @@ export const LAB_HOURLY_DAILY: readonly string[] = [
 /** The market symbol read from its daily closes, as at yesterday's close. */
 export const LAB_HOURLY_DAILY_MARKET: readonly string[] = ['VIX'];
 
-/** A period of bars within the day (N913, N915). */
-export type LabIntradayPeriod = '1h' | '5m';
+/** A period of bars within the day (N913, N915, N916). */
+export type LabIntradayPeriod = '1h' | '5m' | '1m';
 
 const INTRADAY = {
   '1h': {
@@ -50,6 +50,12 @@ const INTRADAY = {
     that: 'that 5-minute bar',
     slotKey: 'bar',
     slotLabel: '5-minute bar of the day (1 = 9:30–9:35, 78 = 15:55–16:00)',
+  },
+  '1m': {
+    bars: '1-minute bars',
+    that: 'that minute',
+    slotKey: 'minute',
+    slotLabel: 'Minute of the day (1 = 9:30, 390 = 15:59)',
   },
 } as const;
 
@@ -176,3 +182,16 @@ export const LAB_5M_DEFAULTS = {
   forward_return: { sessions: 12 },
   spike: { movePct: 1, bars: 12 },
 } as const;
+
+/**
+ * The form's defaults on 1-minute bars (N916): half an hour forward, +0.5% / −0.25% over an hour,
+ * +0.5% within half an hour.
+ */
+export const LAB_1M_DEFAULTS = {
+  triple_barrier: { targetPct: 0.5, stopPct: 0.25, sessions: 60 },
+  forward_return: { sessions: 30 },
+  spike: { movePct: 0.5, bars: 30 },
+} as const;
+
+/** 1-minute runs (N916) cover only the most traded members of each year. */
+export const LAB_1M_STOCKS = 100;
