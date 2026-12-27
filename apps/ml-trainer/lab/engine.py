@@ -494,7 +494,47 @@ def with_missing(series: np.ndarray, has: np.ndarray, events: int, missing: floa
 #: Sources of a fold's rules besides the search (N898): (ds, excess, win, train, test, source,
 #: fold, control, ledger, on_trial) -> the fold's trials, best first, each added to the ledger.
 FoldRules = Callable[..., list["Trial"]]
-SOURCES: dict[str, FoldRules | None] = {"search": None}
+def named_rules(
+    ds: Dataset,
+    excess: np.ndarray,
+    win: np.ndarray,
+    train: np.ndarray,
+    test: np.ndarray,
+    source: dict[str, Any],
+    fold: int,
+    control: bool,
+    ledger: Ledger,
+    on_trial: Callable[[], None],
+) -> list[Trial]:
+    """Rules the person named (N899): the same rules in every fold, each condition's threshold the
+    feature's quantile on the fold's training rows. Each rule scored is one trial; all are kept,
+    in the order named, so every test year scores every rule."""
+    train_p, test_p = period_days(ds, train), period_days(ds, test)
+    trials: list[Trial] = []
+    for rule in source["rules"]:
+        atoms: list[Atom] = []
+        levels: list[float] = []
+        mask = np.ones(len(ds.day), bool)
+        for c in rule:
+            if c["column"] not in ds.columns:
+                raise ValueError(f"Feature {c['column']} is not in this library")
+            a = Atom(ds.columns.index(c["column"]), str(c["side"]), float(c["q"]))
+            lv = float(thresholds(ds.X[train, a.col], (a.q,))[0])
+            atoms.append(a)
+            levels.append(lv)
+            mask &= atom_mask(ds.X, a, lv) if np.isfinite(lv) else np.zeros(len(mask), bool)
+        tr = stats_of(ds, mask & train, excess, win, train_p)
+        te = stats_of(ds, mask & test, excess, win, test_p)
+        trial = Trial(len(ledger.trials) + 1, fold, control, tuple(atoms), tuple(levels), tr, te)
+        trials.append(trial)
+        ledger.add(trial, mask)
+        on_trial()
+    return trials
+
+
+SOURCES: dict[str, FoldRules | None] = {"search": None, "named": named_rules}
+#: Rules a fold keeps for its test year, by source; a source not listed keeps all it made.
+FOLD_KEEP = {"search": FOLD_TOP_RULES}
 
 
 def run_discovery(
@@ -516,6 +556,8 @@ def run_discovery(
     # The search's budget per fold is unchanged (O321); each control run gets the same budget,
     # so its best rules are as selected as the search's.
     per_fold = max(1, trial_cap // (2 * max(len(folds), 1)))
+    if kind == "named":
+        per_fold = len((source or {}).get("rules", []))
     ledger = Ledger(len(ds.day), seed)
     total = per_fold * len(folds) * (1 + control_runs)
     done = [0]
@@ -557,8 +599,9 @@ def run_discovery(
                     tick("control" if control else "searching"),
                 )
             chosen: list[Trial] = []
+            keep = FOLD_KEEP.get(kind, len(ranked))
             for t in ranked:
-                if len(chosen) >= FOLD_TOP_RULES:
+                if len(chosen) >= keep:
                     break
                 if any(t.rule_key() == c.rule_key() for c in chosen):
                     continue
@@ -750,6 +793,8 @@ def run_discovery(
         },
         "dataset": {"rows": int(len(ds.day)), "days": len(ds.days), "features": ds.X.shape[1], "unpricedByYear": ds.unpriced_by_year},
     }
+    if kind != "search":  # a search's result keeps its exact shape (its digest is compared)
+        result["source"] = kind
     return result, ledger
 
 

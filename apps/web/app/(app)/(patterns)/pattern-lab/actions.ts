@@ -83,6 +83,19 @@ const hostOnline = (tenant: Awaited<ReturnType<typeof requireAdmin>>): Promise<b
  * lockbox runs from the first session after the search period to the last
  * closed session now.
  */
+/** The form's type of run as the objective's `source` (N898, N899). */
+function sourceFrom(form: FormData): unknown {
+  const kind = String(form.get('sourceKind') ?? 'search');
+  if (kind !== 'named') return { kind };
+  let rules: unknown = [];
+  try {
+    rules = JSON.parse(String(form.get('namedRules') ?? '[]'));
+  } catch {
+    // Left empty: the objective's check names what is missing.
+  }
+  return { kind, rules };
+}
+
 export async function requestRunAction(
   _prev: RequestRunState,
   form: FormData,
@@ -107,14 +120,17 @@ export async function requestRunAction(
     searchTo: String(form.get('searchTo') ?? ''),
     // The run record carries its bar and its type (N898).
     period: String(form.get('period') ?? 'day'),
-    source: { kind: String(form.get('sourceKind') ?? 'search') },
+    source: sourceFrom(form),
   };
   const parsed = LabObjective.safeParse(candidate);
   if (!parsed.success) {
     const fields: Record<string, string> = {};
     for (const issue of parsed.error.issues) {
-      const key = String(issue.path.at(-1) ?? 'form');
-      fields[key] ??= issue.message;
+      // A named rule's problem is shown above the rules, with the rule it is in.
+      const r = issue.path.indexOf('rules');
+      const key = r >= 0 ? 'rules' : String(issue.path.at(-1) ?? 'form');
+      const at = r >= 0 && typeof issue.path[r + 1] === 'number' ? Number(issue.path[r + 1]) : -1;
+      fields[key] ??= at >= 0 ? `Rule ${at + 1}: ${issue.message}` : issue.message;
     }
     return { error: 'Some values need fixing.', fields };
   }

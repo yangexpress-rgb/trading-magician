@@ -40,3 +40,6 @@ came before the winners, and for rules he names, specified the same way as every
 - A new source plugs into `engine.SOURCES`: it returns the fold's trials, adds each to the ledger, and
   everything after is shared. The search path is the code as it was; a test holds its digest equal.
 - The run form asks for the type and the bar first; the runs list and the run page show both.
+- **Named rules (N899).** Conditions use tenths (0.1 to 0.9) because the engine's rule keys and the
+  ledger write `q` with one decimal and Run 8's digest depends on that text. Every fold keeps every
+  named rule (a search keeps its top 5), so each is scored in every test year.
