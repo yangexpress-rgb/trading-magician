@@ -159,6 +159,31 @@ export const MarketStorePriceCheck = z.object({
       failed: text(300).nullable(),
     })
     .optional(),
+  /**
+   * Prices the feed itself has wrong (N917): the last days' bars against their minutes, auctions and
+   * dividends. They raise no alert. Absent from a store that does not check it.
+   */
+  falsePrices: z
+    .object({
+      from: day,
+      to: day,
+      count: z.number().int().min(0),
+      found: z
+        .array(
+          z.object({
+            symbol: text(40).min(1),
+            day,
+            kind: z.enum(['close', 'high', 'low', 'dividend', 'jump']),
+            /** How many times off the price is; for a dividend, the payment as a part of the price. */
+            off: z.number(),
+            /** In an index on that day. */
+            member: z.boolean(),
+          }),
+        )
+        .max(100),
+      failed: text(300).nullable(),
+    })
+    .optional(),
   /** Why the check, or its 5-minute part, could not be made. */
   failed: text(300).nullable(),
 });

@@ -89,7 +89,7 @@ export interface MinuteDays {
   stocks: StockCount[];
 }
 
-const monthsOf = (from: string, to: string): [string, string][] => {
+export const monthsOf = (from: string, to: string): [string, string][] => {
   const out: [string, string][] = [];
   for (let m = `${from.slice(0, 7)}-01`; m <= to;) {
     const d = new Date(`${m}T00:00:00Z`);
@@ -252,7 +252,7 @@ export async function minuteDays(
 }
 
 /** The days from `from` to `to` that closed at 13:00. */
-function earlyCloses(from: string, to: string): string[] {
+export function earlyCloses(from: string, to: string): string[] {
   const out: string[] = [];
   for (let t = Date.parse(from); t <= Date.parse(to); t += 86_400_000) {
     const day = new Date(t).toISOString().slice(0, 10);

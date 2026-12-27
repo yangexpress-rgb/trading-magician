@@ -13,6 +13,8 @@ import {
   gapsText,
   isBehind,
   knownDifferenceTexts,
+  falsePricesCheckText,
+  falsePriceText,
   membersCheckText,
   memberStayText,
   knownText,
@@ -147,6 +149,21 @@ export default async function MarketDataStorePage() {
               <>
                 <dt className="text-ink-muted">Index members</dt>
                 <dd className="text-content">{membersCheckText(prices.members)}</dd>
+              </>
+            )}
+            {prices.falsePrices && (
+              <>
+                <dt className="text-ink-muted">Wrong at Alpaca</dt>
+                <dd className="text-content">
+                  {falsePricesCheckText(prices.falsePrices)}
+                  {prices.falsePrices.found.length > 0 && (
+                    <ul>
+                      {prices.falsePrices.found.map((p) => (
+                        <li key={`${p.symbol}-${p.day}-${p.kind}`}>{falsePriceText(p)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
               </>
             )}
           </dl>

@@ -1,0 +1,226 @@
+import { DOUBLED_DIVIDENDS } from '@tm/alpaca';
+import type { MarketStorePriceCheck } from '@tm/domain';
+import type { Sql } from './db';
+import { jumps } from './jumps';
+import { earlyCloses, monthsOf } from './minute-days';
+
+/**
+ * Prices the feed itself has wrong (N917): `compare --false-prices`, and every night over the last
+ * days. The other checks ask whether the store holds what Alpaca serves; this one asks whether it can
+ * be true, from the store's own minute bars, auctions and dividends. The kinds are the ones the check
+ * of all stored prices on 2026-12-27 found (N915, N916, N905). It asks nobody and changes nothing: a
+ * new case goes into the lists of @tm/alpaca by hand, for the app and the store alike.
+ */
+
+/** A close further than this from the closing auction and the last minute, */
+export const CLOSE_OFF = 0.01;
+/** which are no further than this from each other. */
+export const CLOSE_AGREE = 0.01;
+/** A high or low further than this beyond every minute of the day, */
+export const RANGE_OFF = 0.05;
+/** on a day with at least this many regular minutes (half a session). */
+export const RANGE_MINUTES = 195;
+/** A payment counts as taken off twice from this many times on. */
+const TWICE = 1.5;
+/** Two payments of one size that were both made on one day. */
+const BOTH_PAID = new Set(['CHRD 2023-11-13', 'F 2025-02-18', 'HST 2026-12-31']);
+/** Days before the last one that the nightly check looks at. */
+export const FALSE_PRICE_DAYS = 14;
+export const FALSE_PRICES_MAX = 100;
+
+export type FalsePrices = NonNullable<MarketStorePriceCheck['falsePrices']>;
+export type FalsePrice = FalsePrices['found'][number];
+
+export interface PriceDayFigures {
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  /** The exchange's closing print, null where there is none. */
+  print: number | null;
+  /** The last regular minute's close. */
+  last: number | null;
+  /** The range of every minute of the day, the hours before and after included. */
+  top: number;
+  bottom: number;
+  /** Regular minutes held. */
+  minutes: number;
+}
+
+const six = (x: number) => Number(x.toFixed(6));
+
+/** What is false on one stock-day, with how many times off it is (pure). */
+export function falseOn(d: PriceDayFigures): { kind: 'close' | 'high' | 'low'; off: number }[] {
+  const out: { kind: 'close' | 'high' | 'low'; off: number }[] = [];
+  const apart = (a: number, b: number) => Math.abs(a / b - 1);
+  if (
+    d.print !== null &&
+    d.last !== null &&
+    apart(d.print, d.last) <= CLOSE_AGREE &&
+    apart(d.c, d.print) > CLOSE_OFF &&
+    apart(d.c, d.last) > CLOSE_OFF
+  )
+    out.push({ kind: 'close', off: six(d.c / d.print) });
+  if (d.minutes >= RANGE_MINUTES) {
+    const top = Math.max(d.top, d.print ?? 0);
+    const bottom = Math.min(d.bottom, d.print ?? Infinity);
+    if (d.h / top > 1 + RANGE_OFF) out.push({ kind: 'high', off: six(d.h / top) });
+    if (bottom / d.l > 1 + RANGE_OFF) out.push({ kind: 'low', off: six(bottom / d.l) });
+  }
+  return out;
+}
+
+const AT_ONCE = 4;
+
+export async function falsePrices(
+  sql: Sql,
+  input: { from: string; to: string; symbols?: readonly string[] | undefined },
+): Promise<FalsePrice[]> {
+  const only = input.symbols
+    ? sql`AND instrument_id IN (SELECT instrument_id FROM store.instrument
+                                 WHERE symbol IN ${sql([...input.symbols])})`
+    : sql``;
+  const member = (day: ReturnType<typeof sql>) => sql`EXISTS (
+    SELECT 1 FROM store.membership_period p
+     WHERE p.symbol = i.symbol AND p.from_date <= ${day}
+       AND (p.to_date IS NULL OR p.to_date > ${day}))`;
+  const found: FalsePrice[] = [];
+
+  const month = async ([from, before]: [string, string]) => {
+    // A New York day's minutes end by 01:00 UTC of the next.
+    const rows = await sql<({ symbol: string; day: string; member: boolean } & PriceDayFigures)[]>`
+      WITH m AS (
+        SELECT instrument_id, ts, h, l, c, (ts AT TIME ZONE 'America/New_York') AS ny
+          FROM store.bar_1m_raw
+         WHERE ts >= ${`${from}T00:00:00Z`} AND ts < ${`${before}T06:00:00Z`} ${only}
+      ), r AS (
+        SELECT instrument_id, ny::date AS day, ts, h, l, c,
+               ny::time >= time '09:30' AND ny::time <
+                 CASE WHEN ny::date = ANY(${earlyCloses(from, before)}::date[])
+                      THEN time '13:00' ELSE time '16:00' END AS regular
+          FROM m
+      ), a AS (
+        SELECT instrument_id, day, max(h) AS top, min(l) AS bottom,
+               count(*) FILTER (WHERE regular)::int AS minutes,
+               (array_agg(c ORDER BY ts DESC) FILTER (WHERE regular))[1] AS last
+          FROM r GROUP BY instrument_id, day
+      )
+      SELECT i.symbol, b.day::text AS day, ${member(sql`b.day`)} AS member,
+             b.o::float8 AS o, b.h::float8 AS h, b.l::float8 AS l, b.c::float8 AS c,
+             a.top::float8 AS top, a.bottom::float8 AS bottom, a.minutes, a.last::float8 AS last,
+             (SELECT (x->>'p')::float8 FROM jsonb_array_elements(
+                       CASE WHEN jsonb_typeof(u.close_prints) = 'array' THEN u.close_prints
+                            ELSE '[]'::jsonb END) x
+               WHERE x->>'c' IN ('6', 'M') AND (x->>'p')::float8 > 0
+               ORDER BY (x->>'s')::numeric DESC NULLS LAST, x->>'c' LIMIT 1) AS print
+        FROM a
+        JOIN store.bar_1d_raw b ON b.instrument_id = a.instrument_id AND b.day = a.day
+        JOIN store.instrument i ON i.instrument_id = a.instrument_id
+        LEFT JOIN store.auction_1d_raw u ON u.instrument_id = a.instrument_id AND u.day = a.day
+       WHERE b.day >= ${from} AND b.day < ${before} AND b.day <= ${input.to}
+         AND b.v > 0 AND b.l > 0 AND b.c > 0`;
+    for (const r of rows)
+      for (const f of falseOn(r))
+        found.push({ symbol: r.symbol, day: r.day, member: r.member, ...f });
+  };
+  const months = monthsOf(input.from, input.to);
+  await Promise.all(
+    Array.from({ length: Math.min(AT_ONCE, months.length) }, async () => {
+      for (let m = months.shift(); m; m = months.shift()) await month(m);
+    }),
+  );
+
+  // One payment listed more than once, and taken off as often.
+  const paid = await sql<
+    { symbol: string; day: string; member: boolean; part: number; step: number }[]
+  >`
+    WITH twice AS (
+      SELECT instrument_id, ex_date, cash_rate FROM store.corporate_action
+       WHERE kind = 'cash_dividend' AND cash_rate > 0 AND instrument_id IS NOT NULL
+         AND ex_date >= ${input.from} AND ex_date <= ${input.to} ${only}
+       GROUP BY 1, 2, 3 HAVING count(*) > 1
+    )
+    SELECT i.symbol, t.ex_date::text AS day, ${member(sql`t.ex_date`)} AS member,
+           (t.cash_rate / f.prev_close)::float8 AS part, f.dividend_factor::float8 AS step
+      FROM twice t
+      JOIN store.instrument i USING (instrument_id)
+      JOIN store.factor_set s ON s.instrument_id = t.instrument_id AND s.is_current
+      JOIN store.factor f ON f.instrument_id = t.instrument_id AND f.set_no = s.set_no
+                         AND f.ex_date = t.ex_date
+     WHERE f.prev_close > t.cash_rate`;
+  for (const p of paid) {
+    if (BOTH_PAID.has(`${p.symbol} ${p.day}`)) continue;
+    if (Math.log(p.step) / Math.log(1 - p.part) > TWICE)
+      found.push({
+        symbol: p.symbol,
+        day: p.day,
+        member: p.member,
+        kind: 'dividend',
+        off: six(p.part),
+      });
+  }
+
+  // A split, spin-off or merger that the adjusting made worse, or passed over.
+  for (const j of await jumps(sql, input))
+    if (j.kind !== 'plain')
+      found.push({
+        symbol: j.symbol,
+        day: j.day,
+        kind: 'jump',
+        off: six(j.adjusted),
+        member: j.groups.length > 0,
+      });
+
+  const key = (f: FalsePrice) => `${f.day} ${f.symbol} ${f.kind}`;
+  return found.sort((a, b) => (key(a) < key(b) ? -1 : 1));
+}
+
+const KINDS: Record<FalsePrice['kind'], string> = {
+  close: 'close, times the closing auction’s',
+  high: 'high, times the highest minute',
+  low: 'low, the lowest minute over it',
+  dividend: 'dividend taken off more than once, as a part of the price',
+  jump: 'jump from the adjusting, next open over the close',
+};
+
+export function falsePriceText(f: FalsePrice): string {
+  return `${f.symbol} ${f.day}: ${KINDS[f.kind]}: ${f.off.toFixed(6)}${f.member ? ' (index member)' : ''}`;
+}
+
+/** The nightly figures as the app shows them: members first, then the largest. */
+export function falsePricesReport(
+  found: readonly FalsePrice[],
+  days: { from: string; to: string },
+): FalsePrices {
+  const size = (f: FalsePrice) => (f.kind === 'dividend' ? f.off : Math.abs(f.off - 1));
+  return {
+    ...days,
+    count: found.length,
+    found: [...found]
+      .sort((a, b) => Number(b.member) - Number(a.member) || size(b) - size(a))
+      .slice(0, FALSE_PRICES_MAX),
+    failed: null,
+  };
+}
+
+export function falsePricesText(
+  found: readonly FalsePrice[],
+  days: { from: string; to: string },
+): string[] {
+  const of = (kind: FalsePrice['kind']) => found.filter((f) => f.kind === kind);
+  return [
+    `Prices that cannot be true, ${days.from} to ${days.to}: ${found.length}` +
+      ` (${found.filter((f) => f.member).length} of index members).`,
+    ...(Object.keys(KINDS) as FalsePrice['kind'][]).map((k) => `  ${k}: ${of(k).length}`),
+    `Dividends corrected already: ${DOUBLED_DIVIDENDS.length}.`,
+    ...found.filter((f) => f.member || found.length <= 40).map((f) => `  ${falsePriceText(f)}`),
+  ];
+}
+
+export function falsePricesCsv(found: readonly FalsePrice[]): string {
+  return [
+    'symbol,day,kind,off,member',
+    ...found.map((f) => [f.symbol, f.day, f.kind, f.off.toFixed(6), f.member].join(',')),
+    '',
+  ].join('\n');
+}

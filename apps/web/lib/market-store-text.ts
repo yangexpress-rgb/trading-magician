@@ -119,6 +119,30 @@ export function membersCheckText(m: NonNullable<MarketStorePriceCheck['members']
   return `${count(m.stays - off)} of ${count(m.stays)} stays in the S&P 500 and the Nasdaq-100 since 2016 hold the right company’s bars`;
 }
 
+const FALSE_KINDS = {
+  close: 'close off the exchange’s closing price',
+  high: 'high above every trade of the day',
+  low: 'low below every trade of the day',
+  dividend: 'dividend taken off twice',
+  jump: 'jump made by the adjusting',
+} as const;
+
+/** The last days' prices that Alpaca itself has wrong (N917). */
+export function falsePricesCheckText(f: NonNullable<MarketStorePriceCheck['falsePrices']>): string {
+  if (f.failed) return `Not finished: ${f.failed}`;
+  return f.count === 0
+    ? `None from ${f.from} to ${f.to}`
+    : `${count(f.count)} from ${f.from} to ${f.to}, to be corrected by hand`;
+}
+
+/** "NFX on 2026-12-21: close off the exchange’s closing price by 3.1%" */
+export function falsePriceText(
+  f: NonNullable<MarketStorePriceCheck['falsePrices']>['found'][number],
+): string {
+  const by = f.kind === 'dividend' ? f.off : Math.abs(f.off - 1);
+  return `${f.symbol} on ${f.day}: ${FALSE_KINDS[f.kind]}${f.kind === 'dividend' ? ',' : ' by'} ${(by * 100).toFixed(1)}%${f.member ? ' (index member)' : ''}`;
+}
+
 /** What differs for a known reason and raises no alert, one line each (N865). */
 export function knownDifferenceTexts(p: MarketStorePriceCheck): string[] {
   const { ties = 0, accepted = [] } = p.known ?? {};

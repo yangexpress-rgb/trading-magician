@@ -12,6 +12,13 @@ import {
 import type { ChainMirrorSource, CoverageSink, IndexMirrorSource, UniverseSource } from './cloud';
 import { indexDays, MEMBERS_FROM, membersReport } from './index-days';
 import {
+  FALSE_PRICE_DAYS,
+  falsePrices,
+  falsePricesReport,
+  falsePricesText,
+  type FalsePrices,
+} from './false-prices';
+import {
   checkDaily,
   gateOf,
   mismatchText,
@@ -947,7 +954,15 @@ async function nightlyPrices(
     if (lines.length > PRICE_LINES_MAX)
       ctx.log(`  and ${lines.length - PRICE_LINES_MAX} more figures.`);
     const members = await nightlyMembers(ctx, days.to, previous?.check.members);
-    return { check: { ...r.check, ...(members ? { members } : {}) }, again: r.again };
+    const falseOnes = await nightlyFalsePrices(ctx, days.to, previous?.check.falsePrices);
+    return {
+      check: {
+        ...r.check,
+        ...(members ? { members } : {}),
+        ...(falseOnes ? { falsePrices: falseOnes } : {}),
+      },
+      again: r.again,
+    };
   } catch (e) {
     const failed = message(e).slice(0, 300);
     ctx.log(`The price check was not made (${failed}).`);
@@ -964,6 +979,25 @@ async function nightlyPrices(
       },
       again: previous?.again ?? [],
     };
+  }
+}
+
+/** The last days' prices that cannot be true (N917). Null while the store holds no minute bars. */
+async function nightlyFalsePrices(
+  ctx: RunContext,
+  to: string,
+  previous: MarketStorePriceCheck['falsePrices'],
+): Promise<FalsePrices | null> {
+  if (!(await minuteBackfillStarted(ctx.sql, 'bar_1m'))) return null;
+  const days = { from: addDays(to, -FALSE_PRICE_DAYS), to };
+  try {
+    const found = await falsePrices(ctx.sql, days);
+    for (const l of falsePricesText(found, days)) ctx.log(l);
+    return falsePricesReport(found, days);
+  } catch (e) {
+    const failed = message(e).slice(0, 300);
+    ctx.log(`The last days' prices were not checked against their minutes (${failed}).`);
+    return { ...(previous ?? { ...days, count: 0, found: [] }), failed };
   }
 }
 

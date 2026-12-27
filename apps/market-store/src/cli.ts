@@ -103,6 +103,7 @@ import { findGaps, type TickerGap } from './ticker-gaps';
 import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
 import { indexDays, indexDaysClean, indexDaysCsv, indexDaysText, MEMBERS_FROM } from './index-days';
 import { applySources } from './joined';
+import { falsePrices, falsePricesCsv, falsePricesText } from './false-prices';
 import { jumps, jumpsCsv, jumpsText } from './jumps';
 import { minuteDays, minuteDaysCsv, minuteDaysText } from './minute-days';
 import { copyMembers, sourceBars, tickerBars } from './sources';
@@ -182,6 +183,10 @@ import { scopeInstruments } from './universe';
  *   compare --jumps [--symbols A,B] [--from D] [--to D]
  *                                  one-day jumps in the adjusted daily bars that no holder had, each
  *                                  with its reason (N903); asks Alpaca nothing, reads only
+ *   compare --false-prices [--symbols A,B] [--from D] [--to D]
+ *                                  prices the feed itself has wrong: closes, highs and lows against the
+ *                                  minutes and auctions, dividends taken off twice, jumps from the
+ *                                  adjusting (N917); asks Alpaca nothing, reads only; also every night
  *   compare --companies --export DIR [--from D]
  *                                  the own bars of the former members (N877), asked as of their
  *                                  last day, daily and by the minute, in files; stores nothing
@@ -1007,6 +1012,19 @@ async function main(argv: string[]): Promise<number> {
           );
           await writeFile(file, minuteDaysCsv(r), { mode: 0o600 });
           out(`Every stock: ${file}`);
+          return 0;
+        });
+      if (f.has('false-prices'))
+        return withStore(e, async (sql) => {
+          const now = new Date();
+          const from = date(f.str('from'), 'from') ?? MEMBERS_FROM;
+          const to = date(f.str('to'), 'to') ?? lastFinalDay(now);
+          const found = await falsePrices(sql, { from, to, symbols: list(f.str('symbols')) });
+          for (const l of falsePricesText(found, { from, to })) out(l);
+          const stamp = now.toISOString().replace(/[:.]/g, '');
+          const file = join(logDir(e.home), `false-prices-${stamp}.csv`);
+          await writeFile(file, falsePricesCsv(found), { mode: 0o600 });
+          out(`Every one: ${file}`);
           return 0;
         });
       if (f.has('jumps'))

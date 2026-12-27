@@ -7,6 +7,8 @@ import {
   gapsText,
   isBehind,
   knownDifferenceTexts,
+  falsePricesCheckText,
+  falsePriceText,
   membersCheckText,
   memberStayText,
   knownText,
@@ -64,6 +66,24 @@ describe('Market data store words (N816)', () => {
       '1 bar beyond it that the pass rule allows (no stock over five, 99.99% the same)',
       'Drift: a note',
     ]);
+  });
+
+  it('names prices Alpaca itself has wrong (N917)', () => {
+    const close = { symbol: 'NFX', day: '2026-12-21', kind: 'close', off: 1.031, member: false };
+    const paid = { symbol: 'TDG', day: '2025-09-02', kind: 'dividend', off: 0.0643, member: true };
+    const list = { from: '2026-12-10', to: '2026-12-24', count: 1, failed: null };
+    expect(falsePriceText(close as never)).toBe(
+      'NFX on 2026-12-21: close off the exchange’s closing price by 3.1%',
+    );
+    expect(falsePriceText(paid as never)).toBe(
+      'TDG on 2025-09-02: dividend taken off twice, 6.4% (index member)',
+    );
+    expect(falsePricesCheckText({ ...list, found: [close as never] })).toBe(
+      '1 from 2026-12-10 to 2026-12-24, to be corrected by hand',
+    );
+    expect(falsePricesCheckText({ ...list, count: 0, found: [] })).toBe(
+      'None from 2026-12-10 to 2026-12-24',
+    );
   });
 
   it('says whether every index member has its own bars (N879)', () => {

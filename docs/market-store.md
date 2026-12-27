@@ -563,6 +563,16 @@ another company had before starts on its new owner's `first` day (LB for LandBri
 DoubleVerify). A day whose raw prices are wrong stays as the feed has it: JWN on 2018-03-26 mixes two
 securities' trades.
 
+**Can the feed's own prices be true? (N917)** The checks above ask whether the store holds what Alpaca
+serves. `compare --false-prices` asks whether that can be right, from the store alone: a daily close more
+than 1% off both the closing auction and the last regular minute while those agree, a high or low 5%
+beyond every minute of the day, a dividend listed twice and taken off twice, and the first two kinds of
+`--jumps`. The nightly update does it for its last 14 days; the log and Admin › Market data store name
+what it finds. Nothing is corrected by itself: a close, high or low goes into `STRAY_PRINTS` (N915) with
+how many times off it is, a dividend into `DOUBLED_DIVIDENDS` (N916) with the payment as a part of the
+close before. After a deploy of the app and an update of the store's code,
+`backfill-daily --symbols` reads the stocks named again.
+
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
 Alpaca's as of a day inside the stay, and companies in an index twice on one day. Alpaca is asked as of
