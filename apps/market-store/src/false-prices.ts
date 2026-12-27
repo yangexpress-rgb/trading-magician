@@ -84,6 +84,8 @@ export async function falsePrices(
     SELECT 1 FROM store.membership_period p
      WHERE p.symbol = i.symbol AND p.from_date <= ${day}
        AND (p.to_date IS NULL OR p.to_date > ${day}))`;
+  // What was set apart when a company's days were joined is read by nobody (sources --apply).
+  const read = sql`(i.in_scope OR i.ticker_of IS NOT NULL)`;
   const found: FalsePrice[] = [];
 
   const month = async ([from, before]: [string, string]) => {
@@ -118,7 +120,7 @@ export async function falsePrices(
         JOIN store.instrument i ON i.instrument_id = a.instrument_id
         LEFT JOIN store.auction_1d_raw u ON u.instrument_id = a.instrument_id AND u.day = a.day
        WHERE b.day >= ${from} AND b.day < ${before} AND b.day <= ${input.to}
-         AND b.v > 0 AND b.l > 0 AND b.c > 0`;
+         AND b.v > 0 AND b.l > 0 AND b.c > 0 AND ${read}`;
     for (const r of rows)
       for (const f of falseOn(r))
         found.push({ symbol: r.symbol, day: r.day, member: r.member, ...f });
@@ -147,7 +149,7 @@ export async function falsePrices(
       JOIN store.factor_set s ON s.instrument_id = t.instrument_id AND s.is_current
       JOIN store.factor f ON f.instrument_id = t.instrument_id AND f.set_no = s.set_no
                          AND f.ex_date = t.ex_date
-     WHERE f.prev_close > t.cash_rate`;
+     WHERE f.prev_close > t.cash_rate AND ${read}`;
   for (const p of paid) {
     if (BOTH_PAID.has(`${p.symbol} ${p.day}`)) continue;
     if (Math.log(p.step) / Math.log(1 - p.part) > TWICE)

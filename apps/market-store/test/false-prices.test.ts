@@ -40,9 +40,9 @@ describe.skipIf(!server)('the store’s own prices (N917)', () => {
               VALUES (${batch}, 'alpaca', 'sip', 'test')`;
     const tag = { vendor: 'alpaca', feed: 'sip', fetched_at: new Date(), batch_id: batch };
     const ids: Record<string, string> = {};
-    for (const symbol of ['AAA', 'BBB', 'F']) {
+    for (const symbol of ['AAA', 'AAA.2021', 'BBB', 'F']) {
       const [r] = await sql<{ id: string }[]>`
-        INSERT INTO store.instrument ${sql({ symbol, asset_class: 'stock', ...tag })}
+        INSERT INTO store.instrument ${sql({ symbol, asset_class: 'stock', in_scope: symbol !== 'AAA.2021', ...tag })}
         RETURNING instrument_id AS id`;
       ids[symbol] = r!.id;
     }
@@ -68,6 +68,8 @@ describe.skipIf(!server)('the store’s own prices (N917)', () => {
     // The late trade of 16:07 New York (20:07 UTC) is the daily close; the auction printed 10.
     for (const [symbol, close] of [
       ['AAA', 12.35],
+      // What a join of AAA's days set apart, which nobody reads.
+      ['AAA.2021', 12.35],
       ['BBB', 10],
     ] as const) {
       await daily(symbol, '2020-03-12', close);
