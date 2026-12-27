@@ -302,7 +302,8 @@ def verdict(what: str, total: int, off: int, by_cause: dict[str, int], needed: f
     if met:
         how = ""
     elif passed:
-        how = " The store's corrections explain the whole shortfall."
+        what_explains = "The changed member list explains" if by_cause.get("members") else "The store's corrections explain"
+        how = f" {what_explains} the whole shortfall."
     else:
         how = f" Not explained by the store's corrections: {left}, and {other} that rest on another price correction."
     return {"passed": passed, "met": met, "share": share,
@@ -324,14 +325,14 @@ def main(argv: list[str] | None = None) -> int:
     import psycopg  # noqa: PLC0415
 
     t = tolerance_settings()["t3"]
-    new_run = a.new_run_id or a.run_id
+    old_run, new_run = a.old_run_id or a.run_id, a.new_run_id or a.run_id
     with psycopg.connect(a.old, autocommit=True) as old, psycopg.connect(a.new, autocommit=True) as new:
         for c in (old, new):
             c.execute("set default_transaction_read_only = on")
         spec = load_spec(old, a.run_id)
         obj = spec["objective"]
         out: dict[str, Any] = {"features": compare_features(old, new, obj["searchFrom"], obj["searchTo"]),
-                               "labels": compare_labels(old, new, a.old_run_id or a.run_id, new_run)}
+                               "labels": compare_labels(old, new, old_run, new_run)}
         f, lab = out["features"], out["labels"]
         f["verdict"] = verdict("feature values", f["values"], f["beyond"], f["by_cause"], t["discoveryChangedFeatureShare"])
         lab["verdict"] = verdict("labels", lab["labels"], lab["differ"], lab["by_cause"], t["discoveryChangedLabelShare"])
@@ -344,8 +345,8 @@ def main(argv: list[str] | None = None) -> int:
         if a.search:
             # Both sides at once: the pair before and after the change.
             with ProcessPoolExecutor(2, mp_context=get_context("spawn")) as pool:
-                before, after = pool.map(search, (a.old, a.new), (a.run_id, new_run), (spec, spec))
-            on_old = load_dataset(old, a.run_id, obj["searchFrom"], obj["searchTo"])
+                before, after = pool.map(search, (a.old, a.new), (old_run, new_run), (spec, spec))
+            on_old = load_dataset(old, old_run, obj["searchFrom"], obj["searchTo"])
             masks = [[rule_mask(on_old, atoms) for atoms in side["holdUp"]] for side in (before, after)]
             same = rules_match(*masks)
             now = after["holdUp"]
