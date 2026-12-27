@@ -10,7 +10,7 @@
  *
  * `on` and `off` run the companion's own lab passes until nothing is left to work out; `relabel`
  * works a run's labels out again under another id, so the stored run's stay; `digest` prints one
- * hash per table. `members` switches Pattern Lab's member list (N902) and changes nothing else: the
+ * hash per table. `members` switches Pattern Lab's member list (N904) and changes nothing else: the
  * passes of `on` follow it. The corrected list is the store's, which the companion pulls from the app.
  * There is no cloud here: a pass that asks for a download stops with an error.
  * It refuses the live companion's database.

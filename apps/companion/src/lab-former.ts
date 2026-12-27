@@ -70,7 +70,7 @@ export const LAB_FORMER_SCHEMA = [
        ${PERIOD_JOINS}
        LEFT JOIN lab.listing_check l
          ON l.group_id = p.group_id AND l.symbol = p.symbol AND l.from_date = p.from_date`,
-  // Which list Pattern Lab's discovery, ranks and checks read (N902, lab-members.ts); without a
+  // Which list Pattern Lab's discovery, ranks and checks read (N904, lab-members.ts); without a
   // row, the held one.
   `CREATE TABLE IF NOT EXISTS lab.pattern_list (
      one boolean PRIMARY KEY DEFAULT true CHECK (one),

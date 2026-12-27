@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS {table} (
 )
 """
 
-#: The members a discovery run is over: Pattern Lab's own list, which can be the corrected one (N902).
+#: The members a discovery run is over: Pattern Lab's own list, which can be the corrected one (N904).
 MEMBERS = "lab.pattern_membership"
 _NAN_ARRAY = "array(select coalesce(x, 'NaN'::real) from unnest({col}) x)"
 
@@ -98,7 +98,7 @@ def _has_column(conn: psycopg.Connection, table: str, column: str) -> bool:
 
 
 def members_view(conn: psycopg.Connection) -> str:
-    """Where the members are read: a database the companion has not opened since N902 has the one list."""
+    """Where the members are read: a database the companion has not opened since N904 has the one list."""
     return MEMBERS if _exists(conn, MEMBERS) else "lab.membership"
 
 

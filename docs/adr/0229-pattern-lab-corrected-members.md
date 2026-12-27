@@ -3,7 +3,7 @@
 - **Status:** accepted (2026-12-27; ordered by the reviewer 2026-12-26 20:50 and 2026-12-27 00:22 New York:
   its own change with its own comparison, on Monday)
 - **Date:** 2026-12-27
-- **Design refs:** N902; design doc §16.10. Follows ADR 0227 (the bars) and N880/N882 (the list).
+- **Design refs:** N904; design doc §16.10. Follows ADR 0227 (the bars) and N880/N882 (the list).
 
 ## Context
 

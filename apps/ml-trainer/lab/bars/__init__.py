@@ -160,7 +160,7 @@ def lab_refs(lab_conn: Any, ids: Sequence[str]) -> list[Ref]:
             sym[i] = s
     listed = "lab.membership"
     if regclass("companion.membership_corrected"):
-        # A company only the corrected member list names (N902) is found by its own id, like any other.
+        # A company only the corrected member list names (N904) is found by its own id, like any other.
         listed = """(select instrument_id, symbol, from_date, to_date from lab.membership union all
                      select instrument_id, symbol, from_date, to_date from companion.membership_corrected c
                       where not exists (select 1 from lab.membership m where m.instrument_id = c.instrument_id)) x"""

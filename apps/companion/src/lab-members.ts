@@ -1,7 +1,7 @@
 import type postgres from 'postgres';
 
 /**
- * Which member list Pattern Lab reads (N902, ADR 0229).
+ * Which member list Pattern Lab reads (N904, ADR 0229).
  *
  * N880 corrected 18 index periods that were priced as another company or counted twice, and N882 kept
  * the companion on the list as it was. This switch moves Pattern Lab's discovery, ranks and checks to

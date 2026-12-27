@@ -21,7 +21,7 @@ import type { RunResult } from './python';
  * - A day only lab.bar has is never removed. A stock whose prices differ on more days than T1
  *   allows, other than by a re-adjustment, waits until it is named (`accept`), and nothing is copied
  *   when the other stocks' days together pass T1; a day of a vendor's correction can be named too.
- * - A company only Pattern Lab's corrected member list names (N902) has all its bars from here: the
+ * - A company only Pattern Lab's corrected member list names (N904) has all its bars from here: the
  *   Lab holds nothing to compare them with.
  * - Switched off, the bars and what rests on them go back to the kept values.
  */

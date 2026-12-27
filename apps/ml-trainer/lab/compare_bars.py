@@ -20,7 +20,7 @@ differs is put down to the copied bars it rests on (``lab.bar_prior``), by cause
 corrected company's bars, a volume correction (for a column that reads volume) and a dividend re-adjustment.
 Another price correction is counted apart and explains nothing by itself; so is what rests on no copied bar.
 
-Across a change of the member list (N902) a rank also moves because the day's members changed ("members").
+Across a change of the member list (N904) a rank also moves because the day's members changed ("members").
 That explains it only while every rank on the new side is the one its own day's members give, so all of them
 are worked out again here from the stored features and any other value stops the comparison.
 Reported, not gated: the share of trials equal, the fingerprint, and exact yes or no.

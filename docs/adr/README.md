@@ -229,4 +229,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0225](0225-comparison-tolerances.md)                               | Comparisons pass on a tolerance, not an exact match (N884)                                                                            |
 | [0227](0227-pattern-lab-bars-from-the-store.md)                     | Pattern Lab's daily bars are copied from the market store after each night update, old values kept (N896)                             |
 | [0228](0228-discovery-common-design.md)                             | One design for every type of discovery run: period and source in the objective (N898)                                                 |
-| [0229](0229-pattern-lab-corrected-members.md)                       | Pattern Lab reads the corrected member list; the index outlook keeps the earlier one (N902)                                           |
+| [0229](0229-pattern-lab-corrected-members.md)                       | Pattern Lab reads the corrected member list; the index outlook keeps the earlier one (N904)                                           |

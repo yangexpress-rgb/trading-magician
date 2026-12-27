@@ -1,7 +1,7 @@
 """``python -m lab.bars.copy_in --after VERSION`` (N896, ADR 0227): lays the store's daily bars out for
 the companion.
 
-Reads every instrument of ``lab.bar_state``, and every company only Pattern Lab's member list names (N902),
+Reads every instrument of ``lab.bar_state``, and every company only Pattern Lab's member list names (N904),
 from the market store, in lab.bar's own shape (the readers'
 ``MarketStoreSource``: Alpaca's adjusted bars, former members stitched and cut, spin-offs repaired), and
 fills ``lab.bar_copy_in`` with them. It changes no bar: the companion compares the table with lab.bar and

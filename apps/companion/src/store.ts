@@ -57,7 +57,7 @@ export const COMPANION_SCHEMA = [
      to_date date,
      PRIMARY KEY (group_id, symbol, from_date)
    )`,
-  // The same list with the periods N880 corrected; only Pattern Lab reads it, once switched (N902).
+  // The same list with the periods N880 corrected; only Pattern Lab reads it, once switched (N904).
   `CREATE TABLE IF NOT EXISTS companion.membership_corrected (
      LIKE companion.membership_period INCLUDING ALL
    )`,

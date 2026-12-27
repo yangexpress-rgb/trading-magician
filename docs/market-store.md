@@ -800,7 +800,7 @@ needed for a change.
 - **Still downloaded by the companion:** the day's bars after the close, the 20:15 second read, the
   whole history after a dividend, and first downloads.
 
-**The member list (N902, ADR 0229).** With the copy on, Pattern Lab can read the corrected index list:
+**The member list (N904, ADR 0229).** With the copy on, Pattern Lab can read the corrected index list:
 
 ```sh
 tm-companion lab-bars members status      # which list, and what the two differ in

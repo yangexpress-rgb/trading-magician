@@ -1975,7 +1975,7 @@ async function labBarsCopy(args: string[], home: string): Promise<number> {
 }
 
 /**
- * Which member list Pattern Lab reads (N902). The running companion's next lab pass brings what the
+ * Which member list Pattern Lab reads (N904). The running companion's next lab pass brings what the
  * list needs and ranks every day again; nothing else reads the switch.
  */
 async function labBarsMembers(args: string[], home: string): Promise<number> {

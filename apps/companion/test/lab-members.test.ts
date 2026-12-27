@@ -15,7 +15,7 @@ import { saveMembership } from '../src/sync';
 import { freePort } from './free-port';
 
 /**
- * Pattern Lab on the corrected member list (N902) on a real local Postgres: a company only that list
+ * Pattern Lab on the corrected member list (N904) on a real local Postgres: a company only that list
  * names gets its bars from the market store, every day is ranked again over the list's members, the
  * other readers' list stays, and one switch puts everything back. Postgres refuses root, so it skips there.
  */
@@ -116,7 +116,7 @@ const period = (symbol: string, instrument: string, from: string, to: string | n
     toDate: to,
   }) satisfies MembershipPeriod;
 
-describe.skipIf(isRoot)('Pattern Lab on the corrected member list (N902)', () => {
+describe.skipIf(isRoot)('Pattern Lab on the corrected member list (N904)', () => {
   let before: Record<string, string>;
 
   beforeAll(async () => {
