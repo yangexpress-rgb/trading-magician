@@ -163,6 +163,7 @@ export * from './companion-push';
 export * from './companion-fetch';
 export * from './core-mirror';
 export * from './market-store';
+export * from './setup';
 export * from './screen-snapshots';
 export * from './ai-assistant';
 export * from './list-layouts';

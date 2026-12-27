@@ -4565,6 +4565,9 @@ export const researchCompanions = pgTable(
     lastPushKind: text('last_push_kind'),
     /** N817: the code commit the companion runs, from its hello; null when it isn't known. */
     commit: text('commit'),
+    /** N909: what the hello last said for Patterns › Setup (SetupReport in @tm/domain). */
+    setup: jsonb('setup'),
+    setupAt: timestamp('setup_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

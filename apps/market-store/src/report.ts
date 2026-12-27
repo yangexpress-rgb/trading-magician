@@ -6,6 +6,8 @@ import {
   type MarketStoreCoveragePush,
   type MarketStoreDatasetCoverage,
   type MarketStoreKnownEvent,
+  addDays,
+  isTradingDay,
   tradingDays,
 } from '@tm/domain';
 import type { NightlyResult } from './compare-wide';
@@ -18,6 +20,13 @@ import type { MarketDataVendor } from './vendor';
  * factor table could not price, and the summary of both that the app's
  * coverage page shows. Symbols, dates and counts only: no price leaves here.
  */
+
+/** The first trading day on or after a month's first day (a progress row's month). */
+function firstSessionFrom(day: string): string {
+  let d = day;
+  for (let i = 0; i < 10 && !isTradingDay(d); i++) d = addDays(d, 1);
+  return d;
+}
 
 export interface GapRow {
   instrumentId: number;
@@ -282,6 +291,47 @@ export async function coveragePush(
         : null,
     },
   ];
+  // N909: the 1-minute and option bars' coverage, from the backfills' own progress rows (one per
+  // stock and month, or per underlying and month), so Patterns › Setup shows what the store holds.
+  const [minutes] = await sql<
+    { n: string; rows: string | null; first: string | null; last: string | null; at: Date | null }[]
+  >`SELECT count(DISTINCT instrument_id) AS n, sum(rows) AS rows, min(month)::text AS first,
+           max(through)::text AS last, max(fetched_at) AS at
+      FROM store.intraday_progress WHERE series = 'bar_1m' AND rows > 0`;
+  if (minutes && Number(minutes.n) > 0)
+    datasets.push({
+      id: 'minute_bars',
+      label: '1-minute bars',
+      vendor,
+      feed,
+      symbols: Number(minutes.n),
+      rows: Number(minutes.rows ?? 0),
+      firstDay: minutes.first ? firstSessionFrom(minutes.first) : null,
+      lastDay: minutes.last,
+      dataThrough: minutes.last,
+      updatedAt: iso(minutes.at),
+      ...none,
+    });
+  const [options] = await sql<
+    { n: string; rows: string | null; last: string | null; at: Date | null }[]
+  >`SELECT count(DISTINCT underlying) AS n, sum(rows) AS rows, max(through)::text AS last,
+           max(fetched_at) AS at
+      FROM store.option_progress WHERE series = 'option_1d' AND rows > 0`;
+  if (options && Number(options.n) > 0)
+    datasets.push({
+      id: 'option_daily_bars',
+      label: 'Option daily bars',
+      vendor,
+      feed: 'opra',
+      symbols: Number(options.n),
+      rows: Number(options.rows ?? 0),
+      firstDay: null,
+      lastDay: options.last,
+      dataThrough: options.last,
+      updatedAt: iso(options.at),
+      ...none,
+      note: 'Counted by underlying; the store keeps no first day for these.',
+    });
   const indices = await sql<
     { symbol: string; rows: number; first: string | null; last: string | null; at: Date }[]
   >`SELECT DISTINCT ON (symbol) symbol, rows, first_day::text AS first, last_day::text AS last,

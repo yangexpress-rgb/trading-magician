@@ -18,6 +18,8 @@ export interface SchedulerHooks {
   now?: () => number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   log?: (line: string) => void;
+  /** Called as a job starts (N909: Patterns › Setup's last start). */
+  onStart?: (job: string) => void;
   onResult?: (
     job: string,
     outcome: { ok: true; detail?: Record<string, unknown> } | { ok: false; error: string },
@@ -59,6 +61,7 @@ export async function runJobs(
       if (signal.aborted) break;
       if ((due.get(job.name) ?? 0) > now()) continue;
       try {
+        hooks.onStart?.(job.name);
         const detail = await job.run();
         due.set(job.name, now() + job.everyMs);
         await hooks.onResult?.(job.name, detail ? { ok: true, detail } : { ok: true });

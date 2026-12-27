@@ -572,3 +572,34 @@ test('a finished run shows its ranked cards and opens the lockbox once (N747, N7
   await expect(page.getByTestId('lab-benchmarks')).toContainText(`Run ${benchmarkNo}`);
   await expect(page.getByTestId('lab-benchmarks')).toContainText(`Run ${runNo}`);
 });
+
+test('Patterns › Setup lists jobs, data and switches; a phone gets cards (N909)', async ({
+  page,
+}) => {
+  const email = uniqueEmail('pattern-lab-setup');
+  await signUpAndVerify(page, email, 'Setup Admin');
+  // A member sees only that the tab is the owner's.
+  await page.goto('/pattern-lab/setup');
+  await expect(page.getByText('Only the owner sees Setup')).toBeVisible();
+  await makeAdmin(email);
+  await page.goto('/pattern-lab/setup');
+  const tabs = page.getByRole('navigation', { name: 'Patterns' });
+  await expect(tabs.getByRole('link', { name: 'Setup' })).toHaveAttribute('aria-current', 'page');
+  for (const name of ['Where things run', 'Scheduled jobs', 'Data', 'Choices in force'])
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  const jobs = page.getByRole('table', { name: 'Index outlook jobs' });
+  await expect(jobs).toContainText('Pre-open outlook');
+  await expect(jobs).toContainText('Trading days, 9:10 AM');
+  // No Studio has reported in this run.
+  await expect(page.getByText('The Studio has not sent its setup report yet')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('/Users/');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('table', { name: 'Index outlook jobs' })).toBeHidden();
+  const cards = page.getByRole('list', { name: 'Index outlook jobs' });
+  await expect(cards).toBeVisible();
+  await expect(cards.getByText('Mac Studio · Trading days, 9:10 AM')).toBeVisible();
+  // Nothing pans sideways on a phone.
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(wide).toBe(false);
+});
