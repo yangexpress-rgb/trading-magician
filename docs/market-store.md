@@ -546,11 +546,12 @@ by 75% on 2016-11-01), and each on the day of a split, spin-off or merger the ad
 Moves of 60% up or 37.5% down with neither are counted and go in the file: a stock can really halve
 overnight. It asks nobody and changes nothing.
 
-**Those days for index members (N905).** RTX (2020-04-03), TGNA (2017-06-01), WRK (2016-05-16) and EQT
+**Those days, corrected (N905).** RTX (2020-04-03), TGNA (2017-06-01), WRK (2016-05-16) and EQT
 (2018-11-13) are in `PRICE_SOURCES` because Alpaca takes the shares they gave for a split, and AIV
 (2020-11-03) because it takes one dividend off twice. Each is joined to itself on that day: its earlier
 days are asked for as of the day before, which leaves the false factor out, and `part` (or `worth`)
-lowers them by what the shares given, or the dividend, stood for in the last price.
+lowers them by what the shares given, or the dividend, stood for in the last price. The other 18 stocks
+of the first run of `--jumps` follow in the list, each with its cause.
 
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
@@ -813,6 +814,17 @@ needed for a change.
   2021-10-25, on which the vendor corrected many stocks. The status check `bars_from_store` lists both.
 - **Still downloaded by the companion:** the day's bars after the close, the 20:15 second read, the
   whole history after a dividend, and first downloads.
+
+**The member list (N904, ADR 0229).** With the copy on, Pattern Lab can read the corrected index list:
+
+```sh
+tm-companion lab-bars members status      # which list, and what the two differ in
+tm-companion lab-bars members corrected   # every day is ranked again at the next lab pass
+tm-companion lab-bars members held        # back
+```
+
+Only discovery runs, ranks and Pattern Lab's checks read it (`lab.pattern_membership`); the outlook stays
+on `lab.membership`. A company only the corrected list names has all its bars from the store.
 
 The check afterwards, on two copies of the companion's database (before and after), on the line of
 `docs/tolerances.md`; it reads only:

@@ -70,6 +70,31 @@ export const LAB_FORMER_SCHEMA = [
        ${PERIOD_JOINS}
        LEFT JOIN lab.listing_check l
          ON l.group_id = p.group_id AND l.symbol = p.symbol AND l.from_date = p.from_date`,
+  // Which list Pattern Lab's discovery, ranks and checks read (N904, lab-members.ts); without a
+  // row, the held one.
+  `CREATE TABLE IF NOT EXISTS lab.pattern_list (
+     one boolean PRIMARY KEY DEFAULT true CHECK (one),
+     list text NOT NULL CHECK (list IN ('held', 'corrected')),
+     set_at timestamptz NOT NULL DEFAULT now()
+   )`,
+  // Pattern Lab's members. A period both lists have keeps the id lab.membership gives it; a
+  // corrected one is priced under the company the corrected list names.
+  `CREATE OR REPLACE VIEW lab.pattern_membership AS
+     SELECT m.group_id, m.symbol, m.instrument_id, m.from_date, m.to_date
+       FROM lab.membership m
+      WHERE NOT EXISTS (SELECT 1 FROM lab.pattern_list WHERE list = 'corrected')
+     UNION ALL
+     SELECT c.group_id, c.symbol,
+            CASE WHEN p.symbol IS NULL THEN c.instrument_id ELSE m.instrument_id END,
+            c.from_date, c.to_date
+       FROM companion.membership_corrected c
+       LEFT JOIN companion.membership_period p
+         ON p.group_id = c.group_id AND p.symbol = c.symbol AND p.from_date = c.from_date
+        AND p.to_date IS NOT DISTINCT FROM c.to_date
+        AND p.instrument_id IS NOT DISTINCT FROM c.instrument_id
+       LEFT JOIN lab.membership m
+         ON m.group_id = c.group_id AND m.symbol = c.symbol AND m.from_date = c.from_date
+      WHERE EXISTS (SELECT 1 FROM lab.pattern_list WHERE list = 'corrected')`,
 ];
 
 /** Registers the context tickers (idempotent); returns their ids. */

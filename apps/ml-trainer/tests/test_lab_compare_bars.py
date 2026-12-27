@@ -48,6 +48,14 @@ def test_the_shortfall_may_be_the_stores_corrections_but_nothing_else() -> None:
     assert not stopped["passed"] and "corrections: 2," in stopped["line"]
 
 
+def test_a_days_ranks_are_the_companions() -> None:
+    x = np.array([[3.0, 1.0], [1.0, np.nan], [3.0, 2.0], [np.nan, np.nan], [2.0, np.nan]], dtype=np.float32)
+    got = cb.day_ranks(x, least=3)
+    # Lowest 0, highest 1, ties at their mean place; two values are too few to rank.
+    assert got[:, 0].tolist()[:3] + [got[4, 0]] == [np.float32(2.5 / 3), 0.0, np.float32(2.5 / 3), np.float32(1 / 3)]
+    assert np.isnan(got[3, 0]) and np.isnan(got[:, 1]).all()
+
+
 def test_trials_are_matched_by_rule_not_by_place() -> None:
     a = [(1, 2020, 0, "x >= q0.9", [1.0], {"n": 5}, {"n": 2}), (2, 2020, 0, "y >= q0.9", [2.0], {"n": 5}, {"n": 2})]
     moved = [(7, 2020, 0, "y >= q0.9", [2.0], {"n": 5}, {"n": 2}), (8, 2020, 0, "x >= q0.9", [1.5], {"n": 5}, {"n": 2})]
@@ -92,11 +100,22 @@ def test_differences_are_put_down_to_the_bars_they_rest_on() -> None:
             new.execute("update lab.feature set v = '{0.6,2}' where instrument_id = %s and day = '2023-03-03'", (B,))
             new.execute("update lab.market set v = '{4}' where day = '2023-03-03'")
             got = cb.compare_features(old, new, DAYS[0], DAYS[-1])
-            assert got["by_cause"] == {"company": 0, "other": 0, "volume": 3, "readjustment": 0, "unexplained": 3}
+            assert got["by_cause"] == {"company": 0, "members": 0, "other": 0, "volume": 3, "readjustment": 0, "unexplained": 3}
             assert got["beyond"] == 6 and got["columns"] == {"ret:1": 1, "rel_vol": 1, "xrank:rel_vol": 2, "m:spy": 2}
             # A volume correction does not explain a return.
             new.execute("update lab.feature set v = '{0.7,3}' where instrument_id = %s and day = '2023-03-02'", (A,))
             assert cb.compare_features(old, new, DAYS[0], DAYS[-1])["by_cause"]["unexplained"] == 4
+            # Another member list: B out from March 3 on moves A's rank of that day, and every rank is worked out again.
+            new.execute("create table lab.pattern_membership (like lab.membership)")
+            new.execute("insert into lab.pattern_membership values ('sp500', %s, '2016-01-04', null), ('sp500', %s, '2016-01-04', '2023-03-03')", (A, B))
+            new.execute("update lab.feature_rank set v = '{0.9}' where day = '2023-03-03'")
+            listed = cb.compare_features(old, new, DAYS[0], DAYS[-1])
+            assert (listed["same_list"], listed["only_old"], listed["only_new"], listed["by_cause"]["members"]) == (False, 1, 0, 1)
+            # Two members are too few to rank, so every stored rank is another than its day gives.
+            assert (listed["ranks_checked"], listed["ranks_wrong"]) == (5, 5)
+            new.execute("update lab.feature_rank set v = '{NaN}'")
+            assert cb.compare_features(old, new, DAYS[0], DAYS[-1])["ranks_wrong"] == 0
+            new.execute("drop table lab.pattern_membership")
             # A label rests on the bars up to its exit.
             new.execute("insert into lab.bar_prior values (%s, '1d', '2023-03-09', 'other')", (B,))
             new.execute("update lab.label set win = false where instrument_id = %s and day = '2023-03-01'", (B,))

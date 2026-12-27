@@ -41,9 +41,13 @@ export async function saveInstruments(sql: postgres.Sql, rows: Instrument[]): Pr
   return rows.length;
 }
 
-export async function saveMembership(sql: postgres.Sql, rows: MembershipPeriod[]): Promise<number> {
+export async function saveMembership(
+  sql: postgres.Sql,
+  rows: MembershipPeriod[],
+  table: 'membership_period' | 'membership_corrected' = 'membership_period',
+): Promise<number> {
   await sql.begin(async (tx) => {
-    await tx`delete from companion.membership_period`;
+    await tx`delete from companion.${tx(table)}`;
     for (let i = 0; i < rows.length; i += CHUNK) {
       const chunk = rows.slice(i, i + CHUNK).map((r) => ({
         group_id: r.groupId,
@@ -52,7 +56,7 @@ export async function saveMembership(sql: postgres.Sql, rows: MembershipPeriod[]
         from_date: r.fromDate,
         to_date: r.toDate,
       }));
-      await tx`insert into companion.membership_period ${tx(chunk)}`;
+      await tx`insert into companion.${tx(table)} ${tx(chunk)}`;
     }
   });
   return rows.length;
@@ -112,5 +116,6 @@ export async function pullReference(
 ): Promise<{ instruments: number; periods: number }> {
   const instruments = await saveInstruments(sql, await client.allInstruments());
   const periods = await saveMembership(sql, await client.membership());
+  await saveMembership(sql, await client.membership('corrected'), 'membership_corrected');
   return { instruments, periods };
 }

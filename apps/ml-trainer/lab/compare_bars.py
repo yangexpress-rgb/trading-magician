@@ -19,6 +19,10 @@ A share below 99.9% still passes when the store's corrections explain the whole 
 differs is put down to the copied bars it rests on (``lab.bar_prior``), by cause. Three causes explain it: a
 corrected company's bars, a volume correction (for a column that reads volume) and a dividend re-adjustment.
 Another price correction is counted apart and explains nothing by itself; so is what rests on no copied bar.
+
+Across a change of the member list (N904) a rank also moves because the day's members changed ("members").
+That explains it only while every rank on the new side is the one its own day's members give, so all of them
+are worked out again here from the stored features and any other value stops the comparison.
 Reported, not gated: the share of trials equal, the fingerprint, and exact yes or no.
 """
 
@@ -34,13 +38,13 @@ from typing import Any
 
 import numpy as np
 
-from .db import GROUP, LIBRARY_VERSION, _NAN_ARRAY, fingerprint, finished_store, load_dataset, load_spec
+from .db import GROUP, LIBRARY_VERSION, _NAN_ARRAY, fingerprint, finished_store, load_dataset, load_spec, members_view
 from .engine import run_discovery
 from .stability import held_up, ledger_rows, rule_mask, rules_match, same_trial
 from .tolerances import settings as tolerance_settings
 
 #: A difference is put down to the first of these its bars show; "other" is not among the causes that explain it.
-CAUSES = ("other", "company", "volume", "readjustment")
+CAUSES = ("other", "company", "members", "volume", "readjustment")
 #: How far back a feature reads: a year of sessions, with room.
 REACH_DAYS = 400
 UNEXPLAINED = len(CAUSES)
@@ -111,7 +115,7 @@ def _year(conn: Any, year: int, first: str, last: str, own: int, rank: int) -> t
                    and r.version = f.version and r.day = f.day
              where f.bar_size = '1d' and f.version = %s and f.day between %s and %s
                and extract(year from f.day) = %s
-               and exists (select 1 from lab.membership p where p.group_id = %s and p.instrument_id = f.instrument_id
+               and exists (select 1 from {members_view(conn)} p where p.group_id = %s and p.instrument_id = f.instrument_id
                               and p.from_date <= f.day and (p.to_date is null or f.day < p.to_date))
              order by f.day, f.instrument_id""",
         (LIBRARY_VERSION, first, last, year, GROUP),
@@ -126,6 +130,27 @@ def _year(conn: Any, year: int, first: str, last: str, own: int, rank: int) -> t
     return at, X, keys
 
 
+def day_ranks(own: np.ndarray, least: int = 20) -> np.ndarray:
+    """One day's ranks by column, as the companion works them out (``crossRanks``, packages/domain): the
+    lowest value 0, the highest 1, ties at their mean place, a missing value none; too few values, none."""
+    out = np.full(own.shape, np.nan, dtype=np.float32)
+    for j in range(own.shape[1]):
+        known = np.flatnonzero(~np.isnan(own[:, j]))
+        if len(known) < least:
+            continue
+        ordered = np.sort(own[known, j])
+        low, high = np.searchsorted(ordered, own[known, j], "left"), np.searchsorted(ordered, own[known, j], "right") - 1
+        out[known, j] = (low + high) / 2 / (len(known) - 1)
+    return out
+
+
+def member_list(conn: Any) -> set[tuple[str, str, str | None]]:
+    """The priced periods a run reads: instrument, first day, end."""
+    return {tuple(r) for r in conn.execute(
+        f"select instrument_id::text, from_date::text, to_date::text from {members_view(conn)} "
+        "where group_id = %s and instrument_id is not null", (GROUP,)).fetchall()}
+
+
 def compare_features(old: Any, new: Any, first: str, last: str) -> dict[str, Any]:
     manifest = new.execute("select key, kind from lab.column_manifest where version = %s order by idx", (LIBRARY_VERSION,)).fetchall()
     own = [k for k, kind in manifest if kind == "own"]
@@ -137,7 +162,11 @@ def compare_features(old: Any, new: Any, first: str, last: str) -> dict[str, Any
     context = [r[0] for r in new.execute(
         "select instrument_id::text from lab.context_symbol union select id::text from companion.instrument where symbol in ('SPY', 'QQQ', 'VIX')"
     ).fetchall()]
-    counts = {"rows": 0, "values": 0, "beyond": 0, "different": 0, "only_old": 0, "only_new": 0}
+    counts = {"rows": 0, "values": 0, "beyond": 0, "different": 0, "only_old": 0, "only_new": 0,
+              "own_beyond": 0, "ranks_checked": 0, "ranks_wrong": 0}
+    # Who is in on a day changes with the list, or with a company's bars.
+    came = "company" if member_list(old) == member_list(new) else "members"
+    moved_by: list[np.ndarray] = []
     causes = np.zeros(len(CAUSES) + 1, dtype=np.int64)
     columns: dict[str, int] = dict.fromkeys(own + rank + market, 0)
     examples: list[str] = []
@@ -148,7 +177,13 @@ def compare_features(old: Any, new: Any, first: str, last: str) -> dict[str, Any
             (LIBRARY_VERSION, first, last)).fetchall()})
     for year in range(int(first[:4]), int(last[:4]) + 1):
         at_old, X_old, _ = _year(old, year, first, last, len(own), len(rank))
-        at_new, X_new, _ = _year(new, year, first, last, len(own), len(rank))
+        at_new, X_new, day_new = _year(new, year, first, last, len(own), len(rank))
+        if came == "members":
+            for d in np.unique(day_new):
+                m = day_new == d
+                again, stored = day_ranks(X_new[m][:, under]), X_new[m, len(own):]
+                counts["ranks_checked"] += again.size
+                counts["ranks_wrong"] += int((~((again == stored) | (np.isnan(again) & np.isnan(stored)))).sum())
         shared = [k for k in at_old if k in at_new]
         counts["only_old"] += len(at_old) - len(shared)
         counts["only_new"] += len(at_new) - len(shared)
@@ -156,7 +191,11 @@ def compare_features(old: Any, new: Any, first: str, last: str) -> dict[str, Any
             continue
         inst = np.array([i for i, _ in shared])
         day = np.array([d for _, d in shared], dtype=np.int64)
-        beyond, off = differ(X_old[[at_old[k] for k in shared]], X_new[[at_new[k] for k in shared]])
+        before, after = X_old[[at_old[k] for k in shared]], X_new[[at_new[k] for k in shared]]
+        beyond, off = differ(before, after)
+        counts["own_beyond"] += int(beyond[:, :len(own)].sum())
+        gap = np.abs(after[:, len(own):] - before[:, len(own):])
+        moved_by.append(gap[beyond[:, len(own):] & ~np.isnan(gap)])
         # Own columns rest on the stock's own bars.
         why = np.full((2, len(shared)), UNEXPLAINED)
         for i in np.unique(inst[off.any(axis=1)]):
@@ -171,7 +210,7 @@ def compare_features(old: Any, new: Any, first: str, last: str) -> dict[str, Any
             for j, u in enumerate(under):
                 moved = why[int(reads_volume[u]), m & off[:, u]]
                 best = int(moved.min()) if len(moved) and moved.max() < UNEXPLAINED else UNEXPLAINED
-                cause[m, len(own) + j] = CAUSES.index("company") if int(d) in joined else best
+                cause[m, len(own) + j] = CAUSES.index(came) if int(d) in joined else best
         causes += np.bincount(cause[beyond], minlength=len(CAUSES) + 1)
         counts["rows"] += len(shared)
         counts["values"] += beyond.size
@@ -196,7 +235,10 @@ def compare_features(old: Any, new: Any, first: str, last: str) -> dict[str, Any
                 causes[by[r]] += int(members[r])
                 if by[r] == UNEXPLAINED and len(examples) < 20:
                     examples.append(f"{dt.date.fromordinal(int(days[r]))} {market[c]}")
-    return {**counts, "by_cause": {**dict(zip(CAUSES, map(int, causes))), "unexplained": int(causes[UNEXPLAINED])},
+    ranks = np.concatenate(moved_by) if moved_by else np.zeros(0, dtype=np.float32)
+    if len(ranks):
+        counts["rank_moves"] = {"median": float(np.median(ranks)), "p99": float(np.quantile(ranks, 0.99)), "most": float(ranks.max())}
+    return {**counts, "same_list": came == "company", "by_cause": {**dict(zip(CAUSES, map(int, causes))), "unexplained": int(causes[UNEXPLAINED])},
             "columns": {k: n for k, n in columns.items() if n}, "unexplained_examples": examples}
 
 
@@ -205,7 +247,7 @@ def compare_labels(old: Any, new: Any, run_id: str, new_run_id: str) -> dict[str
     def read(conn: Any, run: str) -> dict[tuple[str, dt.date], tuple[dt.date, float, bool]]:
         return {(i, d): (e, float(r), w) for i, d, e, r, w in conn.execute(
             "select l.instrument_id::text, l.day, l.exit_day, l.ret, l.win from lab.label l where l.run_id = %s "
-            "and exists (select 1 from lab.membership p where p.group_id = %s and p.instrument_id = l.instrument_id "
+            f"and exists (select 1 from {members_view(conn)} p where p.group_id = %s and p.instrument_id = l.instrument_id "
             "and p.from_date <= l.day and (p.to_date is null or l.day < p.to_date))", (run, GROUP)).fetchall()}
 
     a, b = read(old, run_id), read(new, new_run_id)
@@ -260,7 +302,8 @@ def verdict(what: str, total: int, off: int, by_cause: dict[str, int], needed: f
     if met:
         how = ""
     elif passed:
-        how = " The store's corrections explain the whole shortfall."
+        what_explains = "The changed member list explains" if by_cause.get("members") else "The store's corrections explain"
+        how = f" {what_explains} the whole shortfall."
     else:
         how = f" Not explained by the store's corrections: {left}, and {other} that rest on another price correction."
     return {"passed": passed, "met": met, "share": share,
@@ -282,25 +325,28 @@ def main(argv: list[str] | None = None) -> int:
     import psycopg  # noqa: PLC0415
 
     t = tolerance_settings()["t3"]
-    new_run = a.new_run_id or a.run_id
+    old_run, new_run = a.old_run_id or a.run_id, a.new_run_id or a.run_id
     with psycopg.connect(a.old, autocommit=True) as old, psycopg.connect(a.new, autocommit=True) as new:
         for c in (old, new):
             c.execute("set default_transaction_read_only = on")
         spec = load_spec(old, a.run_id)
         obj = spec["objective"]
         out: dict[str, Any] = {"features": compare_features(old, new, obj["searchFrom"], obj["searchTo"]),
-                               "labels": compare_labels(old, new, a.old_run_id or a.run_id, new_run)}
+                               "labels": compare_labels(old, new, old_run, new_run)}
         f, lab = out["features"], out["labels"]
         f["verdict"] = verdict("feature values", f["values"], f["beyond"], f["by_cause"], t["discoveryChangedFeatureShare"])
         lab["verdict"] = verdict("labels", lab["labels"], lab["differ"], lab["by_cause"], t["discoveryChangedLabelShare"])
-        passed = f["verdict"]["passed"] and lab["verdict"]["passed"]
+        passed = f["verdict"]["passed"] and lab["verdict"]["passed"] and not f["ranks_wrong"]
         exact = f["different"] == 0 and f["only_old"] == f["only_new"] == 0 and lab["exact"]
         lines = [f["verdict"]["line"], lab["verdict"]["line"]]
+        if not f["same_list"]:
+            lines.append(f"Another member list: {f['only_old']} member-days only before, {f['only_new']} only after; of the shared ones "
+                         f"{f['own_beyond']} own values differ. Ranks worked out again: {f['ranks_wrong']} of {f['ranks_checked']} are not what the day's members give.")
         if a.search:
             # Both sides at once: the pair before and after the change.
             with ProcessPoolExecutor(2, mp_context=get_context("spawn")) as pool:
-                before, after = pool.map(search, (a.old, a.new), (a.run_id, new_run), (spec, spec))
-            on_old = load_dataset(old, a.run_id, obj["searchFrom"], obj["searchTo"])
+                before, after = pool.map(search, (a.old, a.new), (old_run, new_run), (spec, spec))
+            on_old = load_dataset(old, old_run, obj["searchFrom"], obj["searchTo"])
             masks = [[rule_mask(on_old, atoms) for atoms in side["holdUp"]] for side in (before, after)]
             same = rules_match(*masks)
             now = after["holdUp"]
