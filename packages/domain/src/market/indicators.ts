@@ -232,6 +232,42 @@ export function roc(xs: readonly Decimal[], n: number): IndicatorValues {
   });
 }
 
+/** The longest streak `streak()` counts; longer runs read as this, so a back test and a paper run agree (N920). */
+export const STREAK_MAX_BARS = 100;
+
+/**
+ * Consecutive-bar streak (streak brief 2026-12-27, N920): at each bar, how
+ * many bars in a row, ending with it, closed in `direction` by at least
+ * `minPct` percent from the previous bar's close. A bar counts toward an up
+ * streak when close > prevClose and close ≥ prevClose × (1 + minPct/100), and
+ * toward a down streak when close < prevClose and close ≤ prevClose × (1 −
+ * minPct/100); a flat bar counts toward neither and breaks both, and a bar
+ * too small for minPct breaks the streak even if it moved the right way. It
+ * counts bars, not time: a weekend, holiday or missing bar is simply not
+ * there. The first bar has no previous close, so it has no value; after it
+ * the value is a count (0 when the bar breaks the streak), at most
+ * STREAK_MAX_BARS. Nothing here knows the bar size, so the same code reads
+ * daily, hourly or 1-minute bars.
+ */
+export function streak(
+  closes: readonly Decimal[],
+  direction: 'up' | 'down',
+  minPct: number,
+): IndicatorValues {
+  const step = new Decimal(minPct).div(100);
+  const up = direction === 'up';
+  let run = 0;
+  return closes.map((close, i) => {
+    const prev = closes[i - 1];
+    if (prev === undefined) return undefined;
+    const counts = up
+      ? close.gt(prev) && close.gte(prev.times(new Decimal(1).plus(step)))
+      : close.lt(prev) && close.lte(prev.times(new Decimal(1).minus(step)));
+    run = counts ? Math.min(run + 1, STREAK_MAX_BARS) : 0;
+    return new Decimal(run);
+  });
+}
+
 /**
  * Values of a catalog indicator over bars. `field` is the input series for
  * indicators that read one (ATR uses whole bars). Throws for an unknown name,
@@ -273,6 +309,12 @@ export function indicatorSeries(
       return barsSinceExtreme(xs, n, 'max');
     case 'DEMA_SLOPE':
       return doubleEmaSlope(xs, n);
+    case 'STREAK':
+      return streak(
+        bars.map((b) => b.close),
+        p.direction === 'up' ? 'up' : 'down',
+        Number(p.minPct),
+      );
     case 'STOCH_TREND':
       return stochasticTrend(bars, Number(p.window), Number(p.k), Number(p.d), Number(p.smooth));
     default:
