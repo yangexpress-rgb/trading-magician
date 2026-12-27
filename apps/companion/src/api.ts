@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SetupReport } from '@tm/domain';
 
 /**
  * The client for the cloud's companion API (ADR 0116). Every call carries the
@@ -185,7 +186,13 @@ export class CompanionClient {
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
-  hello(input: { version: string; platform: string; commit?: string }): Promise<HelloReply> {
+  hello(input: {
+    version: string;
+    platform: string;
+    commit?: string;
+    /** N909: Patterns › Setup's report; the app drops one that fails its check. */
+    setup?: SetupReport;
+  }): Promise<HelloReply> {
     return this.call('POST', '/hello', HelloReply, input);
   }
 

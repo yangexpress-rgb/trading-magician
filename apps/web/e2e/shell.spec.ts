@@ -86,7 +86,12 @@ test('Patterns holds Daily outlook, Discovery and Theory Library as tabs under i
   await nav.getByRole('link', { name: 'Patterns' }).click();
   await expect(page).toHaveURL(/\/pattern-lab$/);
   const tabs = page.getByRole('navigation', { name: 'Patterns' });
-  await expect(tabs.getByRole('link')).toHaveText(['Daily outlook', 'Discovery', 'Theory Library']);
+  await expect(tabs.getByRole('link')).toHaveText([
+    'Daily outlook',
+    'Discovery',
+    'Theory Library',
+    'Setup',
+  ]);
   for (const [name, path] of [
     ['Theory Library', '/library'],
     ['Discovery', '/pattern-lab/discovery'],
