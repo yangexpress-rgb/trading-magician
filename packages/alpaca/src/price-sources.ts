@@ -3,12 +3,12 @@ import {
   isFormerCompany,
   nyDate,
   priceSourceOf,
-  strayPrintsOf,
-  withoutStray,
   type PriceSegment,
   type PriceSource,
 } from '@tm/domain';
+import { doubledDividendsOf, undoubled, type DoubledDividend } from './doubled-dividends';
 import { asAlpacaRounds, ownAdjustment } from './price-adjustment';
+import { strayPrintsOf, withoutStrays } from './stray-prints';
 import type { AlpacaBar } from './types';
 
 /**
@@ -21,7 +21,8 @@ import type { AlpacaBar } from './types';
  * the ticker's later owner did to them too. So adjusted bars are worked out here from the raw ones
  * and the company's own adjustment (`ownAdjustment`), rounded as Alpaca rounds.
  *
- * The daily bars that keep a print no minute of the day has get their high or low without it (N915).
+ * Two faults of the feed inside one company's days are corrected here as well: daily highs, lows and
+ * closes from a trade outside the session (N915), and dividends taken off twice (N916).
  */
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -83,43 +84,136 @@ function byDay(values: ReadonlyMap<string, number>, times: number): (day: string
   };
 }
 
-/** Daily bars without the highs and lows that no trade of the day made (`STRAY_PRINTS`). */
-function withoutStrays(symbol: string, rows: Row[], strays: typeof strayPrintsOf): Row[] {
+/** Daily bars without the prices that no trade of the session made (`STRAY_PRINTS`). */
+function cleaned(symbol: string, rows: Row[], strays: typeof strayPrintsOf): Row[] {
   const known = strays(symbol);
   if (!known) return rows;
   return rows.map((b) => {
     const wrong = known.get(barDay(b));
     if (!wrong) return b;
     const four = { o: Number(b.o), h: Number(b.h), l: Number(b.l), c: Number(b.c) };
-    const out = { ...b };
-    for (const [, , side, off] of wrong)
-      out[side === 'high' ? 'h' : 'l'] = withoutStray(four, side, off, asAlpacaRounds);
-    return out;
+    return { ...b, ...withoutStrays(four, wrong, asAlpacaRounds) };
   });
 }
 
+/** Every page of one symbol's bars. */
+async function wholeAnswer(ask: DataCall, symbol: string, query: Query): Promise<Row[]> {
+  const out: Row[] = [];
+  let token: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const got: Page = await ask<Page>(BARS, {
+      ...query,
+      symbols: symbol,
+      limit: PAGE,
+      sort: 'asc',
+      page_token: token,
+    });
+    out.push(...(got.bars?.[symbol] ?? []));
+    if (!got.next_page_token) return out;
+    token = got.next_page_token;
+  }
+  throw new Error(`Alpaca sent more pages for ${symbol} than one request may read`);
+}
+
 /**
- * `ask` with the symbols of `PRICE_SOURCES` answered company by company, and daily bars without
- * their stray prints.
+ * Dividend-adjusted bars with each payment taken off once (`DOUBLED_DIVIDENDS`). They are worked out
+ * from the raw ones, so that a price is rounded once, as Alpaca rounds. The stock's whole history is
+ * read for the steps: two requests never see two adjustments of one day.
+ */
+async function paidOnce(
+  ask: DataCall,
+  symbol: string,
+  rows: Row[],
+  query: Query,
+  doubled: readonly DoubledDividend[],
+): Promise<Row[]> {
+  const first = rows[0];
+  const last = rows.at(-1);
+  if (!first || !last || !doubled.some(([, exDate]) => barDay(first) < exDate)) return rows;
+  const feed = query.feed === undefined ? {} : { feed: query.feed };
+  // Without today, whose bar moves between two requests.
+  const whole = {
+    timeframe: '1Day',
+    start: `${FIRST_DAY}T00:00:00Z`,
+    end: `${nyDate(new Date())}T00:00:00Z`,
+    ...feed,
+  };
+  const [raw, dailyRaw, dailyAll] = await Promise.all([
+    wholeAnswer(ask, symbol, {
+      timeframe: query.timeframe,
+      start: String(first.t),
+      end: String(last.t),
+      adjustment: 'raw',
+      ...feed,
+    }),
+    wholeAnswer(ask, symbol, { ...whole, adjustment: 'raw' }),
+    wholeAnswer(ask, symbol, { ...whole, adjustment: 'all' }),
+  ]);
+  const four = (b: Row) => [Number(b.o), Number(b.h), Number(b.l), Number(b.c)];
+  const served = new Map(dailyAll.map((b) => [barDay(b), four(b)]));
+  const own = ownAdjustment(
+    dailyRaw.flatMap((b) => {
+      const at = served.get(barDay(b));
+      return at ? [{ day: barDay(b), raw: four(b), served: at }] : [];
+    }),
+  );
+  const undo = doubled.map(([, exDate, part]) => {
+    const step = own.moves.find((m) => m.day === exDate)?.ratio ?? 1;
+    return [exDate, undoubled(step, part)] as const;
+  });
+  if (undo.every(([, times]) => times === 1)) return rows;
+  const factor = byDay(own.factors, own.level);
+  const at = new Map(raw.map((b) => [String(b.t), b]));
+  return rows.map((b) => {
+    const day = barDay(b);
+    const times = undo.reduce((x, [exDate, y]) => (day < exDate ? x * y : x), 1);
+    const plain = at.get(String(b.t));
+    if (times === 1 || !plain) return b;
+    const price = factor(day) * times;
+    const round = (v: unknown) => asAlpacaRounds(Number(v) * price);
+    return {
+      ...b,
+      o: round(plain.o),
+      h: round(plain.h),
+      l: round(plain.l),
+      c: round(plain.c),
+      ...(plain.vw === undefined ? {} : { vw: Number((Number(plain.vw) * price).toFixed(6)) }),
+    };
+  });
+}
+
+/** The lists of the feed's faults, each by symbol. */
+export interface KnownFaults {
+  strays: typeof strayPrintsOf;
+  doubled: typeof doubledDividendsOf;
+}
+
+/**
+ * `ask` with the symbols of `PRICE_SOURCES` answered company by company, daily bars without their
+ * stray prints, and dividends taken off once.
  */
 export function sourcedData(
   ask: DataCall,
   sourceOf: (symbol: string) => PriceSource | undefined = priceSourceOf,
-  strays: typeof strayPrintsOf = strayPrintsOf,
+  { strays, doubled }: KnownFaults = { strays: strayPrintsOf, doubled: doubledDividendsOf },
 ): DataCall {
   const sourced = bySource(ask, sourceOf);
   return async <T>(path: string, query: Query = {}): Promise<T> => {
     const got = await sourced<T>(path, query);
     // A request that names its day asks for a ticker, not for a company.
-    if (path !== BARS || query.timeframe !== '1Day' || query.asof !== undefined) return got;
+    if (path !== BARS || query.asof !== undefined) return got;
     const page = got as Page;
     if (!page.bars) return got;
-    return {
-      ...page,
-      bars: Object.fromEntries(
-        Object.entries(page.bars).map(([s, rows]) => [s, rows && withoutStrays(s, rows, strays)]),
-      ),
-    } as T;
+    const bars = await Promise.all(
+      Object.entries(page.bars).map(async ([symbol, served]) => {
+        let rows = served;
+        const twice = query.adjustment === 'all' ? doubled(symbol) : undefined;
+        if (rows && twice) rows = await paidOnce(sourced, symbol, rows, query, twice);
+        if (rows && query.timeframe === '1Day') rows = cleaned(symbol, rows, strays);
+        return [symbol, rows] as const;
+      }),
+    );
+    return { ...page, bars: Object.fromEntries(bars) } as T;
   };
 }
 

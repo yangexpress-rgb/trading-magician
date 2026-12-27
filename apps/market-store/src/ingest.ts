@@ -1,4 +1,5 @@
-import { addDays, nyDate, strayPrintsOf } from '@tm/domain';
+import { strayPrintsOf, type StraySide } from '@tm/alpaca';
+import { addDays, nyDate } from '@tm/domain';
 import type { Adjustment, VendorBar } from './adjust';
 import { madeWorse, type MadeWorse } from './compare-wide';
 import { closeBatch, openBatch, type Batch, type Sql } from './db';
@@ -574,6 +575,9 @@ async function servedDays(sql: Sql, id: number): Promise<ServedDay[]> {
   return rows.map(({ symbol, ...d }) => withoutStrayFigures(d, symbol));
 }
 
+/** Where each side stands among a day's open, high, low and close. */
+const SIDE_AT: Record<StraySide, number> = { high: 1, low: 2, close: 3 };
+
 /**
  * A price brought back from a stray print (N915) is worked out in each adjustment by itself, so the
  * two can be a cent off the day's factor. The open stands in for it where factors are read.
@@ -581,9 +585,9 @@ async function servedDays(sql: Sql, id: number): Promise<ServedDay[]> {
 function withoutStrayFigures(d: ServedDay, symbol: string): ServedDay {
   const wrong = strayPrintsOf(symbol)?.get(d.day);
   if (!wrong) return d;
-  const at = wrong.map(([, , side]) => (side === 'high' ? 1 : 2));
+  const at = wrong.map(([, , side]) => SIDE_AT[side]);
   const open = (four: readonly number[]) =>
-    four.map((x, i) => (at.includes(i as 1 | 2) ? (four[0] as number) : x));
+    four.map((x, i) => (at.includes(i) ? (four[0] as number) : x));
   return { ...d, raw: open(d.raw), split: open(d.split), all: open(d.all) };
 }
 

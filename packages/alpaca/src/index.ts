@@ -115,3 +115,5 @@ export {
   type Range,
 } from './price-adjustment';
 export { sourcedData, type DataCall } from './price-sources';
+export { STRAY_PRINTS, strayPrintsOf, type StrayPrint, type StraySide } from './stray-prints';
+export { DOUBLED_DIVIDENDS, doubledDividendsOf } from './doubled-dividends';
