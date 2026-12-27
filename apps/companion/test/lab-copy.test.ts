@@ -282,7 +282,15 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
     const lines: string[] = [];
     const held = await everything();
     expect((await pass(NOW, (l) => lines.push(l))).copiedVersion).toBeUndefined();
-    expect(lines.some((l) => /not copied: .* bars differ beyond T1/.test(l))).toBe(true);
+    // S04 (three added days) and S06 (eleven) pass T1's own allowance with these three on top.
+    expect(lines.find((l) => l.includes('not copied: '))).toMatch(
+      /bars differ beyond T1 .*Most on 2026-12-14 \(\d\), 2026-12-15 \(\d\), 2026-12-16 \(\d\).*; held: S04 \(6\), S06 \(14\)/,
+    );
     expect(await everything()).toEqual(held);
+    // The three days named, the same store passes; S06 still waits for its own name.
+    settings = { on: true, accept: ['2026-12-14', '2026-12-15', '2026-12-16'] };
+    lines.length = 0;
+    expect((await pass(NOW, (l) => lines.push(l))).copiedVersion).toBe(39);
+    expect(lines.find((l) => l.startsWith('lab bars from the store'))).toContain('S06 (11)');
   });
 });
