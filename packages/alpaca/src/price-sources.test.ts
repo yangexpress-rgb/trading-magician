@@ -340,4 +340,37 @@ describe('each company under its own symbol (N880)', () => {
     await data('/v2/stocks/snapshots', { symbols: 'AAA.2017,SPY' });
     expect(asked[0]).toMatchObject({ symbols: 'SPY' });
   });
+
+  it('takes a stray print off a daily bar in every adjustment, and off nothing else (N912)', async () => {
+    const bars = (f: number) => [
+      { t: '2024-06-07T04:00:00Z', o: 100 * f, h: 180 * f, l: 99 * f, c: 101 * f, v: 5 },
+      { t: '2024-06-10T04:00:00Z', o: 100 * f, h: 180 * f, l: 60 * f, c: 101 * f, v: 5 },
+    ];
+    const ask: DataCall = async <T>(_: string, q: Record<string, unknown> = {}) =>
+      ({
+        bars: { XYZ: bars(q.adjustment === 'all' ? 0.5 : 1), QQQ: bars(1) },
+        next_page_token: 'more',
+      }) as T;
+    const strays = (symbol: string) =>
+      symbol === 'XYZ'
+        ? new Map([['2024-06-10', [['XYZ', '2024-06-10', 'high', 1.757813] as const]]])
+        : undefined;
+    const data = sourcedData(ask, () => undefined, strays);
+    const get = (query: Record<string, string>) =>
+      data<{ bars: Record<string, { h: number; l: number }[]>; next_page_token: string }>(
+        '/v2/stocks/bars',
+        { symbols: 'XYZ,QQQ', timeframe: '1Day', ...query },
+      );
+    const raw = await get({ adjustment: 'raw' });
+    expect(raw.bars.XYZ!.map((b) => [b.h, b.l])).toEqual([
+      [180, 99],
+      [102.4, 60],
+    ]);
+    expect(raw.bars.QQQ![1]!.h).toBe(180);
+    expect(raw.next_page_token).toBe('more');
+    expect((await get({ adjustment: 'all' })).bars.XYZ![1]!.h).toBe(51.2);
+    // Minute bars leave the print out themselves, and a ticker asked for as of a day is as it is.
+    expect((await get({ timeframe: '1Min' })).bars.XYZ![1]!.h).toBe(180);
+    expect((await get({ asof: '2024-06-10' })).bars.XYZ![1]!.h).toBe(180);
+  });
 });

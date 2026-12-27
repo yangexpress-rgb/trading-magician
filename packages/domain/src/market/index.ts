@@ -15,6 +15,7 @@ export * from './range-52w';
 export * from './watch-list';
 export * from './membership';
 export * from './price-sources';
+export * from './stray-prints';
 export * from './index-quotes';
 export * from './news';
 export * from './index-series';

@@ -3,6 +3,8 @@ import {
   isFormerCompany,
   nyDate,
   priceSourceOf,
+  strayPrintsOf,
+  withoutStray,
   type PriceSegment,
   type PriceSource,
 } from '@tm/domain';
@@ -18,6 +20,8 @@ import type { AlpacaBar } from './types';
  * Alpaca's raw bars as of a day are that day's company's. Its adjusted ones are not: it applies what
  * the ticker's later owner did to them too. So adjusted bars are worked out here from the raw ones
  * and the company's own adjustment (`ownAdjustment`), rounded as Alpaca rounds.
+ *
+ * The daily bars that keep a print no minute of the day has get their high or low without it (N912).
  */
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -79,11 +83,47 @@ function byDay(values: ReadonlyMap<string, number>, times: number): (day: string
   };
 }
 
-/** `ask` with the symbols of `PRICE_SOURCES` answered company by company. */
+/** Daily bars without the highs and lows that no trade of the day made (`STRAY_PRINTS`). */
+function withoutStrays(symbol: string, rows: Row[], strays: typeof strayPrintsOf): Row[] {
+  const known = strays(symbol);
+  if (!known) return rows;
+  return rows.map((b) => {
+    const wrong = known.get(barDay(b));
+    if (!wrong) return b;
+    const four = { o: Number(b.o), h: Number(b.h), l: Number(b.l), c: Number(b.c) };
+    const out = { ...b };
+    for (const [, , side, off] of wrong)
+      out[side === 'high' ? 'h' : 'l'] = withoutStray(four, side, off, asAlpacaRounds);
+    return out;
+  });
+}
+
+/**
+ * `ask` with the symbols of `PRICE_SOURCES` answered company by company, and daily bars without
+ * their stray prints.
+ */
 export function sourcedData(
   ask: DataCall,
   sourceOf: (symbol: string) => PriceSource | undefined = priceSourceOf,
+  strays: typeof strayPrintsOf = strayPrintsOf,
 ): DataCall {
+  const sourced = bySource(ask, sourceOf);
+  return async <T>(path: string, query: Query = {}): Promise<T> => {
+    const got = await sourced<T>(path, query);
+    // A request that names its day asks for a ticker, not for a company.
+    if (path !== BARS || query.timeframe !== '1Day' || query.asof !== undefined) return got;
+    const page = got as Page;
+    if (!page.bars) return got;
+    return {
+      ...page,
+      bars: Object.fromEntries(
+        Object.entries(page.bars).map(([s, rows]) => [s, rows && withoutStrays(s, rows, strays)]),
+      ),
+    } as T;
+  };
+}
+
+function bySource(ask: DataCall, sourceOf: (symbol: string) => PriceSource | undefined): DataCall {
   /** One ticker's bars or auctions over some days, every page. */
   async function rows(path: string, part: Part, query: Query): Promise<Row[]> {
     const out: Row[] = [];
