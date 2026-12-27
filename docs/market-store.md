@@ -565,8 +565,9 @@ securities' trades.
 
 **Can the feed's own prices be true? (N917)** The checks above ask whether the store holds what Alpaca
 serves. `compare --false-prices` asks whether that can be right, from the store alone: a daily close more
-than 1% off both the closing auction and the last regular minute while those agree, a high or low 5%
-beyond every minute of the day, a dividend listed twice and taken off twice, and the first two kinds of
+than 1% off both the listing exchange's own closing print and the last regular minute while those agree
+(a stock that moved to another exchange in the month can show here for days), a high or low 5% beyond
+every minute and closing print of the day, a dividend listed twice and taken off twice, and the first two kinds of
 `--jumps`. The nightly update does it for its last 14 days; the log and Admin › Market data store name
 what it finds. Nothing is corrected by itself: a close, high or low goes into `STRAY_PRINTS` (N915) with
 how many times off it is, a dividend into `DOUBLED_DIVIDENDS` (N916) with the payment as a part of the
