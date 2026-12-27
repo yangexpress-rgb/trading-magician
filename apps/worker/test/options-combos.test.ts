@@ -365,7 +365,8 @@ afterAll(async () => {
   await t?.drop();
 });
 
-describe('options combos on paper (O2)', () => {
+// Whole lifecycles of three to five seconds each, near the default limit on a busy runner.
+describe('options combos on paper (O2)', { timeout: 30_000 }, () => {
   it('places a credit call vertical as one order at its net mid, and closes it as one on its target (A3)', async () => {
     clock = Date.parse('2026-10-06T14:31:00Z');
     const price = await ztstaPrice();

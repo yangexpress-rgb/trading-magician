@@ -23,6 +23,8 @@
     "probabilitySide": 50,
     "discoverySameShare": 0.999,
     "discoverySharedTrades": 0.5,
+    "discoveryChangedFeatureShare": 0.999,
+    "discoveryChangedLabelShare": 0.999,
     "featureRel": 0.001,
     "featureAbs": 0.000001,
     "scoreAbs": 0.005

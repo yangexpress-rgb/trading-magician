@@ -323,7 +323,7 @@ async function runOf(strategyId: string) {
 // Lifecycle tests play many worker passes over several simulated days; under CI
 // load (db, worker and web suites at once) they take 2 to 5 s, so the 5 s default
 // is no budget for them (CI run 46298984112). Their assertions are unchanged.
-const LIFECYCLE = { timeout: 30_000 };
+const LIFECYCLE = { timeout: 60_000 };
 
 // ---------------------------------------------------------------------------
 // Options processes (process brief v0.1 §7, ADR 0127 P2): PF1 is the suite

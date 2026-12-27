@@ -82,6 +82,20 @@ export const LAB_ML_SCHEMA = [
      END IF;
    END $$`,
   `CREATE INDEX IF NOT EXISTS lab_ml_label_day_idx ON lab.ml_label (version, day)`,
+  // Labels a corrected bar replaced (N896), as they were; lab.ml_label holds the newest.
+  `CREATE TABLE IF NOT EXISTS lab.ml_label_prior (
+     version text NOT NULL,
+     instrument_id uuid NOT NULL,
+     day date NOT NULL,
+     y_fwd_ret_5 double precision,
+     y_fwd_ret_10 double precision,
+     y_hit_up3_dn3_10 double precision,
+     label_end_5 date NOT NULL,
+     label_end_10 date NOT NULL,
+     reason text NOT NULL,
+     replaced_at timestamptz NOT NULL DEFAULT now(),
+     PRIMARY KEY (version, instrument_id, day, replaced_at)
+   )`,
   // The last Parquet build (python -m lab.features): through which day, and its status line.
   `CREATE TABLE IF NOT EXISTS lab.ml_export (
      id integer PRIMARY KEY DEFAULT 1,
@@ -233,6 +247,114 @@ async function replaceMlRows(
   return replaced;
 }
 
+/** Drops a stock's rows from a day on that have no bar, keeping them in `lab.ml_feature_prior`. */
+async function dropMlRows(tx: postgres.Sql, id: string, from: string): Promise<void> {
+  await tx`
+    with gone as (
+      delete from lab.ml_feature f
+       where f.version = ${ML_FEATURE_VERSION} and f.instrument_id = ${id}::uuid and f.day >= ${from}::date
+         and not exists (select 1 from lab.bar b where b.instrument_id = f.instrument_id
+                            and b.bar_size = '1d' and b.day = f.day)
+      returning f.*)
+    insert into lab.ml_feature_prior (version, instrument_id, day, revision, v, reason)
+    select version, instrument_id, day, revision, v, ${ML_REASON_BARS} from gone`;
+}
+
+/**
+ * A stock's stored labels whose window (the day itself to its tenth session after) holds one of
+ * `days`, whose bars were corrected: worked out again, the ones before kept in
+ * `lab.ml_label_prior` (N896). Other labels stay as they are. Days past the last stored label are
+ * left to `computeMlLabelRows`, which waits for settled bars.
+ */
+export async function relabelMl(
+  tx: postgres.Sql,
+  id: string,
+  days: ReadonlySet<string>,
+  load: (sql: postgres.Sql, id: string) => Promise<LabBarSeries>,
+): Promise<number> {
+  const stored = await tx<
+    {
+      day: string;
+      f5: number | null;
+      f10: number | null;
+      hit: number | null;
+      e5: string;
+      e10: string;
+    }[]
+  >`
+    select day::text, y_fwd_ret_5 as f5, y_fwd_ret_10 as f10, y_hit_up3_dn3_10 as hit,
+           label_end_5::text as e5, label_end_10::text as e10
+      from lab.ml_label where version = ${ML_FEATURE_VERSION} and instrument_id = ${id}::uuid order by day`;
+  const last = stored.at(-1)?.day;
+  if (!last) return 0;
+  const held = new Map(stored.map((r) => [r.day, r]));
+  const sorted = [...days].sort();
+  const touched = (from: string, to: string) => sorted.some((d) => d >= from && d <= to);
+  const orNull = (x: number) => (Number.isNaN(x) ? null : x);
+  const series = await load(tx, id);
+  const rows = computeMlLabels(series)
+    .filter((r) => r.day <= last && touched(r.day, r.end10))
+    .map((r) => ({
+      day: r.day,
+      f5: orNull(r.fwd5),
+      f10: orNull(r.fwd10),
+      hit: orNull(r.hit),
+      e5: r.end5,
+      e10: r.end10,
+    }))
+    .filter((r) => {
+      const h = held.get(r.day);
+      return (
+        !h ||
+        h.f5 !== r.f5 ||
+        h.f10 !== r.f10 ||
+        h.hit !== r.hit ||
+        h.e5 !== r.e5 ||
+        h.e10 !== r.e10
+      );
+    });
+  const have = new Set(series.days);
+  const gone = stored.filter((r) => !have.has(r.day)).map((r) => r.day);
+  const out = [...rows.filter((r) => held.has(r.day)).map((r) => r.day), ...gone];
+  if (out.length)
+    await tx`
+      with old as (
+        delete from lab.ml_label where version = ${ML_FEATURE_VERSION} and instrument_id = ${id}::uuid
+           and day = any(${out}::text[]::date[]) returning *)
+      insert into lab.ml_label_prior (version, instrument_id, day, y_fwd_ret_5, y_fwd_ret_10,
+        y_hit_up3_dn3_10, label_end_5, label_end_10, reason)
+      select version, instrument_id, day, y_fwd_ret_5, y_fwd_ret_10, y_hit_up3_dn3_10, label_end_5,
+             label_end_10, ${ML_REASON_BARS} from old`;
+  await insertMlLabels(tx, id, rows);
+  return out.length;
+}
+
+async function insertMlLabels(
+  sql: postgres.Sql,
+  id: string,
+  rows: readonly {
+    day: string;
+    f5: number | null;
+    f10: number | null;
+    hit: number | null;
+    e5: string;
+    e10: string;
+  }[],
+): Promise<void> {
+  for (let i = 0; i < rows.length; i += 1_000) {
+    const part = rows.slice(i, i + 1_000);
+    await sql`
+      insert into lab.ml_label (version, instrument_id, day, y_fwd_ret_5, y_fwd_ret_10,
+        y_hit_up3_dn3_10, label_end_5, label_end_10)
+      select ${ML_FEATURE_VERSION}, ${id}::uuid, day, f5, f10, hit, e5, e10 from unnest(
+        ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => r.f5)}::float8[],
+        ${part.map((r) => r.f10)}::float8[], ${part.map((r) => r.hit)}::float8[],
+        ${part.map((r) => r.e5)}::text[]::date[], ${part.map((r) => r.e10)}::text[]::date[]
+      ) as t(day, f5, f10, hit, e5, e10)
+      on conflict do nothing`;
+  }
+}
+
 export const ML_REASON_BARS = 'bars corrected by a later read';
 export const ML_REASON_VOLUME = 'volume of days first read before it was final';
 
@@ -280,12 +402,16 @@ export async function computeMlFeatures(
     await sql.begin(async (tx) => {
       if (from) {
         replaced += await replaceMlRows(tx as unknown as postgres.Sql, id, again, ML_REASON_BARS);
+        // Rows of days without a bar any more go, kept like the replaced ones (N896).
+        await dropMlRows(tx as unknown as postgres.Sql, id, from);
         await tx`
           update lab.bar_state set ml_from = null
            where instrument_id = ${id}::uuid and bar_size = ${bar}`;
       }
-      for (let i = 0; i < out.length; i += 1_000) {
-        const part = out.slice(i, i + 1_000);
+      // Among the days worked out again there can be some the store had no row for (N896).
+      const add = [...again, ...out];
+      for (let i = 0; i < add.length; i += 1_000) {
+        const part = add.slice(i, i + 1_000);
         await tx`
           insert into lab.ml_feature (version, instrument_id, day, v)
           select ${ML_FEATURE_VERSION}, ${id}::uuid, day, v::double precision[] from unnest(
@@ -442,19 +568,18 @@ export async function computeMlLabelRows(
     const labels = computeMlLabels(series).filter(
       (r) => (!after || r.day > after) && r.end10 <= to,
     );
-    for (let i = 0; i < labels.length; i += 1_000) {
-      const part = labels.slice(i, i + 1_000);
-      await sql`
-        insert into lab.ml_label (version, instrument_id, day, y_fwd_ret_5, y_fwd_ret_10,
-          y_hit_up3_dn3_10, label_end_5, label_end_10)
-        select ${ML_FEATURE_VERSION}, ${id}::uuid, day, f5, f10, hit, e5, e10 from unnest(
-          ${part.map((r) => r.day)}::text[]::date[], ${part.map((r) => orNull(r.fwd5))}::float8[],
-          ${part.map((r) => orNull(r.fwd10))}::float8[],
-          ${part.map((r) => orNull(r.hit))}::float8[],
-          ${part.map((r) => r.end5)}::text[]::date[], ${part.map((r) => r.end10)}::text[]::date[]
-        ) as t(day, f5, f10, hit, e5, e10)
-        on conflict do nothing`;
-    }
+    await insertMlLabels(
+      sql,
+      id,
+      labels.map((r) => ({
+        day: r.day,
+        f5: orNull(r.fwd5),
+        f10: orNull(r.fwd10),
+        hit: orNull(r.hit),
+        e5: r.end5,
+        e10: r.end10,
+      })),
+    );
     rows += labels.length;
   }
   return { rows, pending: Math.max(0, behind.length - limit) };

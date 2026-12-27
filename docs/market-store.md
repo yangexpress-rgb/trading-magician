@@ -746,3 +746,33 @@ its Keychain password `tm-market-store-postgres`, read with `security` and never
 `TM_MARKET_STORE_DSN` overrides both. The store must be running when a switched reader runs (the
 nightly LaunchAgent stops an instance it started itself), so start it, or keep the outlook on
 `lab.bar`. A reader that cannot reach the store fails; it never falls back to `lab.bar`.
+
+### Pattern Lab's own bars (N896, ADR 0227)
+
+```sh
+tm-companion lab-bars copy on --accept A,B   # copied after each finished night update
+tm-companion lab-bars copy off               # back: the kept values are restored at the next lab pass
+tm-companion lab-bars copy status
+```
+
+`copy on` has the companion replace what differs in `lab.bar` by the store's daily bars, at the
+first lab pass after each finished night update (a pass every 10 minutes, the store asked at most
+every half hour, never near an outlook run). Features, ranks, ML rows and labels then follow. The
+setting is `lab-copy.json` in the companion's folder; without it the copy is off, and no restart is
+needed for a change.
+
+- **Kept:** every replaced bar with its cause (`lab.bar_prior`), feature row (`lab.feature_prior`), ML
+  row and label. One line per copy in `lab.bar_copy`: bars compared, changed by cause, stocks held back.
+- **Causes:** `company` (days the Lab lacked, or another price as traded), `readjustment` (the same
+  trades adjusted again), `volume`, `other` (another price correction), `new` (a day since).
+- **Held back:** a stock with more than five days beyond T1, other than by a re-adjustment, unless
+  `--accept` names it. The status check `bars_from_store` lists them.
+- **Still downloaded by the companion:** the day's bars after the close, the 20:15 second read, the
+  whole history after a dividend, and first downloads.
+
+The check afterwards, on two copies of the companion's database (before and after), on the line of
+`docs/tolerances.md`; it reads only:
+
+```sh
+python -m lab.compare_bars --old DSN --new DSN --run-id RUN --new-run-id COPY --search --out result.json
+```

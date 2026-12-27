@@ -227,3 +227,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0223](0223-studio-local-market-data-store.md)                      | One local market-data store on the Mac Studio, fed by Alpaca, for all back tests and ML (N813)                                        |
 | [0224](0224-back-tests-against-the-market.md)                       | Every back test set against the market after it has run: SPY over the same days, timing, out-of-sample split (N883)                   |
 | [0225](0225-comparison-tolerances.md)                               | Comparisons pass on a tolerance, not an exact match (N884)                                                                            |
+| [0227](0227-pattern-lab-bars-from-the-store.md)                     | Pattern Lab's daily bars are copied from the market store after each night update, old values kept (N896)                             |
