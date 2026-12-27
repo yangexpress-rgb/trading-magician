@@ -361,6 +361,12 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     note: '4.90007 shares of OmniAb for each were given on 2022-11-02',
   },
   {
+    symbol: 'HR',
+    name: 'Healthcare Realty',
+    segments: [{ ticker: 'HR', asOf: '2022-07-20', until: '2022-07-21' }, { ticker: 'HR' }],
+    note: 'Its own days before Healthcare Trust of America (HTA) took it over and its name; the feed gives HTA for HR before that, with a dividend of $4.82 that only HTA paid',
+  },
+  {
     symbol: 'MAC',
     name: 'Macerich',
     segments: [
