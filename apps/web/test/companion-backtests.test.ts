@@ -339,7 +339,7 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     expect(await c.json()).toEqual({ status: 'canceled' });
   });
 
-  it('sends a run on an earlier share of a ticker to Railway, and says why (N898)', async () => {
+  it('sends a run on an earlier share of a ticker to Railway, and says why (N902)', async () => {
     const message =
       "The Mac Studio's market store lacks daily bars for RAD (its present share trades since 2019-04-22): only an earlier share traded under this ticker then";
     const runId = await held();

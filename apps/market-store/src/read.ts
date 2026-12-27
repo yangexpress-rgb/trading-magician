@@ -437,7 +437,7 @@ export function storeTransport(
     }
     const limit = pageLimit(query);
     const cursor = decodeCursor(query.page_token);
-    // N898: minutes of an earlier share under the ticker are not served with the present one's.
+    // N902: minutes of an earlier share under the ticker are not served with the present one's.
     const firsts = await firstDailyDays(sql, owners, ids);
     const events = adjustment === 'raw' ? new Map() : await tickerEvents(sql, owners, ids);
     const out: Record<string, unknown[]> = {};
