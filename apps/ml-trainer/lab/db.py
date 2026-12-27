@@ -210,8 +210,8 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
 #: Hourly bars of regular hours on a full day (N914).
 HOURS_PER_DAY = 7
 #: Bars of regular hours on a full day, by period (N914 hourly, N915 5-minute).
-BARS_PER_DAY = {"1h": HOURS_PER_DAY, "5m": 78}
-_WORDS = {"1h": "hourly", "5m": "5-minute"}
+BARS_PER_DAY = {"1h": HOURS_PER_DAY, "5m": 78, "1m": 390}
+_WORDS = {"1h": "hourly", "5m": "5-minute", "1m": "1-minute"}
 
 
 def _months(search_from: str, search_to: str) -> list[tuple[str, str]]:
@@ -236,6 +236,11 @@ def load_dataset_5m(conn: psycopg.Connection, run_id: str, search_from: str, sea
     return load_dataset_intraday(conn, run_id, search_from, search_to, "5m")
 
 
+def load_dataset_1m(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+    """A 1-minute run's rows (N916); see load_dataset_intraday."""
+    return load_dataset_intraday(conn, run_id, search_from, search_to, "1m")
+
+
 def load_dataset_intraday(
     conn: psycopg.Connection, run_id: str, search_from: str, search_to: str, period: str
 ) -> Dataset:
@@ -248,7 +253,10 @@ def load_dataset_intraday(
     """
     if period not in BARS_PER_DAY:
         raise SystemExit(f"Unknown bar {period}")
-    t = {name: f"lab.{name}_{period}" for name in ("column_manifest", "label", "market", "feature", "feature_rank", "bar")}
+    t = {
+        name: f"lab.{name}_{period}"
+        for name in ("column_manifest", "label", "market", "feature", "feature_rank", "bar", "bar_state")
+    }
     members = members_view(conn)
     manifest = conn.execute(
         f"select idx, key, kind from {t['column_manifest']} where version = %s order by idx", (LIBRARY_VERSION,)
@@ -349,6 +357,13 @@ def load_dataset_intraday(
     # Member-days without a daily bar, by year (O315), counted in bars so they weigh as the rows do.
     unpriced: dict[int, int] = {}
     session_days = sorted({d[:10] for d in days})
+    # 1-minute bars cover only each year's chosen stocks (N916): only theirs can lack a bar.
+    chosen = (
+        f"""and exists (select 1 from {t['bar_state']} s where s.instrument_id = p.instrument_id
+                       and s.year = extract(year from d)::int and s.bars > 0)"""
+        if period == "1m"
+        else ""
+    )
     for y, n in conn.execute(
         f"""select extract(year from d)::int, count(*)::int
              from {members} p,
@@ -356,6 +371,7 @@ def load_dataset_intraday(
             where p.group_id = %s
               and p.from_date <= d and (p.to_date is null or d < p.to_date)
               and not exists (select 1 from {t['bar']} b where b.instrument_id = p.instrument_id and b.day = d)
+              {chosen}
             group by 1""",
         (session_days, GROUP),
     ).fetchall():

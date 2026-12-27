@@ -252,9 +252,10 @@ export class LabRuns {
        order by run_no limit 1`;
     if (!next) return undefined;
     const spec = LabRunSpec.parse(next.spec);
-    // A 5-minute run holds tens of gigabytes of rows (N915): it runs alone, and runs after it in
-    // order wait for it, so neither starts beside the other.
-    const alone = labObjectivePeriod(spec.objective) === '5m';
+    // A 5-minute (N915) or 1-minute (N916) run holds tens of gigabytes of rows: it runs alone, and
+    // runs after it in order wait for it, so neither starts beside the other.
+    const period = labObjectivePeriod(spec.objective);
+    const alone = period === '5m' || period === '1m';
     if ((alone && taken.length > 0) || [...this.current.values()].some((r) => r.alone))
       return undefined;
     if (waiting) {

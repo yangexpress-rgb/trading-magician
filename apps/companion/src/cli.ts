@@ -2034,13 +2034,13 @@ async function labHourly(args: string[], home: string): Promise<number> {
   const what = args[0] ?? '';
   if (what !== 'build' && what !== 'status' && what !== 'features') {
     err(
-      'Usage: tm-companion lab-hourly build [--bar 1h|5m] [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly features [--bar 1h|5m] [--symbols A,B]\n       tm-companion lab-hourly status [--bar 1h|5m]',
+      'Usage: tm-companion lab-hourly build [--bar 1h|5m|1m] [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly features [--bar 1h|5m|1m] [--symbols A,B]\n       tm-companion lab-hourly status [--bar 1h|5m|1m]',
     );
     return 2;
   }
   const barName = flag(args, 'bar') ?? '1h';
-  if (barName !== '1h' && barName !== '5m') {
-    err('--bar is 1h or 5m');
+  if (barName !== '1h' && barName !== '5m' && barName !== '1m') {
+    err('--bar is 1h, 5m or 1m');
     return 2;
   }
   const config = await readConfig(home);

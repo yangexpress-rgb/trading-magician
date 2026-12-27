@@ -8,7 +8,12 @@ import { defaultDeps, instanceServer, resolveInstance, startInstance } from './i
 import { makeLog } from './log';
 import { fetchLacking } from './on-demand';
 import type { OptionNeed } from './options-store';
-import { createStoreHistory, createStoreOptionsHistory, readThroughOf } from './read';
+import {
+  createStoreHistory,
+  createStoreOptionsHistory,
+  readThroughOf,
+  storeTransport,
+} from './read';
 
 /**
  * The module the Local Companion loads for back tests on the Mac Studio (N817):
@@ -74,6 +79,41 @@ export async function openBarStore() {
       return lacks ?? earlierShareLacks(sql, requests);
     },
     optionsHistory: () => createStoreOptionsHistory(sql),
+    /**
+     * N916: one ticker's 1-minute bars as traded, oldest first, from `from` to `to` (New York
+     * days, inclusive, give or take a day at each end), as the store holds them. Pattern Lab
+     * builds its 1-minute discovery bars from these; the app's bar provider has no 1-minute bars.
+     */
+    minutes: async (symbol: string, from: string, to: string) => {
+      const transport = storeTransport(sql, {
+        rounding: { priceDecimals: settings.priceDecimals, roundVolume: settings.roundVolume },
+        asOfVersion: () => pinned,
+      });
+      const end = new Date(Date.parse(`${to}T00:00:00Z`) + 2 * 86_400_000).toISOString();
+      const out: { t: string; o: number; h: number; l: number; c: number; v: number }[] = [];
+      let token: string | undefined;
+      for (;;) {
+        const page = await transport.data<{
+          bars: Record<
+            string,
+            { t: string; o: number; h: number; l: number; c: number; v: number }[]
+          >;
+          next_page_token: string | null;
+        }>('/v2/stocks/bars', {
+          symbols: symbol,
+          timeframe: '1Min',
+          start: `${from}T00:00:00Z`,
+          end,
+          adjustment: 'raw',
+          limit: 10_000,
+          ...(token ? { page_token: token } : {}),
+        });
+        for (const b of page.bars[symbol] ?? [])
+          out.push({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v });
+        if (!page.next_page_token) return out;
+        token = page.next_page_token;
+      }
+    },
     version: async () => {
       const v = await currentStoreVersion(sql);
       pinned = v?.version ?? null;

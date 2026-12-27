@@ -4,6 +4,8 @@ import {
   LAB_DEFAULT_OBJECTIVE,
   LAB_DEFAULT_PRECURSOR_KEEP,
   LAB_DEFAULT_SPIKE,
+  LAB_1M_DEFAULTS,
+  LAB_1M_STOCKS,
   LAB_5M_DEFAULTS,
   LAB_HOURLY_DEFAULTS,
   LAB_MAX_PRECURSOR_KEEP,
@@ -48,8 +50,14 @@ export function RunForm({
   // Hourly (N914) and 5-minute (N915) bars: holdings in bars of regular hours, with defaults of
   // about a day on hours and about an hour on 5 minutes.
   const hourly = period !== 'day';
-  const unit = period === '1h' ? 'hourly bars' : period === '5m' ? '5-minute bars' : 'sessions';
-  const h = period === '5m' ? LAB_5M_DEFAULTS : LAB_HOURLY_DEFAULTS;
+  const unit = {
+    day: 'sessions',
+    '1h': 'hourly bars',
+    '5m': '5-minute bars',
+    '1m': '1-minute bars',
+  }[period];
+  const h =
+    period === '1m' ? LAB_1M_DEFAULTS : period === '5m' ? LAB_5M_DEFAULTS : LAB_HOURLY_DEFAULTS;
   const target = hourly ? h.triple_barrier.targetPct : tb?.targetPct;
   const stop = hourly ? h.triple_barrier.stopPct : tb?.stopPct;
   const move = hourly ? h.spike.movePct : sp.movePct;
@@ -90,7 +98,9 @@ export function RunForm({
                 ? 'Regular hours on clock hours, 7 bars a day (9:30–10:00 first), as hourly back tests use them.'
                 : period === '5m'
                   ? 'Regular hours, 78 bars a day (9:30–9:35 first), as 5-minute back tests use them. 5-minute runs go one at a time.'
-                  : undefined
+                  : period === '1m'
+                    ? `Regular hours, 390 bars a day, on the ${LAB_1M_STOCKS} most traded S&P 500 members of each year (chosen by the year before). 1-minute runs go one at a time.`
+                    : undefined
             }
           >
             {LAB_PERIODS.map((p) => (

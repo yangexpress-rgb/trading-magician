@@ -14,6 +14,9 @@ import {
   FIVE_MINUTE_BARS,
   intradayTable,
   months,
+  minuteSlot,
+  minutesIn,
+  ONE_MINUTE_BARS,
 } from './lab-hourly';
 
 const bar = (start: string, close: number) => ({
@@ -167,5 +170,24 @@ describe('5-minute bars (N915)', () => {
       ['2024-02-01', '2024-02-29'],
     ]);
     expect(months(null, null)).toEqual([]);
+  });
+});
+
+describe('1-minute bars (N916)', () => {
+  it('names the minutes of the day and counts them, early closes too', () => {
+    expect(minuteSlot('2024-06-10T13:30:00Z')).toBe(0);
+    expect(minuteSlot('2024-06-10T19:59:00Z')).toBe(389);
+    expect(minutesIn('2024-06-10')).toBe(390);
+    expect(minutesIn('2024-11-29')).toBe(210);
+    const rows = scaleHours(
+      [
+        { start: '2024-06-10T13:29:00Z', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+        { start: '2024-06-10T13:30:00Z', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+        { start: '2024-06-10T20:00:00Z', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+      ],
+      new Map([['2024-06-10', { price: 1, volume: 1 }]]),
+      ONE_MINUTE_BARS,
+    );
+    expect(rows.map((r) => r.slot)).toEqual([0]);
   });
 });
