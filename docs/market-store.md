@@ -519,6 +519,8 @@ and the Studio get the same bars. No other request changes.
 pnpm --filter @tm/market-store cli sources                     # the bars around every join; look before adding one
 pnpm --filter @tm/market-store cli sources --apply             # the store reads those companies' own days
 pnpm --filter @tm/market-store cli compare --index-days        # the completeness test below
+pnpm --filter @tm/market-store cli compare --minute-days --from 2016-01-04 --to 2019-12-31  # minutes against daily bars
+pnpm --filter @tm/market-store cli compare --interval 5m --symbols HWM --from 2016-09-19 --to 2016-09-21  # the bars a back test reads
 ```
 
 To try it on a copy of the store, set `TM_MARKET_STORE_TRIAL=1` beside the copy's
@@ -528,6 +530,13 @@ To try it on a copy of the store, set `TM_MARKET_STORE_TRIAL=1` beside the copy'
 outside the scope (`CTRA.2021` keeps Contura Energy's), then daily bars, auctions, actions and minute
 bars are read again, and every stock is checked at the end. It exits 2 when a stock differs. Run again,
 it moves nothing.
+
+**Do the minutes belong to the same share as the daily bars? (N897)** `compare --minute-days` sets each
+stock-day's regular-hours 1-minute bars beside the store's own daily bar, raw against raw, and asks
+nobody. The two are not the same measurement (a daily bar leaves out trades a minute bar counts, and
+its open and close are the auctions'), so read a period beside one already in use. A wrong company or a
+wrong scale shows as days more than 5% apart, a hole as days on one side only; `--symbols` gives a line
+for each stock named, and the whole list is a file in the log folder.
 
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not

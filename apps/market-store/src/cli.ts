@@ -103,6 +103,7 @@ import { findGaps, type TickerGap } from './ticker-gaps';
 import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
 import { indexDays, indexDaysClean, indexDaysCsv, indexDaysText, MEMBERS_FROM } from './index-days';
 import { applySources } from './joined';
+import { minuteDays, minuteDaysCsv, minuteDaysText } from './minute-days';
 import { copyMembers, sourceBars, tickerBars } from './sources';
 import { scopeInstruments } from './universe';
 
@@ -150,6 +151,9 @@ import { scopeInstruments } from './universe';
  *                                  reads files only, exit 1 when the pair stops
  *   compare [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's adjusted bars against the store's computed ones
+ *   compare --interval 5m|1h --symbols A,B --from D --to D
+ *                                  the same for intraday bars as back tests read them, with the first
+ *                                  bars that differ, figure by figure (N897)
  *   compare --wide [--offline]     every stock's adjusted daily bars as the store works them out
  *                                  against those Alpaca served, and 5-minute bars of 60 stocks or
  *                                  more against Alpaca's own: every split of the last two years,
@@ -171,6 +175,9 @@ import { scopeInstruments } from './universe';
  *   compare --index-days [--by app|code] [--from D] [--to D]
  *                                  every index and member-day: a bar, the right company's, no company
  *                                  twice (N880); members by the app's list or by this code's; reads only
+ *   compare --minute-days [--symbols A,B] [--from D] [--to D]
+ *                                  the store's 1-minute bars against its own daily bars, by year and
+ *                                  stock (N897); asks Alpaca nothing, reads only
  *   compare --companies --export DIR [--from D]
  *                                  the own bars of the former members (N877), asked as of their
  *                                  last day, daily and by the minute, in files; stores nothing
@@ -980,6 +987,24 @@ async function main(argv: string[]): Promise<number> {
           out(`${r.requests} requests. Every range: ${file}`);
           return indexDaysClean(r) ? 0 : 2;
         });
+      if (f.has('minute-days'))
+        return withStore(e, async (sql) => {
+          const now = new Date();
+          const symbols = list(f.str('symbols'));
+          const r = await minuteDays(sql, {
+            from: date(f.str('from'), 'from') ?? MEMBERS_FROM,
+            to: date(f.str('to'), 'to') ?? lastFinalDay(now),
+            symbols,
+          });
+          for (const l of minuteDaysText(r, symbols !== undefined)) out(l);
+          const file = join(
+            logDir(e.home),
+            `minute-days-${now.toISOString().replace(/[:.]/g, '')}.csv`,
+          );
+          await writeFile(file, minuteDaysCsv(r), { mode: 0o600 });
+          out(`Every stock: ${file}`);
+          return 0;
+        });
       if (f.has('explain'))
         return withStore(e, (sql) =>
           compareExplain(e, sql, {
@@ -995,6 +1020,9 @@ async function main(argv: string[]): Promise<number> {
           ?.split(',')
           .map((s) => s.trim().toUpperCase())
           .filter(Boolean) ?? COMPARE_SAMPLE;
+      const interval = f.str('interval') ?? '1d';
+      if (interval !== '1d' && interval !== '1h' && interval !== '5m')
+        throw new Error('--interval is 1d, 1h or 5m');
       return withStore(e, async (sql) => {
         const vendor = await vendorFor(e, true);
         const now = new Date();
@@ -1012,13 +1040,16 @@ async function main(argv: string[]): Promise<number> {
               roundVolume: e.settings.roundVolume,
             },
             now: () => now,
+            interval,
+            fiveMinute: e.settings.fiveMinuteSource,
           },
           e.log,
         );
         const file = join(logDir(e.home), `compare-${now.toISOString().replace(/[:.]/g, '')}.json`);
         await writeFile(file, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
         const identical = report.series.filter((s) => s.differing === 0 && s.sameVersion).length;
-        out(`Rounding that matches Alpaca best: ${report.recommended ?? 'none'}.`);
+        if (interval === '1d')
+          out(`Rounding that matches Alpaca best: ${report.recommended ?? 'none'}.`);
         out(
           `End to end: ${identical}/${report.series.length} series identical (bars and data version).`,
         );
