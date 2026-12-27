@@ -158,9 +158,15 @@ def lab_refs(lab_conn: Any, ids: Sequence[str]) -> list[Ref]:
             "select instrument_id::text, symbol from lab.ml_instrument where instrument_id = any(%s::text[]::uuid[])", (ids,)
         ).fetchall():
             sym[i] = s
+    listed = "lab.membership"
+    if regclass("companion.membership_corrected"):
+        # A company only the corrected member list names (N902) is found by its own id, like any other.
+        listed = """(select instrument_id, symbol, from_date, to_date from lab.membership union all
+                     select instrument_id, symbol, from_date, to_date from companion.membership_corrected c
+                      where not exists (select 1 from lab.membership m where m.instrument_id = c.instrument_id)) x"""
     if regclass("lab.membership"):
         for i, s in lab_conn.execute(
-            "select distinct on (instrument_id) instrument_id::text, symbol from lab.membership "
+            f"select distinct on (instrument_id) instrument_id::text, symbol from {listed} "
             "where instrument_id = any(%s::text[]::uuid[]) order by instrument_id, from_date desc", (ids,)
         ).fetchall():
             sym[i] = s
@@ -177,7 +183,7 @@ def lab_refs(lab_conn: Any, ids: Sequence[str]) -> list[Ref]:
     members: dict[str, list[tuple[str, str | None]]] = {}
     if regclass("lab.membership"):
         for i, joined_on, left in lab_conn.execute(
-            "select instrument_id::text, from_date::text, to_date::text from lab.membership where instrument_id = any(%s::text[]::uuid[]) order by 1, 2", (ids,)
+            f"select instrument_id::text, from_date::text, to_date::text from {listed} where instrument_id = any(%s::text[]::uuid[]) order by 1, 2", (ids,)
         ).fetchall():
             first.setdefault(i, max(joined_on, LAB_FROM))
             if left is None or left > LAB_FROM:

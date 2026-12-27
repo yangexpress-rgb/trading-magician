@@ -56,6 +56,7 @@ import type * as OutlookBackup from './outlook-backup';
  *                                                         bars or the Mac Studio's market store; `switch store` compares
  *                                                         every bar they read first and moves them only on an exact match)
  *   tm-companion lab-bars copy <status|on|off> [--accept A,B,YYYY-MM-DD]
+ *   tm-companion lab-bars members <status|corrected|held>
  *                                                         (N896: Pattern Lab's daily bars copied from the market store
  *                                                         after each night update; off puts the kept values back)
  *   tm-companion lab-corrections [--from YYYY-MM-DD] [--json] (N860: which daily bars a later read changed, and by
@@ -1974,18 +1975,67 @@ async function labBarsCopy(args: string[], home: string): Promise<number> {
 }
 
 /**
+ * Which member list Pattern Lab reads (N902). The running companion's next lab pass brings what the
+ * list needs and ranks every day again; nothing else reads the switch.
+ */
+async function labBarsMembers(args: string[], home: string): Promise<number> {
+  const what = args[0] ?? 'status';
+  if (what !== 'status' && what !== 'held' && what !== 'corrected') {
+    err('Usage: tm-companion lab-bars members <status|corrected|held>');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+    readOnly: what === 'status',
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be reached. Nothing was changed.');
+    return 3;
+  }
+  try {
+    const m = await import('./lab-members');
+    const [has] = await store.sql`select to_regclass('lab.pattern_membership') is not null as view`;
+    if (!has?.view) {
+      err('The running companion is older than this command: it has one member list.');
+      return 3;
+    }
+    if (what === 'corrected') {
+      const { readLabCopy } = await import('./lab-copy');
+      const why = m.refusal(await m.memberListStatus(store.sql), (await readLabCopy(home)).on);
+      if (why) {
+        err(`Not switched. ${why}`);
+        return 3;
+      }
+    }
+    if (what !== 'status') await m.setMemberList(store.sql, what);
+    for (const line of m.memberListLines(await m.memberListStatus(store.sql))) out(line);
+    return 0;
+  } finally {
+    await store.stop();
+  }
+}
+
+/**
  * Where the ML and research readers take their daily bars from (`python -m lab.bars`, N866).
  * Neither database is written; `switch` writes the small settings file the readers look at.
  */
 async function labBars(args: string[], home: string): Promise<number> {
   const what = args[0] ?? '';
   if (what === 'copy') return labBarsCopy(args.slice(1), home);
+  if (what === 'members') return labBarsMembers(args.slice(1), home);
   if (
     !['status', 'compare', 'switch'].includes(what) ||
     (what === 'switch' && args[1] !== 'store' && args[1] !== 'lab')
   ) {
     err(
-      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--accept-opens DAY:N] [--accept-after-membership N] [--accept-scaled N] [--accept-days SYMBOL:N] [--outlook] [--out FILE]\n       tm-companion lab-bars copy <status|on|off> [--accept A,B,YYYY-MM-DD]',
+      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--accept-opens DAY:N] [--accept-after-membership N] [--accept-scaled N] [--accept-days SYMBOL:N] [--outlook] [--out FILE]\n       tm-companion lab-bars copy <status|on|off> [--accept A,B,YYYY-MM-DD]\n       tm-companion lab-bars members <status|corrected|held>',
     );
     return 2;
   }

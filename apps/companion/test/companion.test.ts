@@ -155,6 +155,7 @@ describe.skipIf(isRoot)('Local Companion core (ADR 0116)', () => {
       'GET /api/companion/v1/instruments',
       `GET /api/companion/v1/instruments?after=${instruments[1]!.id}`,
       'GET /api/companion/v1/membership',
+      'GET /api/companion/v1/membership?list=corrected',
       // The feature writer mirrors the registry (no models here), the factor store asks for its
       // members (none here), then the trainer mirrors the registry again.
       'GET /api/companion/v1/ml/state',

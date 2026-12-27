@@ -1,7 +1,8 @@
 """``python -m lab.bars.copy_in --after VERSION`` (N896, ADR 0227): lays the store's daily bars out for
 the companion.
 
-Reads every instrument of ``lab.bar_state`` from the market store, in lab.bar's own shape (the readers'
+Reads every instrument of ``lab.bar_state``, and every company only Pattern Lab's member list names (N902),
+from the market store, in lab.bar's own shape (the readers'
 ``MarketStoreSource``: Alpaca's adjusted bars, former members stitched and cut, spin-offs repaired), and
 fills ``lab.bar_copy_in`` with them. It changes no bar: the companion compares the table with lab.bar and
 replaces what differs (apps/companion/src/lab-copy.ts).
@@ -71,10 +72,15 @@ def lay_out(lab_conn: Any, store_conn: Any, store: MarketStoreSource, after: int
     if isinstance(found, str):
         return {"nothing": found}
     version, through = found
-    ids = [r[0] for r in lab_conn.execute(
-        "select instrument_id::text from lab.bar_state where bar_size = '1d' and last_day is not null order by 1"
-    ).fetchall()]
-    refs = lab_refs(lab_conn, ids)
+    ids = {r[0] for r in lab_conn.execute(
+        "select instrument_id::text from lab.bar_state where bar_size = '1d' and last_day is not null"
+    ).fetchall()}
+    if lab_conn.execute("select to_regclass('lab.pattern_membership') is not null").fetchone()[0]:
+        ids |= {r[0] for r in lab_conn.execute(
+            "select instrument_id::text from lab.pattern_membership where to_date is null or to_date > %s "
+            "except select instrument_id::text from lab.membership", (LAB_FROM,)
+        ).fetchall() if r[0]}
+    refs = lab_refs(lab_conn, sorted(ids))
     missing: list[str] = []
     held: set[str] = set()
     rows = 0

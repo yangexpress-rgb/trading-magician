@@ -800,6 +800,17 @@ needed for a change.
 - **Still downloaded by the companion:** the day's bars after the close, the 20:15 second read, the
   whole history after a dividend, and first downloads.
 
+**The member list (N902, ADR 0229).** With the copy on, Pattern Lab can read the corrected index list:
+
+```sh
+tm-companion lab-bars members status      # which list, and what the two differ in
+tm-companion lab-bars members corrected   # every day is ranked again at the next lab pass
+tm-companion lab-bars members held        # back
+```
+
+Only discovery runs, ranks and Pattern Lab's checks read it (`lab.pattern_membership`); the outlook stays
+on `lab.membership`. A company only the corrected list names has all its bars from the store.
+
 The check afterwards, on two copies of the companion's database (before and after), on the line of
 `docs/tolerances.md`; it reads only:
 
