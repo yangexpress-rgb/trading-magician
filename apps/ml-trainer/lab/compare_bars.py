@@ -1,10 +1,12 @@
 """A discovery run's inputs before and after a change of the daily bars (N896, ADR 0227).
 
-    python -m lab.compare_bars --old OLD_DSN --new NEW_DSN --run-id RUN [--new-run-id COPY] [--search] [--out FILE]
+    python -m lab.compare_bars --old OLD_DSN --new NEW_DSN --run-id RUN [--new-run-id COPY]
+        [--old-run-id COPY] [--search] [--out FILE]
 
 ``--old`` and ``--new`` are two copies of the companion's research database, the second after the store's
 bars were copied into it. ``--run-id`` is a stored run (Run 8) in both; ``--new-run-id`` the same run labelled
-again in the new one (labels are a run's own rows, so a stored run's are never touched). Reads only.
+again in the new one (labels are a run's own rows, so a stored run's are never touched).
+``--old-run-id`` is the run labelled again in the old one too: the stored labels can rest on older bars still. Reads only.
 
 T3 for a discovery run across a change of bars (the reviewer, 2026-12-26 NY; docs/tolerances.md). Gated:
 
@@ -271,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--new", default=os.environ.get("TM_COMPARE_NEW"))
     p.add_argument("--run-id", required=True)
     p.add_argument("--new-run-id")
+    p.add_argument("--old-run-id", help="the old copy's labels to compare, where the run was labelled again there too")
     p.add_argument("--search", action="store_true", help="run the search again on the new data")
     p.add_argument("--out")
     a = p.parse_args(argv)
@@ -286,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
         spec = load_spec(old, a.run_id)
         obj = spec["objective"]
         out: dict[str, Any] = {"features": compare_features(old, new, obj["searchFrom"], obj["searchTo"]),
-                               "labels": compare_labels(old, new, a.run_id, new_run)}
+                               "labels": compare_labels(old, new, a.old_run_id or a.run_id, new_run)}
         f, lab = out["features"], out["labels"]
         f["verdict"] = verdict("feature values", f["values"], f["beyond"], f["by_cause"], t["discoveryChangedFeatureShare"])
         lab["verdict"] = verdict("labels", lab["labels"], lab["differ"], lab["by_cause"], t["discoveryChangedLabelShare"])
