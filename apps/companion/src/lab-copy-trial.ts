@@ -14,7 +14,7 @@
  */
 import postgres from 'postgres';
 import type { LabObjective } from '@tm/domain';
-import { runLabPass } from './lab';
+import { LAB_SCHEMA, runLabPass } from './lab';
 import { storeLayOut } from './lab-copy';
 import { labelRun } from './lab-labels';
 import { runProcess, TRAINER_DIR } from './python';
@@ -60,6 +60,8 @@ async function digest(url: string): Promise<void> {
 }
 
 async function passes(sql: postgres.Sql, on: boolean): Promise<void> {
+  // As the companion does when it starts: a clone may be of an older version's database.
+  for (const statement of LAB_SCHEMA) await sql.unsafe(statement);
   const accept = (flag('--accept') ?? '').split(',').filter(Boolean);
   const none = async () => {
     throw new Error('the trial has no cloud: something asked for a download');
