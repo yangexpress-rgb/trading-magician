@@ -28,7 +28,7 @@ create table lab.feature (instrument_id uuid, bar_size text, version int, day da
 create table lab.feature_rank (like lab.feature);
 create table lab.market (bar_size text, version int, day date, v real[]);
 create table lab.label (run_id text, instrument_id uuid, day date, exit_day date, ret float8, win boolean);
-create table lab.bar_prior (instrument_id uuid, bar_size text, day date, cause text);
+create table lab.bar_prior (instrument_id uuid, bar_size text, day date, cause text, before float8[], after float8[]);
 """
 
 
@@ -105,10 +105,21 @@ def test_differences_are_put_down_to_the_bars_they_rest_on() -> None:
             assert (labels["labels"], labels["differ"], labels["returns_beyond"]) == (6, 1, 2)
             assert labels["by_cause"]["other"] == 1 and labels["by_cause"]["unexplained"] == 0
             # A company's corrected history covers its other price changes.
-            both = cb.Corrections([(A, dt.date(2023, 3, 1), "other"), (A, dt.date(2020, 3, 1), "company")])
+            both = cb.Corrections([(A, dt.date(2023, 3, 1), "other", False, False), (A, dt.date(2020, 3, 1), "company", False, True)])
             day = np.array([dt.date(2023, 3, 1).toordinal()])
             assert cb.CAUSES[both.between(A, day, day)[0]] == "company"
-            assert cb.Corrections([(A, dt.date(2023, 3, 1), "volume")]).between(A, np.array([0]), np.array([1]))[0] == cb.UNEXPLAINED
+            # An RSI remembers bars from before a year's reach: a corrected company's reach it, another cause's don't.
+            late = day + 3000
+            assert both.between(A, late - cb.REACH_DAYS, late)[0] == cb.UNEXPLAINED
+            assert cb.CAUSES[both.between(A, late - cb.REACH_DAYS, late, company_since=0)[0]] == "company"
+            assert cb.Corrections([(A, dt.date(2023, 3, 1), "volume", True, False)]).between(A, day, day)[0] == cb.UNEXPLAINED
+            # A bar with a high and a volume corrected: what reads volume rests on the volume, the rest on the price.
+            mixed = cb.Corrections([(A, dt.date(2023, 3, 1), "other", True, False)])
+            assert [cb.CAUSES[mixed.between(A, day, day, volume=v)[0]] for v in (False, True)] == ["other", "volume"]
+            high = cb.Corrections([(A, dt.date(2023, 3, 1), "other", False, False)])
+            assert high.between(A, day, day, volume=True)[0] == cb.UNEXPLAINED
+            closed = cb.Corrections([(A, dt.date(2023, 3, 1), "other", True, True)])
+            assert cb.CAUSES[closed.between(A, day, day, volume=True)[0]] == "other"
     finally:
         with psycopg.connect(URL, autocommit=True) as owner:
             for n in names:

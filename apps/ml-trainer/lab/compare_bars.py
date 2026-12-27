@@ -16,7 +16,8 @@ T3 for a discovery run across a change of bars (the reviewer, 2026-12-26 NY; doc
 A share below 99.9% still passes when the store's corrections explain the whole shortfall: every value that
 differs is put down to the copied bars it rests on (``lab.bar_prior``), by cause. Three causes explain it: a
 corrected company's bars, a volume correction (for a column that reads volume) and a dividend re-adjustment.
-Another price correction is counted apart and explains nothing by itself; so is what rests on no copied bar. Reported, not gated: the share of trials equal, the fingerprint, and exact yes or no.
+Another price correction is counted apart and explains nothing by itself; so is what rests on no copied bar.
+Reported, not gated: the share of trials equal, the fingerprint, and exact yes or no.
 """
 
 from __future__ import annotations
@@ -38,10 +39,12 @@ from .tolerances import settings as tolerance_settings
 
 #: A difference is put down to the first of these its bars show; "other" is not among the causes that explain it.
 CAUSES = ("other", "company", "volume", "readjustment")
-VOLUME = CAUSES.index("volume")
 #: How far back a feature reads: a year of sessions, with room.
 REACH_DAYS = 400
 UNEXPLAINED = len(CAUSES)
+#: Each replaced bar with its cause; for another price correction also whether its volume and its close moved.
+PRIOR = ("select instrument_id::text, day, cause, before[5] is distinct from after[5], before[4] is distinct from after[4] "
+         "from lab.bar_prior where bar_size = '1d' and cause <> 'new'")
 
 
 def differ(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -60,27 +63,40 @@ def differ(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 class Corrections:
     """The days whose bars a copy replaced, per instrument and cause. Every price change of a stock whose own
-    history was corrected is that company's."""
+    history was corrected is that company's.
 
-    def __init__(self, rows: list[tuple[str, dt.date, str]]):
-        self.days: dict[str, list[np.ndarray]] = {}
-        by: dict[tuple[str, str], set[int]] = {}
-        companies = {inst for inst, _, cause in rows if cause == "company"}
-        for inst, day, cause in rows:
+    A day of another price correction can carry a volume correction too. A column that reads volume rests on that
+    one, and on the price only where the close moved (dollar volume reads no other price)."""
+
+    def __init__(self, rows: list[tuple[str, dt.date, str, bool, bool]]):
+        prices: dict[tuple[str, str], set[int]] = {}
+        volumes: dict[tuple[str, str], set[int]] = {}
+        companies = {inst for inst, _, cause, _, _ in rows if cause == "company"}
+        for inst, day, cause, volume, close in rows:
             named = "company" if cause == "other" and inst in companies else cause
-            by.setdefault((inst, named), set()).add(day.toordinal())
-        for inst in {i for i, _ in by}:
-            self.days[inst] = [np.array(sorted(by.get((inst, c), ())), dtype=np.int64) for c in CAUSES]
+            at = day.toordinal()
+            if named != "volume":
+                prices.setdefault((inst, named), set()).add(at)
+            if named != "other" or close:
+                volumes.setdefault((inst, named), set()).add(at)
+            if named == "other" and volume:
+                volumes.setdefault((inst, "volume"), set()).add(at)
+        self.days = [
+            {inst: [np.array(sorted(by.get((inst, c), ())), dtype=np.int64) for c in CAUSES] for inst in {i for i, _ in by}}
+            for by in (prices, volumes)
+        ]
 
-    def between(self, inst: str, first: np.ndarray, last: np.ndarray, volume: bool = False) -> np.ndarray:
+    def between(self, inst: str, first: np.ndarray, last: np.ndarray, volume: bool = False, company_since: int | None = None) -> np.ndarray:
         """Per row the first cause with a corrected day in [first, last]; UNEXPLAINED where there is none. A
-        volume correction counts only for what reads volume."""
+        volume correction counts only for what reads volume. ``company_since`` lets a corrected company's bars
+        reach further: some features (RSI) remember a stock's whole history."""
         out = np.full(len(first), UNEXPLAINED)
+        held = self.days[int(volume)].get(inst)
+        if held is None:
+            return out
         for c in reversed(range(len(CAUSES))):
-            if c == VOLUME and not volume:
-                continue
-            days = self.days.get(inst, [np.zeros(0, np.int64)] * len(CAUSES))[c]
-            hit = np.searchsorted(days, last, "right") > np.searchsorted(days, first, "left")
+            since = np.full(len(first), company_since) if company_since is not None and CAUSES[c] == "company" else first
+            hit = np.searchsorted(held[c], last, "right") > np.searchsorted(held[c], since, "left")
             out[hit] = c
         return out
 
@@ -115,7 +131,7 @@ def compare_features(old: Any, new: Any, first: str, last: str) -> dict[str, Any
     market = [k for k, kind in manifest if kind == "market"]
     under = np.array([own.index(k.split(":", 1)[1]) for k in rank], dtype=np.int64)
     reads_volume = np.array(["rel_vol" in k or "dollar_vol" in k for k in own + rank])
-    fixes = Corrections(new.execute("select instrument_id::text, day, cause from lab.bar_prior where bar_size = '1d' and cause <> 'new'").fetchall())
+    fixes = Corrections(new.execute(PRIOR).fetchall())
     context = [r[0] for r in new.execute(
         "select instrument_id::text from lab.context_symbol union select id::text from companion.instrument where symbol in ('SPY', 'QQQ', 'VIX')"
     ).fetchall()]
@@ -144,7 +160,7 @@ def compare_features(old: Any, new: Any, first: str, last: str) -> dict[str, Any
         for i in np.unique(inst[off.any(axis=1)]):
             m = inst == i
             for v in (0, 1):
-                why[v, m] = fixes.between(i, day[m] - REACH_DAYS, day[m], volume=bool(v))
+                why[v, m] = fixes.between(i, day[m] - REACH_DAYS, day[m], volume=bool(v), company_since=0)
         cause = why[reads_volume.astype(int)].T
         # A rank rests on the day's members: on those whose own value moved, or who joined or left the day.
         joined = {d for _, d in set(at_old) ^ set(at_new)}
@@ -191,7 +207,7 @@ def compare_labels(old: Any, new: Any, run_id: str, new_run_id: str) -> dict[str
             "and p.from_date <= l.day and (p.to_date is null or l.day < p.to_date))", (run, GROUP)).fetchall()}
 
     a, b = read(old, run_id), read(new, new_run_id)
-    fixes = Corrections(new.execute("select instrument_id::text, day, cause from lab.bar_prior where bar_size = '1d' and cause <> 'new'").fetchall())
+    fixes = Corrections(new.execute(PRIOR).fetchall())
     shared = a.keys() & b.keys()
     off = [k for k in shared if a[k][0] != b[k][0] or a[k][2] != b[k][2]]
     causes = np.zeros(len(CAUSES) + 1, dtype=np.int64)
