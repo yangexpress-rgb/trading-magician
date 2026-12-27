@@ -26,6 +26,7 @@ Change a number there and every command uses it; each report prints the rule it 
 | T2    | trades                                    | at most 2% differ (one always allowed); a trade differs when its stock, entry day, exit day or shares differ; fill prices within T1 are the same |
 | T3    | an outlook probability                    | within 0.5 points and on the same side of 50%                                                                                                    |
 | T3    | a discovery run (Run 8)                   | at least 99.9% of trials equal, and the same rules hold up                                                                                       |
+| T3    | a discovery run across a change of bars   | at least 99.9% of feature values within T3 and 99.9% of labels equal, and the same rules hold up (amendment below)                               |
 | T3    | a feature value                           | within 0.1%, or within 0.000001 near zero                                                                                                        |
 | T3    | a model score (AUC, accuracy)             | within 0.005                                                                                                                                     |
 
@@ -76,14 +77,35 @@ part in a million and its four of five reruns; the owner's earlier exceptions (t
   a stock's days). Another company's prices still stop at once.
 - **Discovery runs on data that differ.** "99.9% of trials equal" fits a rerun on the same data
   (code or machine changed). With every input moved by one part in a million, only 4 to 12 of Run 8's
-  20 shown rules came back in each of five reruns (Pattern Lab thread), so a dividend re-base within
-  T1 would always stop. Proposed for such runs: labels at least 99.9% equal, and every rule that holds
-  up on one side has one on the other that holds up and shares at least half of the larger rule's
-  trades (`rules_match`, the measure of `shared`); the tries are reported, not judged. Built as the
-  rule check of `lab.stability --change 0`; a gate for runs on changed data waits for a use.
+  20 shown rules came back in each of five reruns, so it can't tell a fault from noise when the bars
+  change. Settled by the amendment below.
 - **Outlook refits.** T3's 0.5 points fits two runs on the same bars, not a refit after histories
   were read again: such a refit moved the shown model by up to 2.94 points and a candidate by up to
   4.71 with no correction at all, while the baselines moved 0.00. A live outlook run does no refit,
   so no install gate is affected. Refits are reported with the control's own move, not gated.
 - **Feature checks near zero.** T3's 0.000001 near zero is stricter than the lab check's own 1e-5;
   the app-parity check takes whichever passes, so nothing that passed before stops now.
+
+## Amendment: a discovery run across a change of bars (the reviewer, 2026-12-26)
+
+For a discovery run compared across a change of bars (Run 8 when Pattern Lab's bars moved to the
+market store, N896, and any later one), fixed before any result existed:
+
+- **Gated:** (a) features within T3 (0.1%, or 0.000001 near zero) in at least 99.9% of values;
+  (b) labels equal in at least 99.9%; (c) the same rules hold up, which is none for Run 8.
+- **Reported, not gated:** the share of trials equal, the fingerprint, and exact yes or no.
+- **Reason:** the stability runs showed that a change of 1e-6 already alters which rules the search
+  tries, so trial equality can't tell a fault from noise.
+- **When the store's own corrections cause the shortfall** (volume corrections, corrected companies'
+  bars, dividend re-adjustments) and explain all of it, the switch stays on. It goes back only for
+  differences left unexplained once those causes are counted. The report gives the shortfall by
+  cause either way.
+
+How it is counted (`python -m lab.compare_bars`): every value of all 84 columns, ranks and market
+context included, over the member-days both sides hold in the run's search period; a label is equal
+with the same win or loss and the same exit day. A value that differs is put down to the replaced
+bars it rests on (`lab.bar_prior`): the stock's own in the 400 days before, for a rank those of the
+day's members, for a label those up to its exit. A volume correction explains only what reads volume;
+a stock whose own history was corrected (another company's days, days it lacked) explains all its
+price changes. A price corrected for another reason is counted apart and does not explain the
+shortfall by itself, and what rests on no replaced bar is unexplained.
