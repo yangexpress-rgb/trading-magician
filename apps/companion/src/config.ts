@@ -30,6 +30,8 @@ export const CompanionConfig = z.object({
   barStoreModule: z.string().min(1).optional(),
   /** N868: back tests side by side (`tm-companion backtest-slots`). Absent: worked out. */
   backtestSlots: z.number().int().min(1).max(12).optional(),
+  /** N906: discovery runs side by side. Absent: worked out from the cores and memory. */
+  labRunSlots: z.number().int().min(1).max(8).optional(),
   /** The owner's free FRED key (`lab-index fred-key`, read hidden); never printed or logged. */
   fredApiKey: z
     .string()
@@ -78,6 +80,7 @@ export function newConfig(
     ...(existing?.mlBackupDir ? { mlBackupDir: existing.mlBackupDir } : {}),
     ...(existing?.barStoreModule ? { barStoreModule: existing.barStoreModule } : {}),
     ...(existing?.backtestSlots ? { backtestSlots: existing.backtestSlots } : {}),
+    ...(existing?.labRunSlots ? { labRunSlots: existing.labRunSlots } : {}),
   };
 }
 

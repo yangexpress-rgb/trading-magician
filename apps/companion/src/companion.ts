@@ -16,7 +16,7 @@ import { readLabCopy, storeLayOut, type LabCopyJob } from './lab-copy';
 import { exportMlParquet, type MlExport } from './lab-ml';
 import { mlSummaryFile, refreshMlSummary, type MlSummaryJob } from './lab-summary';
 import { join } from 'node:path';
-import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
+import { LabRuns, labRunSlots, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
 import { fetchIndexSeries } from './lab-index';
@@ -422,6 +422,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
         : undefined;
     const labRuns = new LabRuns(store.sql, client, cloud, labExecutor, {
       log: options.log,
+      slots: labRunSlots(options.config.labRunSlots),
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
     });
     // The index outlook's clock (reading 30) runs beside the job loop: a long job there must

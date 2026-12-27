@@ -9,12 +9,12 @@ import {
   LabRunStatePush,
   type LabRunSpec,
 } from '@tm/domain';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CompanionClient } from '../src/api';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA, rankMembers } from '../src/lab';
 import { LabRunWaits } from '../src/lab-ready';
-import { LabRuns, noEngine, type LabRunExecutor } from '../src/lab-runs';
+import { LabRuns, labRunSlots, noEngine, type LabRunExecutor } from '../src/lab-runs';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
 
@@ -147,6 +147,46 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     >`select status from lab.run where id = ${ids(2)}`;
     expect(row?.status).toBe('cancelled');
     expect(runs.running).toBeUndefined();
+  });
+
+  it('runs side by side up to its slots, in run order, and starts the next as one ends (N906)', async () => {
+    pushes.length = 0;
+    const gates = new Map<string, () => void>();
+    const began: string[] = [];
+    const executor: LabRunExecutor = async (spec) => {
+      began.push(spec.id);
+      await new Promise<void>((r) => gates.set(spec.id, r));
+    };
+    answer = { host: true, runs: [spec(52), spec(50), spec(51)], cancelled: [], openings: [] };
+    const runs = new LabRuns(store.sql, client, cloud, executor, { slots: 2 });
+    const out = await runs.pass();
+    expect(out).toMatchObject({ received: 3, running: ids(50), started: ids(50) });
+    expect(out).toMatchObject({ alongside: [ids(51)], alsoStarted: [ids(51)] });
+    expect(runs.runningIds).toEqual([ids(50), ids(51)]);
+    await vi.waitFor(() => expect(gates.size).toBe(2));
+    // Full: a pass starts nothing more.
+    answer = { host: true, runs: [], cancelled: [], openings: [] };
+    expect(await runs.pass()).toMatchObject({ started: null });
+    // As one ends, the next already received starts at once, without waiting for a pass.
+    gates.get(ids(51))?.();
+    await vi.waitFor(() => expect(runs.runningIds).toEqual([ids(50), ids(52)]));
+    await vi.waitFor(() => expect(gates.size).toBe(3));
+    gates.get(ids(50))?.();
+    gates.get(ids(52))?.();
+    await runs.settle();
+    expect(began).toEqual([ids(50), ids(51), ids(52)]);
+    const rows = await store.sql<{ status: string }[]>`
+      select status from lab.run where id in ${store.sql([ids(50), ids(51), ids(52)])}`;
+    expect(rows.map((r) => r.status)).toEqual(['done', 'done', 'done']);
+    expect(runs.running).toBeUndefined();
+  });
+
+  it('works out its slots from the computer, or takes the number set (N906)', () => {
+    expect(labRunSlots(undefined, { cores: 18, memoryBytes: 64 * 1024 ** 3 })).toBe(4);
+    expect(labRunSlots(undefined, { cores: 8, memoryBytes: 16 * 1024 ** 3 })).toBe(1);
+    expect(labRunSlots(undefined, { cores: 2, memoryBytes: 8 * 1024 ** 3 })).toBe(1);
+    expect(labRunSlots(6)).toBe(6);
+    expect(labRunSlots(20)).toBe(8);
   });
 
   it('holds a run while features or ranks are worked out again, says why, then starts it (N842)', async () => {
