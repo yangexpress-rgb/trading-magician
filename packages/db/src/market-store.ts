@@ -1,14 +1,19 @@
 import {
+  formatDateTime,
   MARKET_STORE_COVERAGE_KEEP,
   MarketStoreCoveragePush,
+  NYSE_ZONE,
+  storeNightDue,
   type MarketStoreActivity,
   type MarketStoreDatasetCoverage,
   type MarketStorePriceCheck,
 } from '@tm/domain';
-import { and, desc, eq, ne, notInArray, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { evaluateRules } from './alert-rules';
-import type { Transaction } from './client';
-import { marketStoreCoverage, researchCompanions } from './schema';
+import type { Database, Transaction } from './client';
+import { sharedFeedOwner } from './feed-sharing';
+import { alertRules, executionIncidents, marketStoreCoverage, researchCompanions } from './schema';
+import { withTenant } from './tenant';
 
 /**
  * The Mac Studio market-data store's coverage summaries (ADR 0223, spec rule
@@ -127,6 +132,81 @@ async function judgePrices(
     { onlySupplied: true },
   );
   return judged.map((j) => j.band).join(',') || undefined;
+}
+
+const nyTime = (at: Date) =>
+  formatDateTime(
+    at,
+    { timeZone: NYSE_ZONE, locale: 'en-US' },
+    { dateStyle: 'medium', timeStyle: 'short' },
+  );
+
+export interface StoreUpdateWatch {
+  late: boolean;
+  /** When the last finished nightly update made its price check. */
+  finishedAt: string | null;
+  dataThrough: string | null;
+}
+
+/**
+ * Whether last night's update of the store has finished (N892), looked at each minute: from 6 AM
+ * New York of a trading day the admin is told once if it has not, and once when it has.
+ *
+ * The sign is the price check's own time. Only a nightly update that ends well keeps one, near its
+ * end; the store's day alone is no sign, since a download that ends after a broken update reports
+ * the newest day it finds. Undefined while no store has reported a price check.
+ */
+export async function checkStoreUpdate(
+  core: Database,
+  now: Date,
+): Promise<StoreUpdateWatch | undefined> {
+  const owner = await core.transaction((tx) => sharedFeedOwner(tx));
+  if (!owner) return undefined;
+  return withTenant(core, { userId: owner }, async (tx) => {
+    const [last] = await tx
+      .select({
+        checkedAt: sql<string | null>`${marketStoreCoverage.payload}->'prices'->>'checkedAt'`,
+        dataThrough: marketStoreCoverage.dataThrough,
+      })
+      .from(marketStoreCoverage)
+      .orderBy(desc(marketStoreCoverage.receivedAt), desc(marketStoreCoverage.appliedAt))
+      .limit(1);
+    if (!last?.checkedAt) return undefined;
+    const night = storeNightDue(now);
+    const finished = new Date(last.checkedAt);
+    const late =
+      finished.getTime() < Date.parse(night.from) || (last.dataThrough ?? '') < night.through;
+    const seen = { late, finishedAt: last.checkedAt, dataThrough: last.dataThrough };
+    if (!late) {
+      // In time: only an incident already open is judged, to close it and say so.
+      const [open] = await tx
+        .select({ id: executionIncidents.id })
+        .from(executionIncidents)
+        .innerJoin(alertRules, eq(alertRules.id, executionIncidents.ruleId))
+        .where(and(eq(alertRules.key, 'store_update_late'), isNull(executionIncidents.resolvedAt)))
+        .limit(1);
+      if (!open) return seen;
+    }
+    await evaluateRules(
+      tx,
+      {
+        userId: owner,
+        scope: 'system',
+        subjectId: MARKET_STORE_SUBJECT,
+        label: 'The market data store',
+        link: '/admin/market-data-store',
+        readings: { store_update_late: late ? '1' : '0' },
+        detail:
+          `Last finished update: ${nyTime(finished)} New York, ` +
+          `prices through ${last.dataThrough ?? 'an unknown day'}` +
+          `${late ? `; needed through ${night.through}` : ''}.`,
+      },
+      'market_store',
+      now,
+      { onlySupplied: true },
+    );
+    return seen;
+  });
 }
 
 export interface MarketStoreDatasetView extends MarketStoreDatasetCoverage {

@@ -287,6 +287,11 @@ end was killed outright. Logs go to
 `~/Library/Application Support/Trading Magician Market Store/logs/`. `install.sh --remove`
 removes it.
 
+When no update from the night before has finished by 6:00 AM New York on a trading day, or it lacks the
+last session's prices, the app tells the admin once (rule "Market store update not finished", N892), and
+once more when it has finished. The app goes by the price check in the store's report, so an update that
+finished but could not reach the app counts as not finished: `coverage --send` sends the report again.
+
 ### 6. Exports and the deletion drill
 
 ```sh
