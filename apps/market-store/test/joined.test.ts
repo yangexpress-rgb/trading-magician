@@ -168,7 +168,10 @@ const ctx = (): RunContext => ({
         toDate: null,
       },
     ],
-    labTickers: [{ symbol: 'COG', assetClass: 'stock' }],
+    labTickers: [
+      { symbol: 'COG', assetClass: 'stock' },
+      { symbol: 'LB', assetClass: 'stock' },
+    ],
   },
   now: () => now,
   log: () => {},
@@ -261,6 +264,33 @@ describe.skipIf(!server)('a company under two tickers gets its own days (N880)',
     expect(minutes).toHaveLength(daily.length - 1);
     expect(minutes[0]![1]).toBe(21.1);
     expect((await days()).ranges).toEqual([]);
+  });
+
+  it('gives a ticker’s former company its own days under that ticker (N910)', async () => {
+    const id = async () =>
+      (
+        await sql<{ id: string }[]>`
+          SELECT instrument_id AS id FROM store.instrument WHERE symbol = 'LB' AND ticker_of IS NULL`
+      )[0]!.id;
+    const holder = await id();
+    await sql`INSERT INTO store.bar_1d_raw
+      SELECT (jsonb_populate_record(b, jsonb_build_object('instrument_id', ${holder}::bigint))).*
+        FROM store.bar_1d_raw b JOIN store.instrument i USING (instrument_id) WHERE i.symbol = 'SPY'`;
+    const r = await applySources(ctx(), ['LB']);
+    expect(r.companies[0]!.moved).toEqual({
+      symbol: 'LB',
+      dailyBars: tradingDays(FROM, TO).length,
+    });
+    expect(await id()).toBe(holder);
+    const former = await sql`
+      SELECT i.symbol, i.ticker_of AS holder, i.ticker_until::text AS until, i.in_scope AS scope,
+             count(*)::int AS n
+        FROM store.instrument i JOIN store.bar_1d_raw b USING (instrument_id)
+       WHERE i.symbol = 'LB' GROUP BY i.instrument_id`;
+    expect([...former]).toEqual([
+      { symbol: 'LB', holder, until: '2024-06-27', scope: false, n: tradingDays(FROM, TO).length },
+    ]);
+    expect((await applySources(ctx(), ['LB'])).companies[0]!.moved).toBeNull();
   });
 
   it('run again, and after a night’s update, nothing moves', async () => {
