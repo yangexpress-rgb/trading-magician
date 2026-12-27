@@ -78,9 +78,10 @@ describe.skipIf(!server)('the store’s own prices (N917)', () => {
         symbol,
         d: day,
         close_prints: sql.json([
-          { c: '6', p: p + 5, s: 3, x: 'P' },
+          // Another exchange's larger print prices nothing.
+          { c: 'M', p: p + 5, s: 9000, x: 'P' },
           { c: '6', p, s: 5000, x: 'N' },
-          { c: 'M', p: other, s: 5000, x: 'P' },
+          { c: 'M', p: other, s: 5000, x: 'N' },
           { c: '1', p: 99, s: 9000, x: 'N' },
         ]),
         ...tag,

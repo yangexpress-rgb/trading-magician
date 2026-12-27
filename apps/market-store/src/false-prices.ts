@@ -1,5 +1,5 @@
 import { DOUBLED_DIVIDENDS } from '@tm/alpaca';
-import type { MarketStorePriceCheck } from '@tm/domain';
+import { addDays, type MarketStorePriceCheck } from '@tm/domain';
 import type { Sql } from './db';
 import { jumps } from './jumps';
 import { earlyCloses, monthsOf } from './minute-days';
@@ -36,8 +36,11 @@ export interface PriceDayFigures {
   h: number;
   l: number;
   c: number;
-  /** The exchange's closing print, null where there is none. */
+  /** The listing exchange's closing print, null where there is none. */
   print: number | null;
+  /** The highest and lowest closing print of any exchange. */
+  topPrint?: number | null;
+  bottomPrint?: number | null;
   /** The last regular minute's close. */
   last: number | null;
   /** The range of every minute of the day, the hours before and after included. */
@@ -62,8 +65,8 @@ export function falseOn(d: PriceDayFigures): { kind: 'close' | 'high' | 'low'; o
   )
     out.push({ kind: 'close', off: six(d.c / d.print) });
   if (d.minutes >= RANGE_MINUTES) {
-    const top = Math.max(d.top, d.print ?? 0);
-    const bottom = Math.min(d.bottom, d.print ?? Infinity);
+    const top = Math.max(d.top, d.topPrint ?? d.print ?? 0);
+    const bottom = Math.min(d.bottom, d.bottomPrint ?? d.print ?? Infinity);
     if (d.h / top > 1 + RANGE_OFF) out.push({ kind: 'high', off: six(d.h / top) });
     if (bottom / d.l > 1 + RANGE_OFF) out.push({ kind: 'low', off: six(bottom / d.l) });
   }
@@ -87,6 +90,8 @@ export function paidAgain(d: {
   return more > AGAIN * taken(d.again) ? six(d.again.reduce((sum, x) => sum + x, 0)) : null;
 }
 
+/** Days before the first one that also tell where a stock is listed. */
+const HOME_DAYS = 90;
 const AT_ONCE = 4;
 
 export async function falsePrices(
@@ -104,6 +109,26 @@ export async function falsePrices(
   // What was set apart when a company's days were joined is read by nobody (sources --apply).
   const read = sql`(i.in_scope OR i.ticker_of IS NOT NULL)`;
   const found: FalsePrice[] = [];
+
+  // The closing print is the listing exchange's own: the one that prints condition 6 for the stock in
+  // the month, else in the days asked for with the quarter before (Nasdaq's codes T and Q are one).
+  // Another exchange's can be larger on a thin stock and prices nothing: Arca's 200 shares of ABX on
+  // 2023-07-19 against Nasdaq's 101. A stock that no exchange prints a 6 for is right when its close
+  // is any exchange's print.
+  const prints = (days: ReturnType<typeof sql>) => sql`
+    SELECT u.instrument_id, u.day, x->>'c' AS c, (x->>'p')::numeric AS p, (x->>'s')::numeric AS s,
+           CASE x->>'x' WHEN 'T' THEN 'Q' ELSE x->>'x' END AS x
+      FROM store.auction_1d_raw u,
+           jsonb_array_elements(CASE WHEN jsonb_typeof(u.close_prints) = 'array'
+                                     THEN u.close_prints ELSE '[]'::jsonb END) x
+     WHERE ${days} ${only} AND x->>'c' IN ('6', 'M') AND (x->>'p')::numeric > 0`;
+  const homes = (from: ReturnType<typeof sql>) => sql`
+    SELECT instrument_id, mode() WITHIN GROUP (ORDER BY x) AS x
+      FROM ${from} WHERE c = '6' GROUP BY instrument_id`;
+  const home = await sql<{ id: string; x: string }[]>`
+    SELECT instrument_id AS id, x FROM (${homes(
+      sql`(${prints(sql`day >= ${addDays(input.from, -HOME_DAYS)} AND day <= ${input.to}`)}) p`,
+    )}) h`;
 
   const month = async ([from, before]: [string, string]) => {
     // A New York day's minutes end by 01:00 UTC of the next.
@@ -123,21 +148,28 @@ export async function falsePrices(
                count(*) FILTER (WHERE regular)::int AS minutes,
                (array_agg(c ORDER BY ts DESC) FILTER (WHERE regular))[1] AS last
           FROM r GROUP BY instrument_id, day
+      ), p AS (${prints(sql`day >= ${from} AND day < ${before}`)}), home AS (
+        SELECT instrument_id, coalesce(m.x, w.x) AS x
+          FROM (${homes(sql`p`)}) m
+          FULL JOIN unnest(${home.map((r) => r.id)}::bigint[], ${home.map((r) => r.x)}::text[])
+                 AS w (instrument_id, x) USING (instrument_id)
+      ), q AS (
+        SELECT p.instrument_id, p.day, max(p.p) AS top, min(p.p) AS bottom,
+               (array_agg(p.p ORDER BY (h.x IS NOT NULL AND p.x = h.x) DESC,
+                                       CASE WHEN h.x IS NULL THEN 0 ELSE p.s END DESC NULLS LAST,
+                                       abs(p.p - b.c::numeric)))[1] AS print
+          FROM p JOIN store.bar_1d_raw b ON b.instrument_id = p.instrument_id AND b.day = p.day
+          LEFT JOIN home h ON h.instrument_id = p.instrument_id
+         GROUP BY p.instrument_id, p.day
       )
       SELECT i.symbol, b.day::text AS day, ${member(sql`b.day`)} AS member,
              b.o::float8 AS o, b.h::float8 AS h, b.l::float8 AS l, b.c::float8 AS c,
              a.top::float8 AS top, a.bottom::float8 AS bottom, a.minutes, a.last::float8 AS last,
-             (SELECT (x->>'p')::float8 FROM jsonb_array_elements(
-                       CASE WHEN jsonb_typeof(u.close_prints) = 'array' THEN u.close_prints
-                            ELSE '[]'::jsonb END) x
-               WHERE x->>'c' IN ('6', 'M') AND (x->>'p')::float8 > 0
-               -- Prints of one size: the daily close is right when any of them made it.
-               ORDER BY (x->>'s')::numeric DESC NULLS LAST, abs((x->>'p')::numeric - b.c::numeric)
-               LIMIT 1) AS print
+             q.print::float8 AS print, q.top::float8 AS "topPrint", q.bottom::float8 AS "bottomPrint"
         FROM a
         JOIN store.bar_1d_raw b ON b.instrument_id = a.instrument_id AND b.day = a.day
         JOIN store.instrument i ON i.instrument_id = a.instrument_id
-        LEFT JOIN store.auction_1d_raw u ON u.instrument_id = a.instrument_id AND u.day = a.day
+        LEFT JOIN q ON q.instrument_id = a.instrument_id AND q.day = a.day
        WHERE b.day >= ${from} AND b.day < ${before} AND b.day <= ${input.to}
          AND b.v > 0 AND b.l > 0 AND b.c > 0 AND ${read}`;
     for (const r of rows)
