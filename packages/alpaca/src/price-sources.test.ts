@@ -341,7 +341,7 @@ describe('each company under its own symbol (N880)', () => {
     expect(asked[0]).toMatchObject({ symbols: 'SPY' });
   });
 
-  it('takes a stray print off a daily bar in every adjustment, and off nothing else (N912)', async () => {
+  it('takes a stray print off a daily bar in every adjustment, and off nothing else (N915)', async () => {
     const bars = (f: number) => [
       { t: '2024-06-07T04:00:00Z', o: 100 * f, h: 180 * f, l: 99 * f, c: 101 * f, v: 5 },
       { t: '2024-06-10T04:00:00Z', o: 100 * f, h: 180 * f, l: 60 * f, c: 101 * f, v: 5 },

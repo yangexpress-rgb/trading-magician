@@ -21,7 +21,7 @@ import type { AlpacaBar } from './types';
  * the ticker's later owner did to them too. So adjusted bars are worked out here from the raw ones
  * and the company's own adjustment (`ownAdjustment`), rounded as Alpaca rounds.
  *
- * The daily bars that keep a print no minute of the day has get their high or low without it (N912).
+ * The daily bars that keep a print no minute of the day has get their high or low without it (N915).
  */
 
 type Query = Record<string, string | number | boolean | undefined>;

@@ -4,7 +4,7 @@ import { STRAY_PRINTS, strayPrintsOf, withoutStray } from './stray-prints';
 
 const cents = (x: number) => Math.round(x * 100) / 100;
 
-describe('daily highs and lows no trade of the day made (N912)', () => {
+describe('daily highs and lows no trade of the day made (N915)', () => {
   it('lists each side of a trading day once, from 5% on, by symbol and day', () => {
     const keys = STRAY_PRINTS.map(([s, d, side]) => `${s} ${d} ${side}`);
     expect(new Set(keys).size).toBe(keys.length);

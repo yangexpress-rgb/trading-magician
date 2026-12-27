@@ -575,7 +575,7 @@ async function servedDays(sql: Sql, id: number): Promise<ServedDay[]> {
 }
 
 /**
- * A price brought back from a stray print (N912) is worked out in each adjustment by itself, so the
+ * A price brought back from a stray print (N915) is worked out in each adjustment by itself, so the
  * two can be a cent off the day's factor. The open stands in for it where factors are read.
  */
 function withoutStrayFigures(d: ServedDay, symbol: string): ServedDay {
