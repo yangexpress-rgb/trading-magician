@@ -490,3 +490,36 @@ function sampleResult(runId: string): LabRunResult {
     dataset: { rows: 1_000, days: 500, features: 84, unpricedByYear: { '2017': 100 } },
   };
 }
+
+describe('New types of run wait for a host that knows them (N898, N899)', () => {
+  it('hands a named run only to a host that names its source', async () => {
+    const objective = {
+      ...LAB_DEFAULT_OBJECTIVE,
+      source: {
+        kind: 'named' as const,
+        rules: [[{ column: 'ret[n=1]', side: 'ge' as const, q: 0.9 }]],
+      },
+    };
+    const { runId } = await asUser(admin, (tx) =>
+      requestLabRun(tx, {
+        objective,
+        lockbox: { from: '2025-01-02', to: '2026-12-16' },
+        seed: 7,
+        trialCap: 50_000,
+        maxConditions: 3,
+      }),
+    );
+    const ids = async (knows?: { periods: string[]; sources: string[]; wins: string[] }) =>
+      (await labRunsForHost(t.worker.db, host, { benchmarks: true, knows })).runs;
+    // An older companion would drop the rules and run a daily search: it never gets the run.
+    expect((await ids()).map((r) => r.id)).not.toContain(runId);
+    const spec = (
+      await ids({
+        periods: ['day'],
+        sources: ['search', 'named'],
+        wins: ['triple_barrier', 'forward_return'],
+      })
+    ).find((r) => r.id === runId);
+    expect(spec?.objective.source).toEqual(objective.source);
+  });
+});

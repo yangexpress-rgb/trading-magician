@@ -4,6 +4,7 @@ import {
   LAB_RUN_STATUS_WORDS,
   labCostsLine,
   labDay,
+  labConditionLine,
   labObjectiveLine,
   labRunTypeLine,
   labRunStateLine,
@@ -112,6 +113,16 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
         <h2 className="section-title">Objective</h2>
         <ul className="space-y-1 text-sm">
           <li data-testid="lab-run-type">{labRunTypeLine(o)}.</li>
+          {o.source?.kind === 'named' && (
+            <li data-testid="lab-run-named">
+              Rules named, each tested in every year with cut points from the years before:
+              <ol className="ml-5 list-decimal">
+                {o.source.rules.map((rule, i) => (
+                  <li key={i}>{rule.map(labConditionLine).join(', and ')}</li>
+                ))}
+              </ol>
+            </li>
+          )}
           <li>{labObjectiveLine(o)}.</li>
           <li>{labCostsLine(o)}</li>
           <li>

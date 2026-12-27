@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { labColumns } from './library';
 import { labDay } from './status';
 
 /**
@@ -76,14 +77,56 @@ export const LAB_PERIOD_WORDS: Record<LabPeriod, string> = {
  * Where a fold's rules come from (common design v1 §3). Everything after the rules is shared:
  * test-year scoring, the shuffled control, the verdict, the stability gate and the lockbox.
  */
+/** The library's column keys (own, `xrank:` and `mkt:`), as the ML host's manifest names them. */
+const LAB_COLUMN_KEYS = new Set(labColumns().map((c) => c.key));
+/** The cut points a condition may use: tenths, as the engine's rule keys write them. */
+export const LAB_TENTHS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9] as const;
+
+/** One condition of a rule: a feature at or above (`ge`) or at or below (`le`) a training quantile. */
+export const LabCondition = z.object({
+  column: z.string().refine((c) => LAB_COLUMN_KEYS.has(c), {
+    message: 'Not a feature in the library',
+  }),
+  side: z.enum(['ge', 'le']),
+  q: z.number().refine((q) => (LAB_TENTHS as readonly number[]).includes(q), {
+    message: 'Use a tenth: 0.1 to 0.9',
+  }),
+});
+export type LabCondition = z.infer<typeof LabCondition>;
+
+/** A named rule: up to three conditions on different features, at least one on the stock itself. */
+export const LabNamedRule = z
+  .array(LabCondition)
+  .min(1)
+  .max(LAB_MAX_CONDITIONS)
+  .refine((r) => new Set(r.map((c) => c.column)).size === r.length, {
+    message: 'Each condition of a rule needs its own feature',
+  })
+  .refine((r) => r.some((c) => !c.column.startsWith('mkt:')), {
+    // A rule of market columns alone picks every stock on its days: its excess is zero.
+    message: 'A rule needs at least one condition on the stock itself',
+  });
+export type LabNamedRule = z.infer<typeof LabNamedRule>;
+/** Rules one named run may test (common design v1 §6). */
+export const LAB_MAX_NAMED_RULES = 10;
+
 export const LabSource = z.discriminatedUnion('kind', [
   /** Today's feature screen and beam search. */
   z.object({ kind: z.literal('search') }),
+  /**
+   * Rules the person names (N899): the same rules in every fold, thresholds from the fold's
+   * training rows, scored on every test year. The tries are the rules named.
+   */
+  z.object({
+    kind: z.literal('named'),
+    rules: z.array(LabNamedRule).min(1).max(LAB_MAX_NAMED_RULES),
+  }),
 ]);
 export type LabSource = z.infer<typeof LabSource>;
 export type LabSourceKind = LabSource['kind'];
 export const LAB_SOURCE_WORDS: Record<LabSourceKind, string> = {
   search: 'Search combinations',
+  named: 'Test rules I name',
 };
 
 export const LabObjective = z
@@ -131,6 +174,16 @@ export const LAB_DEFAULT_OBJECTIVE: LabObjective = {
   period: 'day',
   source: { kind: 'search' },
 };
+
+const COLUMN_LABELS = new Map(labColumns().map((c) => [c.key, c.label]));
+
+/** "Return over n bars (n 1) in the top 10%" (training quantile, per fold). */
+export function labConditionLine(c: LabCondition): string {
+  const label = COLUMN_LABELS.get(c.column) ?? c.column;
+  return c.side === 'ge'
+    ? `${label} in the top ${Math.round((1 - c.q) * 100)}%`
+    : `${label} in the bottom ${Math.round(c.q * 100)}%`;
+}
 
 /** The run's period, `day` when the objective predates N898. */
 export function labObjectivePeriod(o: Pick<LabObjective, 'period'>): LabPeriod {

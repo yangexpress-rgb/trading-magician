@@ -5,6 +5,8 @@ import {
   LAB_PERIODS,
   LAB_PERIOD_WORDS,
   LAB_RUNNING_PERIODS,
+  LAB_SOURCE_WORDS,
+  type LabSourceKind,
   LAB_SEARCH_FIRST_DAY,
   LAB_SEARCH_LAST_DAY,
   labDay,
@@ -12,6 +14,7 @@ import {
 import { Alert, Button, SelectField, TextField } from '@tm/ui';
 import { useActionState, useState } from 'react';
 import { requestRunAction, type RequestRunState } from '../actions';
+import { NamedRules } from './named-rules';
 
 const d = LAB_DEFAULT_OBJECTIVE;
 const tb = d.win.kind === 'triple_barrier' ? d.win : undefined;
@@ -31,6 +34,7 @@ export function RunForm({
 }) {
   const [state, action, pending] = useActionState<RequestRunState, FormData>(requestRunAction, {});
   const [kind, setKind] = useState<'triple_barrier' | 'forward_return'>('triple_barrier');
+  const [source, setSource] = useState<LabSourceKind>('search');
   const f = state.fields ?? {};
   return (
     <form action={action} className="space-y-6" data-testid="lab-run-form">
@@ -39,8 +43,18 @@ export function RunForm({
       <fieldset className="space-y-3">
         <legend className="section-title">Type of run</legend>
         <div className="grid gap-3 sm:grid-cols-2">
-          <SelectField label="Type" name="sourceKind" defaultValue="search" error={f.source}>
-            <option value="search">Search combinations</option>
+          <SelectField
+            label="Type"
+            name="sourceKind"
+            value={source}
+            onChange={(e) => setSource(e.target.value as LabSourceKind)}
+            error={f.source}
+          >
+            {(Object.keys(LAB_SOURCE_WORDS) as LabSourceKind[]).map((k) => (
+              <option key={k} value={k}>
+                {LAB_SOURCE_WORDS[k]}
+              </option>
+            ))}
           </SelectField>
           <SelectField label="Bar" name="period" defaultValue="day" error={f.period}>
             {LAB_PERIODS.map((p) => (
@@ -51,6 +65,7 @@ export function RunForm({
             ))}
           </SelectField>
         </div>
+        {source === 'named' && <NamedRules error={f.rules} />}
       </fieldset>
       <fieldset className="space-y-3">
         <legend className="section-title">What counts as a win</legend>

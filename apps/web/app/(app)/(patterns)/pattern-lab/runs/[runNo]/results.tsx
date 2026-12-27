@@ -184,6 +184,8 @@ export function RunResults({
 }) {
   const stable = result.features.filter((f) => f.stable);
   const oneYear = result.features.filter((f) => f.oneYear);
+  // Runs whose rules are not searched for (N898) have no feature screen.
+  const searched = (result.source ?? 'search') === 'search';
   return (
     <div className="space-y-3" data-testid="lab-run-results">
       <Card className="space-y-2">
@@ -195,15 +197,22 @@ export function RunResults({
             using only the years before it, then tested on that year.
           </li>
           <li>
-            {n(result.trials.search)} combinations tried ({n(result.trials.effective)} once alike
-            ones are grouped)
+            {n(result.trials.search)}{' '}
+            {searched ? 'combinations tried' : 'rules scored over the years'} (
+            {n(result.trials.effective)} once alike ones are grouped)
             {result.outOfSample
               ? `; ${n(result.outOfSample.tested)} candidates tested out of sample (${result.outOfSample.effective.toFixed(2)} once alike ones are grouped)`
               : ''}
             ; {result.control.runs ?? 1} control run{(result.control.runs ?? 1) === 1 ? '' : 's'}{' '}
             tried {n(result.trials.control)} on scrambled outcomes.
           </li>
-          <li>
+          {!searched && (
+            <li>
+              No feature screen in this type of run: its rules were scored as they came, with cut
+              points from the years before each test year.
+            </li>
+          )}
+          <li hidden={!searched}>
             Features the screen kept finding:{' '}
             {stable.length ? stable.map((f) => label(f.column)).join(', ') : 'none in most years'}.
             {oneYear.length > 0 &&
