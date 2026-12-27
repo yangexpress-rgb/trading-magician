@@ -2026,6 +2026,68 @@ async function labBarsMembers(args: string[], home: string): Promise<number> {
  * Where the ML and research readers take their daily bars from (`python -m lab.bars`, N866).
  * Neither database is written; `switch` writes the small settings file the readers look at.
  */
+/**
+ * Pattern Lab's hourly bars (N907): `build` lays them out from the Studio's market store,
+ * `status` says what is laid out. The companion must be running (its store is written).
+ */
+async function labHourly(args: string[], home: string): Promise<number> {
+  const what = args[0] ?? '';
+  if (what !== 'build' && what !== 'status') {
+    err(
+      'Usage: tm-companion lab-hourly build [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly status',
+    );
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be written. Nothing was started.');
+    return 3;
+  }
+  try {
+    const { buildHourly, hourlyStatus } = await import('./lab-hourly');
+    if (what === 'status') {
+      out(JSON.stringify(await hourlyStatus(store.sql)));
+      return 0;
+    }
+    const { barStoreModule, loadBarStore } = await import('./backtest-store');
+    const path = barStoreModule(config.barStoreModule);
+    if (!path) {
+      err('No market store module is set on this computer (`tm-companion backtest-store`).');
+      return 2;
+    }
+    const bars = await (await loadBarStore(path))();
+    try {
+      const from = flag(args, '--from');
+      const to = flag(args, '--to');
+      const symbols = flag(args, '--symbols');
+      const concurrency = flag(args, '--concurrency');
+      const result = await buildHourly(store.sql, bars, {
+        ...(from ? { from: Number(from) } : {}),
+        ...(to ? { to: Number(to) } : {}),
+        ...(symbols ? { symbols: symbols.split(',').map((x) => x.trim()) } : {}),
+        ...(concurrency ? { concurrency: Number(concurrency) } : {}),
+        again: args.includes('--again'),
+        log: out,
+      });
+      out(JSON.stringify(result));
+      return result.failed.length > 0 ? 1 : 0;
+    } finally {
+      await bars.close();
+    }
+  } finally {
+    await store.stop();
+  }
+}
+
 async function labBars(args: string[], home: string): Promise<number> {
   const what = args[0] ?? '';
   if (what === 'copy') return labBarsCopy(args.slice(1), home);
@@ -2139,6 +2201,8 @@ async function main(argv: string[]): Promise<number> {
       return labBars(args, home);
     case 'lab-corrections':
       return labCorrections(args, home);
+    case 'lab-hourly':
+      return labHourly(args, home);
     case 'ml-features':
       return mlFeatures(args, home);
     default:
