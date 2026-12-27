@@ -307,8 +307,28 @@ test('Pattern Lab is its own section and says plainly what the host holds', asyn
   await expect(data).toContainText('781 of 812 members since Jan 4, 2016 priced');
   await expect(data).toContainText('all 1 point-in-time checks passed');
 
+  // A click on the open tab reloads the page, as Cmd+R does (N908).
+  await page.evaluate(() => {
+    (window as unknown as { tmMarker?: number }).tmMarker = 1;
+  });
+  await Promise.all([
+    page.waitForEvent('load'),
+    tabs.getByRole('link', { name: 'Discovery' }).click(),
+  ]);
+  await expect(page).toHaveURL(/\/pattern-lab\/discovery$/);
+  expect(
+    await page.evaluate(() => (window as unknown as { tmMarker?: number }).tmMarker),
+  ).toBeUndefined();
+
   const run = page.getByRole('button', { name: 'New discovery run' });
   await expect(run).toBeDisabled();
+  // The button sits at the top of Discovery runs, above the list (N907).
+  const runsSection = page.locator('[aria-labelledby="lab-runs-heading"]');
+  await expect(
+    runsSection
+      .locator('#lab-runs-heading + div')
+      .getByRole('button', { name: 'New discovery run' }),
+  ).toBeVisible();
   // Only admins start discovery runs at first (O318, N744).
   await expect(page.locator('#lab-run-reason')).toContainText('Only admins can start');
   expect((await page.goto('/pattern-lab/new'))?.status()).toBe(404);

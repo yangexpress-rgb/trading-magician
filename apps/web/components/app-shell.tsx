@@ -12,6 +12,7 @@ import {
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { EscapeCloses } from './escape-closes';
+import { PageTabsRefresh } from './page-tabs-refresh';
 import { InstallAppButton } from './install-app-button';
 import { SidebarIndexBanner } from './indices/index-ticker';
 import { NavLink } from './nav-link';
@@ -125,6 +126,7 @@ export function AppShell({
     <TickerPopupProvider>
       <div className="min-h-screen md:grid md:grid-cols-[calc(232px*var(--tm-size-sidebar,1))_1fr] phone:block phone:min-h-dvh phone:pr-[env(safe-area-inset-right)] phone:pb-[calc(5.5rem+env(safe-area-inset-bottom)+var(--tm-bar-bottom,15px)-15px+(var(--tm-bar-size,1)-1)*4rem)] phone:pl-[env(safe-area-inset-left)]">
         <EscapeCloses />
+        <PageTabsRefresh />
         <AppWindowRedirect />
         <a
           href="#main"

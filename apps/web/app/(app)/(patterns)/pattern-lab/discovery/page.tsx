@@ -121,6 +121,21 @@ export default async function DiscoveryPage() {
       </Section>
 
       <Section id="lab-runs" title="Discovery runs">
+        {/* The button sits above the list, so a long list needs no scrolling (N907). */}
+        <div className="flex flex-wrap items-center gap-3">
+          {canRun ? (
+            <Link href="/pattern-lab/new" className={buttonClasses('primary')}>
+              New discovery run
+            </Link>
+          ) : (
+            <Button variant="primary" disabled aria-describedby="lab-run-reason">
+              New discovery run
+            </Button>
+          )}
+          <span id="lab-run-reason" className="text-sm text-ink-muted">
+            {runReason}
+          </span>
+        </div>
         {discovery.length === 0 ? (
           <p className="text-sm text-ink-muted">
             No runs yet. A run takes one objective, such as &ldquo;stocks that gain 6% before they
@@ -155,20 +170,6 @@ export default async function DiscoveryPage() {
             </tbody>
           </Table>
         )}
-        <div className="flex flex-wrap items-center gap-3">
-          {canRun ? (
-            <Link href="/pattern-lab/new" className={buttonClasses('primary')}>
-              New discovery run
-            </Link>
-          ) : (
-            <Button variant="primary" disabled aria-describedby="lab-run-reason">
-              New discovery run
-            </Button>
-          )}
-          <span id="lab-run-reason" className="text-sm text-ink-muted">
-            {runReason}
-          </span>
-        </div>
       </Section>
 
       {benchmarks.length > 0 && (

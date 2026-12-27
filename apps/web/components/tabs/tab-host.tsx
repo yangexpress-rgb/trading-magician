@@ -271,7 +271,12 @@ export function TabHost({ open }: { open: string | null }) {
                   aria-selected={selected}
                   aria-controls={`tabpanel-${t.id}`}
                   title={t.title}
-                  onClick={() => setState({ ...state, active: t.id })}
+                  // A click on the tab already in front reloads it, as Cmd+R does (N908).
+                  onClick={() =>
+                    selected
+                      ? frames.current.get(t.id)?.contentWindow?.location.reload()
+                      : setState({ ...state, active: t.id })
+                  }
                   onMouseUp={(e) => onTabMouseUp(e, t.id)}
                   className="min-w-0 flex-1 truncate py-1.5 pr-1 pl-3 text-left"
                 >
