@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { LabCandidate, labPerTrade, labStabilityLine } from './result';
+import {
+  LabCandidate,
+  labGapLine,
+  labPerTrade,
+  labPrecursorLine,
+  labStabilityLine,
+} from './result';
 
 const year = (y: number, levels: (number | null)[]) => ({
   year: y,
@@ -89,5 +95,26 @@ describe('stability check (N876)', () => {
     };
     expect(LabCandidate.parse(failed).verdict.code).toBe('unstable');
     expect(LabCandidate.parse(candidate).stability).toBeUndefined();
+  });
+});
+
+describe('precursor and gap lines (N900, N901)', () => {
+  it('says the four numbers both ways round and the same-day figure', () => {
+    expect(
+      labPrecursorLine({
+        rows: 1000,
+        signed: 100,
+        winnersWithSign: 0.31,
+        othersWithSign: 0.12,
+        winRateWithSign: 0.09,
+        baseRate: 0.04,
+        timesSameDay: 2.1,
+      }),
+    ).toBe(
+      'Before a win the sign was there 31% of the time, on other days 12%. When the sign was there, a win followed 9% of the time, against 4% on all days, and 2.10 times as often as for the average stock on the same days.',
+    );
+    expect(labGapLine({ winners: 10, medianGapPct: 1.234, medianShare: 0.25 })).toContain(
+      'a median 1.23% (25% of the move)',
+    );
   });
 });

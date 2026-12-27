@@ -532,7 +532,174 @@ def named_rules(
     return trials
 
 
-SOURCES: dict[str, FoldRules | None] = {"search": None, "named": named_rules}
+@dataclass
+class SignCounts:
+    """How often a sign came before a win, and a win after the sign (common design v1 §5)."""
+
+    rows: int = 0  # rows looked at
+    wins: int = 0  # of them, wins
+    signed: int = 0  # rows with the sign
+    signed_wins: int = 0  # rows with the sign that were wins
+    expected: float = 0.0  # wins the sign's rows would have had at their own day's win rate
+
+    def add(self, ds: Dataset, rows: np.ndarray, mask: np.ndarray, win: np.ndarray) -> None:
+        rate = day_win_rate(ds, rows, win)
+        self.rows += int(rows.sum())
+        self.wins += int(win[rows].sum())
+        self.signed += int(mask.sum())
+        self.signed_wins += int(win[mask].sum())
+        self.expected += float(rate[ds.day[mask]].sum())
+
+    def figures(self) -> dict[str, float | int]:
+        others = self.rows - self.wins
+        return {
+            "rows": self.rows,
+            "signed": self.signed,
+            # Of the winners, the share that had the sign; of all other rows, the share that had it.
+            "winnersWithSign": self.signed_wins / self.wins if self.wins else 0.0,
+            "othersWithSign": (self.signed - self.signed_wins) / others if others else 0.0,
+            # Of the rows with the sign, the share that won; of all rows, the share that won.
+            "winRateWithSign": self.signed_wins / self.signed if self.signed else 0.0,
+            "baseRate": self.wins / self.rows if self.rows else 0.0,
+            # Wins after the sign against the average stock on the same days (owner, 2026-12-26).
+            "timesSameDay": self.signed_wins / self.expected if self.expected > 0 else 0.0,
+        }
+
+
+def day_win_rate(ds: Dataset, rows: np.ndarray, win: np.ndarray) -> np.ndarray:
+    """Each session's share of wins among `rows` (0 where the session has none)."""
+    n = len(ds.days)
+    cnt = np.bincount(ds.day[rows], minlength=n)
+    wins = np.bincount(ds.day[rows], weights=win[rows].astype(np.float64), minlength=n)
+    return np.divide(wins, cnt, out=np.zeros(n), where=cnt > 0)
+
+
+PRECURSOR_KEEP = 20
+NEAR_COPY = 0.8
+NEAR_COPY_ROWS = 20_000
+
+
+def precursor_rules(
+    ds: Dataset,
+    excess: np.ndarray,
+    win: np.ndarray,
+    train: np.ndarray,
+    test: np.ndarray,
+    source: dict[str, Any],
+    fold: int,
+    control: bool,
+    ledger: Ledger,
+    on_trial: Callable[[], None],
+) -> list[Trial]:
+    """What came before the winners (N901), on the fold's training rows only.
+
+    Every feature at each of the six conditions the search uses is ranked by how many times as
+    often a win followed it as for the average stock on the same sessions (wins with the sign ÷
+    the wins those rows would have had at their own day's win rate). A condition needs the
+    search's minimum events and days. Features that move together (|correlation| above 0.8 on a
+    sample of training rows) count as one, the best kept; conditions on market-wide columns alone
+    are never kept, since they pick every stock on their days, but may be half of a pair. Then pairs
+    of kept conditions (and of a kept condition with a market-wide one), ranked the same way. The
+    fold's rules are the kept conditions and pairs, scored on the test year like any others."""
+    keep = int(source.get("keep", PRECURSOR_KEEP))
+    rows = np.flatnonzero(train)
+    if len(rows) == 0:
+        return []
+    wr = win[rows].astype(bool)
+    dr = ds.day[rows]
+    rate = day_win_rate(ds, train, win)[dr]
+    n_days = len(ds.days)
+    market = frozenset(ds.market_cols)
+
+    def figure(m: np.ndarray) -> float | None:
+        n = int(m.sum())
+        if n < MIN_TRAIN_EVENTS:
+            return None
+        if np.count_nonzero(np.bincount(dr[m], minlength=n_days)) < MIN_TRAIN_DAYS:
+            return None
+        exp = float(rate[m].sum())
+        return float(wr[m].sum()) / exp if exp > 0 else None
+
+    def _col_mask(a: Atom, lv: float) -> np.ndarray:
+        """A condition on the training rows, one column read at a time (the rows are many)."""
+        col = ds.X[rows, a.col]
+        with np.errstate(invalid="ignore"):
+            return (col >= lv) if a.side == "ge" else (col <= lv)
+
+    conds: list[tuple[float, Atom, float]] = []
+    for c in range(ds.X.shape[1]):
+        col = ds.X[rows, c]
+        for qs, side in ((LOW_QUANTILES, "le"), (HIGH_QUANTILES, "ge")):
+            for q, lv in zip(qs, thresholds(col, qs)):
+                if not np.isfinite(lv):
+                    continue
+                with np.errstate(invalid="ignore"):
+                    m = (col >= lv) if side == "ge" else (col <= lv)
+                f = figure(m)
+                if f is not None:
+                    conds.append((f, Atom(c, side, q), float(lv)))
+    conds.sort(key=lambda x: (-x[0], x[1].key))
+
+    # Near copies: correlation on a fixed sample of training rows (missing values at the column mean).
+    rng = np.random.default_rng(fold)
+    pick = rows[np.sort(rng.choice(len(rows), min(NEAR_COPY_ROWS, len(rows)), replace=False))]
+    sample = ds.X[pick].astype(np.float64)
+    finite = np.isfinite(sample)
+    cnt = finite.sum(axis=0)
+    means = np.divide(np.where(finite, sample, 0).sum(axis=0), cnt, out=np.zeros(sample.shape[1]), where=cnt > 0)
+    sample = np.where(finite, sample, means[None, :])
+    with np.errstate(invalid="ignore", divide="ignore"):
+        corr = np.nan_to_num(np.corrcoef(sample, rowvar=False))
+
+    kept: list[tuple[float, Atom, float]] = []
+    for item in conds:
+        if len(kept) >= keep:
+            break
+        a = item[1]
+        if a.col in market:
+            continue
+        if any(a.col == k[1].col or abs(corr[a.col, k[1].col]) > NEAR_COPY for k in kept):
+            continue
+        kept.append(item)
+    # Market-wide conditions as the other half of a pair: one per column, the strongest by itself.
+    partners: dict[int, tuple[float, Atom, float]] = {}
+    for item in conds:
+        if item[1].col in market and item[1].col not in partners:
+            partners[item[1].col] = item
+    pool = kept + list(partners.values())
+    masks = [_col_mask(x[1], x[2]) for x in pool]
+    pairs: list[tuple[float, tuple[Atom, Atom], tuple[float, float]]] = []
+    for i, x in enumerate(kept):
+        for j in range(i + 1, len(pool)):
+            y = pool[j]
+            if y[1].col == x[1].col or abs(corr[x[1].col, y[1].col]) > NEAR_COPY:
+                continue
+            f = figure(masks[i] & masks[j])
+            if f is not None:
+                pairs.append((f, (x[1], y[1]), (x[2], y[2])))
+    pairs.sort(key=lambda p: (-p[0], "&".join(sorted(a.key for a in p[1]))))
+
+    train_p, test_p = period_days(ds, train), period_days(ds, test)
+    trials: list[Trial] = []
+    rules = [((k[1],), (k[2],)) for k in kept] + [(p[1], p[2]) for p in pairs[:keep]]
+    for atoms, levels in rules:
+        mask = np.ones(len(ds.day), bool)
+        for a, lv in zip(atoms, levels):
+            mask &= atom_mask(ds.X, a, lv)
+        tr = stats_of(ds, mask & train, excess, win, train_p)
+        te = stats_of(ds, mask & test, excess, win, test_p)
+        trial = Trial(len(ledger.trials) + 1, fold, control, tuple(atoms), tuple(levels), tr, te)
+        trials.append(trial)
+        ledger.add(trial, mask)
+        on_trial()
+    return trials
+
+
+SOURCES: dict[str, FoldRules | None] = {
+    "search": None,
+    "named": named_rules,
+    "precursor": precursor_rules,
+}
 #: Rules a fold keeps for its test year, by source; a source not listed keeps all it made.
 FOLD_KEEP = {"search": FOLD_TOP_RULES}
 
@@ -558,6 +725,8 @@ def run_discovery(
     per_fold = max(1, trial_cap // (2 * max(len(folds), 1)))
     if kind == "named":
         per_fold = len((source or {}).get("rules", []))
+    elif kind == "precursor":
+        per_fold = 2 * int((source or {}).get("keep", PRECURSOR_KEEP))
     ledger = Ledger(len(ds.day), seed)
     total = per_fold * len(folds) * (1 + control_runs)
     done = [0]
@@ -639,6 +808,7 @@ def run_discovery(
         out = []
         for key, t in rule.items():
             series_parts, has_parts, years, events, hits = [], [], [], 0, 0.0
+            sign = SignCounts()
             # The out-of-sample series on the grid of every session (0 elsewhere): for how alike
             # the candidates are.
             grid = np.zeros(len(ds.days))
@@ -662,6 +832,8 @@ def run_discovery(
                     has_parts.append(hs)
                     events += st.events
                     hits += st.hit_rate * st.events
+                    if kind == "precursor":
+                        sign.add(ds, test, m, win)
                 years.append({"year": y, **st.as_dict(), "levels": levels, "outOfSample": oos})
             series = np.concatenate(series_parts) if series_parts else np.zeros(0)
             has = np.concatenate(has_parts) if has_parts else np.zeros(0, bool)
@@ -688,6 +860,8 @@ def run_discovery(
                     "_series": series,
                     "_has": has,
                     "_grid": grid,
+                    # What came before the winners (N901): the sign's figures out of sample.
+                    **({"precursor": sign.figures()} if kind == "precursor" else {}),
                 }
             )
         out.sort(key=lambda c: -c["t"])
