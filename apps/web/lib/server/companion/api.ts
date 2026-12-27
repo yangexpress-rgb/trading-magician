@@ -1,5 +1,5 @@
 import { decodeValue, ENGINE_FAILURE_TEXT, type BacktestResult } from '@tm/backtest';
-import { storeWasBusy } from '@tm/domain';
+import { readsEarlierShare, storeWasBusy } from '@tm/domain';
 import {
   completeRun,
   failRun,
@@ -7,6 +7,7 @@ import {
   heartbeatRun,
   recordStudioStore,
   releaseRun,
+  EARLIER_SHARE_NOTE,
   STORE_BUSY_NOTE,
   STUDIO_LEASE_SECONDS,
   STUDIO_RESULT_MAX_BYTES,
@@ -481,12 +482,18 @@ export function handleStudioBacktest(
       case 'fail': {
         const { message } = parsed.data as z.infer<typeof STUDIO_BODIES.fail>;
         // N851: the store was busy, which is no fault of the run: Railway takes it, and its page
-        // says why. A run its owner canceled meanwhile ends as canceled.
-        if (storeWasBusy(message)) {
+        // says why. N898: so does a run on a share the store holds no daily bars of. A run its owner
+        // canceled meanwhile ends as canceled.
+        const note = storeWasBusy(message)
+          ? STORE_BUSY_NOTE
+          : readsEarlierShare(message)
+            ? EARLIER_SHARE_NOTE
+            : null;
+        if (note) {
           const status = await asOwner(async (tx) => {
             const canceled = await finishCanceled(tx, runId, worker);
             if (canceled) return canceled;
-            const toRailway = { note: STORE_BUSY_NOTE };
+            const toRailway = { note };
             return (await releaseRun(tx, runId, worker, { toRailway })) ? 'queued' : null;
           });
           if (!status) return refuse(409, 'lease_lost', LEASE_LOST);

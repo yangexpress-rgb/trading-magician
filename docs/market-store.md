@@ -621,6 +621,14 @@ app's list read again. It waits up to a minute for an update or backfill that is
 before N851), and up to 15 minutes when the writer is another back test's own fetch (N868). If something can't be had, the run does not start, and its message says what and why.
 Minute bars fetched for one run do not start the nightly minute update; only `backfill-minute` does.
 
+**A ticker's earlier share (N898).** When a new share takes over a ticker (a merger, a reverse split,
+another company), Alpaca answers a request that reaches the new share's first day with that share alone,
+and one that ends before it with the earlier share. The store asks for daily bars in one long range and
+for minutes month by month, so for about 20 stocks (RAD, TNDM, AA, IR, S ...) it holds minutes of the
+earlier share without daily bars. A back test gets what Railway gets: a window that reaches the present
+share's first daily bar starts there, minutes included; a run that ends before it goes to Railway, and
+its page says why.
+
 **A busy store sends the run to Railway (N851).** When that wait ends with the other writer still at
 work, the run does not fail: the app marks it `railway_only`, drops any pin to the Studio, and
 Railway runs it. Its page shows "Ran on: Railway staging worker" and a note saying why. The app does

@@ -26,6 +26,7 @@ import {
 } from './adjust';
 import { lastFinalDay, lastTradingDayOnOrBefore } from './coverage';
 import { currentStoreVersion, type Sql } from './db';
+import { dayStart, firstDailyDays } from './earlier-share';
 import { multipliers, type EventFactors } from './factors';
 import {
   aggregateBars,
@@ -436,6 +437,8 @@ export function storeTransport(
     }
     const limit = pageLimit(query);
     const cursor = decodeCursor(query.page_token);
+    // N898: minutes of an earlier share under the ticker are not served with the present one's.
+    const firsts = await firstDailyDays(sql, owners, ids);
     const events = adjustment === 'raw' ? new Map() : await tickerEvents(sql, owners, ids);
     const out: Record<string, unknown[]> = {};
     let count = 0;
@@ -447,6 +450,11 @@ export function storeTransport(
       const remaining = limit - count;
       const ownerIds = withFormers(owners, [r.instrumentId]);
       const mine = events.get(r.instrumentId) ?? [];
+      const present = firsts.get(r.instrumentId);
+      const begin =
+        present !== undefined && present > firstDay && present <= lastDay
+          ? dayStart(present)
+          : start;
       let shares = new Map<number, number>();
       let rows: IntradayRow[];
       let more: boolean;
@@ -457,7 +465,7 @@ export function storeTransport(
         const first =
           i === cursor.i && cursor.ts !== undefined
             ? cursor.ts + size
-            : Math.ceil(start / size) * size;
+            : Math.ceil(begin / size) * size;
         const last = Math.floor(end / size) * size + size - 1;
         const want = (remaining + 1) * minutes;
         const read = await readTickerRows(sql, 'bar_1m', ownerIds, first, last, want, true);
@@ -469,7 +477,7 @@ export function storeTransport(
         if (mine.length && options.rounding.roundVolume)
           shares = minuteShares(read, size, splitOn(mine, asOf));
       } else {
-        const first = i === cursor.i && cursor.ts !== undefined ? cursor.ts : start;
+        const first = i === cursor.i && cursor.ts !== undefined ? cursor.ts : begin;
         const inclusive = !(i === cursor.i && cursor.ts !== undefined);
         const got = await readTickerRows(
           sql,

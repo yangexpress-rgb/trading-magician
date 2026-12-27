@@ -2,6 +2,7 @@ import { isIndicatorOnlyClass, nyDate, type BarRequest } from '@tm/domain';
 import { companionHome, readStoreSettings, STORE_DB, storeHome } from './config';
 import { openRunContext } from './context';
 import { connect, currentStoreVersion } from './db';
+import { earlierShareLacks } from './earlier-share';
 import { createIndexStoreHistory, withIndexHistory } from './index-history';
 import { defaultDeps, instanceServer, resolveInstance, startInstance } from './instance';
 import { makeLog } from './log';
@@ -52,18 +53,25 @@ export async function openBarStore() {
      * run asks for the version and reads. Null when everything was held. `optionNeeds` are the
      * underlyings whose option contracts the run trades, and its last day (N846).
      */
-    ensure: (requests: readonly BarRequest[], optionNeeds: readonly OptionNeed[] = []) => {
+    ensure: async (requests: readonly BarRequest[], optionNeeds: readonly OptionNeed[] = []) => {
       asked = [
         ...new Set(
           requests.filter((r) => !isIndicatorOnlyClass(r.assetClass)).map((r) => r.symbol),
         ),
       ];
       fetched = [];
-      return fetchLacking(sql, () => openRunContext(settings, sql, log, true), requests, {
-        fiveMinute: settings.fiveMinuteSource,
-        optionNeeds,
-        onFetched: (what) => fetched.push(what),
-      });
+      const lacks = await fetchLacking(
+        sql,
+        () => openRunContext(settings, sql, log, true),
+        requests,
+        {
+          fiveMinute: settings.fiveMinuteSource,
+          optionNeeds,
+          onFetched: (what) => fetched.push(what),
+        },
+      );
+      // N898: a run that ends before a ticker's present share began is Railway's.
+      return lacks ?? earlierShareLacks(sql, requests);
     },
     optionsHistory: () => createStoreOptionsHistory(sql),
     version: async () => {
