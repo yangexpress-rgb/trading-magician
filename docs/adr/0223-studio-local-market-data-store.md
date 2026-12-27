@@ -120,6 +120,9 @@ may be kept.
    _Amended 2026-12-26 (N862):_ 5-minute runs are served by the Studio, after four pairs with no
    difference; one that reads 5-minute bars before 2020-01-02 still goes to Railway.
    _Amended 2026-12-26 (N864):_ hourly runs too, on the same terms.
+   _Amended 2026-12-26 (N893):_ the 1-minute bars are filled from 2016-01-04, Alpaca's first day, so
+   5-minute and hourly runs over any day run on the Studio. The owner had this switched before the
+   pairs over 2016 to 2019 ran, with the way back being one constant.
    _Amended 2026-12-26 (N867):_ runs with option legs too, once the options download had ended and the
    four running options strategies' pairs matched.
    _Amended 2026-12-26 (N868):_ the Studio runs several back tests side by side, each in its own

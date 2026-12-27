@@ -9,7 +9,7 @@ import { insertParts } from './util';
 import type { IntradayTimeframe, IntradayVendor } from './vendor';
 
 /**
- * Intraday stock bars (ADR 0223 P2, N818): 1-minute bars from 2020-01-02 for
+ * Intraday stock bars (ADR 0223 P2, N818): 1-minute bars from 2016-01-04 for
  * scope (b), raw as Alpaca returns them (adjustment=raw, SIP), in a table
  * partitioned by month. 5-minute bars for back tests are built from them the
  * way Alpaca builds its own (clock-aligned 5-minute buckets of every minute
@@ -31,8 +31,8 @@ export const SERIES: Record<
   bar_5m: { table: 'store.bar_5m_raw', timeframe: '5Min', minutes: 5 },
 };
 
-/** The first day of 1-minute bars in scope (b) (owner's spec: from 2020). */
-export const MINUTE_FROM = '2020-01-02';
+/** The first day of 1-minute bars in scope (b): Alpaca's own first day (2020-01-02 before N893). */
+export const MINUTE_FROM = '2016-01-04';
 /** Symbols per request and per unit of work (as the daily ingest asks). */
 export const INTRADAY_SYMBOLS = 100;
 const INSERT_ROWS = 2_000;
@@ -533,7 +533,9 @@ export async function missingIntraday(
   if (ids.length === 0) return [];
   const through = final ?? (await intradayThrough(sql, series));
   const end = through === null ? to : to < through ? to : through;
-  if (from > end && through !== null) return [];
+  // Alpaca has nothing before its first day (N893): a warm-up that reaches back further lacks nothing.
+  if (from < MINUTE_FROM) from = MINUTE_FROM;
+  if (from > end) return [];
   const rows = await sql<{ id: string; month: string; through: string }[]>`
     SELECT instrument_id AS id, to_char(month, 'YYYY-MM') AS month, through::text AS through
       FROM store.intraday_progress

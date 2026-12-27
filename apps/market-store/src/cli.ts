@@ -120,7 +120,7 @@ import { scopeInstruments } from './universe';
  *   check-key                      one tiny Alpaca request: does SIP data come back?
  *   backfill-daily [--from D] [--to D] [--symbols A,B]
  *   backfill-minute [--from D] [--to D] [--symbols A,B] [--series 1m|5m|both] [--concurrency n]
- *                                  1-minute bars from 2020-01-02 (N818), resumable by symbol-month;
+ *                                  1-minute bars from 2016-01-04 (N818), resumable by symbol-month;
  *                                  --series 5m also stores Alpaca's own 5Min bars
  *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
  *                                  option contracts (expired too) and daily OPRA bars from Feb 2024

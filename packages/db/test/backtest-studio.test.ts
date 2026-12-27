@@ -278,10 +278,10 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
   });
 
   it.each([
-    ['5m', { from: '2020-01-03', to: '2020-01-31' }],
-    ['1h', { from: '2020-01-03', to: '2020-03-31' }],
+    ['5m', { from: '2016-01-05', to: '2016-01-29' }],
+    ['1h', { from: '2016-01-05', to: '2016-03-31' }],
   ] as const)(
-    'runs %s back tests on the Studio, from the first day its minutes are filled (N862, N864)',
+    'runs %s back tests on the Studio, from the first day Alpaca has bars (N862, N864, N893)',
     async (interval, before) => {
       await setRunsOn('studio');
       const run = await queueRun(readingBars(interval), SHORT);
@@ -289,13 +289,11 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
       expect(run.waitingFor).toBe('studio');
       expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
       expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(run.id);
-      // Its warm-up reaches back before 2020-01-02, which the store does not hold.
+      // Its warm-up reaches back into 2015, where neither runner has bars: no reason to go to Railway.
       const early = await queueRun(readingBars(interval), before);
-      expect(early.waitingFor).toBeNull();
-      expect(await claimStudioBacktestRun(t.app.db, studio)).toBeNull();
-      expect((await claimBacktestRun(t.app.db, 'railway-1', QUEUE))?.runId).toBe(early.id);
-      // The setting stays named beside the runner, so the run shows why it is on Railway.
-      expect((await as(member, (tx) => getBacktest(tx, early.id))).claimedUnder).toBe('studio');
+      expect(early.waitingFor).toBe('studio');
+      expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+      expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(early.id);
     },
   );
 

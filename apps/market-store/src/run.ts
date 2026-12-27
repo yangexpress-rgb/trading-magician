@@ -94,7 +94,7 @@ export interface RunContext {
   coverage?: CoverageSink | null;
   /** N849: how the store's bars are served, so the price check reads what a back test reads. */
   read?: StoreReadOptions;
-  /** First day of 1-minute bars (default 2020-01-02). */
+  /** First day of 1-minute bars (default 2016-01-04). */
   minuteFrom?: string;
   /** Units fetched side by side in the intraday and options passes (default 1). */
   concurrency?: number;
@@ -637,7 +637,7 @@ export interface MinuteBackfillInput {
 
 /**
  * `backfill-minute` (N818): 1-minute bars (and, asked, Alpaca's 5Min bars) of
- * every instrument in scope from 2020-01-02, by symbol-month, resumable: a
+ * every instrument in scope from 2016-01-04, by symbol-month, resumable: a
  * unit already done is not asked again, so a stopped run is simply run again.
  */
 export async function backfillMinute(ctx: RunContext, input: MinuteBackfillInput = {}) {
