@@ -127,6 +127,8 @@ export const LabRunResult = z.object({
     )
     .max(20),
   candidates: z.array(LabCandidate).max(20),
+  /** Where the rules came from, when not a search (N898): searches leave it out. */
+  source: z.string().max(20).optional(),
   // Out-of-sample correction (Yong 2026-12-17): the candidates tested out of sample.
   outOfSample: z
     .object({ tested: z.number().int(), effective: num, effectiveRatio: num, varSharpe: num })

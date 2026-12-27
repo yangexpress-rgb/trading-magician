@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  labConditionLine,
   LAB_DEFAULT_OBJECTIVE,
   LAB_ENGINE_KNOWS,
   LabObjective,
@@ -36,5 +37,42 @@ describe('period and source (N898)', () => {
     expect(LAB_ENGINE_KNOWS.periods).toEqual(['day']);
     expect(LAB_ENGINE_KNOWS.sources).toContain('search');
     expect(LAB_ENGINE_KNOWS.wins).toEqual(['triple_barrier', 'forward_return']);
+  });
+});
+
+describe('named rules (N899)', () => {
+  const named = (rules: unknown) => ({ ...stored, source: { kind: 'named', rules } });
+  const top = { column: 'ret[n=1]', side: 'ge', q: 0.9 } as const;
+
+  it('takes up to ten rules of up to three library features on tenths', () => {
+    expect(LabObjective.safeParse(named([[top]])).success).toBe(true);
+    expect(LabObjective.safeParse(named(Array.from({ length: 11 }, () => [top]))).success).toBe(
+      false,
+    );
+    expect(LabObjective.safeParse(named([[{ ...top, q: 0.95 }]])).success).toBe(false);
+    expect(LabObjective.safeParse(named([[{ ...top, column: 'nope' }]])).success).toBe(false);
+    expect(LabObjective.safeParse(named([[top, { ...top, side: 'le', q: 0.1 }]])).success).toBe(
+      false,
+    );
+    expect(LabObjective.safeParse(named([])).success).toBe(false);
+  });
+
+  it('refuses a rule of market features alone', () => {
+    const r = LabObjective.safeParse(named([[{ column: 'mkt:VIX:level', side: 'ge', q: 0.9 }]]));
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.message).toBe(
+      'A rule needs at least one condition on the stock itself',
+    );
+    const pair = [top, { column: 'mkt:VIX:level', side: 'ge', q: 0.9 }];
+    expect(LabObjective.safeParse(named([pair])).success).toBe(true);
+  });
+
+  it('says each condition in words and is a source the engine knows', () => {
+    expect(labConditionLine(top)).toBe('Return over n bars (n 1) in the top 10%');
+    expect(labConditionLine({ ...top, side: 'le', q: 0.1 })).toBe(
+      'Return over n bars (n 1) in the bottom 10%',
+    );
+    expect(LAB_ENGINE_KNOWS.sources).toEqual(['search', 'named']);
+    expect(labRunTypeLine(named([[top]]) as LabObjective)).toBe('Test rules I name, daily bars');
   });
 });
