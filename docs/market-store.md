@@ -719,7 +719,15 @@ the JSON file holds days, counts and factors.
 ```sh
 tm-companion lab-bars switch store   # research readers only
 tm-companion lab-bars switch lab     # back to lab.bar
+tm-companion lab-bars switch store --outlook   # the index outlook's 09:10 run only (N894)
+tm-companion lab-bars switch lab --outlook     # back to lab.bar
 ```
+
+The outlook's switch compares every member of either index and the context tickers, with the same
+rules and exceptions. `--accept-days SYMBOL:N` (may be repeated) accepts one instrument by name, or by
+its id where it has no name, with at most N days that differ or that one side lacks. After it, a 09:10
+run whose night update is not finished reads `lab.bar`, records why and alerts the admin (reading 69
+of the outlook spec).
 
 `switch store` first compares every instrument the research readers ask for (the stocks with ML
 feature rows as index members). Since N884 it switches when the comparison passes on T1: opens and

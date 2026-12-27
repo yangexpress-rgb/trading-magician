@@ -342,6 +342,14 @@ def research_ids(lab_conn: Any) -> list[str]:
     ).fetchall()]
 
 
+def outlook_ids(lab_conn: Any) -> list[str]:
+    """The instruments the outlook reads: every member of either index since the lab's first day, and
+    the context tickers (``lab.outlook_source``)."""
+    from ..outlook_source import context_ids, member_ids
+
+    return sorted({*member_ids(lab_conn), *context_ids(lab_conn)})
+
+
 def accepted_opens(result: dict[str, Any], day: str) -> list[str]:
     """The instruments whose only difference in an open is on this day."""
     return [r["symbol"] or r["instrument_id"] for r in result["reports"]
@@ -358,6 +366,8 @@ class Accept:
     after_membership: int = 0
     #: Every open and close in another scale, by one ratio: returns are the same.
     scaled: int = 0
+    #: By name (upper case; an instrument without one by its id): the most days (beyond tolerance, or held by one side only) this instrument may have.
+    named: dict[str, int] = field(default_factory=dict)
 
 
 def exceptions(result: dict[str, Any], accept: Accept) -> dict[str, list[str]]:
@@ -416,11 +426,18 @@ def switch_blockers(result: dict[str, Any], accept: Accept = Accept()) -> list[s
                 n += max(r["differs"].get(f, {}).get("days", 0) for f in (("close",) if opens else ("open", "close")))
             else:
                 n += beyond.get("close", 0) if opens else r.get("beyond_open_close", 0)
-        if n:
+        if n > accept.named.get(name.upper(), 0):
             off[name] = n
             out.extend(lines)
     gate = price_gate(days, off)
     return errors + ([] if gate.passed else out + [gate.line])
+
+
+def named_days(result: dict[str, Any], accept: Accept) -> list[str]:
+    """What each instrument accepted by name has, for the switch's own record."""
+    return [f"{name}: {r['beyond_open_close']} days beyond tolerance, {len(r['only_lab'])} only in lab.bar, {len(r['only_store'])} only in the store "
+            f"(at most {accept.named[name.upper()]} accepted)"
+            for r in result["reports"] if (name := r["symbol"] or r["instrument_id"]).upper() in accept.named]
 
 
 def tolerance_lines(result: dict[str, Any]) -> list[str]:

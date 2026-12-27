@@ -620,4 +620,21 @@ describe.skipIf(isRoot)('the clock on the host', () => {
       ['2026-12-29', 'preopen'],
     ]);
   });
+
+  it('keeps what stopped a run as the reason of its miss', async () => {
+    state = newOutlookClockState();
+    stage = (name) => {
+      if (name !== 'snapshot') return { ready: false, reason: 'not asked here' };
+      throw new Error('The outlook stage stopped: out of memory');
+    };
+    // From 09:20 on no late close is waited for.
+    await tick('2027-03-09T14:19:00Z');
+    await expect(tick('2027-03-09T14:21:00Z')).rejects.toThrow('out of memory');
+    await tick('2027-03-09T14:21:30Z');
+    await tick('2027-03-09T14:29:15Z').catch(() => undefined);
+    await tick('2027-03-09T14:29:45Z');
+    await tick('2027-03-09T14:30:00Z');
+    const miss = (await missed()).find((m) => m.day === '2027-03-09' && m.snapshot === 'preopen');
+    expect(miss?.reason).toBe('Not ready by the open: The outlook stage stopped: out of memory');
+  });
 });

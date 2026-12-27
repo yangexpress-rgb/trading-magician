@@ -272,12 +272,16 @@ def filed_counts_only(lake: ol.Lake) -> ol.Lake:
 def context_closes(conn: Any) -> list[tuple[str, dt.date, float]]:
     """The cross-asset context tickers' daily closes (lab.context_symbol) from DATA_FROM.
 
-    lab.bar unless ``outlook_bar_source: market_store`` (N819): the outlook runs never follow
-    ``bar_source``."""
+    A live run's come from the source settled for it (``lab.outlook_source``); else lab.bar unless
+    ``outlook_bar_source: market_store`` (N819): the outlook never follows ``bar_source``."""
     from lab import bars as lb  # noqa: PLC0415
+    from lab import outlook_source
 
-    settings = lb.load_settings()
-    if settings.source_for("outlook") != "market_store":
+    run = outlook_source.current()
+    if run is not None and run.source == "market_store":
+        return run.context
+    settings = lb.load_settings() if run is None else None
+    if settings is None or settings.source_for("outlook") != "market_store":
         return conn.execute(
             "select c.symbol, b.day, b.close from lab.context_symbol c join lab.bar b on b.instrument_id = c.instrument_id "
             "and b.bar_size = '1d' where c.symbol = any(%s) and b.day >= %s::date",

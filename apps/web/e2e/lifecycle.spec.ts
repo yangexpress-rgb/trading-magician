@@ -175,9 +175,13 @@ test('define, validate, test, start on paper, stop, revise and review versions',
 
   await execution.getByRole('button', { name: 'Stop execution' }).click();
   const stop = page.getByRole('dialog', { name: 'Stop execution?' });
-  await expect(stop.getByText('Working orders and positions are left as they are.')).toBeVisible();
+  // The run trades while this test reads the page: once its entry has filled, the dialog names the
+  // positions that stay open and its button says so too (N828). Either way nothing is closed.
+  await expect(
+    stop.getByText(/positions are left as they are\.|stopped run and nothing manages (it|them):/),
+  ).toBeVisible();
   await stop.getByLabel('Reason (optional)').fill('End of test');
-  await stop.getByRole('button', { name: 'Stop execution' }).click();
+  await stop.getByRole('button', { name: /^Stop( execution|, leave (it|them) open)$/ }).click();
   await expect(execution.getByText('Status: Off')).toBeVisible();
   await expect(versions.getByText('End of test')).toBeVisible();
 
