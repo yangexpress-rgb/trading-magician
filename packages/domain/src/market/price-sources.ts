@@ -163,8 +163,13 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
   {
     symbol: 'FTI',
     name: 'TechnipFMC',
-    segments: [{ ticker: 'FTI', asOf: '2017-01-13', until: '2017-01-17' }, { ticker: 'FTI' }],
-    note: 'FMC Technologies to 2017-01-13, one share for one',
+    segments: [
+      { ticker: 'FTI', asOf: '2017-01-13', until: '2017-01-17' },
+      // One share of Technip Energies for five, quoted at 12.875 euros in Paris that afternoon (N909).
+      { ticker: 'FTI', asOf: '2021-02-12', until: '2021-02-16', part: 0.2781 },
+      { ticker: 'FTI' },
+    ],
+    note: 'FMC Technologies to 2017-01-13, one share for one; Technip Energies was spun off on 2021-02-16',
   },
   {
     symbol: 'HWM',
@@ -1066,6 +1071,36 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
       { ticker: 'SKYD' },
     ],
     note: 'Warrants were given on 2026-10-14; Paramount Skydance (PSKY) to 2026-10-05',
+  },
+  {
+    symbol: 'CNH',
+    name: 'CNH Industrial',
+    segments: [
+      // One share of Iveco for five, which opened at 11.26 euros in Milan.
+      { ticker: 'CNHI', asOf: '2021-12-31', until: '2022-01-03', part: 0.1327 },
+      { ticker: 'CNH' },
+    ],
+    note: 'CNHI to 2024-05-17; Iveco Group was spun off on 2022-01-03',
+  },
+  {
+    symbol: 'LMCA',
+    name: 'Liberty Media, class A',
+    segments: [
+      // The feed has the last day before the exchange apart from the days before it.
+      { ticker: 'LMCA', asOf: '2016-04-14', until: '2016-04-15' },
+      { ticker: 'LMCA', asOf: '2016-04-15', until: '2016-04-18', shares: 1 / 4, part: 0.8747 },
+      { ticker: 'LMCA' },
+    ],
+    note: 'One share of Liberty SiriusXM, a tenth of Liberty Braves and a quarter of the new Liberty Media for each on 2016-04-18',
+  },
+  {
+    symbol: 'LMCK',
+    name: 'Liberty Media, class C',
+    segments: [
+      { ticker: 'LMCK', asOf: '2016-04-15', until: '2016-04-18', shares: 1 / 4, part: 0.8756 },
+      { ticker: 'LMCK' },
+    ],
+    note: 'The same as class A on 2016-04-18',
   },
   {
     symbol: 'DV',
