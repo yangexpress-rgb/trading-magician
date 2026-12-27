@@ -62,7 +62,12 @@ export function PageTabs({
       )}
     >
       {title && <h1 className="sr-only">{title}</h1>}
-      <nav aria-label={label} className={cx('overflow-x-auto', phoneHideTabs && 'phone:hidden')}>
+      {/* `data-page-tabs`: a click on the open tab reloads the page (N908, PageTabsRefresh). */}
+      <nav
+        aria-label={label}
+        data-page-tabs=""
+        className={cx('overflow-x-auto', phoneHideTabs && 'phone:hidden')}
+      >
         <ul className="flex gap-1">{children}</ul>
       </nav>
       {actions && <div className="flex flex-wrap items-center gap-2 pb-2">{actions}</div>}
