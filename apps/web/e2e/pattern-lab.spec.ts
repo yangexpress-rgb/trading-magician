@@ -587,7 +587,12 @@ test('Patterns › Setup lists jobs, data and switches; a phone gets cards (N909
   await expect(tabs.getByRole('link', { name: 'Setup' })).toHaveAttribute('aria-current', 'page');
   for (const name of ['Where things run', 'Scheduled jobs', 'Data', 'Choices in force'])
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
+  // Jobs, Data and Choices start closed, and so do the job groups (the owner, 2026-12-27).
   const jobs = page.getByRole('table', { name: 'Index outlook jobs' });
+  await expect(jobs).toBeHidden();
+  await page.locator('summary', { hasText: 'Scheduled jobs' }).click();
+  await expect(jobs).toBeHidden();
+  await page.locator('summary', { hasText: 'Index outlook' }).click();
   await expect(jobs).toContainText('Pre-open outlook');
   await expect(jobs).toContainText('Trading days, 9:10 AM');
   // No Studio has reported in this run.

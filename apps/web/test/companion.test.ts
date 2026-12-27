@@ -83,6 +83,35 @@ describe('Local Companion API (ADR 0116)', () => {
     expect(Date.parse(body.seenAt)).not.toBeNaN();
   });
 
+  it('keeps a Setup report from the hello, twice in a row, through the app role (N909)', async () => {
+    const setup = {
+      madeAt: '2026-12-27T16:40:00.000Z',
+      startedAt: '2026-12-27T16:43:00.000Z',
+      jobs: [],
+      switches: [{ id: 'lab.copy', value: 'on', since: null }],
+      data: [{ id: 'outlook_features_v2', version: 'outlook-features 2 (14c2d0b7)' }],
+      disk: { freeBytes: 1, totalBytes: 2 },
+    };
+    for (const madeAt of [setup.madeAt, '2026-12-27T16:45:00.000Z']) {
+      const r = await handleHello(
+        req('hello', companionToken, {
+          version: '0.1.0',
+          platform: 'darwin-arm64',
+          setup: { ...setup, madeAt },
+        }),
+        { db: t.app.db },
+      );
+      expect(r.status).toBe(200);
+    }
+    const [row] = await as(userA, (tx) =>
+      tx
+        .select({ setup: schema.researchCompanions.setup, at: schema.researchCompanions.setupAt })
+        .from(schema.researchCompanions),
+    );
+    expect((row?.setup as { madeAt: string } | null)?.madeAt).toBe('2026-12-27T16:45:00.000Z');
+    expect(row?.at).toBeInstanceOf(Date);
+  });
+
   it('refuses no token, a bad body and an AI agent token', async () => {
     expect((await handleHello(req('hello', null, {}), { db: t.app.db })).status).toBe(401);
     expect(
