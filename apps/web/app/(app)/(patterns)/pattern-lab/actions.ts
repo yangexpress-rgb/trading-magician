@@ -105,6 +105,9 @@ export async function requestRunAction(
     costs: { slippageBps: num(form.get('slippageBps')) },
     searchFrom: String(form.get('searchFrom') ?? ''),
     searchTo: String(form.get('searchTo') ?? ''),
+    // The run record carries its bar and its type (N898).
+    period: String(form.get('period') ?? 'day'),
+    source: { kind: String(form.get('sourceKind') ?? 'search') },
   };
   const parsed = LabObjective.safeParse(candidate);
   if (!parsed.success) {

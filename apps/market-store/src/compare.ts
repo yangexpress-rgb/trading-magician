@@ -181,9 +181,14 @@ export interface SeriesCheck {
   beyond: number;
   exact: boolean;
   firstDiffering: string | null;
+  /** The first bars that differ, field by field (N897). */
+  samples: { start: string; field: string; vendor: string; store: string }[];
   sameWarnings: boolean;
   error?: string;
 }
+
+const SERIES_FIELDS = ['open', 'high', 'low', 'close', 'volume'] as const;
+const SAMPLES = 60;
 
 const sameBar = (a: BarSeries['bars'][number], b: BarSeries['bars'][number]) =>
   a.start === b.start &&
@@ -215,13 +220,24 @@ export function compareSeries(
   let beyond = 0;
   const oneSide: string[] = [];
   let first: string | null = null;
+  const samples: SeriesCheck['samples'] = [];
   for (const b of vendor.bars) {
     const s = byStart.get(b.start);
     if (!s || !sameBar(b, s)) {
       differing += 1;
       first ??= b.start;
       if (!s) oneSide.push(b.start);
-      else if (!near(b, s)) beyond += 1;
+      else {
+        if (!near(b, s)) beyond += 1;
+        for (const field of SERIES_FIELDS)
+          if (!b[field].eq(s[field]) && samples.length < SAMPLES)
+            samples.push({
+              start: b.start,
+              field,
+              vendor: b[field].toString(),
+              store: s[field].toString(),
+            });
+      }
     }
   }
   const vendorStarts = new Set(vendor.bars.map((b) => b.start));
@@ -243,6 +259,7 @@ export function compareSeries(
     beyond,
     exact: differing === 0 && vendor.dataVersion === store.dataVersion,
     firstDiffering: first,
+    samples,
     sameWarnings: JSON.stringify(vendor.warnings) === JSON.stringify(store.warnings),
   };
 }
@@ -287,12 +304,16 @@ export async function runCompare(
     asOf: string;
     rounding: Rounding;
     now: () => Date;
+    /** N897: intraday bars as back tests read them; the rounding study is of daily bars only. */
+    interval?: '1d' | '1h' | '5m';
+    fiveMinute?: 'aggregate' | 'stored';
   },
   log: (line: string) => void = () => {},
 ): Promise<CompareReport> {
   const studies: CompareReport['studies'] = [];
   const totals = new Map<string, number>();
-  for (const adjustment of ['split', 'all'] as const) {
+  const interval = input.interval ?? '1d';
+  for (const adjustment of interval === '1d' ? (['split', 'all'] as const) : []) {
     const got = await vendor.dailyBars(input.symbols, input.from, input.to, adjustment);
     for (const symbol of input.symbols) {
       const stored = await loadStored(sql, symbol, input.from, input.to);
@@ -329,6 +350,7 @@ export async function runCompare(
     rounding: input.rounding,
     now: input.now,
     openingAuctions: true,
+    ...(input.fiveMinute ? { fiveMinute: input.fiveMinute } : {}),
   });
   for (const adjustment of ['none', 'split_only', 'split_and_dividend'] as const) {
     for (const symbol of input.symbols) {
@@ -336,7 +358,7 @@ export async function runCompare(
         instrumentId: symbol,
         symbol,
         assetClass: 'stock',
-        interval: '1d',
+        interval,
         from: input.from,
         to: input.to,
         adjustment,
@@ -350,6 +372,9 @@ export async function runCompare(
           `${symbol} ${adjustment}: ${check.differing} differing of ${check.bars.vendor}, ` +
             `data version ${check.sameVersion ? 'same' : 'different'}`,
         );
+        if (interval !== '1d')
+          for (const x of check.samples)
+            log(`  ${x.start} ${x.field}: Alpaca ${x.vendor}, store ${x.store}`);
       } catch (e) {
         series.push({
           symbol,
@@ -360,6 +385,7 @@ export async function runCompare(
           beyond: -1,
           exact: false,
           firstDiffering: null,
+          samples: [],
           sameWarnings: false,
           error: e instanceof Error ? e.message : String(e),
         });

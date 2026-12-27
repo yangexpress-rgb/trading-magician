@@ -1,4 +1,5 @@
 import {
+  LAB_FIRST_WIN_KINDS,
   LabObjective,
   LabRunSpec,
   LabRunResultPush,
@@ -437,8 +438,18 @@ export interface LabRunsAnswer {
 export async function labRunsForHost(
   db: Db,
   connectionId: string,
-  request: { benchmarks?: boolean | undefined } = {},
+  request: {
+    benchmarks?: boolean | undefined;
+    knows?: { periods: string[]; sources: string[]; wins: string[] } | undefined;
+  } = {},
 ): Promise<LabRunsAnswer> {
+  // An older companion's Zod strips fields it doesn't know, so it would run a new type of run
+  // as a daily search: such runs wait for a host that says it knows them (N898).
+  const knows = request.knows ?? {
+    periods: ['day'],
+    sources: ['search'],
+    wins: [...LAB_FIRST_WIN_KINDS],
+  };
   const [host] = await db.execute<{ connection_id: string | null }>(
     sql`select connection_id::text from lab_host where id = 1`,
   );
@@ -447,6 +458,9 @@ export async function labRunsForHost(
   const rows = await db.execute<RunDbRow>(sql`
     select ${RUN_COLUMNS} from lab_run r join lab_objective o on o.id = r.objective_id
      where r.status = 'requested'${request.benchmarks ? sql`` : sql` and r.benchmark_of is null`}
+       and coalesce(o.definition->>'period', 'day') = any(${sql.param(knows.periods)}::text[])
+       and coalesce(o.definition->'source'->>'kind', 'search') = any(${sql.param(knows.sources)}::text[])
+       and o.definition->'win'->>'kind' = any(${sql.param(knows.wins)}::text[])
      order by r.run_no limit 5`);
   const runs = rows.flatMap((r) => {
     const run = toRun(r);

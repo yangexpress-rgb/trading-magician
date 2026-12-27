@@ -491,6 +491,12 @@ def with_missing(series: np.ndarray, has: np.ndarray, events: int, missing: floa
     return out
 
 
+#: Sources of a fold's rules besides the search (N898): (ds, excess, win, train, test, source,
+#: fold, control, ledger, on_trial) -> the fold's trials, best first, each added to the ledger.
+FoldRules = Callable[..., list["Trial"]]
+SOURCES: dict[str, FoldRules | None] = {"search": None}
+
+
 def run_discovery(
     ds: Dataset,
     seed: int,
@@ -498,7 +504,14 @@ def run_discovery(
     max_conditions: int,
     progress: Progress = lambda stage, done, total: None,
     control_runs: int = CONTROL_RUNS,
+    source: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], Ledger]:
+    """One discovery run. `source` says where a fold's rules come from (common design v1, N898):
+    a search (the default: the screen and beam search, exactly as before) or another source that
+    makes the fold's rules; everything after the rules is shared."""
+    kind = str((source or {}).get("kind", "search"))
+    if kind not in SOURCES:
+        raise ValueError(f"Rules from '{kind}' are not available in this engine")
     folds = [y for y in TEST_YEARS if (ds.year == y).any() and (ds.year < y).any()]
     # The search's budget per fold is unchanged (O321); each control run gets the same budget,
     # so its best rules are as selected as the search's.
@@ -527,15 +540,22 @@ def run_discovery(
             train, test = fold_rows(ds, y)
             train &= usable
             test &= usable
-            progress("control" if control else "screening", done[0], total)
-            sc = screen(ds, train, win, seed + y + 100_000 * r)
-            if not control:
-                screens.append({"testYear": y, **{k: v for k, v in sc.items() if k != "importance"}, "_imp": sc["importance"]})
-            progress("control" if control else "searching", done[0], total)
-            ranked = beam_search(
-                ds, excess, win, train, test, sc["top"], per_fold, max_conditions, y, control, ledger,
-                tick("control" if control else "searching"),
-            )
+            if kind == "search":
+                progress("control" if control else "screening", done[0], total)
+                sc = screen(ds, train, win, seed + y + 100_000 * r)
+                if not control:
+                    screens.append({"testYear": y, **{k: v for k, v in sc.items() if k != "importance"}, "_imp": sc["importance"]})
+                progress("control" if control else "searching", done[0], total)
+                ranked = beam_search(
+                    ds, excess, win, train, test, sc["top"], per_fold, max_conditions, y, control, ledger,
+                    tick("control" if control else "searching"),
+                )
+            else:
+                progress("control" if control else "searching", done[0], total)
+                ranked = SOURCES[kind](
+                    ds, excess, win, train, test, source or {}, y, control, ledger,
+                    tick("control" if control else "searching"),
+                )
             chosen: list[Trial] = []
             for t in ranked:
                 if len(chosen) >= FOLD_TOP_RULES:

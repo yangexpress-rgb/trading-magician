@@ -1,5 +1,11 @@
 import type { LabRunsAnswer } from '@tm/db';
-import { LabLockboxTask, LabRunSpec, type LabRunStage, type LabRunStatePush } from '@tm/domain';
+import {
+  LAB_ENGINE_KNOWS,
+  LabLockboxTask,
+  LabRunSpec,
+  type LabRunStage,
+  type LabRunStatePush,
+} from '@tm/domain';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
@@ -112,7 +118,11 @@ export class LabRuns {
     await this.ensureSchema();
     // An older companion would run a benchmark as a new discovery run, so the cloud hands
     // benchmarks only to a host that says it knows them (N807).
-    const answer = await this.cloud.ask<LabRunsAnswer>('lab_runs', { benchmarks: true });
+    // Likewise new types of run (N898): the host names the periods, sources and wins it knows.
+    const answer = await this.cloud.ask<LabRunsAnswer>('lab_runs', {
+      benchmarks: true,
+      knows: LAB_ENGINE_KNOWS,
+    });
     if (!answer.host) return { host: false };
     let received = 0;
     for (const raw of answer.runs) {

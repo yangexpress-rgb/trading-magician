@@ -1,4 +1,4 @@
-import type { BarRequest } from '@tm/domain';
+import { nyDate, readsEarlierShare, type BarRequest } from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { VendorBar } from '../src/adjust';
 import type { IndexMirrorSource, Instrument } from '../src/cloud';
@@ -12,6 +12,7 @@ import {
   serverFromUrl,
   type Sql,
 } from '../src/db';
+import { earlierShareLacks } from '../src/earlier-share';
 import { createIndexStoreHistory, withIndexHistory } from '../src/index-history';
 import { intradayThrough } from '../src/intraday';
 import { fetchLacking, type OnDemandOptions } from '../src/on-demand';
@@ -42,7 +43,9 @@ const listed = (n: number, symbol: string): Instrument => ({
 });
 
 /** The symbols Alpaca has bars for, and the app lists. */
-const traded = new Set(['KO', 'TQQQ', 'PEP', 'MSFT']);
+const traded = new Set(['KO', 'TQQQ', 'PEP', 'MSFT', 'NEWCO']);
+/** A share that replaced another under its ticker: asked past this day, Alpaca gives it alone. */
+const PRESENT = { symbol: 'NEWCO', from: '2024-06-12' };
 let app: Instrument[] = [listed(1, 'KO')];
 let calls: string[] = [];
 let failOn: string | null = null;
@@ -67,7 +70,16 @@ const vendor: MarketDataVendor = {
       vw: 10.2 + i,
     }));
     return {
-      data: new Map(symbols.filter((s) => traded.has(s)).map((s) => [s, bars])),
+      data: new Map(
+        symbols
+          .filter((s) => traded.has(s))
+          .map((s) => [
+            s,
+            s === PRESENT.symbol && to >= PRESENT.from
+              ? bars.filter((b) => b.t >= PRESENT.from)
+              : bars,
+          ]),
+      ),
       requests: 1,
     };
   },
@@ -531,5 +543,33 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     const v = await openVersion(sql, 'backfill', {}, 'test');
     await closeVersion(sql, v, 'failed');
     expect(await ensure([request('KO')])).toBeNull();
+  });
+
+  it('serves a ticker’s present share alone, and leaves an earlier one to Railway (N898)', async () => {
+    app = [...app, listed(6, 'NEWCO')];
+    const five = (from: string, to: string, symbol = 'NEWCO') =>
+      request(symbol, { interval: '5m', from, to });
+    const across = five('2024-06-10', '2024-06-14');
+    expect(await ensure([request('NEWCO'), across])).toBeNull();
+    // The store holds minutes of all five days, daily bars of the last three.
+    const [m] = await sql<{ days: number }[]>`
+      SELECT count(DISTINCT ts::date)::int AS days FROM store.bar_1m_raw
+       WHERE instrument_id = (SELECT instrument_id FROM store.instrument WHERE symbol = 'NEWCO')`;
+    expect(m?.days).toBe(5);
+    expect((await read(request('NEWCO'))).bars).toHaveLength(3);
+    const bars = (await read(across)).bars;
+    expect(bars).toHaveLength(6); // 13:30 and 13:35 on three days
+    expect(nyDate(bars[0]!.start)).toBe('2024-06-12');
+    expect(await earlierShareLacks(sql, [request('NEWCO'), across])).toBeNull();
+
+    const before = [request('KO'), request('NEWCO', { to: '2024-06-10' })];
+    const text = await earlierShareLacks(sql, before);
+    expect(text).toMatch(/NEWCO \(its present share trades since 2024-06-12\)/);
+    expect(readsEarlierShare(text!)).toBe(true);
+    // Asked to the start of the second day after its last, so this one reaches the 12th.
+    expect(await earlierShareLacks(sql, [five('2024-06-10', '2024-06-11')])).toBeNull();
+    // Not listed yet: no minutes before the first daily bar, and nothing for Railway to read.
+    const early = { from: '2024-05-01', to: '2024-05-31' };
+    expect(await earlierShareLacks(sql, [request('KO', early), VIX])).toBeNull();
   });
 });
