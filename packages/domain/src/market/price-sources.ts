@@ -2,11 +2,14 @@
  * Companies whose prices are not simply what a ticker gives today (N880).
  *
  * The price feed answers for a ticker with the company that has it now, and joins that company's
- * days under its former tickers only where its own records say so. Two kinds of company need more:
+ * days under its former tickers only where its own records say so. Three kinds of company need
+ * more:
  *
  * - One whose ticker another company took over later (E. I. du Pont and DD, Paramount Global and
  *   PARA). It has a symbol of its own here, the ticker and the year it ended: `DD.2017`.
  * - One that the feed keeps in parts under two tickers (Coterra: COG to 2021-10-01, then CTRA).
+ * - One whose spin-off or dividend the feed takes for something else, so that its adjusted prices
+ *   jump on a day its holders made nothing of the kind (N905): RTX, TGNA, WRK, EQT and AIV.
  *
  * Both the app and the Mac Studio's market store ask for these symbols through `sourcedData` in
  * @tm/alpaca, so both get the same bars. Hand-kept: add an entry only after `tm-store sources` has
@@ -28,6 +31,8 @@ export interface PriceSegment {
    * a holder of both made.
    */
   worth?: number;
+  /** The same as a part of the last price, 0 to 1, in place of `worth`. */
+  part?: number;
   /**
    * Shares held after the join for one before it, where the feed does not join the two itself: a
    * third after a one-for-three reverse split. Prices and share counts before the join follow it.
@@ -181,6 +186,58 @@ export const PRICE_SOURCES: readonly PriceSource[] = [
     name: 'Qurate Retail, series A',
     segments: [{ ticker: 'QVCA', asOf: '2018-03-09', until: '2018-03-12' }, { ticker: 'QRTEA' }],
     note: 'Liberty Interactive QVC Group (QVCA) to 2018-03-09, the same shares',
+  },
+  // Companies with a day the feed adjusts wrongly (N905), found by `tm-store compare --jumps`. The
+  // feed divides the days before a spin-off by a number of shares, as for a split. `part` is what
+  // the shares given stood for in the value of all by the raw closes of the first day.
+  {
+    symbol: 'RTX',
+    name: 'RTX',
+    segments: [
+      // One share of Carrier and half a share of Otis for each.
+      { ticker: 'UTX', asOf: '2020-04-02', until: '2020-04-03', part: 0.4483 },
+      { ticker: 'RTX' },
+    ],
+    note: 'United Technologies (UTX) to 2020-04-02; Carrier and Otis were spun off',
+  },
+  {
+    symbol: 'TGNA',
+    name: 'TEGNA',
+    segments: [
+      // One share of Cars.com for three.
+      { ticker: 'TGNA', asOf: '2017-05-31', until: '2017-06-01', part: 0.372 },
+      { ticker: 'TGNA' },
+    ],
+    note: 'Cars.com was spun off on 2017-06-01',
+  },
+  {
+    symbol: 'WRK',
+    name: 'WestRock',
+    segments: [
+      // One share of Ingevity for six.
+      { ticker: 'WRK', asOf: '2016-05-13', until: '2016-05-16', part: 0.1015 },
+      { ticker: 'WRK' },
+    ],
+    note: 'Ingevity was spun off on 2016-05-16',
+  },
+  {
+    symbol: 'EQT',
+    name: 'EQT',
+    segments: [
+      // Four shares of Equitrans Midstream for five.
+      { ticker: 'EQT', asOf: '2018-11-12', until: '2018-11-13', part: 0.4738 },
+      { ticker: 'EQT' },
+    ],
+    note: 'Equitrans Midstream was spun off on 2018-11-13',
+  },
+  {
+    symbol: 'AIV',
+    name: 'Aimco',
+    segments: [
+      { ticker: 'AIV', asOf: '2020-11-02', until: '2020-11-03', worth: 8.2 },
+      { ticker: 'AIV' },
+    ],
+    note: 'The feed lists the special dividend of $8.20 of 2020-11-03 twice and takes it off twice',
   },
 ];
 

@@ -546,6 +546,12 @@ by 75% on 2016-11-01), and each on the day of a split, spin-off or merger the ad
 Moves of 60% up or 37.5% down with neither are counted and go in the file: a stock can really halve
 overnight. It asks nobody and changes nothing.
 
+**Those days for index members (N905).** RTX (2020-04-03), TGNA (2017-06-01), WRK (2016-05-16) and EQT
+(2018-11-13) are in `PRICE_SOURCES` because Alpaca takes the shares they gave for a split, and AIV
+(2020-11-03) because it takes one dividend off twice. Each is joined to itself on that day: its earlier
+days are asked for as of the day before, which leaves the false factor out, and `part` (or `worth`)
+lowers them by what the shares given, or the dividend, stood for in the last price.
+
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
 Alpaca's as of a day inside the stay, and companies in an index twice on one day. Alpaca is asked as of
