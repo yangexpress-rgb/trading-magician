@@ -131,7 +131,9 @@ export async function falsePrices(
                        CASE WHEN jsonb_typeof(u.close_prints) = 'array' THEN u.close_prints
                             ELSE '[]'::jsonb END) x
                WHERE x->>'c' IN ('6', 'M') AND (x->>'p')::float8 > 0
-               ORDER BY (x->>'s')::numeric DESC NULLS LAST, x->>'c' LIMIT 1) AS print
+               -- Prints of one size: the daily close is right when any of them made it.
+               ORDER BY (x->>'s')::numeric DESC NULLS LAST, abs((x->>'p')::numeric - b.c::numeric)
+               LIMIT 1) AS print
         FROM a
         JOIN store.bar_1d_raw b ON b.instrument_id = a.instrument_id AND b.day = a.day
         JOIN store.instrument i ON i.instrument_id = a.instrument_id

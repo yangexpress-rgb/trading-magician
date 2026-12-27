@@ -71,7 +71,7 @@ describe.skipIf(!server)('the store’s own prices (N917)', () => {
       INSERT INTO store.bar_1d_raw ${sql({ instrument_id: ids[symbol]!, day, symbol, t: day, o: 10, h: 12.5, l: 9.9, c, v: 10, ...tag })}`;
     const minute = (symbol: string, ts: string, h: number, c: number) => sql`
       INSERT INTO store.bar_1m_raw ${sql({ instrument_id: ids[symbol]!, ts, o: 10, h, l: 9.9, c, v: 1, ...tag })}`;
-    const auction = (symbol: string, day: string, p: number) => sql`
+    const auction = (symbol: string, day: string, p: number, other = p) => sql`
       INSERT INTO store.auction_1d_raw ${sql({
         instrument_id: ids[symbol]!,
         day,
@@ -80,6 +80,7 @@ describe.skipIf(!server)('the store’s own prices (N917)', () => {
         close_prints: sql.json([
           { c: '6', p: p + 5, s: 3, x: 'P' },
           { c: '6', p, s: 5000, x: 'N' },
+          { c: 'M', p: other, s: 5000, x: 'P' },
           { c: '1', p: 99, s: 9000, x: 'N' },
         ]),
         ...tag,
@@ -96,6 +97,10 @@ describe.skipIf(!server)('the store’s own prices (N917)', () => {
       await minute(symbol, '2020-03-12T20:07:00Z', 12.35, 12.35);
       await auction(symbol, '2020-03-12', 10);
     }
+    // Two closing prints of one size: the daily close is one of them, so it is right.
+    await daily('BBB', '2020-03-13', 10.4);
+    await minute('BBB', '2020-03-13T19:59:00Z', 12.5, 10);
+    await auction('BBB', '2020-03-13', 10, 10.4);
     // One payment under two security numbers, and Ford's two real ones.
     const pay = async (symbol: string, exDate: string, step: number) => {
       for (const n of [1, 2])
