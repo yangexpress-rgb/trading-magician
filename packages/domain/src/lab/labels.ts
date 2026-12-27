@@ -41,8 +41,12 @@ export interface LabLabel {
   /** exitPrice ÷ entryPrice − 1, after slippage both ways. */
   ret: number;
   reason: LabExitReason;
-  /** Triple barrier: the target was reached. Forward return: ret > 0. */
+  /** Triple barrier and spike: the target was reached. Forward return: ret > 0. */
   win: boolean;
+  /** Entry bar's open against the decision's close, in %: the move no buy could take. */
+  gapPct: number;
+  /** The exit decision's close against the decision's close, in %. */
+  movePct: number;
 }
 
 export interface LabLabelSeries {
@@ -71,6 +75,7 @@ export function labLabelAt(
   const open = s.open[entryIndex];
   if (!(open !== undefined && open > 0)) return null;
   const slip = slippageBps / 10_000;
+  const base = s.close[t] ?? Number.NaN;
   const entryPrice = open * (1 + slip);
   for (let k = entryIndex; k < n - 1 && k < reach; k++) {
     const close = s.close[k];
@@ -82,6 +87,10 @@ export function labLabelAt(
       if (gainPct >= win.targetPct) reason = 'target';
       else if (gainPct <= -win.stopPct) reason = 'stop';
       else if (held >= win.sessions) reason = 'time';
+    } else if (win.kind === 'spike') {
+      // The triple barrier without a stop (N900).
+      if (gainPct >= win.movePct) reason = 'target';
+      else if (held >= win.bars) reason = 'time';
     } else if (held >= win.sessions) reason = 'time';
     if (!reason) continue;
     const next = s.open[k + 1];
@@ -96,7 +105,10 @@ export function labLabelAt(
       exitPrice,
       ret,
       reason,
-      win: win.kind === 'triple_barrier' ? reason === 'target' : ret > 0,
+      win: win.kind === 'forward_return' ? ret > 0 : reason === 'target',
+      // The part of the move from the decision's close that came before the entry fill (N900).
+      gapPct: base > 0 ? ((open - base) / base) * 100 : Number.NaN,
+      movePct: base > 0 ? ((close - base) / base) * 100 : Number.NaN,
     };
   }
   return null;

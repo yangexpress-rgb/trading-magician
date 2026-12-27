@@ -10,7 +10,7 @@ import {
 } from '@tm/domain';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
-import { LAB_LABEL_SCHEMA, labelRun } from './lab-labels';
+import { LAB_LABEL_SCHEMA, labelRun, type LabLabelSummary } from './lab-labels';
 import { LAB_WAIT_EXIT, labNotReady, LabRunWaits, WAIT_UNKNOWN } from './lab-ready';
 import type { LabLockboxScorer, LabRunExecutor } from './lab-runs';
 import { pushOnce } from './ml';
@@ -84,6 +84,7 @@ export function labEngine(options: LabEngineOptions): LabRunExecutor {
   const runner = pythonRunner(options);
 
   return async (spec, { sql, report }) => {
+    let gap: LabLabelSummary['gap'];
     if (spec.benchmarkOf) {
       await report.stage('labelling', `Using run ${spec.benchmarkOf.runNo}'s own labels`);
       const labels = await benchmarkLabels(sql, spec.benchmarkOf);
@@ -93,6 +94,7 @@ export function labEngine(options: LabEngineOptions): LabRunExecutor {
     } else {
       await report.stage('labelling', 'Labelling every stock and session the way the app trades');
       const labels = await labelRun(sql, spec, report);
+      gap = labels.gap;
       if (labels.labels === 0)
         throw new Error(
           'The data lake has no bars in the search period yet, so nothing can be labelled.',
@@ -145,7 +147,7 @@ export function labEngine(options: LabEngineOptions): LabRunExecutor {
     await pushOnce(sql, options.client, 'lab_run_result', `lab_run_result:${spec.id}`, {
       runId: spec.id,
       madeAt: now().toISOString(),
-      result: parsed,
+      result: gap ? { ...parsed, gap } : parsed,
     });
     log(
       `lab run ${spec.runNo}: result pushed (${parsed.trials.total} trials, ${parsed.seconds.total}s)`,

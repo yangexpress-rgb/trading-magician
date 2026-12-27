@@ -74,6 +74,22 @@ export const LabCandidate = z.object({
   episodes: z.number().int().optional(),
   /** Every session of the out-of-sample years (no signal counts as 0). */
   sessions: z.number().int().optional(),
+  /**
+   * What came before the winners (N901), out of sample: of the winners the share with the sign,
+   * of the other rows the share with it, of the rows with the sign the share that won, of all rows
+   * the share that won, and wins after the sign against the average stock on the same days.
+   */
+  precursor: z
+    .object({
+      rows: z.number().int(),
+      signed: z.number().int(),
+      winnersWithSign: num,
+      othersWithSign: num,
+      winRateWithSign: num,
+      baseRate: num,
+      timesSameDay: num,
+    })
+    .optional(),
   bias: z.object({
     missingEvents: num,
     worstExcess: num,
@@ -129,6 +145,11 @@ export const LabRunResult = z.object({
   candidates: z.array(LabCandidate).max(20),
   /** Where the rules came from, when not a search (N898): searches leave it out. */
   source: z.string().max(20).optional(),
+  /**
+   * A spike run's winners (N900), for information only: the median gap from the decision's close
+   * to the entry fill, and the median share of the move to the winning close it was.
+   */
+  gap: z.object({ winners: z.number().int(), medianGapPct: num, medianShare: num }).optional(),
   // Out-of-sample correction (Yong 2026-12-17): the candidates tested out of sample.
   outOfSample: z
     .object({ tested: z.number().int(), effective: num, effectiveRatio: num, varSharpe: num })
@@ -275,4 +296,20 @@ export function labPerTrade(s: {
   sessions?: number | undefined;
 }): number | null {
   return s.sessions && s.days > 0 ? (s.mean * s.sessions) / s.days : null;
+}
+
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+/** The precursor figures in two plain sentences, both ways round, then the same-day figure. */
+export function labPrecursorLine(p: NonNullable<LabCandidate['precursor']>): string {
+  return (
+    `Before a win the sign was there ${pct(p.winnersWithSign)} of the time, on other days ${pct(p.othersWithSign)}. ` +
+    `When the sign was there, a win followed ${pct(p.winRateWithSign)} of the time, against ${pct(p.baseRate)} on all days, ` +
+    `and ${p.timesSameDay.toFixed(2)} times as often as for the average stock on the same days.`
+  );
+}
+
+/** The spike run's gap line. */
+export function labGapLine(g: NonNullable<LabRunResult['gap']>): string {
+  return `Of the winners' move, a median ${g.medianGapPct.toFixed(2)}% (${pct(g.medianShare)} of the move) came in the gap before the buy at the next open, which can't be traded.`;
 }

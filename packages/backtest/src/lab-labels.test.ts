@@ -42,7 +42,7 @@ function withExits(win: LabWin): StrategyDefinition {
           { ...held('s', 'gain_pct', 'gte', String(-win.stopPct)), operator: 'lte' },
           held('d', 'days_held', 'gte', String(win.sessions)),
         ]
-      : [held('d', 'days_held', 'gte', String(win.sessions))];
+      : [held('d', 'days_held', 'gte', String(win.kind === 'spike' ? win.bars : win.sessions))];
   def.exit.condition = { kind: 'group', id: 'exit', op: 'or', negate: false, children };
   def.exit.trigger = { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 };
   return def;

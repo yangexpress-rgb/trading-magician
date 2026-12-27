@@ -2,6 +2,9 @@
 
 import {
   LAB_DEFAULT_OBJECTIVE,
+  LAB_DEFAULT_PRECURSOR_KEEP,
+  LAB_DEFAULT_SPIKE,
+  LAB_MAX_PRECURSOR_KEEP,
   LAB_PERIODS,
   LAB_PERIOD_WORDS,
   LAB_RUNNING_PERIODS,
@@ -10,6 +13,7 @@ import {
   LAB_SEARCH_FIRST_DAY,
   LAB_SEARCH_LAST_DAY,
   labDay,
+  labWinBars,
 } from '@tm/domain';
 import { Alert, Button, SelectField, TextField } from '@tm/ui';
 import { useActionState, useState } from 'react';
@@ -18,6 +22,7 @@ import { NamedRules } from './named-rules';
 
 const d = LAB_DEFAULT_OBJECTIVE;
 const tb = d.win.kind === 'triple_barrier' ? d.win : undefined;
+const sp = LAB_DEFAULT_SPIKE;
 
 /**
  * The one form a discovery run needs (U3, N744): the objective in plain
@@ -33,7 +38,7 @@ export function RunForm({
   blocked: string | null;
 }) {
   const [state, action, pending] = useActionState<RequestRunState, FormData>(requestRunAction, {});
-  const [kind, setKind] = useState<'triple_barrier' | 'forward_return'>('triple_barrier');
+  const [kind, setKind] = useState<'triple_barrier' | 'forward_return' | 'spike'>('triple_barrier');
   const [source, setSource] = useState<LabSourceKind>('search');
   const f = state.fields ?? {};
   return (
@@ -66,6 +71,19 @@ export function RunForm({
           </SelectField>
         </div>
         {source === 'named' && <NamedRules error={f.rules} />}
+        {source === 'precursor' && (
+          <TextField
+            label="Signs to keep each year"
+            name="keep"
+            type="number"
+            step="1"
+            min="1"
+            max={LAB_MAX_PRECURSOR_KEEP}
+            defaultValue={LAB_DEFAULT_PRECURSOR_KEEP}
+            error={f.keep}
+            hint="Each year, the signs a win followed most often against the average stock on the same days, from the years before only; then as many pairs of them. Each is tested on the year after."
+          />
+        )}
       </fieldset>
       <fieldset className="space-y-3">
         <legend className="section-title">What counts as a win</legend>
@@ -84,6 +102,7 @@ export function RunForm({
             Gains the target before it hits the stop, within a time limit
           </option>
           <option value="forward_return">The return over a fixed number of sessions</option>
+          <option value="spike">A spike: at least X% up within N bars</option>
         </SelectField>
         <div className="grid gap-3 sm:grid-cols-3">
           {kind === 'triple_barrier' && (
@@ -110,16 +129,43 @@ export function RunForm({
               />
             </>
           )}
-          <TextField
-            label={kind === 'triple_barrier' ? 'Time limit, sessions' : 'Holding, sessions'}
-            name="sessions"
-            type="number"
-            step="1"
-            min="1"
-            max="60"
-            defaultValue={d.win.sessions}
-            error={f.sessions}
-          />
+          {kind === 'spike' ? (
+            <>
+              <TextField
+                label="Move, % up"
+                name="movePct"
+                type="number"
+                step="0.5"
+                min="0.5"
+                max="50"
+                defaultValue={sp.movePct}
+                error={f.movePct}
+                hint="A close at least this much above the buy, which fills at the next open."
+              />
+              <TextField
+                label="Within, sessions"
+                name="bars"
+                type="number"
+                step="1"
+                min="1"
+                max="60"
+                defaultValue={sp.bars}
+                error={f.bars}
+                hint="The buy's own session counts as the first. No stop."
+              />
+            </>
+          ) : (
+            <TextField
+              label={kind === 'triple_barrier' ? 'Time limit, sessions' : 'Holding, sessions'}
+              name="sessions"
+              type="number"
+              step="1"
+              min="1"
+              max="60"
+              defaultValue={labWinBars(d.win)}
+              error={f.sessions}
+            />
+          )}
         </div>
         <TextField
           label="Slippage each way, bps"
