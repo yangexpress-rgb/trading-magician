@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { hourlyExtras, LAB_HOURLY_DAILY, labHourlyColumns, priorDayIndex } from './hourly';
+import {
+  hourlyExtras,
+  LAB_HOURLY_DAILY,
+  labHourlyColumns,
+  labIntradayColumns,
+  priorDayIndex,
+} from './hourly';
 import { LAB_MARKET, LAB_RANKED, labColumns } from './library';
 
 describe('hourly columns (N913)', () => {
@@ -14,6 +20,14 @@ describe('hourly columns (N913)', () => {
     expect(cols.filter((c) => c.kind === 'market')).toHaveLength(LAB_MARKET.length);
     expect(new Set(cols.map((c) => c.key)).size).toBe(cols.length);
     expect(cols.find((c) => c.key === 'mkt:VIX:level')?.label).toMatch(/yesterday/);
+  });
+
+  it('lays 5-minute columns out the same way, the bar of the day for the hour (N915)', () => {
+    const hour = labHourlyColumns();
+    const five = labIntradayColumns('5m');
+    expect(five.map((c) => c.key)).toEqual(hour.map((c) => (c.key === 'hour' ? 'bar' : c.key)));
+    expect(five.find((c) => c.key === 'ret[n=1]')?.label).toMatch(/5-minute bars/);
+    expect(hour.find((c) => c.key === 'ret[n=1]')?.label).toMatch(/hourly bars/);
   });
 
   it("works out the hour and the move since the day's first open", () => {

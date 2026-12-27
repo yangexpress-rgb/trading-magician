@@ -10,8 +10,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-#: The periods the engine runs (1h since N914); `5m` is a reserved name.
-RUNNING_PERIODS = ("day", "1h")
+#: The periods the engine runs (1h since N914, 5m since N915).
+RUNNING_PERIODS = ("day", "1h", "5m")
 DEFAULT_SOURCE = {"kind": "search"}
 
 

@@ -2034,8 +2034,13 @@ async function labHourly(args: string[], home: string): Promise<number> {
   const what = args[0] ?? '';
   if (what !== 'build' && what !== 'status' && what !== 'features') {
     err(
-      'Usage: tm-companion lab-hourly build [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly features [--symbols A,B]\n       tm-companion lab-hourly status',
+      'Usage: tm-companion lab-hourly build [--bar 1h|5m] [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly features [--bar 1h|5m] [--symbols A,B]\n       tm-companion lab-hourly status [--bar 1h|5m]',
     );
+    return 2;
+  }
+  const barName = flag(args, 'bar') ?? '1h';
+  if (barName !== '1h' && barName !== '5m') {
+    err('--bar is 1h or 5m');
     return 2;
   }
   const config = await readConfig(home);
@@ -2053,15 +2058,18 @@ async function labHourly(args: string[], home: string): Promise<number> {
     return 3;
   }
   try {
-    const { buildHourly, buildHourlyDerived, hourlyStatus } = await import('./lab-hourly');
+    const { buildHourly, buildHourlyDerived, hourlyStatus, INTRADAY_BARS } =
+      await import('./lab-hourly');
+    const bar = INTRADAY_BARS[barName];
     if (what === 'status') {
-      out(JSON.stringify(await hourlyStatus(store.sql)));
+      out(JSON.stringify(await hourlyStatus(store.sql, bar)));
       return 0;
     }
     if (what === 'features') {
       const symbols = flag(args, 'symbols');
       const started = Date.now();
       const result = await buildHourlyDerived(store.sql, {
+        bar,
         ...(symbols ? { symbols: symbols.split(',').map((x) => x.trim()) } : {}),
         log: out,
       });
@@ -2081,6 +2089,7 @@ async function labHourly(args: string[], home: string): Promise<number> {
       const symbols = flag(args, 'symbols');
       const concurrency = flag(args, 'concurrency');
       const result = await buildHourly(store.sql, bars, {
+        bar,
         ...(from ? { from: Number(from) } : {}),
         ...(to ? { to: Number(to) } : {}),
         ...(symbols ? { symbols: symbols.split(',').map((x) => x.trim()) } : {}),
