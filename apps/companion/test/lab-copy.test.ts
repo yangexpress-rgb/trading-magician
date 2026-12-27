@@ -22,6 +22,8 @@ const port = await freePort();
 /** Wednesday evening after the second read. */
 const NOW = new Date('2026-12-17T02:00:00Z');
 const LAST = '2026-12-16';
+/** Five years: enough for a year's look-back twice, and quick on a shared machine. */
+const START = '2022-01-03';
 const ids = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const STOCKS = ['S01', 'S02', 'S03', 'S04', 'S05', 'S06'].map((symbol, i) => ({
   id: ids(i + 1),
@@ -42,7 +44,7 @@ let laid: LaidOut | NothingNew = { nothing: 'not yet' };
 const askedAfter: number[] = [];
 let downloads: string[] = [];
 
-/** The feed: a random walk; S04's days before 2017 are missing, as a listing the app links too late. */
+/** The feed: a random walk; S04's days before 2023 are missing, as a listing the app links too late. */
 const bars = async (requests: readonly BarRequest[]) =>
   requests.map((req) => {
     const symbol = symbolOf.get(req.instrumentId) as string;
@@ -57,7 +59,7 @@ const bars = async (requests: readonly BarRequest[]) =>
       const x = (v: number) => new Decimal(v).toDecimalPlaces(2);
       price = close;
       const volume = new Decimal(Math.round(1e6 * (1 + rand())));
-      if (d < req.from || (symbol === 'S04' && d < '2017-01-03')) continue;
+      if (d < req.from || d < START || (symbol === 'S04' && d < '2023-01-03')) continue;
       out.push({
         start: `${d}T14:30:00.000Z`,
         end: `${d}T21:00:00.000Z`,
@@ -129,7 +131,7 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
     for (const s of STOCKS)
       await sql`
         insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
-        values ('sp500', ${s.symbol}, ${s.id}, '1990-01-02', null)`;
+        values ('sp500', ${s.symbol}, ${s.id}, ${START}, null)`;
     await pass();
     before = await everything();
     // The store: the same bars, but for
@@ -138,19 +140,19 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
         from lab.bar where instrument_id <> ${id('VIX')}::uuid`;
     // S02: a volume corrected on one day; S03: an open;
     await sql`update lab.bar_copy_in set volume = volume * 1.3, volume_raw = volume_raw * 1.3
-               where instrument_id = ${id('S02')}::uuid and day = '2021-10-25'`;
-    await sql`update lab.bar_copy_in set open = low where instrument_id = ${id('S03')}::uuid and day = '2021-10-25'`;
+               where instrument_id = ${id('S02')}::uuid and day = '2024-10-21'`;
+    await sql`update lab.bar_copy_in set open = low where instrument_id = ${id('S03')}::uuid and day = '2024-10-21'`;
     // S04: three earlier days the Lab lacks; S05: a dividend applied since;
     await sql`
       insert into lab.bar_copy_in
       select instrument_id, d::date, 70, 71, 69, 70, 1000, 70, 1000 from lab.bar_state,
-             unnest(array['2016-12-28', '2016-12-29', '2016-12-30']) as d
+             unnest(array['2022-12-28', '2022-12-29', '2022-12-30']) as d
        where instrument_id = ${id('S04')}::uuid`;
     await sql`update lab.bar_copy_in set open = open * 0.98, high = high * 0.98, low = low * 0.98, close = close * 0.98
                where instrument_id = ${id('S05')}::uuid and day < '2026-12-10'`;
     // S06: eleven days in another adjustment, more than T1 allows.
     await sql`update lab.bar_copy_in set open = open * 1.032, high = high * 1.032, low = low * 1.032, close = close * 1.032
-               where instrument_id = ${id('S06')}::uuid and day between '2017-11-17' and '2017-12-04'`;
+               where instrument_id = ${id('S06')}::uuid and day between '2023-11-17' and '2023-12-04'`;
   }, 180_000);
 
   afterAll(async () => {
@@ -196,7 +198,7 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
       await count(`lab.bar_copy_in s join lab.bar b using (instrument_id, day)
         where instrument_id <> '${id('S06')}' and (s.open, s.close, s.volume) is distinct from (b.open, b.close, b.volume)`),
     ).toBe(0);
-    expect(await count(`lab.bar where instrument_id = '${id('VIX')}'`)).toBeGreaterThan(2_000);
+    expect(await count(`lab.bar where instrument_id = '${id('VIX')}'`)).toBeGreaterThan(1_200);
     // Features and ranks are worked out again in the same pass; the rows before are kept.
     expect(await labNotReady(sql)).toBeNull();
     const failed = await sql<
@@ -209,7 +211,7 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
       select i.symbol, min(p.day)::text as first from lab.feature_prior p
         join companion.instrument i on i.id = p.instrument_id group by 1 order by 1`;
     expect(kept.map((k) => k.symbol)).toEqual(['S02', 'S03', 'S04', 'S05']);
-    expect(kept[0]!.first).toBe('2021-10-25');
+    expect(kept[0]!.first).toBe('2024-10-21');
     // ml_v1: S05's dividend leaves its rows and labels; S03's open moves ten labels.
     const ml = await sql<{ symbol: string }[]>`
       select distinct i.symbol from lab.ml_feature_prior p
@@ -219,11 +221,11 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
       select i.symbol, count(*)::int as n, max(p.day)::text as last from lab.ml_label_prior p
         join companion.instrument i on i.id = p.instrument_id group by 1`;
     // The entry is the next day's open, so only the label of the day before reads it.
-    expect([...labels]).toEqual([{ symbol: 'S03', n: 1, last: '2021-10-22' }]);
+    expect([...labels]).toEqual([{ symbol: 'S03', n: 1, last: '2024-10-18' }]);
     // S04's three added days have rows and labels of their own.
     for (const table of ['feature', 'ml_feature', 'ml_label'])
       expect(
-        await count(`lab.${table} where instrument_id = '${id('S04')}' and day < '2017-01-01'`),
+        await count(`lab.${table} where instrument_id = '${id('S04')}' and day < '2023-01-01'`),
       ).toBe(3);
   });
 
@@ -267,7 +269,7 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
     const now = await everything();
     expect({ ...now, ml: '' }).toEqual({ ...before, ml: '' });
     expect(
-      await count(`lab.ml_feature where instrument_id = '${id('S04')}' and day < '2017-01-01'`),
+      await count(`lab.ml_feature where instrument_id = '${id('S04')}' and day < '2023-01-01'`),
     ).toBe(0);
     expect(await count(`lab.bar_prior where undo is distinct from 'done'`)).toBe(0);
   });
