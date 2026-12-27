@@ -3,7 +3,7 @@ import type { Sql } from './db';
 import { holderIndex, tickerOwners, type TickerOwners } from './owners';
 
 /**
- * Bars from before a ticker's present share (N898). When a share is replaced under the same ticker
+ * Bars from before a ticker's present share (N902). When a share is replaced under the same ticker
  * (a merger, a reverse split, another company), Alpaca answers a request that reaches the new
  * share's first day with the new share alone, and one that ends before it with the earlier share.
  * The store asks for daily bars in one long range and for minutes month by month, so it holds

@@ -545,7 +545,7 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     expect(await ensure([request('KO')])).toBeNull();
   });
 
-  it('serves a ticker’s present share alone, and leaves an earlier one to Railway (N898)', async () => {
+  it('serves a ticker’s present share alone, and leaves an earlier one to Railway (N902)', async () => {
     app = [...app, listed(6, 'NEWCO')];
     const five = (from: string, to: string, symbol = 'NEWCO') =>
       request(symbol, { interval: '5m', from, to });

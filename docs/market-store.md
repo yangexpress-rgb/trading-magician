@@ -520,6 +520,7 @@ pnpm --filter @tm/market-store cli sources                     # the bars around
 pnpm --filter @tm/market-store cli sources --apply             # the store reads those companies' own days
 pnpm --filter @tm/market-store cli compare --index-days        # the completeness test below
 pnpm --filter @tm/market-store cli compare --minute-days --from 2016-01-04 --to 2019-12-31  # minutes against daily bars
+pnpm --filter @tm/market-store cli compare --jumps              # one-day jumps no holder had
 pnpm --filter @tm/market-store cli compare --interval 5m --symbols HWM --from 2016-09-19 --to 2016-09-21  # the bars a back test reads
 ```
 
@@ -537,6 +538,13 @@ nobody. The two are not the same measurement (a daily bar leaves out trades a mi
 its open and close are the auctions'), so read a period beside one already in use. A wrong company or a
 wrong scale shows as days more than 5% apart, a hole as days on one side only; `--symbols` gives a line
 for each stock named, and the whole list is a file in the log folder.
+
+**Does the adjusted history have jumps no holder had? (N903)** Back tests read Alpaca's adjusted bars as
+served, on both runners. `compare --jumps` lists each move of 25% or more from a close to the next open
+that the adjusting made or widened (Alcoa's October 2016 is served at three times the price, so AA falls
+by 75% on 2016-11-01), and each on the day of a split, spin-off or merger the adjusting passes over.
+Moves of 60% up or 37.5% down with neither are counted and go in the file: a stock can really halve
+overnight. It asks nobody and changes nothing.
 
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
@@ -621,7 +629,7 @@ app's list read again. It waits up to a minute for an update or backfill that is
 before N851), and up to 15 minutes when the writer is another back test's own fetch (N868). If something can't be had, the run does not start, and its message says what and why.
 Minute bars fetched for one run do not start the nightly minute update; only `backfill-minute` does.
 
-**A ticker's earlier share (N898).** When a new share takes over a ticker (a merger, a reverse split,
+**A ticker's earlier share (N902).** When a new share takes over a ticker (a merger, a reverse split,
 another company), Alpaca answers a request that reaches the new share's first day with that share alone,
 and one that ends before it with the earlier share. The store asks for daily bars in one long range and
 for minutes month by month, so for about 20 stocks (RAD, TNDM, AA, IR, S ...) it holds minutes of the
