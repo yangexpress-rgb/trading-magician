@@ -34,6 +34,8 @@ export interface Jump {
   /** The adjusted-to-raw multiplier that day over the one before. */
   step: number;
   events: string[];
+  /** The index lists it was in on the day before: back tests of a group hold those members. */
+  groups: string[];
   kind: JumpKind;
   /** The stock's days before the jump, all of them on its other side. */
   daysBefore: number;
@@ -83,6 +85,7 @@ export async function jumps(
       raw: number;
       step: number;
       events: string[];
+      groups: string[];
       n: number;
     }[]
   >`
@@ -100,7 +103,10 @@ export async function jumps(
            (d.n - 1)::int AS n,
            ARRAY(SELECT DISTINCT x.kind || ' ' || x.ex_date FROM store.corporate_action x
                   WHERE x.instrument_id = d.instrument_id AND x.kind IN ${sql(EVENTS)}
-                    AND x.ex_date > d.before AND x.ex_date <= d.day ORDER BY 1) AS events
+                    AND x.ex_date > d.before AND x.ex_date <= d.day ORDER BY 1) AS events,
+           ARRAY(SELECT DISTINCT p.group_id FROM store.membership_period p
+                  WHERE p.symbol = i.symbol AND p.from_date <= d.before
+                    AND (p.to_date IS NULL OR p.to_date > d.before) ORDER BY 1) AS groups
       FROM d JOIN store.instrument i USING (instrument_id)
      WHERE d.before IS NOT NULL AND d.day >= ${input.from} AND d.day <= ${input.to}
        AND abs(ln(d.ao / d.ac)) >= ln(${JUMP}::numeric)
@@ -108,8 +114,8 @@ export async function jumps(
   return rows.flatMap((r) => {
     const kind = jumpKind(r);
     if (!kind) return [];
-    const { symbol, before, day, adjusted, raw, step, events } = r;
-    return [{ symbol, before, day, adjusted, raw, step, events, kind, daysBefore: r.n }];
+    const { n, ...jump } = r;
+    return [{ ...jump, kind, daysBefore: n }];
   });
 }
 
@@ -118,7 +124,8 @@ const move = (ratio: number) => `${ratio >= 1 ? '+' : ''}${((ratio - 1) * 100).t
 export function jumpsText(list: readonly Jump[], from: string, to: string): string[] {
   const line = (j: Jump) =>
     `  ${j.symbol} ${j.day}: ${move(j.adjusted)} adjusted, ${move(j.raw)} raw, ` +
-    `${j.daysBefore} days before it${j.events.length ? `, ${j.events.join(', ')}` : ''}`;
+    `${j.daysBefore} days before it${j.events.length ? `, ${j.events.join(', ')}` : ''}` +
+    (j.groups.length ? `, member of ${j.groups.join(', ')}` : '');
   const of = (kind: JumpKind) => list.filter((j) => j.kind === kind);
   const [adjusting, event, plain] = [of('adjusting'), of('event'), of('plain')];
   return [
@@ -128,12 +135,14 @@ export function jumpsText(list: readonly Jump[], from: string, to: string): stri
     `On the day of a split, spin-off or merger the adjusting passes over: ${event.length}`,
     ...event.map(line),
     `Others, over ${move(PLAIN_JUMP)} (real moves, or events nobody lists): ${plain.length}`,
+    `Of these, for index members:`,
+    ...plain.filter((j) => j.groups.length).map(line),
   ];
 }
 
 export function jumpsCsv(list: readonly Jump[]): string {
   return [
-    'symbol,kind,day_before,day,adjusted_ratio,raw_ratio,step,days_before,events',
+    'symbol,kind,day_before,day,adjusted_ratio,raw_ratio,step,days_before,events,groups',
     ...list.map((j) =>
       [
         j.symbol,
@@ -145,6 +154,7 @@ export function jumpsCsv(list: readonly Jump[]): string {
         j.step.toFixed(6),
         j.daysBefore,
         j.events.join(' | '),
+        j.groups.join(' '),
       ].join(','),
     ),
     '',

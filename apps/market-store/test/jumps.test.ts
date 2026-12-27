@@ -73,6 +73,12 @@ describe.skipIf(!server)('jumps in the store’s adjusted daily bars (N903)', ()
       payload: sql.json({}),
       ...tag,
     })}`;
+    const member = { group_id: 'sp500', from_date: '2016-01-04', ...tag };
+    await sql`INSERT INTO store.membership_period ${sql([
+      { ...member, symbol: 'AAA', to_date: '2016-11-01' },
+      { ...member, symbol: 'CCC', to_date: '2016-10-31' },
+      { ...member, symbol: 'DDD', to_date: null },
+    ])}`;
     await stock('DDD', [
       ['2016-10-31', 100, 100],
       ['2016-11-01', 40, 40],
@@ -92,11 +98,15 @@ describe.skipIf(!server)('jumps in the store’s adjusted daily bars (N903)', ()
       ['CCC', '2016-11-01', 'event', 1],
       ['DDD', '2016-11-01', 'plain', 1],
     ]);
+    expect(list.map((j) => j.groups)).toEqual([['sp500'], [], ['sp500']]);
     const text = jumpsText(list, '2016-01-04', '2016-12-30').join('\n');
-    expect(text).toContain('AAA 2016-11-01: -75.0% adjusted, -25.0% raw, 2 days before it');
+    expect(text).toContain(
+      'AAA 2016-11-01: -75.0% adjusted, -25.0% raw, 2 days before it, member of sp500',
+    );
+    expect(text).toContain('DDD 2016-11-01: -60.0% adjusted');
     expect(text).toContain('spin_off 2016-11-01');
     expect(jumpsCsv(list).split('\n')[1]).toBe(
-      'AAA,adjusting,2016-10-31,2016-11-01,0.250000,0.750000,0.333333,2,',
+      'AAA,adjusting,2016-10-31,2016-11-01,0.250000,0.750000,0.333333,2,,sp500',
     );
   });
 
