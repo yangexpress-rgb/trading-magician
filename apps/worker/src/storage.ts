@@ -13,6 +13,7 @@ import {
 } from '@tm/db';
 import { nyDate } from '@tm/domain';
 import type { Logger } from 'pino';
+import { setupRuns } from './setup-runs';
 
 /**
  * Storage upkeep (ADR 0115, N331–N333): once a day the retention trims and
@@ -184,9 +185,10 @@ export function startStorageLoop(options: {
       }
     }
   };
+  const timedPass = () => setupRuns.time('railway.storage', pass);
   const loop = () => {
     if (stopped) return;
-    running = pass().finally(() => {
+    running = timedPass().finally(() => {
       running = undefined;
       if (!stopped) timer = setTimeout(loop, everyMs);
     });

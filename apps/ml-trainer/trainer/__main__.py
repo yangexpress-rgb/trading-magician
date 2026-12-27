@@ -110,7 +110,47 @@ def catch_up(conn, *, research=None, model_keys: list[str] | None = None, until_
     return out
 
 
+def note_run(started: float, ok: bool | None, result: str, ended: bool = True) -> None:
+    """Patterns › Setup's run history (N911): this run in setup_run, newest 14 kept. Never in the
+    way of the run itself: no database or an older one without the table is ignored."""
+    url = os.environ.get("DATABASE_WORKER_URL") or os.environ.get("DATABASE_URL")
+    if not url:
+        return
+    try:
+        import datetime as dt
+
+        start = dt.datetime.fromtimestamp(started, dt.timezone.utc)
+        with db.connect(url) as conn, conn.cursor() as cur:
+            cur.execute(
+                "insert into setup_run (job_id, started_at, ended_at, ok, result, host) "
+                "values ('railway.ml-trainer', %s, case when %s then now() end, %s, %s, 'railway') "
+                "on conflict (job_id, started_at) do update set ended_at = excluded.ended_at, "
+                "ok = excluded.ok, result = excluded.result",
+                (start, ended, ok, result[:240]),
+            )
+            cur.execute(
+                "delete from setup_run where job_id = 'railway.ml-trainer' and started_at not in "
+                "(select started_at from setup_run where job_id = 'railway.ml-trainer' "
+                "order by started_at desc limit 14)"
+            )
+            conn.commit()
+    except Exception as e:  # noqa: BLE001
+        log("run not noted for Setup", error=type(e).__name__)
+
+
 def main(argv: list[str] | None = None) -> int:
+    started = time.time()
+    note_run(started, None, "started", ended=False)
+    try:
+        code, result = _main(argv)
+    except Exception as e:
+        note_run(started, False, f"failed: {type(e).__name__}: {e}")
+        raise
+    note_run(started, code == 0, result)
+    return code
+
+
+def _main(argv: list[str] | None = None) -> tuple[int, str]:
     parser = argparse.ArgumentParser(prog="trainer", description=__doc__)
     parser.add_argument("--model", action="append", help="only this model key (repeatable)")
     parser.add_argument("--until-year", type=int, help="stop after this calendar year (backfill in steps)")
@@ -123,14 +163,14 @@ def main(argv: list[str] | None = None) -> int:
     # Research handed over to the Local Companion (ADR 0121): it trains, mines and scores decay.
     if os.environ.get("RESEARCH_MODE", "cloud") == "companion":
         log("research runs on the Local Companion (RESEARCH_MODE=companion); nothing done here")
-        return 0
+        return 0, "nothing to do: research runs on the Studio"
     if not ml_on and not patterns_on:
         log("trainer is switched off (ML_TRAINER_ENABLED and PATTERN_MINER_ENABLED are not 'on'); nothing done")
-        return 0
+        return 0, "switched off: nothing done"
     url = os.environ.get("DATABASE_WORKER_URL") or os.environ.get("DATABASE_URL")
     if not url:
         log("no DATABASE_WORKER_URL set")
-        return 2
+        return 2, "no database address set"
     # The Research Store (ADR 0115), when it has its own database.
     research_url = os.environ.get("RESEARCH_DATABASE_WORKER_URL")
     started = time.time()
@@ -150,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
             scans = run_queued(research, version)
             scored = run_decay(research, version)
             log("pattern miner finished", scans=len(scans), scored=len(scored))
-    return 0
+    return 0, f"finished in {time.time() - started:.0f} s"
 
 
 if __name__ == "__main__":

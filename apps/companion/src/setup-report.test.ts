@@ -136,4 +136,19 @@ describe("Patterns › Setup's report (N909)", () => {
     expect(rows[1]!.note).toContain(`accepted ${OUTLOOK_V2_ACCEPTED.slice(0, 8)}`);
     expect(rows[2]!.note).toBe('Not built on the Studio.');
   });
+
+  it('keeps the last 14 runs of a job, newest first (N911)', async () => {
+    let t = Date.parse('2026-12-27T18:00:00Z');
+    const tracker = new SetupTracker(() => new Date((t += 1000)));
+    for (let i = 0; i < 16; i++)
+      await tracker.time(
+        'studio.lab',
+        async () => i,
+        (v) => `pass ${v}`,
+      );
+    const [lab] = tracker.jobs();
+    expect(lab?.recent).toHaveLength(14);
+    expect(lab?.recent?.[0]?.result).toBe('pass 15');
+    expect(lab?.recent?.at(-1)?.result).toBe('pass 2');
+  });
 });

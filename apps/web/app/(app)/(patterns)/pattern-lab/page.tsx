@@ -24,6 +24,7 @@ import { hostLine, LabHostAlerts } from '@/components/patterns/lab-host-line';
 import { RegimeCard, SignalsCard, type RuleLive } from '@/components/patterns/lab-today';
 import { OutlookCard } from '@/components/patterns/outlook-card';
 import { PatternsNav } from '@/components/patterns/patterns-nav';
+import { SetupLinks } from '@/components/patterns/setup-links';
 import { readResearch } from '@/components/research/research-unavailable';
 import { isAdmin } from '@/lib/server/admin';
 import { appDb, researchFor } from '@/lib/server/db';
@@ -100,6 +101,13 @@ export default async function DailyOutlookPage() {
       </div>
 
       <LabHostAlerts state={state} line={line} unreachable={unreachable} />
+      {/* N911: the Setup rows this tab depends on. */}
+      {admin && (
+        <SetupLinks
+          jobs={['outlook.preopen', 'outlook.preclose', 'outlook.outcome']}
+          data={['outlook.fit', 'outlook.record', 'store.daily']}
+        />
+      )}
 
       <OutlookCard
         day={outlookDay}

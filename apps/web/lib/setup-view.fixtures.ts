@@ -78,6 +78,8 @@ export const state = (over: Partial<SetupState> = {}): SetupState => ({
   },
   heartbeats: [{ service: 'worker', beatAt: '2026-12-28T14:59:40.000Z' }],
   alerts: {},
+  runs: {},
+  changes: [],
   ...over,
 });
 

@@ -17,6 +17,7 @@ import {
   type MembershipPeriod,
 } from '@tm/domain';
 import type { Logger } from 'pino';
+import { setupRuns } from '../setup-runs';
 
 /**
  * Stores the imported S&P 500 history (data inputs part 2, item C, N324,
@@ -162,8 +163,10 @@ export function startMembershipSync(
   const run = async () => {
     let wait = options.everyMs ?? DAY_MS;
     try {
-      for (const group of [SP500_HISTORY_GROUP, NDX_HISTORY_GROUP])
-        await syncSp500Membership({ ...options, group });
+      await setupRuns.time('railway.membership', async () => {
+        for (const group of [SP500_HISTORY_GROUP, NDX_HISTORY_GROUP])
+          await syncSp500Membership({ ...options, group });
+      });
     } catch (error) {
       // A worker can start before the web deploy has added the table: try again soon.
       wait = options.retryMs ?? RETRY_MS;

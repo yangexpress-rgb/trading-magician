@@ -15,6 +15,7 @@ import {
   type Database,
 } from '@tm/db';
 import { addDays, nyDate } from '@tm/domain';
+import { setupRuns } from '../setup-runs';
 
 /**
  * Corporate actions for held symbols (N662, ADR 0181): once a New York day
@@ -124,7 +125,10 @@ export function startCorporateActionLoop(
   let wake: (() => void) | undefined;
   const done = (async () => {
     while (running) {
-      await runCorporateActionPass(o).catch(() => 0);
+      await setupRuns
+        .time('railway.corporate-actions', () => runCorporateActionPass(o))
+        .catch(() => 0);
+
       if (!running) break;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, pollMs);

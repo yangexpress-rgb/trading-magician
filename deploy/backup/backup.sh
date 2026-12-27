@@ -18,7 +18,28 @@ s3() { aws --endpoint-url "$R2_ENDPOINT" "$@"; }
 stamp=$(date -u +%Y-%m-%dT%H%M%SZ)
 name="tm-$stamp.dump"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+
+# Patterns › Setup's run history (N911): this run's start, then how it ended. Never in the way of
+# the backup itself: a failed note is ignored.
+started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+result="started"
+note_run() { # ok (true, false or null), ended ('now()' or 'null')
+  psql "$DATABASE_URL" -q -X -v ON_ERROR_STOP=1 >/dev/null 2>&1 <<SQL || true
+insert into setup_run (job_id, started_at, ended_at, ok, result, host)
+values ('railway.backup', '$started', $2, $1, '$result', 'railway')
+on conflict (job_id, started_at) do update
+  set ended_at = excluded.ended_at, ok = excluded.ok, result = excluded.result;
+delete from setup_run where job_id = 'railway.backup' and started_at not in (
+  select started_at from setup_run where job_id = 'railway.backup' order by started_at desc limit 14);
+SQL
+}
+finish() {
+  code=$?
+  if [ "$code" -eq 0 ]; then note_run true 'now()'; else result="failed (exit $code)"; note_run false 'now()'; fi
+  rm -rf "$work"
+}
+trap finish EXIT
+note_run null null
 
 echo "backup: dumping database"
 pg_dump --format=custom --compress=6 --file="$work/$name" "$DATABASE_URL"
@@ -47,4 +68,5 @@ s3 s3 ls "s3://$R2_BUCKET/$PREFIX/" | awk '{print $4}' | while read -r old; do
       ;;
   esac
 done
+result="uploaded, $size bytes"
 echo "backup: done, $PREFIX/$name"

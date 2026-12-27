@@ -5,6 +5,7 @@ import {
   type Database,
 } from '@tm/db';
 import type { Logger } from 'pino';
+import { setupRuns } from '../setup-runs';
 
 /**
  * Stores each pattern occurrence's event-study path (N499, ADR 0143), from the
@@ -68,7 +69,10 @@ export function startEventPathLoop(options: {
 
   const pass = async (): Promise<number> => {
     try {
-      const result = await fillEventPathsPass(options.research);
+      const result = await setupRuns.time('railway.event-paths', () =>
+        fillEventPathsPass(options.research),
+      );
+
       if (result.skipped) {
         if (!saidSkipped)
           options.logger.warn(

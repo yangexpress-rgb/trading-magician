@@ -13,6 +13,7 @@ import { evaluateRules } from './alert-rules';
 import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
 import { alertRules, executionIncidents, marketStoreCoverage, researchCompanions } from './schema';
+import { recordSetupChange } from './setup';
 import { withTenant } from './tenant';
 
 /**
@@ -35,6 +36,21 @@ export async function applyMarketStoreCoverage(
   },
 ): Promise<Record<string, unknown>> {
   const summary = MarketStoreCoveragePush.parse(input.payload);
+  // N911: a new code commit on the store is an install, for Patterns › Setup's recent changes.
+  const [before] = await tx
+    .select({ commit: sql<string | null>`${marketStoreCoverage.payload}->>'storeCommit'` })
+    .from(marketStoreCoverage)
+    .where(eq(marketStoreCoverage.connectionId, input.connectionId))
+    .orderBy(desc(marketStoreCoverage.receivedAt), desc(marketStoreCoverage.appliedAt))
+    .limit(1);
+  if (before?.commit && summary.storeCommit && before.commit !== summary.storeCommit)
+    await recordSetupChange(tx, {
+      at: summary.madeAt,
+      kind: 'install',
+      what: 'store',
+      from: before.commit,
+      to: summary.storeCommit,
+    });
   const [row] = await tx
     .insert(marketStoreCoverage)
     .values({

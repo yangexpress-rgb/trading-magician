@@ -1,6 +1,8 @@
 import {
   plainLine,
   SETUP_JOBS,
+  SETUP_RUNS_KEPT,
+  type SetupRun,
   type SetupReport,
   type SetupReportData,
   type SetupReportJob,
@@ -40,6 +42,8 @@ export function resultLine(detail: Record<string, unknown> | undefined): string 
 
 export class SetupTracker {
   private readonly runs = new Map<string, SetupReportJob>();
+  /** N911: each job's finished runs since this process started, newest first. */
+  private readonly history = new Map<string, SetupRun[]>();
   readonly startedAt: string;
 
   constructor(private readonly now: () => Date = () => new Date()) {
@@ -71,6 +75,10 @@ export class SetupTracker {
       running: false,
       result: result === null ? null : plainLine(result),
     });
+    const run = this.runs.get(id) as SetupReportJob;
+    const list = this.history.get(id) ?? [];
+    list.unshift({ start: run.start ?? at, end: at, ok, result: run.result });
+    this.history.set(id, list.slice(0, SETUP_RUNS_KEPT));
   }
 
   /**
@@ -99,7 +107,10 @@ export class SetupTracker {
   }
 
   jobs(): SetupReportJob[] {
-    return [...this.runs.values()];
+    return [...this.runs.values()].map((j) => {
+      const recent = this.history.get(j.id);
+      return recent?.length ? { ...j, recent } : j;
+    });
   }
 }
 

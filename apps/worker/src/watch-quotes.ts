@@ -25,6 +25,7 @@ import {
   type ProviderRegistry,
   type WatchPriceResult,
 } from './providers';
+import { setupRuns } from './setup-runs';
 
 /**
  * Keeps watch list prices fresh (N292, ADR 0101). Only lists someone has open
@@ -226,7 +227,7 @@ export function startWatchQuoteLoop(
   const done = (async () => {
     while (running) {
       try {
-        await runWatchQuotes(options, state);
+        await setupRuns.time('railway.watch-quotes', () => runWatchQuotes(options, state));
       } catch (error) {
         options.logger.warn(
           { err: { name: (error as Error).name } },

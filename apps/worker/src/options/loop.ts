@@ -13,6 +13,7 @@ import { rebuildUnderlying, type RebuildSource } from './rebuild';
 import { runOptionsRecording, type OptionsJobOptions, type PassState } from './recording';
 import type { StockVolumes } from './stock-volume';
 import { runOptionVolumeCapture, type VolumeCaptureState } from './volume';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The options worker loop (options data brief v2 §2, §5, ADR 0047): keeps the
@@ -105,7 +106,7 @@ export function startOptionsLoop(options: OptionsLoopOptions): OptionsLoop {
   const done = (async () => {
     while (running) {
       try {
-        await pass();
+        await setupRuns.time('railway.options', pass);
       } catch (error) {
         const e = error as { name?: string; message?: string };
         options.logger.warn({ err: { name: e.name, message: e.message } }, 'options loop failed');

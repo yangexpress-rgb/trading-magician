@@ -12,6 +12,7 @@ import { fetchCalendar, type CalendarSource } from './calendar';
 import { refreshDealCloses, type DailyBars } from './deal-closes';
 import { scanDeals, updateDealStatuses } from './deals-tracker';
 import { runEarningsBackfill, runEarningsScan } from './earnings-scan';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The event jobs (free data feeds brief v1 §5, ADR 0058), one worker loop:
@@ -231,7 +232,7 @@ export function startEventsLoop(o: EventsLoopOptions): EventsLoop {
   const done = (async () => {
     while (running) {
       try {
-        await runEventsPass(o);
+        await setupRuns.time('railway.events', () => runEventsPass(o));
       } catch (e) {
         o.logger.warn({ err: shortError(e) }, 'events loop failed');
       }

@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import { SetupReport } from '@tm/domain';
 import {
   AgentConnectionError,
   createTokenConnection,
@@ -6,6 +7,7 @@ import {
   type AgentConnectionSummary,
 } from './agents';
 import type { Database, Transaction } from './client';
+import { recordSetupChange, recordSetupRuns, studioChanges } from './setup';
 import { recordAudit } from './audit';
 import {
   agentConnections,
@@ -164,6 +166,14 @@ export async function companionHello(
   const commit = input.commit?.trim().slice(0, 64) || null;
   // N909: a hello without a report keeps the last one, so an older companion's page stays as it was.
   const setup = input.setup === undefined ? {} : { setup: input.setup, setupAt: sql`now()` };
+  // N911: what the last report said, to see what changed since (a restart, a switch).
+  const report = input.setup === undefined ? null : SetupReport.safeParse(input.setup);
+  const [before] = report?.success
+    ? await tx
+        .select({ commit: researchCompanions.commit, setup: researchCompanions.setup })
+        .from(researchCompanions)
+        .where(eq(researchCompanions.connectionId, who.connectionId))
+    : [];
   const [row] = await tx
     .insert(researchCompanions)
     .values({
@@ -187,6 +197,33 @@ export async function companionHello(
     })
     .returning({ seenAt: researchCompanions.seenAt });
   if (!row) throw new Error('companion hello failed');
+  if (report?.success) {
+    const now = row.seenAt;
+    await recordSetupRuns(
+      tx,
+      'studio',
+      report.data.jobs.flatMap((j) => {
+        const list = [...(j.recent ?? [])];
+        if (j.start && !list.some((r) => r.start === j.start))
+          list.unshift({
+            start: j.start,
+            end: j.end,
+            ok: j.running ? null : j.ok,
+            result: j.result,
+          });
+        return list.map((r) => ({ ...r, jobId: j.id }));
+      }),
+    );
+    if (before) {
+      const was = before.setup ? SetupReport.safeParse(before.setup) : null;
+      for (const c of studioChanges(
+        { commit: before.commit, report: was?.success ? was.data : null },
+        { commit: commit ?? before.commit, report: report.data },
+        now,
+      ))
+        await recordSetupChange(tx, c);
+    }
+  }
   return { seenAt: row.seenAt.toISOString() };
 }
 

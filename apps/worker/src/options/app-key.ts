@@ -5,6 +5,7 @@ import {
   type CredentialKey,
   type Database,
 } from '@tm/db';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The Alpaca key behind the options recording (ADR 0047, fallback ADR 0050):
@@ -101,7 +102,11 @@ export function startAppKeyReload(options: {
       running = false;
     }
   };
-  const timer = setInterval(() => void check(), options.everyMs ?? 60_000);
+  const timer = setInterval(
+    () => void setupRuns.time('railway.key-reload', check),
+    options.everyMs ?? 60_000,
+  );
+
   timer.unref?.();
   return {
     current: () => ({ keyId: key.keyId, secretKey: key.secretKey }),

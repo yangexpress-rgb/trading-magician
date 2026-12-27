@@ -2,6 +2,7 @@ import { SETUP_JOBS, type LabStatusPush } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
 import {
   backupWarning,
+  changeRows,
   dataRows,
   hostCards,
   jobRows,
@@ -144,5 +145,44 @@ describe('Patterns › Setup rows (N909)', () => {
     const ml = data.find((d) => d.id === 'lab.ml-files');
     expect(ml?.name).toBe('ML feature store ml_v1');
     expect(ml?.note).toMatch(/Not frozen/);
+  });
+
+  it("shows a job's kept runs, Railway's own run times, store sizes and recent changes (N911)", () => {
+    const i = input();
+    const runs = {
+      'railway.backup': [
+        {
+          start: '2026-12-28T07:30:05.000Z',
+          end: '2026-12-28T07:31:10.000Z',
+          ok: true,
+          result: 'uploaded, 5 bytes',
+        },
+      ],
+    };
+    const changes = [
+      {
+        at: '2026-12-28T14:00:00.000Z',
+        kind: 'switch' as const,
+        what: 'lab.copy',
+        from: 'on',
+        to: 'off',
+      },
+      {
+        at: '2026-12-27T16:43:00.000Z',
+        kind: 'restart' as const,
+        what: 'studio',
+        from: '83eb814086e021c053b3e80da6bea1ddd48f239c',
+        to: '996ac677ca1119d3296720a952a97ccce3795d0d',
+      },
+    ];
+    const withRuns = { ...i, state: { ...i.state, runs, changes } };
+    const backup = jobRows(withRuns).find((j) => j.id === 'railway.backup');
+    expect(backup?.history).toHaveLength(1);
+    expect(backup?.history[0]?.seconds).toBe(65);
+    expect(backup?.last?.result).toBe('uploaded, 5 bytes');
+    expect(backup?.status).not.toBe('unknown');
+    const rows = changeRows(withRuns.state);
+    expect(rows[1]).toMatchObject({ kind: 'Restart', from: '83eb8140', to: '996ac677' });
+    expect(rows[0]?.kind).toBe('Switch');
   });
 });

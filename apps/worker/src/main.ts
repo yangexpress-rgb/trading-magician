@@ -80,6 +80,7 @@ import {
   instrumentsBySymbol,
   companionMembership,
   shortInterestSymbols,
+  recordInstall,
 } from '@tm/db';
 import { rateSeriesRefresher } from './events/rate-series';
 import {
@@ -463,6 +464,12 @@ if (databaseUrl) {
     pollMs: 60_000,
   });
   heartbeat = startHeartbeatLoop({ db, instance: workerId, logger, everyMs: env.HEARTBEAT_MS });
+  // N911: a new commit on Railway is an install, for Patterns › Setup's recent changes.
+  const railwayCommit = process.env.RAILWAY_GIT_COMMIT_SHA?.trim();
+  if (railwayCommit)
+    void db
+      .transaction((tx) => recordInstall(tx, 'railway', railwayCommit.slice(0, 64), new Date()))
+      .catch((err: unknown) => logger.warn({ err }, 'install not noted for Setup'));
   lookups = startInstrumentLookupLoop({
     db,
     providers,

@@ -26,6 +26,7 @@ import {
 import type { HistoricalDataProvider } from '@tm/domain';
 import type { Logger } from 'pino';
 import type { FundamentalsLoader } from './fundamentals';
+import { setupRuns } from './setup-runs';
 
 /**
  * Answers the Local Companion's data requests (ADR 0118): members, daily
@@ -255,16 +256,17 @@ export function startCompanionFetchLoop(
     }
   };
 
+  const timedPass = () => setupRuns.time('railway.companion-fetch', pass);
   const schedule = () => {
     if (stopped) return;
     timer = setTimeout(
       () => {
-        running = pass().finally(schedule);
+        running = timedPass().finally(schedule);
       },
       busy ? BUSY_POLL_MS : pollMs,
     );
   };
-  running = pass().finally(schedule);
+  running = timedPass().finally(schedule);
 
   return {
     async stop() {

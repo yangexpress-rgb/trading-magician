@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import {
   STATUS_LABEL,
   STATUS_TONE,
+  type ChangeRow,
   type DataRow,
   type HostCards,
   type JobRow,
@@ -54,6 +55,7 @@ function Section({
   title,
   hint,
   collapsed,
+  open,
   children,
 }: {
   id: string;
@@ -62,6 +64,8 @@ function Section({
   hint?: string;
   /** Closed until opened (the owner, 2026-12-27). */
   collapsed?: boolean;
+  /** Opened for a link to one of its rows (N911). */
+  open?: boolean;
   children: ReactNode;
 }) {
   if (!collapsed)
@@ -75,7 +79,7 @@ function Section({
     );
   return (
     <Card aria-labelledby={`${id}-heading`}>
-      <details data-section={id}>
+      <details data-section={id} open={open || undefined}>
         <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 id={`${id}-heading`} className="section-title inline">
             {title}
@@ -89,9 +93,19 @@ function Section({
 }
 
 /** A part of a section, closed until opened, with what it still says when closed. */
-function Part({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+function Part({
+  title,
+  hint,
+  open,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  open?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <details className="mb-3 last:mb-0" data-part={title}>
+    <details className="mb-3 last:mb-0" data-part={title} open={open || undefined}>
       <summary className="cursor-pointer py-1">
         <h3 className="inline text-sm font-semibold">{title}</h3>
         {hint && <span className="ml-2 text-xs text-ink-muted">{hint}</span>}
@@ -113,6 +127,29 @@ function jobsHint(rows: JobRow[]): string {
     .join(' · ');
 }
 
+/** A job's last runs (N911), opened from its row. */
+function History({ job, at }: { job: JobRow; at: (iso: string | null | undefined) => string }) {
+  if (!job.history.length) return null;
+  return (
+    <details className="mt-1" data-history={job.id}>
+      <summary className="cursor-pointer text-xs text-accent">
+        Last {job.history.length} {job.history.length === 1 ? 'run' : 'runs'}
+      </summary>
+      <ol className="mt-1 space-y-0.5 text-xs">
+        {job.history.map((r) => (
+          <li key={r.start} className="flex flex-wrap gap-x-2">
+            <span className="tabular-nums">{at(r.start)}</span>
+            {r.seconds !== null && <span className="text-ink-muted">{took(r.seconds)}</span>}
+            <span className={r.ok === false ? 'text-danger' : 'text-ink-muted'}>
+              {r.ok === null ? 'running' : r.ok ? (r.result ?? 'done') : (r.result ?? 'failed')}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function StatusBadge({ status }: { status: JobRow['status'] }) {
   return <Badge tone={STATUS_TONE[status]}>{STATUS_LABEL[status]}</Badge>;
 }
@@ -125,23 +162,28 @@ export function SetupView({
   jobs,
   data,
   switches,
+  changes,
   rules,
   backupWarning,
   reportAt,
   labUnreachable,
   locale,
   now,
+  focus,
 }: {
   hosts: HostCards;
   jobs: JobRow[];
   data: DataRow[];
   switches: SwitchRow[];
+  changes: ChangeRow[];
   rules: readonly string[];
   backupWarning: string | null;
   reportAt: string | null;
   labUnreachable: boolean;
   locale: string;
   now: string;
+  /** A job's or data set's registry id, from a link on another page (N911): its section opens. */
+  focus?: string | undefined;
 }) {
   const at = timeFormatter(locale);
   const groups = [...new Set(jobs.map((j) => j.group))];
@@ -234,11 +276,17 @@ export function SetupView({
       </Section>
 
       {/* 3.2 Scheduled jobs */}
-      <Section id="jobs" title="Scheduled jobs" collapsed hint={jobsHint(jobs)}>
+      <Section
+        id="jobs"
+        title="Scheduled jobs"
+        collapsed
+        open={jobs.some((j) => j.id === focus)}
+        hint={jobsHint(jobs)}
+      >
         {groups.map((g) => {
           const rows = jobs.filter((j) => j.group === g);
           return (
-            <Part key={g} title={g} hint={jobsHint(rows)}>
+            <Part key={g} title={g} hint={jobsHint(rows)} open={rows.some((j) => j.id === focus)}>
               <div className="hidden overflow-x-auto sm:block">
                 <table className="w-full border-collapse" aria-label={`${g} jobs`}>
                   <thead>
@@ -256,7 +304,7 @@ export function SetupView({
                       <tr
                         key={j.id}
                         id={`job-${j.id}`}
-                        className="border-b border-line/60"
+                        className={`border-b border-line/60${j.id === focus ? ' bg-accent/10' : ''}`}
                         data-status={j.status}
                       >
                         <td className={td} title={j.id}>
@@ -275,6 +323,7 @@ export function SetupView({
                               Alert open since {at(j.alertSince)}
                             </div>
                           )}
+                          <History job={j} at={at} />
                         </td>
                         <td className={td}>{nextRun(j)}</td>
                         <td className={td}>
@@ -321,6 +370,7 @@ export function SetupView({
                           <dd className="inline">{nextRun(j)}</dd>
                         </div>
                       </dl>
+                      <History job={j} at={at} />
                     </details>
                   </li>
                 ))}
@@ -342,6 +392,7 @@ export function SetupView({
         id="data"
         title="Data"
         collapsed
+        open={data.some((d) => d.id === focus)}
         hint={[
           `${data.length} data sets`,
           data.some((d) => d.behind) ? `${data.filter((d) => d.behind).length} behind` : null,
@@ -368,7 +419,8 @@ export function SetupView({
               {data.map((d) => (
                 <tr
                   key={d.id}
-                  className="border-b border-line/60"
+                  id={`data-${d.id}`}
+                  className={`border-b border-line/60${d.id === focus ? ' bg-accent/10' : ''}`}
                   data-behind={d.behind || undefined}
                 >
                   <td className={td} title={d.id}>
@@ -476,6 +528,64 @@ export function SetupView({
             </li>
           ))}
         </ul>
+      </Section>
+
+      {/* 3.5 Recent changes (N911) */}
+      <Section
+        id="changes"
+        title="Recent changes"
+        collapsed
+        hint={changes.length ? `${changes.length} newest` : 'none noted yet'}
+      >
+        {changes.length === 0 ? (
+          <p className="text-sm text-ink-muted">
+            No restart, install or switch noted yet: they are noted from now on, as the hosts report
+            them.
+          </p>
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full border-collapse" aria-label="Recent changes">
+                <thead>
+                  <tr className="border-b border-line">
+                    <th className={th}>When</th>
+                    <th className={th}>Change</th>
+                    <th className={th}>What</th>
+                    <th className={th}>From</th>
+                    <th className={th}>To</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {changes.map((c) => (
+                    <tr key={`${c.kind}-${c.what}-${c.at}`} className="border-b border-line/60">
+                      <td className={td}>{at(c.at)}</td>
+                      <td className={td}>{c.kind}</td>
+                      <td className={td}>{c.what}</td>
+                      <td className={td}>{c.from ?? '—'}</td>
+                      <td className={`${td} font-medium`}>{c.to ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <ul className="space-y-2 sm:hidden" aria-label="Recent changes">
+              {changes.map((c) => (
+                <li
+                  key={`${c.kind}-${c.what}-${c.at}`}
+                  className="rounded-md border border-line p-3 text-sm"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="font-medium">{c.what}</span>
+                    <span className="text-xs text-ink-muted">{c.kind}</span>
+                  </div>
+                  <div className="mt-1 text-xs text-ink-muted">
+                    {at(c.at)} · {c.from ?? '—'} → {c.to ?? '—'}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </Section>
     </div>
   );

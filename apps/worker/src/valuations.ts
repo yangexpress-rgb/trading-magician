@@ -53,6 +53,7 @@ import { quotesForAccount } from './account-quotes';
 import { runBrokerFigures } from './broker-figures';
 import { createRoutedHistory } from './routed-history';
 import { graceMs } from './runtime-cache';
+import { setupRuns } from './setup-runs';
 
 /**
  * Values trading accounts (Design v1.0 §10.2; ADR 0020): every few minutes
@@ -580,7 +581,8 @@ export function startValuationLoop(options: ValuationOptions & { pollMs: number 
   const done = (async () => {
     while (running) {
       try {
-        await runValuations(options);
+        await setupRuns.time('railway.valuations', () => runValuations(options));
+
         // The broker figures outside the session too, and the account alerts (N467, N469).
         await runBrokerFigures(options);
       } catch (error) {

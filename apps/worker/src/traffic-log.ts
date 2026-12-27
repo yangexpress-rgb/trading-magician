@@ -1,6 +1,7 @@
 import { sharedAlpacaBudget, type AlpacaRequestBudget, type KeyTraffic } from '@tm/alpaca';
 import type { Logger } from 'pino';
 import { drainBatchFailures, drainQuoteTrail } from './routed-quotes';
+import { setupRuns } from './setup-runs';
 
 /**
  * Logs, once a minute, what the worker asked Alpaca for and what came back
@@ -54,7 +55,11 @@ export function startTrafficLog(options: {
       'runtime quote asks last minute',
     );
   };
-  const timer = setInterval(flush, options.everyMs ?? 60_000);
+  const timer = setInterval(
+    () => void setupRuns.time('railway.traffic-log', async () => flush()).catch(() => undefined),
+    options.everyMs ?? 60_000,
+  );
+
   timer.unref?.();
   return {
     stop: () => clearInterval(timer),

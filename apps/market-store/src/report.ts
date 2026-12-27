@@ -199,6 +199,27 @@ export async function recentWithin(sql: Sql, nights: number): Promise<number[]> 
   return rows.flatMap((r) => (r.within === null ? [] : [Number(r.within)])).reverse();
 }
 
+/** N911: the store's tables behind each dataset of the summary. A name ending in "_" is a prefix
+ * (the monthly partitions of the minute bars). */
+export const DATASET_TABLES: Record<string, readonly string[]> = {
+  daily_bars: ['bar_1d_raw', 'bar_1d_adj', 'bar_1d_adj_prior', 'auction_1d_raw'],
+  minute_bars: ['bar_1m_raw', 'bar_1m_raw_', 'bar_5m_raw', 'bar_5m_raw_', 'intraday_day'],
+  option_daily_bars: ['option_bar_1d_raw', 'option_bar_open30_raw', 'option_contract'],
+  corporate_actions: ['corporate_action'],
+  adjustment_factors: ['factor', 'factor_set', 'readjustment'],
+  index_history: ['index_history'],
+};
+
+/** Each dataset's size on disk from its tables' sizes (indexes and TOAST included). */
+export function datasetBytes(tables: { name: string; bytes: number }[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [id, names] of Object.entries(DATASET_TABLES))
+    out[id] = tables
+      .filter((t) => names.some((n) => (n.endsWith('_') ? t.name.startsWith(n) : t.name === n)))
+      .reduce((a, t) => a + t.bytes, 0);
+  return out;
+}
+
 /** The coverage summary for the app (`market_store_coverage`), from the finished store version. */
 export async function coveragePush(
   sql: Sql,
@@ -232,6 +253,14 @@ export async function coveragePush(
     SELECT vendor, feed FROM store.bar_1d_raw LIMIT 1`;
   const vendor = source?.vendor ?? 'alpaca';
   const feed = source?.feed ?? null;
+  const sizes = datasetBytes(
+    (
+      await sql<{ name: string; bytes: string }[]>`
+        SELECT c.relname AS name, pg_total_relation_size(c.oid)::text AS bytes
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'store' AND c.relkind = 'r'`
+    ).map((t) => ({ name: t.name, bytes: Number(t.bytes) })),
+  );
   const missed = Number(misses?.n ?? 0);
   const inert = known.filter((k) => !k.affectsBars).length;
   const none = { gapCount: 0, gapSample: [] };
@@ -353,6 +382,7 @@ export async function coveragePush(
       ...none,
     });
   }
+  for (const d of datasets) if (d.id in sizes) d.bytes = sizes[d.id] ?? null;
   return {
     madeAt: input.now.toISOString(),
     storeVersion: String(version.version),

@@ -264,6 +264,7 @@ import {
   rejectsResumeStep,
   type AutoPauseKind,
 } from './auto-resume';
+import { setupRuns } from './setup-runs';
 
 /**
  * The paper runtime (Design v1.0 §6.5–6.9, §8; ADR 0012). Each pass over a
@@ -3843,8 +3844,10 @@ export function startRuntimeLoop(
   const schedule = () => {
     if (stopped) return;
     timer = setTimeout(() => {
-      current = tick()
+      current = setupRuns
+        .time('railway.runtimes', tick)
         .catch((error: unknown) => options.logger.error({ err: error }, 'runtime loop failed'))
+
         .finally(schedule);
     }, options.pollMs);
   };

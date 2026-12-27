@@ -14,6 +14,7 @@ import {
 import { BrokerUnavailableError, providerCoversVenue, resolveRoute } from '@tm/domain';
 import type { Logger } from 'pino';
 import { withTimeout, type ProviderRegistry } from './providers';
+import { setupRuns } from './setup-runs';
 
 /**
  * Answers news for the ticker pop-up (N659, ADR 0180) from the news service
@@ -148,7 +149,7 @@ export function startNewsReportLoop(
     while (running) {
       let handled = 0;
       try {
-        handled = await runNewsReports(options);
+        handled = await setupRuns.time('railway.news', () => runNewsReports(options));
       } catch (error) {
         options.logger.warn({ err: { name: (error as Error).name } }, 'news queue unavailable');
       }

@@ -25,6 +25,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { hostLine, LabHostAlerts } from '@/components/patterns/lab-host-line';
 import { PatternsNav } from '@/components/patterns/patterns-nav';
+import { SetupLinks } from '@/components/patterns/setup-links';
 import { readResearch } from '@/components/research/research-unavailable';
 import { isAdmin } from '@/lib/server/admin';
 import { appDb, researchFor } from '@/lib/server/db';
@@ -98,6 +99,13 @@ export default async function DiscoveryPage() {
       </div>
 
       <LabHostAlerts state={state} line={line} unreachable={unreachable} />
+      {/* N911: the Setup rows this tab depends on. */}
+      {admin && (
+        <SetupLinks
+          jobs={['studio.discovery', 'studio.lab']}
+          data={['lab.bars', 'lab.features', 'lab.labels']}
+        />
+      )}
 
       <Section id="lab-data" title="Data">
         {s ? (

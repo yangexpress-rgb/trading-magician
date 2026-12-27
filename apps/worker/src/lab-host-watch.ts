@@ -1,5 +1,6 @@
 import { checkLabHost, checkStoreUpdate, type Database } from '@tm/db';
 import type { Logger } from 'pino';
+import { setupRuns } from './setup-runs';
 
 /**
  * Looks once a minute at the ML host around its scheduled runs (N810), and at whether the Mac
@@ -49,13 +50,14 @@ export function startLabHostWatchLoop(options: {
     }
   };
 
+  const timedPass = () => setupRuns.time('railway.host-watch', pass);
   const schedule = () => {
     if (stopped) return;
     timer = setTimeout(() => {
-      running = pass().finally(schedule);
+      running = timedPass().finally(schedule);
     }, pollMs);
   };
-  running = pass().finally(schedule);
+  running = timedPass().finally(schedule);
 
   return {
     async stop() {

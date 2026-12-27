@@ -20,6 +20,7 @@ import {
 } from '@tm/domain';
 import type { Logger } from 'pino';
 import { withTimeout, type ProviderRegistry } from './providers';
+import { setupRuns } from './setup-runs';
 
 /**
  * Answers instrument lookups (ADR 0017): finds the symbol through the
@@ -208,7 +209,7 @@ export function startInstrumentLookupLoop(
     while (running) {
       let handled = 0;
       try {
-        handled = await runInstrumentLookups(options);
+        handled = await setupRuns.time('railway.lookups', () => runInstrumentLookups(options));
       } catch (error) {
         options.logger.warn({ err: { name: (error as Error).name } }, 'lookup queue unavailable');
       }

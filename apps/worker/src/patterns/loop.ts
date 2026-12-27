@@ -3,6 +3,7 @@ import { marketLevelFactors, rateOn, type HistoricalDataProvider } from '@tm/dom
 import type { Logger } from 'pino';
 import type { FundamentalsLoader } from '../fundamentals';
 import { runPatternSnapshotPass, type PatternSnapshotOptions } from './snapshots';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The pattern factor snapshot loop (pattern brief §3, ADR 0091): every few
@@ -81,9 +82,10 @@ export function startPatternSnapshotLoop(options: PatternSnapshotLoopOptions): P
       );
   };
 
+  const timedPass = () => setupRuns.time('railway.pattern-snapshots', pass);
   const tick = () => {
     if (stopped) return;
-    running = pass()
+    running = timedPass()
       .catch((e: unknown) =>
         options.logger.warn({ err: shortError(e) }, 'pattern snapshot pass failed'),
       )

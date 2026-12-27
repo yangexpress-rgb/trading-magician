@@ -25,6 +25,7 @@ import {
   type ParsedFng,
 } from '@tm/domain';
 import type { CnnAnswer, CnnClient } from './cnn';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The Fear & Greed job (brief v0.2 §4, N498, ADR 0140), one small loop in
@@ -302,7 +303,7 @@ export function startSentimentLoop(o: SentimentJobOptions & { pollMs?: number })
   const done = (async () => {
     while (running) {
       try {
-        await runSentimentPass(o);
+        await setupRuns.time('railway.sentiment', () => runSentimentPass(o));
       } catch (e) {
         o.logger.warn({ err: shortError(e) }, 'fng pass failed');
       }

@@ -42,6 +42,7 @@ import {
   type ProviderContext,
   type ProviderRegistry,
 } from './providers';
+import { setupRuns } from './setup-runs';
 
 /**
  * Fills in stock screens for Quantitative Research (ADR 0030): every US
@@ -353,7 +354,7 @@ export function startStockScreenLoop(
     while (running) {
       let handled = 0;
       try {
-        handled = await runStockScreens(options);
+        handled = await setupRuns.time('railway.screens', () => runStockScreens(options));
       } catch (error) {
         options.logger.warn(
           { err: { name: (error as Error).name } },

@@ -14,6 +14,7 @@ import { BrokerUnavailableError, nyDate, UnsupportedBarRequestError } from '@tm/
 import type { Logger } from 'pino';
 import { withTimeout, type ProviderRegistry } from './providers';
 import { createRoutedHistory } from './routed-history';
+import { setupRuns } from './setup-runs';
 
 /**
  * Answers price charts for Quantitative Research (ADR 0029): the bars come
@@ -143,7 +144,7 @@ export function startPriceChartLoop(
     while (running) {
       let handled = 0;
       try {
-        handled = await runPriceCharts(options);
+        handled = await setupRuns.time('railway.charts', () => runPriceCharts(options));
       } catch (error) {
         options.logger.warn(
           { err: { name: (error as Error).name } },
