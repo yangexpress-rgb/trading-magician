@@ -103,6 +103,7 @@ import { findGaps, type TickerGap } from './ticker-gaps';
 import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
 import { indexDays, indexDaysClean, indexDaysCsv, indexDaysText, MEMBERS_FROM } from './index-days';
 import { applySources } from './joined';
+import { minuteDays, minuteDaysCsv, minuteDaysText } from './minute-days';
 import { copyMembers, sourceBars, tickerBars } from './sources';
 import { scopeInstruments } from './universe';
 
@@ -171,6 +172,9 @@ import { scopeInstruments } from './universe';
  *   compare --index-days [--by app|code] [--from D] [--to D]
  *                                  every index and member-day: a bar, the right company's, no company
  *                                  twice (N880); members by the app's list or by this code's; reads only
+ *   compare --minute-days [--symbols A,B] [--from D] [--to D]
+ *                                  the store's 1-minute bars against its own daily bars, by year and
+ *                                  stock (N897); asks Alpaca nothing, reads only
  *   compare --companies --export DIR [--from D]
  *                                  the own bars of the former members (N877), asked as of their
  *                                  last day, daily and by the minute, in files; stores nothing
@@ -979,6 +983,24 @@ async function main(argv: string[]): Promise<number> {
           await writeFile(file, indexDaysCsv(r), { mode: 0o600 });
           out(`${r.requests} requests. Every range: ${file}`);
           return indexDaysClean(r) ? 0 : 2;
+        });
+      if (f.has('minute-days'))
+        return withStore(e, async (sql) => {
+          const now = new Date();
+          const symbols = list(f.str('symbols'));
+          const r = await minuteDays(sql, {
+            from: date(f.str('from'), 'from') ?? MEMBERS_FROM,
+            to: date(f.str('to'), 'to') ?? lastFinalDay(now),
+            symbols,
+          });
+          for (const l of minuteDaysText(r, symbols !== undefined)) out(l);
+          const file = join(
+            logDir(e.home),
+            `minute-days-${now.toISOString().replace(/[:.]/g, '')}.csv`,
+          );
+          await writeFile(file, minuteDaysCsv(r), { mode: 0o600 });
+          out(`Every stock: ${file}`);
+          return 0;
         });
       if (f.has('explain'))
         return withStore(e, (sql) =>
