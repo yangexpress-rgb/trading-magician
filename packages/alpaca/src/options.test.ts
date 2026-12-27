@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { AlpacaClient } from './client';
 import { regularSession } from '@tm/domain';
-import { fetchOptionBars, fetchOptionOpeningVwap, isRequestableOptionSymbol } from './options';
+import {
+  fetchOptionBars,
+  fetchOptionContracts,
+  fetchOptionOpeningVwap,
+  isRequestableOptionSymbol,
+  ownContracts,
+} from './options';
 
 describe('option symbols Alpaca accepts (N639)', () => {
   it('takes standard OCC symbols and refuses a root with a digit', () => {
@@ -67,5 +73,33 @@ describe('first 30 minutes of option trades (N664)', () => {
     );
     expect(asked[0]).toMatchObject({ timeframe: '30Min' });
     expect([...(got.get('SPY250117P00370000') ?? [])]).toEqual([['2025-01-02', 1.05]]);
+  });
+});
+
+describe('a ticker another company had before (N918)', () => {
+  const days = { expirationGte: '2024-09-01', expirationLte: '2025-12-31' };
+  it('gives Paramount its own contracts and the present PARA only later ones', () => {
+    expect(ownContracts({ underlying: 'PARA.2025', ...days, strikeGte: 5 })).toEqual({
+      underlying: 'PARA',
+      expirationGte: '2024-09-01',
+      expirationLte: '2025-08-06',
+      strikeGte: 5,
+    });
+    expect(ownContracts({ underlying: 'PARA', ...days })).toEqual({
+      underlying: 'PARA',
+      expirationGte: '2025-08-07',
+      expirationLte: '2025-12-31',
+    });
+    // Tickers whose earlier owner left before the first option bar are asked for as they are.
+    for (const underlying of ['SPY', 'SNDK', 'DD'])
+      expect(ownContracts({ underlying, ...days })).toEqual({ underlying, ...days });
+  });
+
+  it('asks for nothing when no contract of the days is the company’s', async () => {
+    const client = {
+      trading: async () => Promise.reject(new Error('asked')),
+    } as unknown as AlpacaClient;
+    const early = { expirationGte: '2024-09-01', expirationLte: '2024-12-31' };
+    expect(await fetchOptionContracts(client, { underlying: 'PARA', ...early })).toEqual([]);
   });
 });
