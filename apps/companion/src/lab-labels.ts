@@ -1,4 +1,4 @@
-import { labLabels, type LabObjective } from '@tm/domain';
+import { labLabels, labObjectivePeriod, type LabObjective } from '@tm/domain';
 import type postgres from 'postgres';
 import type { LabRunReporter } from './lab-runs';
 
@@ -26,6 +26,17 @@ export const LAB_LABEL_SCHEMA = [
      reason text NOT NULL,
      PRIMARY KEY (run_id, instrument_id, day)
    )`,
+  // Hourly runs (N914): a label per stock and hourly bar, the holding counted in hourly bars.
+  `CREATE TABLE IF NOT EXISTS lab.label_1h (
+     run_id text NOT NULL,
+     instrument_id uuid NOT NULL,
+     ts timestamptz NOT NULL,
+     exit_ts timestamptz NOT NULL,
+     ret double precision NOT NULL,
+     win boolean NOT NULL,
+     reason text NOT NULL,
+     PRIMARY KEY (run_id, instrument_id, ts)
+   )`,
 ];
 
 const CHUNK = 5_000;
@@ -48,10 +59,14 @@ function median(xs: number[]): number {
 
 export async function labelRun(
   sql: postgres.Sql,
-  spec: { id: string; objective: Pick<LabObjective, 'win' | 'costs' | 'searchFrom' | 'searchTo'> },
+  spec: {
+    id: string;
+    objective: Pick<LabObjective, 'win' | 'costs' | 'searchFrom' | 'searchTo' | 'period'>;
+  },
   report: Pick<LabRunReporter, 'progress' | 'signal'>,
 ): Promise<LabLabelSummary> {
   for (const ddl of LAB_LABEL_SCHEMA) await sql.unsafe(ddl);
+  if (labObjectivePeriod(spec.objective) === '1h') return labelHourly(sql, spec, report);
   const { win, costs, searchFrom, searchTo } = spec.objective;
   await sql`delete from lab.label where run_id = ${spec.id}`;
   const ids = await sql<{ instrument_id: string }[]>`
@@ -110,6 +125,75 @@ export async function labelRun(
     summary.labels += rows.length;
     summary.wins += rows.filter((r) => r.win).length;
     await report.progress(n + 1, ids.length, `Labelled ${n + 1} of ${ids.length} stocks`);
+  }
+  if (win.kind === 'spike' && gaps.length > 0)
+    summary.gap = { winners: gaps.length, medianGapPct: median(gaps), medianShare: median(shares) };
+  return summary;
+}
+
+/**
+ * An hourly run's labels (N914): the same `labLabels` over each stock's hourly bars of regular
+ * hours (entry at the next hour's open), a label's long-gap test on the bars' New York days.
+ * Only bars of the search period's days are read, so no label reads a lockbox price.
+ */
+async function labelHourly(
+  sql: postgres.Sql,
+  spec: { id: string; objective: Pick<LabObjective, 'win' | 'costs' | 'searchFrom' | 'searchTo'> },
+  report: Pick<LabRunReporter, 'progress' | 'signal'>,
+): Promise<LabLabelSummary> {
+  const { win, costs, searchFrom, searchTo } = spec.objective;
+  await sql`delete from lab.label_1h where run_id = ${spec.id}`;
+  const ids = await sql<{ instrument_id: string }[]>`
+    select distinct instrument_id::text from lab.bar_1h_state where bars > 0
+       and year between ${Number(searchFrom.slice(0, 4))} and ${Number(searchTo.slice(0, 4))}
+     order by 1`;
+  const summary: LabLabelSummary = { instruments: 0, labels: 0, wins: 0 };
+  const gaps: number[] = [];
+  const shares: number[] = [];
+  for (const [n, { instrument_id: id }] of ids.entries()) {
+    if (report.signal.aborted) throw report.signal.reason ?? new Error('cancelled');
+    const bars = await sql<{ ts: string; day: string; open: number; close: number }[]>`
+      select to_char(ts at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as ts,
+             to_char(day, 'YYYY-MM-DD') as day, open, close
+        from lab.bar_1h
+       where instrument_id = ${id}::uuid and day between ${searchFrom}::date and ${searchTo}::date
+       order by ts`;
+    const labels = labLabels(
+      {
+        days: bars.map((b) => b.day),
+        open: bars.map((b) => b.open),
+        close: bars.map((b) => b.close),
+      },
+      win,
+      costs.slippageBps,
+    );
+    const rows: { ts: string; exit: string; ret: number; win: boolean; reason: string }[] = [];
+    for (const [t, l] of labels.entries()) {
+      const ts = bars[t]?.ts;
+      const exit = l ? bars[l.exitIndex]?.ts : undefined;
+      if (!l || !ts || !exit) continue;
+      if (win.kind === 'spike' && l.win && Number.isFinite(l.gapPct) && l.movePct > 0) {
+        gaps.push(l.gapPct);
+        shares.push(l.gapPct / l.movePct);
+      }
+      rows.push({ ts, exit, ret: l.ret, win: l.win, reason: l.reason });
+    }
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const part = rows.slice(i, i + CHUNK);
+      await sql`
+        insert into lab.label_1h (run_id, instrument_id, ts, exit_ts, ret, win, reason)
+        select ${spec.id}, ${id}::uuid, ts, exit_ts, ret, win, reason from unnest(
+          ${part.map((r) => r.ts)}::text[]::timestamptz[],
+          ${part.map((r) => r.exit)}::text[]::timestamptz[],
+          ${part.map((r) => String(r.ret))}::text[]::double precision[],
+          ${part.map((r) => String(r.win))}::text[]::boolean[],
+          ${part.map((r) => r.reason)}::text[]
+        ) as t(ts, exit_ts, ret, win, reason)`;
+    }
+    summary.instruments++;
+    summary.labels += rows.length;
+    summary.wins += rows.filter((r) => r.win).length;
+    await report.progress(n + 1, ids.length, `Labelled ${n + 1} of ${ids.length} stocks, hourly`);
   }
   if (win.kind === 'spike' && gaps.length > 0)
     summary.gap = { winners: gaps.length, medianGapPct: median(gaps), medianShare: median(shares) };

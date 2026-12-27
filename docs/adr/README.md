@@ -230,3 +230,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0227](0227-pattern-lab-bars-from-the-store.md)                     | Pattern Lab's daily bars are copied from the market store after each night update, old values kept (N896)                             |
 | [0228](0228-discovery-common-design.md)                             | One design for every type of discovery run: period and source in the objective (N898)                                                 |
 | [0229](0229-pattern-lab-corrected-members.md)                       | Pattern Lab reads the corrected member list; the index outlook keeps the earlier one (N904)                                           |
+| [0230](0230-hourly-discovery.md)                                    | Discovery runs on hourly bars: the app's hourly back-test bars, new tables only, period 1h (N912–N914)                                |

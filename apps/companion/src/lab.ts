@@ -313,7 +313,7 @@ export interface LabPassResult {
 /** Fetches daily bars; the cloud answers through the admin's feeds. */
 export type LabBars = (requests: readonly BarRequest[]) => Promise<(BarSeries | Error)[]>;
 
-interface Target {
+export interface Target {
   id: string;
   symbol: string;
   assetClass: string;
@@ -385,7 +385,7 @@ async function ensureManifest(sql: postgres.Sql, columns: readonly LabColumn[]):
 }
 
 /** Members with a listing whose periods reach the lake's range, plus the market symbols. */
-async function targets(sql: postgres.Sql): Promise<Target[]> {
+export async function targets(sql: postgres.Sql): Promise<Target[]> {
   const members = await sql<{ id: string; symbol: string; asset_class: string }[]>`
     select distinct i.id::text, i.symbol, i.asset_class
       from lab.membership p join companion.instrument i on i.id = p.instrument_id

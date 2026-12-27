@@ -67,6 +67,22 @@ def test_unknown_sources_and_periods_are_refused():
     with pytest.raises(ValueError):
         run_discovery(synthetic(n_inst=5), seed=1, trial_cap=100, max_conditions=1, source={"kind": "nope"})
     with pytest.raises(SystemExit):
-        check_runnable({"period": "1h"})
+        check_runnable({"period": "5m"})
     check_runnable({})
     check_runnable({"period": "day"})
+    check_runnable({"period": "1h"})
+
+
+def test_hourly_bars_count_the_purge_and_the_control_blocks_in_sessions():
+    """N914: on hourly bars the purge and the control's blocks are 7 bars a session long."""
+    from lab.engine import PURGE_SESSIONS, fold_rows
+
+    ds = synthetic(n_inst=5)
+    year = 2020
+    start = min(i for i, d in enumerate(ds.days) if d.startswith(str(year)))
+    train_day, _ = fold_rows(ds, year)
+    assert ds.day[train_day].max() < start - PURGE_SESSIONS
+    ds.bars_per_day = 7
+    train_hour, _ = fold_rows(ds, year)
+    assert ds.day[train_hour].max() < start - 7 * PURGE_SESSIONS
+    assert train_hour.sum() < train_day.sum()

@@ -88,6 +88,9 @@ class Dataset:
     # Sessions a label is held at most: neighbouring days' outcomes overlap by up to this much,
     # so t-scores and the deflated Sharpe allow for it (Newey-West, Bartlett weights).
     horizon: int = 10
+    # Bars of the period in a session (N914): 1 on daily bars, 7 on hourly ones. The purge and the
+    # control's shuffled blocks are counted in sessions, so they are this many bars long.
+    bars_per_day: int = 1
     excess: np.ndarray = field(init=False)
     year: np.ndarray = field(init=False)
 
@@ -218,7 +221,7 @@ def fold_rows(ds: Dataset, test_year: int) -> tuple[np.ndarray, np.ndarray]:
         return np.zeros(len(ds.day), bool), test
     start = int(test_days[0])
     # Purge: no training label is decided within PURGE_SESSIONS of the test year or exits in it.
-    train = (ds.year < test_year) & (ds.day < start - PURGE_SESSIONS) & (ds.exit_day < start)
+    train = (ds.year < test_year) & (ds.day < start - PURGE_SESSIONS * ds.bars_per_day) & (ds.exit_day < start)
     return train, test
 
 
@@ -412,7 +415,8 @@ def block_shuffle(ds: Dataset, seed: int) -> tuple[np.ndarray, np.ndarray, np.nd
     """Outcomes moved to other dates in blocks of sessions, each stock keeping its own (control)."""
     n_days = len(ds.days)
     rng = np.random.default_rng(seed + 7)
-    blocks = [list(range(s, min(s + CONTROL_BLOCK, n_days))) for s in range(0, n_days, CONTROL_BLOCK)]
+    size = CONTROL_BLOCK * ds.bars_per_day
+    blocks = [list(range(s, min(s + size, n_days))) for s in range(0, n_days, size)]
     order = rng.permutation(len(blocks))
     mapped = np.concatenate([np.array(blocks[o]) for o in order])
     # Day d takes the outcome of day target[d]; blocks of unequal length wrap within range.
