@@ -16,7 +16,12 @@ import { sharedFeedOwner } from './feed-sharing';
 import { applyMarketStoreCoverage } from './market-store';
 import { saveFactorCoverageReport, type FactorCoverageReport } from './patterns';
 import { applyStudyRegister, applyStudyResults, StudyRefused } from './studies';
-import { OutlookRefused, storeOutlookOutcome, storeOutlookSnapshot } from './index-outlook';
+import {
+  judgeOutlookBars,
+  OutlookRefused,
+  storeOutlookOutcome,
+  storeOutlookSnapshot,
+} from './index-outlook';
 import {
   applyLabLockboxResult,
   applyLabRunResult,
@@ -891,11 +896,9 @@ export async function applyCompanionPushes(options: {
             });
           } else if (push.kind === 'index_outlook_snapshot') {
             // The arrival time is the push row's own: the server's clock, never the sender's.
-            applied = await storeOutlookSnapshot(
-              sp,
-              OutlookSnapshotPush.parse(push.payload),
-              push.receivedAt,
-            );
+            const snapshot = OutlookSnapshotPush.parse(push.payload);
+            applied = await storeOutlookSnapshot(sp, snapshot, push.receivedAt);
+            await judgeOutlookBars(sp, push.userId, snapshot);
           } else if (push.kind === 'index_outlook_outcome') {
             applied = await storeOutlookOutcome(
               sp,

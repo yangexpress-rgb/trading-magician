@@ -12,6 +12,7 @@ import {
   outlookSnapshotCounts,
   OutlookSnapshotPush,
   regularSession,
+  type OutlookRunBars,
   type OutlookSnapshot,
 } from '@tm/domain';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -317,6 +318,24 @@ export function eventsByKind(): Record<string, string[]> {
   return byKind;
 }
 
+/**
+ * What the outlook's Python is started with. `TM_COMPANION_HOME` makes it read this home's bar
+ * settings (a trial copy its own, not the installed companion's), and a copy of the market store is
+ * named by the store's own two variables (reading 69).
+ */
+export function outlookEnv(home: string, storeUrl: string): NodeJS.ProcessEnv {
+  const passed = ['TM_MARKET_STORE_DSN', 'TM_MARKET_STORE_HOME'].flatMap((name) =>
+    process.env[name] ? [[name, process.env[name]] as const] : [],
+  );
+  return {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    TM_COMPANION_HOME: home,
+    DATABASE_URL: storeUrl,
+    ...Object.fromEntries(passed),
+  };
+}
+
 /** The real stage: the trainer's Python, reading this computer's store. */
 export function pythonOutlookStage(o: {
   home: string;
@@ -366,7 +385,7 @@ export function pythonOutlookStage(o: {
             ],
         {
           cwd: TRAINER_DIR,
-          env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: o.storeUrl },
+          env: outlookEnv(o.home, o.storeUrl),
           ...(o.log ? { log: o.log } : {}),
         },
       );
@@ -670,7 +689,15 @@ export async function freezeSnapshot(
   const done = (deps.now ?? (() => new Date()))();
   if (done.getTime() >= deadline)
     return missed(`The run finished at ${nyClock.format(done)} New York time, ${periodStart}`);
-  const push = OutlookSnapshotPush.parse(result.push);
+  // Which daily bars the run read, and why not the market store's (reading 69): kept with the
+  // snapshot and sent, where the app raises an alert. None while it is set to this store's own.
+  const bars = result.bars as (Record<string, unknown> & OutlookRunBars) | undefined;
+  const push = OutlookSnapshotPush.parse({
+    ...(result.push as Record<string, unknown>),
+    ...(bars ? { bars } : {}),
+  });
+  if (bars?.source === 'lab')
+    deps.log?.(`index outlook: ${day} ${kind}: read this computer's own bars: ${bars.reason}`);
   const version = result.version as {
     version: string;
     code_version: string;
@@ -688,7 +715,7 @@ export async function freezeSnapshot(
       values (${day}, ${kind}, ${push.frozenAt}, ${push.version}, ${push.codeVersion},
               ${JSON.stringify(push)}::text::jsonb,
               ${JSON.stringify(result.features ?? {})}::text::jsonb,
-              ${JSON.stringify(result.context ?? {})}::text::jsonb,
+              ${JSON.stringify({ ...((result.context as object | undefined) ?? {}), ...(bars ? { bars } : {}) })}::text::jsonb,
               ${JSON.stringify(timing)}::text::jsonb)`;
   });
   const pushed = await send(deps, 'index_outlook_snapshot', snapshotKey(day, kind), push);
@@ -946,6 +973,9 @@ export interface OutlookStatusRow {
   receivedAt: string | null;
   counts: Record<string, boolean> | null;
   version: string | null;
+  /** The daily bars it read, when the run said so, and why not the market store's (reading 69). */
+  barSource: string | null;
+  barReason: string | null;
   lateMinutes: number | null;
   missed: string | null;
 }
@@ -963,7 +993,8 @@ export async function outlookStatus(sql: postgres.Sql, sessions = 10): Promise<O
     select to_char(k.day, 'YYYY-MM-DD') as day, k.snapshot,
            to_char(s.frozen_at at time zone 'America/New_York', 'YYYY-MM-DD HH24:MI:SS') as "frozenAt",
            to_char(a.received_at at time zone 'America/New_York', 'YYYY-MM-DD HH24:MI:SS') as "receivedAt",
-           a.counts, s.version, (s.run->>'lateMinutes')::int as "lateMinutes",
+           a.counts, s.version, s.context->'bars'->>'source' as "barSource",
+           s.context->'bars'->>'reason' as "barReason", (s.run->>'lateMinutes')::int as "lateMinutes",
            (select m.reason from lab.outlook_missed m
              where m.day = k.day and m.snapshot = k.snapshot order by m.noted_at desc limit 1) as missed
       from keys k join recent r on r.day = k.day

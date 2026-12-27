@@ -78,6 +78,8 @@ const WHEN_TEXT: Record<ReadingSource, string> = {
     'Judged every minute from the worker’s count of each Alpaca key’s requests, and once more the minute after a refused key is no longer used.',
   market_store:
     'Judged each time the Mac Studio’s market store reports, after its update each night (from 10:00 PM New York), on its last check against Alpaca’s prices.',
+  outlook_run:
+    'Judged each time the ML host sends a 9:10 AM index-outlook run, on which daily bars the run read.',
   run_options: 'Judged on each options decision day of the run.',
   run_machine: 'Judged each time a state-machine move finishes, gets stuck or is superseded.',
   run_broker:

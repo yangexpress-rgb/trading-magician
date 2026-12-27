@@ -443,6 +443,10 @@ async function trySnapshot(
   const r = await freezeSnapshot(deps, kind, {
     day,
     ...(options.waitForCloses === undefined ? {} : { waitForCloses: options.waitForCloses }),
+  }).catch((error: unknown) => {
+    // What stopped it is the reason on record should the snapshot be missed.
+    state.waiting.set(k, message(error));
+    throw error;
   });
   if (r.status === 'frozen' || r.status === 'already') {
     state.waiting.delete(k);

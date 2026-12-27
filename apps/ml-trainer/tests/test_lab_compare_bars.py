@@ -1,0 +1,102 @@
+"""A discovery run's inputs across a change of bars (N896; docs/tolerances.md, amendment of 2026-12-26)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import secrets
+
+import numpy as np
+import psycopg
+import pytest
+
+from lab import compare_bars as cb
+
+URL = os.environ.get("ML_TEST_DATABASE_URL")
+needs_db = pytest.mark.skipif(not URL, reason="ML_TEST_DATABASE_URL is not set")
+A, B, SPY = (f"00000000-0000-4000-8000-00000000000{i}" for i in (1, 2, 9))
+DAYS = ["2023-03-01", "2023-03-02", "2023-03-03"]
+DDL = """
+create schema lab; create schema companion;
+create table companion.instrument (id uuid, symbol text);
+create table lab.context_symbol (instrument_id uuid, symbol text);
+create table lab.membership (group_id text, instrument_id uuid, from_date date, to_date date);
+create table lab.column_manifest (version int, idx int, key text, kind text);
+create table lab.feature (instrument_id uuid, bar_size text, version int, day date, v real[]);
+create table lab.feature_rank (like lab.feature);
+create table lab.market (bar_size text, version int, day date, v real[]);
+create table lab.label (run_id text, instrument_id uuid, day date, exit_day date, ret float8, win boolean);
+create table lab.bar_prior (instrument_id uuid, bar_size text, day date, cause text);
+"""
+
+
+def test_a_difference_is_judged_by_t3() -> None:
+    a = np.array([1.0, 1.0, 0.0, np.nan, np.nan, 5.0], dtype=np.float32)
+    b = np.array([1.0005, 1.01, 5e-7, np.nan, 1.0, 5.0], dtype=np.float32)
+    beyond, off = cb.differ(a, b)
+    assert beyond.tolist() == [False, True, False, False, True, False]
+    assert off.tolist() == [True, True, True, False, True, False]
+
+
+def test_the_shortfall_may_be_the_stores_corrections_but_nothing_else() -> None:
+    assert cb.verdict("values", 1000, 1, {"unexplained": 1, "other": 0}, 0.999)["passed"]
+    assert cb.verdict("values", 1000, 9, {"unexplained": 0, "other": 0, "volume": 9}, 0.999) | {"line": ""} == {"passed": True, "met": False, "share": 0.991, "line": ""}
+    assert not cb.verdict("values", 1000, 9, {"unexplained": 0, "other": 1}, 0.999)["passed"]
+    stopped = cb.verdict("values", 1000, 9, {"unexplained": 2, "other": 0}, 0.999)
+    assert not stopped["passed"] and "corrections: 2," in stopped["line"]
+
+
+@needs_db
+def test_differences_are_put_down_to_the_bars_they_rest_on() -> None:
+    names = [f"tm_cmpbars_{secrets.token_hex(4)}" for _ in range(2)]
+    head = URL.rsplit("/", 1)[0]
+    with psycopg.connect(URL, autocommit=True) as owner:
+        for n in names:
+            owner.execute(f"create database {n}")
+    try:
+        with psycopg.connect(f"{head}/{names[0]}", autocommit=True) as old, psycopg.connect(f"{head}/{names[1]}", autocommit=True) as new:
+            for c in (old, new):
+                c.execute(DDL)
+                c.execute("insert into companion.instrument values (%s, 'SPY')", (SPY,))
+                for i in (A, B):
+                    c.execute("insert into lab.membership values ('sp500', %s, '2016-01-04', null)", (i,))
+                for k, (key, kind) in enumerate([("ret:1", "own"), ("rel_vol", "own"), ("xrank:rel_vol", "rank"), ("m:spy", "market")]):
+                    c.execute("insert into lab.column_manifest values (%s, %s, %s, %s)", (cb.LIBRARY_VERSION, k, key, kind))
+                for d in DAYS:
+                    for i in (A, B):
+                        c.execute("insert into lab.feature values (%s, '1d', %s, %s, '{0.5,2}')", (i, cb.LIBRARY_VERSION, d))
+                        c.execute("insert into lab.feature_rank values (%s, '1d', %s, %s, '{0.5}')", (i, cb.LIBRARY_VERSION, d))
+                        c.execute("insert into lab.label values ('r', %s, %s, '2023-03-10', 0.01, true)", (i, d))
+                    c.execute("insert into lab.market values ('1d', %s, %s, '{3}')", (cb.LIBRARY_VERSION, d))
+            same = cb.compare_features(old, new, DAYS[0], DAYS[-1])
+            assert (same["rows"], same["values"], same["beyond"], same["different"]) == (6, 24, 0, 0)
+            assert cb.compare_labels(old, new, "r", "r")["exact"]
+            # A's volume of March 1 was corrected: its own value on March 2, and both ranks that day.
+            new.execute("insert into lab.bar_prior values (%s, '1d', '2023-03-01', 'volume')", (A,))
+            new.execute("update lab.feature set v = '{0.5,3}' where instrument_id = %s and day = '2023-03-02'", (A,))
+            new.execute("update lab.feature_rank set v = '{0.7}' where day = '2023-03-02'")
+            # B's return moved with nothing replaced, and so did SPY's context on March 3.
+            new.execute("update lab.feature set v = '{0.6,2}' where instrument_id = %s and day = '2023-03-03'", (B,))
+            new.execute("update lab.market set v = '{4}' where day = '2023-03-03'")
+            got = cb.compare_features(old, new, DAYS[0], DAYS[-1])
+            assert got["by_cause"] == {"company": 0, "other": 0, "volume": 3, "readjustment": 0, "unexplained": 3}
+            assert got["beyond"] == 6 and got["columns"] == {"ret:1": 1, "rel_vol": 1, "xrank:rel_vol": 2, "m:spy": 2}
+            # A volume correction does not explain a return.
+            new.execute("update lab.feature set v = '{0.7,3}' where instrument_id = %s and day = '2023-03-02'", (A,))
+            assert cb.compare_features(old, new, DAYS[0], DAYS[-1])["by_cause"]["unexplained"] == 4
+            # A label rests on the bars up to its exit.
+            new.execute("insert into lab.bar_prior values (%s, '1d', '2023-03-09', 'other')", (B,))
+            new.execute("update lab.label set win = false where instrument_id = %s and day = '2023-03-01'", (B,))
+            new.execute("update lab.label set ret = 0.5 where day = '2023-03-02'")
+            labels = cb.compare_labels(old, new, "r", "r")
+            assert (labels["labels"], labels["differ"], labels["returns_beyond"]) == (6, 1, 2)
+            assert labels["by_cause"]["other"] == 1 and labels["by_cause"]["unexplained"] == 0
+            # A company's corrected history covers its other price changes.
+            both = cb.Corrections([(A, dt.date(2023, 3, 1), "other"), (A, dt.date(2020, 3, 1), "company")])
+            day = np.array([dt.date(2023, 3, 1).toordinal()])
+            assert cb.CAUSES[both.between(A, day, day)[0]] == "company"
+            assert cb.Corrections([(A, dt.date(2023, 3, 1), "volume")]).between(A, np.array([0]), np.array([1]))[0] == cb.UNEXPLAINED
+    finally:
+        with psycopg.connect(URL, autocommit=True) as owner:
+            for n in names:
+                owner.execute(f"drop database {n} with (force)")

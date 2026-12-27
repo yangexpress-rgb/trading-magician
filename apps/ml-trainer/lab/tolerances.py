@@ -54,7 +54,8 @@ def text(cls: str) -> str:
                 f"{a['barsOffPerStock']} that are not.")
     c = t["t3"]
     return (f"T3: a probability within {c['probabilityPoints']} points and on the same side of {c['probabilitySide']}%, "
-            f"a discovery run with at least {_pct(c['discoverySameShare'])} of trials and labels equal, a feature within "
+            f"a discovery run with at least {_pct(c['discoverySameShare'])} of trials and labels equal "
+            f"(across a change of bars: {_pct(c['discoveryChangedFeatureShare'])} of feature values and {_pct(c['discoveryChangedLabelShare'])} of labels, and the same rules), a feature within "
             f"{_pct(c['featureRel'])} or {c['featureAbs']} near zero, a model score within {c['scoreAbs']}.")
 
 

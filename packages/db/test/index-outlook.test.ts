@@ -256,6 +256,32 @@ describe('index outlook: frozen snapshots and outcomes (N794)', () => {
     expect(bad.error).toBe('The push is malformed');
   });
 
+  it('alerts once when the 9:10 run read the companion’s own bars, and once when it is back (N894)', async () => {
+    const reason = 'The market store’s night update for 2026-11-02 is not finished';
+    const run = async (day: string, bars?: OutlookSnapshotPush['bars']) => {
+      const out = await push('index_outlook_snapshot', {
+        ...snapshot(day, 'preopen', 0.5),
+        ...(bars ? { bars } : {}),
+      });
+      expect(out.error).toBeUndefined();
+      const rows = await t.owner.db.execute<{ title: string; body: string }>(
+        sql`select title, body from notification where user_id = ${admin} order by created_at, id`,
+      );
+      return rows.map((r) => `${r.title} ${r.body}`);
+    };
+    const before = (await run('2026-11-02')).length;
+    expect(await run('2026-11-03', { source: 'market_store' })).toHaveLength(before);
+    const told = await run('2026-11-04', { source: 'lab', reason });
+    expect(told).toHaveLength(before + 1);
+    expect(told.at(-1)).toContain(reason);
+    expect(await run('2026-11-05', { source: 'lab', reason })).toHaveLength(before + 1);
+    const back = await run('2026-11-06', { source: 'market_store' });
+    expect(back).toHaveLength(before + 2);
+    expect(back.at(-1)).toContain('reads the market store again');
+    // The alert never holds the numbers back.
+    expect(await asUser(member, (tx) => outlookSnapshotsOn(tx, '2026-11-04'))).toHaveLength(1);
+  });
+
   it('stores the pre-close overnight number beside the evening one (N811)', async () => {
     expect(await asUser(member, (tx) => outlookReleasedOnceFrom(tx))).toBeNull();
     const preclose = (day: string): OutlookSnapshotPush => ({

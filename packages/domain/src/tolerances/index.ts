@@ -35,6 +35,9 @@ export const Tolerances = z.object({
     probabilitySide: z.number(),
     discoverySameShare: z.number().min(0).max(1),
     discoverySharedTrades: z.number().min(0).max(1),
+    /** A discovery run across a change of bars (N896): shares of feature values and labels the same. */
+    discoveryChangedFeatureShare: z.number().min(0).max(1),
+    discoveryChangedLabelShare: z.number().min(0).max(1),
     featureRel: z.number().min(0),
     featureAbs: z.number().min(0),
     scoreAbs: z.number().min(0),
@@ -64,7 +67,8 @@ export function tolerancesText(cls: 't1' | 't2' | 't3', t: Tolerances = TOLERANC
     );
   return (
     `T3: a probability within ${t.t3.probabilityPoints} points and on the same side of ${t.t3.probabilitySide}%, ` +
-    `a discovery run with at least ${pct(t.t3.discoverySameShare)} of trials and labels equal, a feature within ` +
+    `a discovery run with at least ${pct(t.t3.discoverySameShare)} of trials and labels equal ` +
+    `(across a change of bars: ${pct(t.t3.discoveryChangedFeatureShare)} of feature values and ${pct(t.t3.discoveryChangedLabelShare)} of labels, and the same rules), a feature within ` +
     `${pct(t.t3.featureRel)} or ${t.t3.featureAbs} near zero, a model score within ${t.t3.scoreAbs}.`
   );
 }

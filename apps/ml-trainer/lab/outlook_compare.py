@@ -9,6 +9,9 @@ output (``compare_trials.py`` in the project files); now a run passes when
 - every other number is within T3's feature tolerance (0.1%, or 0.000001 near zero),
 - every text, yes/no, whole number and list length is equal, and both runs say ``ready``.
 
+The daily bars' source (``bars``, reading 69) is printed for each side and not compared: a trial on
+the market store against one on lab.bar is held to the same tolerance.
+
 Whether the two were identical is still said ("exact"). A refit after price histories were read
 again is not gated by this: its report gives the control's own move beside the change's.
 Reads files, writes nothing.
@@ -70,7 +73,15 @@ def same_leaf(a: Any, b: Any) -> bool:
     return same_feature(float(a), float(b))
 
 
+def source_of(doc: Any) -> str:
+    """The daily bars a run read, as its result names them (none: lab.bar, the switch off)."""
+    bars = (doc.get("bars") if isinstance(doc, dict) else None) or {}
+    return f"market store version {bars['version']}" if bars.get("source") == "market_store" else f"lab.bar{', not the store: ' + bars['reason'] if bars.get('reason') else ''}"
+
+
 def compare(ja: Any, jb: Any) -> dict[str, Any]:
+    sources = [source_of(x) for x in (ja, jb)]
+    ja, jb = ({k: v for k, v in x.items() if k != "bars"} if isinstance(x, dict) else x for x in (ja, jb))
     da: list[str] = []
     db: list[str] = []
     a, b = dict(leaves(ja, dropped=da)), dict(leaves(jb, dropped=db))
@@ -86,6 +97,7 @@ def compare(ja: Any, jb: Any) -> dict[str, Any]:
         "passed": not beyond and da == db and ready,
         "exact": not differ and da == db,
         "ready": ready,
+        "sources": sources,
         "values": len(a),
         "timesLeftOut": len(da),
         "within": [k for k in differ if k not in beyond],
@@ -116,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{verdict}  {name}  exact: {'yes' if r['exact'] else 'no'}  ready {r['ready']}  {r['values']} values, "
               f"{len(r['within'])} within tolerance, {len(r['beyond'])} beyond, largest difference {r['largest']:.6g}, "
               f"{r['timesLeftOut']} time fields left out  {r['hashes'][0]} / {r['hashes'][1]}")
+        if r["sources"] != ["lab.bar", "lab.bar"]:
+            print(f"    daily bars: {r['sources'][0]} / {r['sources'][1]}")
         for k in r["beyond"][:20]:
             print(f"    {k}: {r['a'].get(k)!r} -> {r['b'].get(k)!r}")
     print("All within tolerance, times aside." if not bad else f"{bad} of {len(names)} beyond tolerance or not ready.")

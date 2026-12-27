@@ -100,6 +100,12 @@ may be kept.
    2021-10-25 in 41 stocks, which Alpaca corrected after Pattern Lab's download. Which company of a
    shared ticker a stock is follows Pattern Lab's own index memberships, since the app files a
    renamed member's earlier years under its last ticker (Cabot's under CTRA).
+   _Amended 2026-12-26 (N894):_ the index outlook's 09:10 run reads the store too, by a switch of its
+   own. It must not depend on the night's update alone, so when the update for the prior session is
+   not finished, or the store cannot be read, the whole run takes the companion's own bars. We chose
+   that over giving no number, on the condition that the nine trials show the two within T3,
+   and over a quiet fallback, because a record must say what it was made from: the source and the reason are kept with the numbers and the
+   app raises an alert. The 16:31 run stays on the companion's own bars.
    _Amended 2026-12-26 (N880):_ a ticker is no longer taken for a company. The companies whose days
    Alpaca does not give under one ticker of today are listed once (`PRICE_SOURCES`), and the app's
    client and the store both put them together from it, so parity between the two holds and both are
