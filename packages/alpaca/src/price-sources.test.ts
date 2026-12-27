@@ -84,6 +84,13 @@ const SOURCES: PriceSource[] = [
     ],
     note: '',
   },
+  {
+    symbol: 'AAA',
+    name: 'New A, on a ticker another company had',
+    first: '2020-01-02',
+    segments: [{ ticker: 'AAA' }],
+    note: '',
+  },
 ];
 const sourceOf = (s: string) => SOURCES.find((x) => x.symbol === s);
 
@@ -189,6 +196,28 @@ describe('each company under its own symbol (N880)', () => {
     expect(ratio('2021-10-04')).toBeCloseTo(0.97 * 0.96, 3);
     expect(ratio('2021-10-01')).toBeCloseTo(0.97 * 0.96, 3);
     expect(ratio('2020-06-01')).toBeCloseTo(0.98 * 0.97 * 0.96, 3);
+  });
+
+  it('leaves out the days of the company that had the ticker before (N910)', async () => {
+    const { ask, asked } = fake();
+    const get = sourcedData(ask, sourceOf);
+    for (const adjustment of ['raw', 'split', 'all']) {
+      const q = daily('AAA', adjustment, '2017-08-01', '2020-01-31');
+      const got = (await get<Bars>('/v2/stocks/bars', q)).bars.AAA!;
+      expect(got.map((b) => b.t.slice(0, 10))).toEqual(tradingDays('2020-01-02', '2020-01-31'));
+    }
+    const before = daily('AAA', 'all', '2017-08-01', '2017-08-31');
+    expect((await get<Bars>('/v2/stocks/bars', before)).bars.AAA).toBeUndefined();
+    asked.length = 0;
+    // From its first day on it is asked for as any other symbol.
+    const own = daily('AAA', 'all', '2020-01-02', '2020-01-31');
+    await get('/v2/stocks/bars', own);
+    expect(asked).toEqual([{ path: '/v2/stocks/bars', ...own }]);
+    const auctions = await get<{ auctions: Record<string, { d: string }[]> }>(
+      '/v2/stocks/auctions',
+      { symbols: 'AAA', start: '2017-08-30', end: '2020-01-03', feed: 'sip' },
+    );
+    expect(auctions.auctions.AAA!.map((d) => d.d)).toEqual(['2020-01-02', '2020-01-03']);
   });
 
   it('gives a day the same price whatever days are asked for', async () => {

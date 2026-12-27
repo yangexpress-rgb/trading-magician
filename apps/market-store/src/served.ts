@@ -198,15 +198,26 @@ export function readMoves(
     while (at < list.length && (list[at] as PriceDay).day >= until) at += 1;
     const end = at;
     let i = begin;
+    let most = end - begin;
     while (i < end) {
-      const { size, best, n } = settle(ranges, i, end);
+      const { size, best, n } = settle(ranges, i, end, most);
       if (!best) {
         i += size;
+        most = end - begin;
         continue;
       }
       const slack = slackOf(n, STRETCH_SLACK);
       const fit = overlap(ranges.slice(i, i + size).flat(), slack, region);
-      if (fit && fit.count >= best.count - slack) region = { lo: fit.lo, hi: fit.hi };
+      const fits = fit !== null && fit.count >= best.count - slack;
+      // The stretch's own first days can be the ones that differ. A shorter stretch reads those;
+      // walking on from the same day would never end (N910).
+      const next = elsewhere(ranges, i, i + size, fits ? fit : best);
+      if (next === i) {
+        most = WINDOWS.find((w) => w < size) ?? 1;
+        continue;
+      }
+      most = end - begin;
+      if (fits) region = { lo: fit.lo, hi: fit.hi };
       else if (i === begin && event) {
         anchors.push({ from: i, exDate: event.exDate, known: event });
         region = best;
@@ -223,7 +234,6 @@ export function readMoves(
       }
       // Nearly all of a long stretch can agree and its oldest days, or days inside, still be under a
       // move that no list names (UAA's first 66 of 2,700 days, N880): the walk goes on from there.
-      const next = elsewhere(ranges, i, i + size, region);
       i = next ?? i + size;
       while (next === null && i < end) {
         const day = ranges[i] as Range[];
@@ -307,13 +317,14 @@ const ratioIn = (r: Range): Dec[] => {
   return f ? [new FactorDecimal(f[0]).div(f[1])] : [];
 };
 
-/** The longest stretch from day `i` whose prices agree on one constant. */
+/** The longest stretch from day `i`, of `most` days at most, whose prices agree on one constant. */
 function settle(
   ranges: readonly Range[][],
   i: number,
   end: number,
+  most: number,
 ): { size: number; best: Overlap | null; n: number } {
-  const left = end - i;
+  const left = Math.min(end - i, most);
   for (const size of [left, ...WINDOWS.filter((w) => w < left)]) {
     const mine = ranges.slice(i, i + size).flat();
     const best = overlap(mine, slackOf(mine.length, STRETCH_SLACK));

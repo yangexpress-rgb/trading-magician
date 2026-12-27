@@ -48,7 +48,7 @@ interface Part extends PriceSegment {
 const partsOf = (source: PriceSource): Part[] =>
   source.segments.map((s, i) => ({
     ...s,
-    from: source.segments[i - 1]?.until ?? '0000-01-01',
+    from: source.segments[i - 1]?.until ?? source.first ?? '0000-01-01',
     to: s.until ? addDays(s.until, -1) : (source.last ?? '9999-12-31'),
   }));
 
@@ -235,9 +235,10 @@ export function sourcedData(
     return lists.flat();
   }
 
-  /** Whether a request's days reach a part that today's ticker does not give. */
+  /** Whether a request's days reach some that today's ticker does not give, or gives of another. */
   const reaches = (source: PriceSource, query: Query) => {
     const from = String(query.start ?? FIRST_DAY).slice(0, 10);
+    if (source.first && from < source.first) return true;
     return partsOf(source).some((p, i, all) => (p.asOf || i < all.length - 1) && p.to >= from);
   };
 

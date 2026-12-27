@@ -35,7 +35,6 @@ export const LAB_TICKERS: readonly LabTicker[] = [
   { symbol: 'CBS', assetClass: 'stock' },
   { symbol: 'CDAY', assetClass: 'stock' },
   { symbol: 'COG', assetClass: 'stock' },
-  { symbol: 'LB', assetClass: 'stock' },
   { symbol: 'PSKY', assetClass: 'stock' },
   { symbol: 'TSO', assetClass: 'stock' },
   { symbol: 'XLC', assetClass: 'etf' },

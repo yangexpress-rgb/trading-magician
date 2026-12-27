@@ -553,6 +553,16 @@ days are asked for as of the day before, which leaves the false factor out, and 
 lowers them by what the shares given, or the dividend, stood for in the last price. The other 18 stocks
 of the first run of `--jumps` follow in the list, each with its cause.
 
+**Days the feed passes over (N910).** `--jumps` counts a move with no event but cannot say whether it was
+real. So each spin-off, stock dividend and exchange of shares since 2016, those the feed lists and the
+known ones it does not, was set beside what a holder made: the value of all parts by the raw closes of
+the first day over the close before. Where the adjusted close-to-close move was off by more than one
+point, the stock is in `PRICE_SOURCES` with the same `part`, `shares` or `worth` as above (JCI, MRK, PFE,
+IBM, PNR, YUM, XRX, WDC and FOXA among them; CBSH's yearly 5% in shares was left out each time). A ticker
+another company had before starts on its new owner's `first` day (LB for LandBridge, DV for
+DoubleVerify). A day whose raw prices are wrong stays as the feed has it: JWN on 2018-03-26 mixes two
+securities' trades.
+
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
 Alpaca's as of a day inside the stay, and companies in an index twice on one day. Alpaca is asked as of

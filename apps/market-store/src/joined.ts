@@ -31,7 +31,7 @@ const ALWAYS = '2000-01-01';
 /** The first day a symbol's own ticker gives the company; null when the last part names its day. */
 export function joinedOn(source: PriceSource): string | null {
   const last = source.segments.at(-1);
-  return last?.asOf ? null : (source.segments.at(-2)?.until ?? null);
+  return last?.asOf ? null : (source.segments.at(-2)?.until ?? source.first ?? null);
 }
 
 export interface PreparedCompany {
@@ -83,18 +83,24 @@ async function prepare(
     const ownBefore = source.segments.slice(0, -1).some((s) => s.ticker === symbol);
     let moved: PreparedCompany['moved'] = null;
     if (join && held && !done) {
-      // What a split of the ticker had set apart leaves it, by the last day it counted for.
-      await tx`UPDATE store.instrument
+      // What a split of the ticker had set apart leaves it, by the last day it counted for. A company
+      // with a first day only keeps the ticker's former owner as a split leaves it, so that a reader
+      // of the ticker on an earlier day still finds that company (L Brands under LB, N910).
+      if (!source.first)
+        await tx`UPDATE store.instrument
           SET symbol = ${symbol} || '.' || extract(year FROM ticker_until)::int,
               ticker_of = NULL, ticker_until = NULL, in_scope = false
         WHERE ticker_of = ${id}`;
       const [bars] = await tx`SELECT 1 FROM store.bar_1d_raw
         WHERE instrument_id = ${id} AND day < ${join} LIMIT 1`;
       if (bars) {
-        const name = `${symbol}.${addDays(join, -1).slice(0, 4)}`;
-        const [apart] = await tx<{ id: string }[]>`
-          SELECT instrument_id AS id FROM store.instrument
-           WHERE symbol = ${name} AND app_instrument_id IS NULL AND ticker_of IS NULL`;
+        const until = addDays(join, -1);
+        const name = source.first ? symbol : `${symbol}.${until.slice(0, 4)}`;
+        const [apart] = source.first
+          ? []
+          : await tx<{ id: string }[]>`
+              SELECT instrument_id AS id FROM store.instrument
+               WHERE symbol = ${name} AND app_instrument_id IS NULL AND ticker_of IS NULL`;
         const [former] = apart
           ? [apart]
           : await tx<{ id: string }[]>`
@@ -103,6 +109,7 @@ async function prepare(
                 asset_class: 'stock',
                 name: `What the feed gives for ${symbol} before ${join}`,
                 in_scope: false,
+                ...(source.first ? { ticker_of: id, ticker_until: until } : {}),
                 ...tag,
               })} RETURNING instrument_id AS id`;
         const formerId = Number(must(former, name).id);
@@ -127,7 +134,7 @@ async function prepare(
       }
     }
     // Alpaca lists a split or dividend under the ticker of its day.
-    let from = ALWAYS;
+    let from = source.first ?? ALWAYS;
     for (const s of source.segments) {
       const until = s.until ? addDays(s.until, -1) : (source.last ?? null);
       if (s.ticker !== symbol && until)
