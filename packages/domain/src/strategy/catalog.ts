@@ -223,6 +223,45 @@ export const INDICATORS: readonly IndicatorSpec[] = [
     lookback: (p) => Number(p.window) + 20 * (Number(p.k) + Number(p.d) + Number(p.smooth)),
   },
   {
+    // Streak brief 2026-12-27 (N920): x bars in a row up or down, each by at least minPct.
+    name: 'STREAK',
+    label: 'Streak (bars in a row)',
+    params: [
+      {
+        name: 'direction',
+        label: 'Direction',
+        kind: 'enum',
+        options: ['down', 'up'],
+        default: 'down',
+      },
+      {
+        name: 'minPct',
+        label: 'Minimum move per bar (%)',
+        kind: 'decimal',
+        min: 0,
+        max: 100,
+        default: 0,
+      },
+    ],
+    // Reads closes itself (close to close), so it has no input field.
+    defaultField: null,
+    // STREAK_MAX_BARS (100) bars plus the close before the first of them.
+    lookback: () => 101,
+    help: (p) => {
+      const dir = p.direction === 'up' ? 'up' : 'down';
+      const min = Number(p.minPct) || 0;
+      const move =
+        min > 0
+          ? `closed at least ${min}% ${dir === 'up' ? 'above' : 'below'} the previous close`
+          : `closed ${dir === 'up' ? 'above' : 'below'} the previous close`;
+      return (
+        `How many bars in a row, ending with the bar being checked, ${move}, on the bars of this expression's interval. ` +
+        "A flat close or a smaller move breaks the streak and reads 0; weekends and holidays don't break it, as it counts bars, not days. " +
+        `Counts up to 100. Compare it with a number, e.g. "is at least 3" for ${dir === 'up' ? 'three up closes' : 'three down closes'} in a row.`
+      );
+    },
+  },
+  {
     name: 'ROC',
     label: 'Rate of change (%)',
     params: [period(10)],
