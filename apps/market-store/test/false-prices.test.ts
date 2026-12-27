@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
-import { falseOn, falsePrices, falsePricesReport, falsePricesText } from '../src/false-prices';
+import {
+  falseOn,
+  falsePrices,
+  falsePricesReport,
+  falsePricesText,
+  paidAgain,
+} from '../src/false-prices';
 import { monthPartitions } from '../src/migrations';
 
 const url = process.env.TEST_DATABASE_URL;
@@ -25,6 +31,19 @@ describe('one day’s prices (N917)', () => {
       { kind: 'low', off: 2 },
     ]);
     expect(falseOn({ ...off, minutes: 100 })).toEqual([]);
+  });
+});
+
+describe('a payment taken off more than once (N917)', () => {
+  it('names Viper’s two payments listed twice each, and not once they are taken off once', () => {
+    const parts = [0.008358, 0.008024];
+    expect(paidAgain({ each: parts, again: parts, step: 0.967769 })).toBeCloseTo(0.016382, 6);
+    expect(paidAgain({ each: parts, again: parts, step: 1 - 0.016382 })).toBeNull();
+  });
+  it('counts the day’s other payment once: Healthcare Realty’s merger week was right', () => {
+    const d = { each: [0.007983, 0.001152], again: [0.001152], step: 0.990474 };
+    expect(paidAgain(d)).toBeNull();
+    expect(paidAgain({ ...d, step: 0.9886 })).toBeCloseTo(0.001152, 6);
   });
 });
 

@@ -1,3 +1,5 @@
+import { asAlpacaRounds } from './price-adjustment';
+
 /**
  * Daily prices that no trade of the session made (N915).
  *
@@ -1587,4 +1589,10 @@ export function withoutStrays(
   out.h = Math.max(out.h, top);
   out.l = Math.min(out.l, bottom);
   return out;
+}
+
+/** A stock's raw bar of a day as the app and the store serve it: the feed's, less its stray prints. */
+export function correctedDay<B extends FourPrices>(symbol: string, day: string, bar: B): B {
+  const wrong = bySymbol.get(symbol)?.get(day);
+  return wrong ? { ...bar, ...withoutStrays(bar, wrong, asAlpacaRounds) } : bar;
 }

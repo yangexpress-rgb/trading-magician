@@ -20,8 +20,8 @@ export const CLOSE_AGREE = 0.01;
 export const RANGE_OFF = 0.05;
 /** on a day with at least this many regular minutes (half a session). */
 export const RANGE_MINUTES = 195;
-/** A payment counts as taken off twice from this many times on. */
-const TWICE = 1.5;
+/** A payment counts as taken off twice where the step holds this much of it a second time. */
+const AGAIN = 0.5;
 /** Two payments of one size that were both made on one day. */
 const BOTH_PAID = new Set(['CHRD 2023-11-13', 'F 2025-02-18', 'HST 2026-12-31']);
 /** Days before the last one that the nightly check looks at. */
@@ -68,6 +68,23 @@ export function falseOn(d: PriceDayFigures): { kind: 'close' | 'high' | 'low'; o
     if (bottom / d.l > 1 + RANGE_OFF) out.push({ kind: 'low', off: six(bottom / d.l) });
   }
   return out;
+}
+
+/**
+ * The part of the price that payments listed more than once are, where the step of the ex-date takes
+ * them off more than once; null where it does not. Another payment of the day counts once: Viper's
+ * base and variable dividends of 2023-03-02 were each listed twice (pure).
+ */
+export function paidAgain(d: {
+  /** Each payment of the day once, and those listed more than once, as parts of the close before. */
+  each: readonly number[];
+  again: readonly number[];
+  step: number;
+}): number | null {
+  const taken = (parts: readonly number[]) => parts.reduce((sum, x) => sum - Math.log(1 - x), 0);
+  if (!(d.step > 0) || d.each.some((x) => x >= 1)) return null;
+  const more = -Math.log(d.step) - taken(d.each);
+  return more > AGAIN * taken(d.again) ? six(d.again.reduce((sum, x) => sum + x, 0)) : null;
 }
 
 const AT_ONCE = 4;
@@ -134,32 +151,40 @@ export async function falsePrices(
 
   // One payment listed more than once, and taken off as often.
   const paid = await sql<
-    { symbol: string; day: string; member: boolean; part: number; step: number }[]
+    {
+      symbol: string;
+      day: string;
+      member: boolean;
+      again: number[];
+      each: number[];
+      step: number;
+    }[]
   >`
-    WITH twice AS (
-      SELECT instrument_id, ex_date, cash_rate FROM store.corporate_action
+    WITH listed AS (
+      SELECT instrument_id, ex_date, cash_rate, count(*) AS times FROM store.corporate_action
        WHERE kind = 'cash_dividend' AND cash_rate > 0 AND instrument_id IS NOT NULL
          AND ex_date >= ${input.from} AND ex_date <= ${input.to} ${only}
-       GROUP BY 1, 2, 3 HAVING count(*) > 1
+       GROUP BY 1, 2, 3
+    ), twice AS (
+      SELECT instrument_id, ex_date, array_agg(cash_rate) AS each,
+             array_agg(cash_rate) FILTER (WHERE times > 1) AS again
+        FROM listed GROUP BY 1, 2 HAVING bool_or(times > 1)
     )
     SELECT i.symbol, t.ex_date::text AS day, ${member(sql`t.ex_date`)} AS member,
-           (t.cash_rate / f.prev_close)::float8 AS part, f.dividend_factor::float8 AS step
+           f.dividend_factor::float8 AS step,
+           ARRAY(SELECT (x / f.prev_close)::float8 FROM unnest(t.again) x) AS again,
+           ARRAY(SELECT (x / f.prev_close)::float8 FROM unnest(t.each) x) AS each
       FROM twice t
       JOIN store.instrument i USING (instrument_id)
       JOIN store.factor_set s ON s.instrument_id = t.instrument_id AND s.is_current
       JOIN store.factor f ON f.instrument_id = t.instrument_id AND f.set_no = s.set_no
                          AND f.ex_date = t.ex_date
-     WHERE f.prev_close > t.cash_rate AND ${read}`;
+     WHERE f.prev_close > 0 AND ${read}`;
   for (const p of paid) {
     if (BOTH_PAID.has(`${p.symbol} ${p.day}`)) continue;
-    if (Math.log(p.step) / Math.log(1 - p.part) > TWICE)
-      found.push({
-        symbol: p.symbol,
-        day: p.day,
-        member: p.member,
-        kind: 'dividend',
-        off: six(p.part),
-      });
+    const off = paidAgain(p);
+    if (off !== null)
+      found.push({ symbol: p.symbol, day: p.day, member: p.member, kind: 'dividend', off });
   }
 
   // A split, spin-off or merger that the adjusting made worse, or passed over.

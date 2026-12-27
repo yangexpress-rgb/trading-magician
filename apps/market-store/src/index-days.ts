@@ -1,3 +1,4 @@
+import { correctedDay } from '@tm/alpaca';
 import {
   addDays,
   currentSymbolFor,
@@ -391,7 +392,14 @@ export async function indexDays(
         const s = stays[k] as Stay;
         const mine = s.instrumentId === null ? new Map() : await barsOf(s.instrumentId);
         const days = tradingDays(s.from, s.to);
-        const answers = await answersFor(s);
+        // Asked as of a day, Alpaca's bars still hold the stray prints the store takes off (N915).
+        const served = (m: Map<string, Bar>) => {
+          const name = s.heldAs;
+          return name === null
+            ? m
+            : new Map([...m].map(([day, b]) => [day, correctedDay(name, day, b)]));
+        };
+        const answers = (await answersFor(s)).map(served);
         let got = stayDays(days, mine, answers);
         // A stay of years: days that neither end speaks for are asked as of themselves.
         const silent = rangesOf(s, got).filter(
@@ -399,7 +407,7 @@ export async function indexDays(
         );
         if (silent.length && answers.length > 1) {
           for (const r of silent.slice(0, 20))
-            answers.push(await ask(s.symbol, s.from, s.to, r.from));
+            answers.push(served(await ask(s.symbol, s.from, s.to, r.from)));
           got = stayDays(days, mine, answers);
         }
         found[k] = { stay: s, days: got };

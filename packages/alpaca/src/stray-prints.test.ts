@@ -1,6 +1,12 @@
 import { isTradingDay } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
-import { STRAY_PRINTS, strayPrintsOf, withoutStrays, type StraySide } from './stray-prints';
+import {
+  STRAY_PRINTS,
+  strayPrintsOf,
+  withoutStrays,
+  type StraySide,
+  correctedDay,
+} from './stray-prints';
 
 const cents = (x: number) => Math.round(x * 100) / 100;
 
@@ -47,5 +53,14 @@ describe('daily prices no trade of the session made (N915)', () => {
     // The feed's own correction came in: taking it off again would cut into the day's prices.
     expect(fix([120.37, 123.1, 117.01, 121.79], ['high', 1.59])[1]).toBe(123.1);
     expect(fix([100.5, 101, 99, 100], ['low', 1.112])[2]).toBe(99);
+  });
+});
+
+describe('one raw bar as served (N917)', () => {
+  it('takes a listed day’s stray close off and leaves every other bar alone', () => {
+    const bar = { o: 100, h: 110, l: 95, c: 104.4589, v: 5 };
+    expect(correctedDay('ADS', '2020-03-09', bar)).toMatchObject({ c: 100, v: 5 });
+    expect(correctedDay('ADS', '2020-03-10', bar)).toBe(bar);
+    expect(correctedDay('NONE', '2020-03-09', bar)).toBe(bar);
   });
 });
