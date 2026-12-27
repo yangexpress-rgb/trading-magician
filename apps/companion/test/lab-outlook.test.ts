@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   freezeSnapshot,
+  outlookEnv,
   outcomeLate,
   outcomeSession,
   outlookPrepare,
@@ -118,6 +119,25 @@ describe('when an outcome may leave light members out (owner, 2026-12-21)', () =
     expect(outcomeLate('2026-12-24', at('2026-12-24T19:30:00Z'))).toBe(true);
     // The next morning's official pass is past it.
     expect(outcomeLate('2026-12-21', at('2026-12-22T14:00:00Z'))).toBe(true);
+  });
+});
+
+describe('what the outlook’s Python is started with (N894)', () => {
+  it('reads the bar settings of its own home, and a copy of the market store when one is named', () => {
+    const before = process.env.TM_MARKET_STORE_DSN;
+    try {
+      delete process.env.TM_MARKET_STORE_DSN;
+      expect(outlookEnv('/copy', 'postgres://x')).toMatchObject({
+        TM_COMPANION_HOME: '/copy',
+        DATABASE_URL: 'postgres://x',
+      });
+      expect(outlookEnv('/copy', 'postgres://x')).not.toHaveProperty('TM_MARKET_STORE_DSN');
+      process.env.TM_MARKET_STORE_DSN = 'postgres://clone';
+      expect(outlookEnv('/copy', 'postgres://x').TM_MARKET_STORE_DSN).toBe('postgres://clone');
+    } finally {
+      if (before === undefined) delete process.env.TM_MARKET_STORE_DSN;
+      else process.env.TM_MARKET_STORE_DSN = before;
+    }
   });
 });
 
@@ -279,6 +299,27 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
       /append-only/,
     );
     await expect(store.sql`delete from lab.outlook_version`).rejects.toThrow(/append-only/);
+  });
+
+  it('keeps and sends which daily bars a run read, and why not the market store’s (N894)', async () => {
+    now = at('2026-12-11T14:10:00Z');
+    const reason = 'The market store’s night update for 2026-12-10 is not finished';
+    const bars = { wanted: 'market_store', source: 'lab', reason };
+    stage = (_, a) => ({ ...snapshotResult(a.day, 'preopen'), bars });
+    const lines: string[] = [];
+    await freezeSnapshot({ ...deps(), log: (l) => lines.push(l) }, 'preopen');
+    expect(pushes.at(-1)?.payload).toMatchObject({ bars: { source: 'lab', reason } });
+    expect(lines.join('\n')).toContain(`own bars: ${reason}`);
+    const [row] = await store.sql`
+      select context, push from lab.outlook_snapshot where day = '2026-12-11'`;
+    expect(row?.context).toEqual({ prior: '2026-12-18', event_day: false, bars });
+    const [shown] = await outlookStatus(store.sql, 1);
+    expect(shown).toMatchObject({ day: '2026-12-21' });
+    const held = (await outlookStatus(store.sql)).find((s) => s.day === '2026-12-11');
+    expect(held).toMatchObject({ barSource: 'lab', barReason: reason });
+    // A run set to the companion's own bars says nothing: its message is as it always was.
+    const plain = pushes.find((p) => p.key === 'outlook:2026-12-21:close');
+    expect(plain?.payload).not.toHaveProperty('bars');
   });
 
   it('keeps a snapshot it could not send and sends it on the next run', async () => {
@@ -508,6 +549,7 @@ describe.skipIf(isRoot)('the daily record on the host', () => {
       ['2026-12-21', 'close', true, true],
       ['2026-12-21', 'preopen', true, false],
       ['2026-12-17', 'preopen', false, null],
+      ['2026-12-11', 'preopen', true, null],
     ]);
     expect(status[4]).toMatchObject({ frozenAt: '2026-12-18 16:31:02', lateMinutes: 1 });
     expect(status[0]?.missed).toMatch(/finished at 09:30 .* at or after the session's open/);

@@ -11,6 +11,7 @@ import {
   type OutlookStoredSnapshot,
 } from '@tm/domain';
 import { sql } from 'drizzle-orm';
+import { evaluateRules } from './alert-rules';
 import type { Database, Transaction } from './client';
 
 /**
@@ -192,6 +193,42 @@ export async function storeOutlookSnapshot(
       at,
     ),
   };
+}
+
+/** The run's fixed subject: one incident from the first run without the store to the next one with it. */
+export const OUTLOOK_RUN_SUBJECT = '00000000-0000-4000-8000-00000000c0a4';
+
+/**
+ * The producer's rule on the 09:10 run's daily bars (reading 69, N894): it alerts when a run set to
+ * read the market store read the companion's own bars, with the run's reason, and says once when a
+ * later run is back on the store (or is set to its own bars again).
+ */
+export async function judgeOutlookBars(
+  tx: Transaction,
+  userId: string,
+  push: OutlookSnapshotPush,
+  now = new Date(),
+): Promise<string | undefined> {
+  if (push.snapshot !== 'preopen') return undefined;
+  const own = push.bars?.source === 'lab';
+  const judged = await evaluateRules(
+    tx,
+    {
+      userId,
+      scope: 'system',
+      subjectId: OUTLOOK_RUN_SUBJECT,
+      label: 'The 9:10 outlook run',
+      link: '/pattern-lab/discovery',
+      readings: { outlook_own_bars: own ? '1' : '0' },
+      detail: own
+        ? `Numbers for ${push.day}. ${push.bars?.reason ?? 'No reason was given.'}`
+        : `Numbers for ${push.day}.`,
+    },
+    'outlook_run',
+    now,
+    { onlySupplied: true },
+  );
+  return judged.map((j) => j.band).join(',') || undefined;
 }
 
 /**

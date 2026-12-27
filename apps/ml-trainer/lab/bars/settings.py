@@ -124,12 +124,12 @@ def load_settings(path: Path | None = None, env: dict[str, str] | None = None) -
     return BarSettings(out["bar_source"], out["outlook_bar_source"], dsn, p, {"market_store": store})
 
 
-def write_bar_source(settings: BarSettings, source: Source) -> None:
-    """Write the research readers' source into the switch's file, leaving everything else in it."""
+def write_bar_source(settings: BarSettings, source: Source, key: Literal["bar_source", "outlook_bar_source"] = "bar_source") -> None:
+    """Write one switch (the research readers' unless ``key`` says the outlook's), leaving everything else in the file."""
     if settings.path is None:
         raise SettingsError("No settings path")
     raw = json.loads(settings.path.read_text()) if settings.path.is_file() else {}
-    raw["bar_source"] = source
+    raw[key] = source
     settings.path.parent.mkdir(parents=True, exist_ok=True)
     part = settings.path.with_name(settings.path.name + ".part")
     part.write_text(json.dumps(raw, indent=2) + "\n")
