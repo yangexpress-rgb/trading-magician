@@ -4,7 +4,14 @@ import { join } from 'node:path';
 import { SetupReport } from '@tm/domain';
 import type postgres from 'postgres';
 import { describe, expect, it } from 'vitest';
-import { buildSetupReport, resultLine, setupJobId, SetupTracker } from './setup-report';
+import {
+  buildSetupReport,
+  OUTLOOK_V2_ACCEPTED,
+  outlookTables,
+  resultLine,
+  setupJobId,
+  SetupTracker,
+} from './setup-report';
 
 const noStore = (async () => {
   throw new Error('relation "lab.pattern_list" does not exist');
@@ -90,5 +97,43 @@ describe("Patterns › Setup's report (N909)", () => {
     // The hello is the check-in itself: it never reports itself as running.
     expect(report.jobs.find((j) => j.id === 'studio.checkin')).toBeUndefined();
     expect(JSON.stringify(report)).not.toContain(home);
+  });
+
+  it("reads the outlook's frozen tables from their manifests and names a rebuilt one", async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'setup-outlook-'));
+    const put = async (path: string, doc: unknown) => {
+      await mkdir(join(dir, path, '..'), { recursive: true });
+      await writeFile(join(dir, path), JSON.stringify(doc));
+    };
+    await put('features/v1/manifest.json', {
+      feature_version: 'outlook-features 1',
+      data_sha256: 'a'.repeat(64),
+      first: '2016-01-05',
+      last: '2026-12-18',
+      sessions: 2756,
+      built_at: '2026-12-19T10:00:00+00:00',
+    });
+    await put('features/v2/manifest.json', {
+      feature_version: 'outlook-features 2',
+      data_sha256: 'b'.repeat(64),
+      first: '2016-01-05',
+      last: '2026-12-18',
+      sessions: 2756,
+    });
+    const rows = await outlookTables(dir);
+    expect(rows.map((r) => r.id)).toEqual([
+      'outlook_features_v1',
+      'outlook_features_v2',
+      'outlook_corrected_1',
+    ]);
+    expect(rows[0]).toMatchObject({
+      version: 'outlook-features 1 (aaaaaaaa)',
+      lastDay: '2026-12-18',
+      rows: 2756,
+      updatedAt: '2026-12-19T10:00:00.000Z',
+    });
+    expect(rows[0]!.note).not.toContain('Rebuilt');
+    expect(rows[1]!.note).toContain(`accepted ${OUTLOOK_V2_ACCEPTED.slice(0, 8)}`);
+    expect(rows[2]!.note).toBe('Not built on the Studio.');
   });
 });

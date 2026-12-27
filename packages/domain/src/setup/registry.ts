@@ -665,12 +665,17 @@ export interface SetupDataset {
   /** The job that updates it (a row of SETUP_JOBS), or null when nothing does (frozen). */
   updatedBy: string | null;
   usedBy: readonly SetupUse[];
-  /** Never rewritten once made. */
+  /** Never rewritten once made: shown as FROZEN_MARK. */
   frozen?: boolean;
+  /** A standing line about the data set, shown when its host says nothing more. */
+  note?: string;
   source: SetupDataSource;
   /** Whether its last day should reach the last closed session (a "behind" mark otherwise). */
   daily?: boolean;
 }
+
+/** The owner's words for a data set that is never rewritten (Dec 27, 2026). */
+export const FROZEN_MARK = 'Never rewritten; changes are new versions.';
 
 export const SETUP_DATASETS: readonly SetupDataset[] = [
   {
@@ -762,21 +767,40 @@ export const SETUP_DATASETS: readonly SetupDataset[] = [
   },
   {
     id: 'lab.ml-files',
-    name: 'ML feature store files',
+    name: 'ML feature store ml_v1',
     where: 'lab',
     updatedBy: 'studio.ml-features',
     usedBy: ['ml', 'discovery'],
     source: { kind: 'lab', part: 'ml_files' },
     daily: true,
+    note: 'Not frozen: a changed value is written over under the same name ml_v1, and the value before is kept as a revision in lab.ml_feature_prior.',
   },
   {
-    id: 'lab.frozen-ml',
-    name: 'Frozen ML feature tables',
-    where: 'lab',
+    id: 'outlook.features-v1',
+    name: "Index outlook's feature table, version 1 (outlook-features 1)",
+    where: 'studio',
     updatedBy: null,
-    usedBy: ['ml', 'outlook'],
+    usedBy: ['outlook'],
     frozen: true,
-    source: { kind: 'report', id: 'frozen_ml' },
+    source: { kind: 'report', id: 'outlook_features_v1' },
+  },
+  {
+    id: 'outlook.features-v2',
+    name: "Index outlook's feature table, version 2 (outlook-features 2)",
+    where: 'studio',
+    updatedBy: null,
+    usedBy: ['outlook'],
+    frozen: true,
+    source: { kind: 'report', id: 'outlook_features_v2' },
+  },
+  {
+    id: 'outlook.corrected-1',
+    name: "Index outlook's corrected inputs, corrected-1 (table, fits, baselines)",
+    where: 'studio',
+    updatedBy: null,
+    usedBy: ['outlook'],
+    frozen: true,
+    source: { kind: 'report', id: 'outlook_corrected_1' },
   },
   {
     id: 'outlook.fit',

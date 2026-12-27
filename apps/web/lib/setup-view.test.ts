@@ -134,4 +134,15 @@ describe('Patterns › Setup rows (N909)', () => {
     const text = JSON.stringify([jobRows(input()), dataRows(input()), switchRows(input())]);
     expect(text).not.toMatch(/\/Users\/|tma_|password/i);
   });
+
+  it("marks the outlook's frozen tables in the owner's words, and ml_v1 as it is", () => {
+    const data = dataRows(input());
+    for (const id of ['outlook.features-v1', 'outlook.features-v2', 'outlook.corrected-1'])
+      expect(data.find((d) => d.id === id)?.note).toMatch(
+        /^Never rewritten; changes are new versions\./,
+      );
+    const ml = data.find((d) => d.id === 'lab.ml-files');
+    expect(ml?.name).toBe('ML feature store ml_v1');
+    expect(ml?.note).toMatch(/Not frozen/);
+  });
 });

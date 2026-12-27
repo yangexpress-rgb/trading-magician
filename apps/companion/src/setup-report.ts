@@ -146,6 +146,67 @@ async function diskOf(dir: string | undefined, home: string): Promise<string> {
   }
 }
 
+/** The feature table version 2 the owner accepted (lab/outlook_model4.py ACCEPTED_TABLE). */
+export const OUTLOOK_V2_ACCEPTED =
+  '14c2d0b7f7e56c44b76e8593939c7ad5a60ffe8cbb141ee08e56fba3698e34ee';
+
+const str = (x: unknown) => (typeof x === 'string' ? x : null);
+const short = (x: unknown) => (typeof x === 'string' && x ? ` (${x.slice(0, 8)})` : '');
+const dayOf = (x: unknown) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : null);
+const isoOf = (x: unknown) => {
+  const t = typeof x === 'string' ? Date.parse(x) : NaN;
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+};
+
+/**
+ * The index outlook's stored feature tables (features/v1, features/v2) and the corrected version
+ * (corrected-1), read from their manifests. A table rebuilt since it was taken says so: nothing
+ * locks the files, only the hashes the fits name.
+ */
+export async function outlookTables(dir: string): Promise<SetupReportData[]> {
+  const out: SetupReportData[] = [];
+  for (const [id, folder] of [
+    ['outlook_features_v1', 'v1'],
+    ['outlook_features_v2', 'v2'],
+  ] as const) {
+    const m = await readJson(join(dir, 'features', folder, 'manifest.json'));
+    if (!m) {
+      out.push({ id, note: 'Its manifest is not on the Studio.' });
+      continue;
+    }
+    const sha = str(m.data_sha256);
+    const rebuilt =
+      folder === 'v2' && sha && sha !== OUTLOOK_V2_ACCEPTED
+        ? ` Rebuilt since the owner accepted it (accepted ${OUTLOOK_V2_ACCEPTED.slice(0, 8)}): model 4's fit refuses it.`
+        : '';
+    out.push({
+      id,
+      firstDay: dayOf(m.first),
+      lastDay: dayOf(m.last),
+      rows: typeof m.sessions === 'number' ? Math.max(0, Math.round(m.sessions)) : null,
+      version: `${str(m.feature_version) ?? folder}${sha ? ` (${sha.slice(0, 8)})` : ''}`,
+      updatedAt: isoOf(m.built_at),
+      note: `Sessions per index.${rebuilt}`,
+    });
+  }
+  const c = await readJson(join(dir, 'corrected-1', 'manifest.json'));
+  const t = await readJson(join(dir, 'corrected-1', 'features', 'manifest.json'));
+  out.push(
+    c
+      ? {
+          id: 'outlook_corrected_1',
+          firstDay: dayOf(t?.first),
+          lastDay: dayOf(c.last_session),
+          rows: typeof t?.sessions === 'number' ? Math.max(0, Math.round(t.sessions)) : null,
+          version: `${str(c.version) ?? 'corrected-1'}${short(c.features_sha256)}`,
+          updatedAt: isoOf(c.built_at),
+          note: 'Every file is named by its hash in the manifest; a run gives no number if one changed. Its monthly rebuild for later checks (features-latest) is a separate table.',
+        }
+      : { id: 'outlook_corrected_1', note: 'Not built on the Studio.' },
+  );
+  return out;
+}
+
 /** Builds the report the hello carries. Every part that cannot be read is left out, not thrown. */
 export async function buildSetupReport(options: SetupReportOptions): Promise<SetupReport> {
   const { home, sql } = options;
@@ -195,6 +256,9 @@ export async function buildSetupReport(options: SetupReportOptions): Promise<Set
     updatedAt: fitSince,
     note: 'Never rewritten: a new fit is a new version, taken into use by one small file.',
   });
+
+  // The outlook's frozen feature tables and its corrected version: what their manifests say.
+  data.push(...(await outlookTables(join(home, 'lab', 'ml', 'outlook'))));
 
   // Pattern Lab's member list (lab-members.ts); absent on a store older than the switch.
   try {

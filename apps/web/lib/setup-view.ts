@@ -10,6 +10,7 @@ import {
   regularSession,
   SETUP_DATA_WHERE,
   SETUP_DATASETS,
+  FROZEN_MARK,
   SETUP_JOB_GROUPS,
   SETUP_JOBS,
   SETUP_SWITCHES,
@@ -327,7 +328,7 @@ export function dataRows(input: SetupInputs): DataRow[] {
       lastDay: null,
       howMuch: null,
       updatedAt: null,
-      version: d.frozen ? 'frozen' : null,
+      version: null,
       note: null,
     };
     const s = d.source;
@@ -434,7 +435,9 @@ export function dataRows(input: SetupInputs): DataRow[] {
       };
     } else r = { ...r, note: s.why };
     const behind = Boolean(d.daily && r.lastDay && r.lastDay < closed && isTradingDay(closed));
-    rows.push({ ...base(d), ...r, behind });
+    const standing = d.frozen ? FROZEN_MARK : (d.note ?? null);
+    const note = [standing, r.note].filter(Boolean).join(' ') || null;
+    rows.push({ ...base(d), ...r, note, behind });
   }
   // What the store reports that the registry does not hold.
   for (const ds of store?.datasets ?? []) {
