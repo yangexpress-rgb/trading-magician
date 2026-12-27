@@ -26,6 +26,7 @@ export const RULE_READINGS = [
   'ml_host_silent_min',
   'alpaca_key_refused_pct',
   'store_bars_differing',
+  'store_update_late',
   'sit_out_spread_days',
   'sit_out_iv_days',
   'rebalance_stuck',
@@ -57,7 +58,10 @@ export type ReadingSource =
   | 'lab_host'
   /** Each minute, from the worker's count of each Alpaca key's requests (system, admin only; N826). */
   | 'alpaca_traffic'
-  /** When the Mac Studio's market store reports its nightly price check (system, admin only; N849). */
+  /**
+   * When the Mac Studio's market store reports its nightly price check, and each minute whether last
+   * night's update has finished (system, admin only; N849, N892).
+   */
   | 'market_store'
   /** At each options decision day of a run. */
   | 'run_options'
@@ -179,6 +183,16 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     lead: 'the store’s bars that differ from Alpaca’s are',
     detail:
       'Bars different from Alpaca’s: in the nightly check of the Mac Studio’s market store, the adjusted daily and 5-minute bars of the night’s stocks whose price or volume is not exactly Alpaca’s. A stock that differed is checked again every night until it matches.',
+  },
+  store_update_late: {
+    name: 'market store update late',
+    unit: 'flag',
+    source: 'market_store',
+    lead: 'the market store’s nightly update is',
+    whenSet: 'the Mac Studio’s market store has not finished its nightly update',
+    shown: ['not finished', 'finished'],
+    detail:
+      'Market store update late: set when it is past 6:00 AM New York on a trading day and the Mac Studio has not reported an update from the night before that holds the last session’s prices. An update that finished without telling the app counts as not finished.',
   },
   sit_out_spread_days: {
     name: 'days sat out as too wide',
@@ -482,6 +496,20 @@ export const SEED_RULES: readonly SeedRule[] = [
     adminOnly: true,
     returnNotice: 'The market store’s prices match Alpaca’s again',
     definition: notifyOnly('store_bars_differing', 'gt', '0'),
+  },
+  {
+    key: 'store_update_late',
+    name: 'Market store update not finished',
+    description:
+      'The Mac Studio had not finished the night’s update of its market store by 6:00 AM New York on a trading day, so it may lack the last session’s prices. What reads them there, such as the 9:10 AM index outlook and back tests, may use other prices or go without. It tries up to three times until 8:00 AM. Check that the Mac Studio is on, online and logged in; Admin › Market data store shows what it last reported.',
+    scope: 'system',
+    watches:
+      'Watches the Mac Studio’s market store from 6:00 AM New York on trading days (admin only).',
+    inventory: 'N892',
+    notificationKind: 'lab_alert',
+    adminOnly: true,
+    returnNotice: 'The market store’s nightly update has finished',
+    definition: notifyOnly('store_update_late', 'gte', '1'),
   },
   {
     key: 'options_sit_out_spread',
