@@ -249,6 +249,12 @@ describe('compare', () => {
     expect(compareSeries('X', 'none', a, { ...a, bars: [b(2)], dataVersion: 'v2' })).toMatchObject({
       differing: 1,
       sameVersion: false,
+      samples: ['open', 'high', 'low', 'close'].map((field) => ({
+        start: 's',
+        field,
+        vendor: '1',
+        store: '2',
+      })),
     });
   });
 });

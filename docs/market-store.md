@@ -520,6 +520,7 @@ pnpm --filter @tm/market-store cli sources                     # the bars around
 pnpm --filter @tm/market-store cli sources --apply             # the store reads those companies' own days
 pnpm --filter @tm/market-store cli compare --index-days        # the completeness test below
 pnpm --filter @tm/market-store cli compare --minute-days --from 2016-01-04 --to 2019-12-31  # minutes against daily bars
+pnpm --filter @tm/market-store cli compare --interval 5m --symbols HWM --from 2016-09-19 --to 2016-09-21  # the bars a back test reads
 ```
 
 To try it on a copy of the store, set `TM_MARKET_STORE_TRIAL=1` beside the copy's

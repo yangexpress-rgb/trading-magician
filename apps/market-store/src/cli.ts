@@ -151,6 +151,9 @@ import { scopeInstruments } from './universe';
  *                                  reads files only, exit 1 when the pair stops
  *   compare [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's adjusted bars against the store's computed ones
+ *   compare --interval 5m|1h --symbols A,B --from D --to D
+ *                                  the same for intraday bars as back tests read them, with the first
+ *                                  bars that differ, figure by figure (N897)
  *   compare --wide [--offline]     every stock's adjusted daily bars as the store works them out
  *                                  against those Alpaca served, and 5-minute bars of 60 stocks or
  *                                  more against Alpaca's own: every split of the last two years,
@@ -1017,6 +1020,9 @@ async function main(argv: string[]): Promise<number> {
           ?.split(',')
           .map((s) => s.trim().toUpperCase())
           .filter(Boolean) ?? COMPARE_SAMPLE;
+      const interval = f.str('interval') ?? '1d';
+      if (interval !== '1d' && interval !== '1h' && interval !== '5m')
+        throw new Error('--interval is 1d, 1h or 5m');
       return withStore(e, async (sql) => {
         const vendor = await vendorFor(e, true);
         const now = new Date();
@@ -1034,13 +1040,16 @@ async function main(argv: string[]): Promise<number> {
               roundVolume: e.settings.roundVolume,
             },
             now: () => now,
+            interval,
+            fiveMinute: e.settings.fiveMinuteSource,
           },
           e.log,
         );
         const file = join(logDir(e.home), `compare-${now.toISOString().replace(/[:.]/g, '')}.json`);
         await writeFile(file, `${JSON.stringify(report, null, 2)}\n`, { mode: 0o600 });
         const identical = report.series.filter((s) => s.differing === 0 && s.sameVersion).length;
-        out(`Rounding that matches Alpaca best: ${report.recommended ?? 'none'}.`);
+        if (interval === '1d')
+          out(`Rounding that matches Alpaca best: ${report.recommended ?? 'none'}.`);
         out(
           `End to end: ${identical}/${report.series.length} series identical (bars and data version).`,
         );
