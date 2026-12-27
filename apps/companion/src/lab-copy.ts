@@ -421,6 +421,15 @@ export async function applyCopy(
             ${part.map((c) => text(c.pair.lab))}::text[], ${part.map((c) => text(c.pair.store))}::text[]
           ) as x(day, cause, b, a)`;
       }
+      // A day without a bar can still have an ml_v1 row, of a history read before the present one:
+      // kept as it is, so the way back finds it, whatever the new bar makes of it.
+      await tx`
+        insert into lab.ml_feature_prior (version, instrument_id, day, revision, v, reason)
+        select f.version, f.instrument_id, f.day, f.revision, f.v, ${NO_BAR}
+          from lab.ml_feature f join lab.bar_copy_in s using (instrument_id, day)
+         where f.instrument_id = ${id}::uuid
+           and not exists (select 1 from lab.bar b where b.instrument_id = f.instrument_id
+                              and b.bar_size = ${BAR} and b.day = f.day)`;
       await tx`
         insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume, close_raw, volume_raw)
         select s.instrument_id, ${BAR}, s.day, s.open, s.high, s.low, s.close, s.volume, s.close_raw, s.volume_raw
@@ -474,6 +483,9 @@ export async function applyCopy(
   log?.(copyLine({ version: laid.version, through, counts, held, missing: laid.missing }));
   return { version: laid.version, through, counts, held, missing: laid.missing };
 }
+
+/** Why an ml_v1 row is kept when the copy brings the bar its day lacked. */
+const NO_BAR = 'a row of a day without a bar, before the market store brought one';
 
 const acceptKey = (accept: readonly string[]) => [...accept].sort().join(',');
 const n = (x: number) => x.toLocaleString('en-US');
@@ -628,10 +640,13 @@ async function restoreMl(tx: postgres.Sql, at: string, through: string): Promise
   const reason = 'bars from the market store switched off';
   await tx`
     create temp table lab_undo_ml on commit drop as
-    select distinct on (version, instrument_id, day) version, instrument_id, day, v
-      from lab.ml_feature_prior
+    select distinct on (version, instrument_id, day) version, instrument_id, day, revision, v
+      from lab.ml_feature_prior p
      where replaced_at >= ${at}::timestamptz and day <= ${through}::date
        and instrument_id not in (select instrument_id from lab_undo_again)
+       -- A day the copy brought had a row before only where one was kept for that reason.
+       and (reason = ${NO_BAR} or not exists (select 1 from lab_undo u
+             where u.instrument_id = p.instrument_id and u.day = p.day and u.before is null))
      order by version, instrument_id, day, replaced_at`;
   await tx`
     insert into lab.ml_feature_prior (version, instrument_id, day, revision, v, reason)
@@ -644,7 +659,14 @@ async function restoreMl(tx: postgres.Sql, at: string, through: string): Promise
        and f.v is distinct from p.v`;
   await tx`
     delete from lab.ml_feature f using lab_undo u
-     where f.instrument_id = u.instrument_id and f.day = u.day and u.before is null`;
+     where f.instrument_id = u.instrument_id and f.day = u.day and u.before is null
+       and not exists (select 1 from lab_undo_ml p where p.version = f.version
+                          and p.instrument_id = f.instrument_id and p.day = f.day)`;
+  // Rows dropped while the copy was on, because their day has no bar, come back.
+  await tx`
+    insert into lab.ml_feature (version, instrument_id, day, v, revision)
+    select version, instrument_id, day, v, revision from lab_undo_ml
+    on conflict do nothing`;
   await tx`
     create temp table lab_undo_label on commit drop as
     select distinct on (version, instrument_id, day) * from lab.ml_label_prior
