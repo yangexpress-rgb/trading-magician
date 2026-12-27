@@ -36,7 +36,7 @@ describe('period and source (N898)', () => {
     expect(labWinBars(LAB_DEFAULT_OBJECTIVE.win)).toBe(10);
     expect(LAB_ENGINE_KNOWS.periods).toEqual(['day']);
     expect(LAB_ENGINE_KNOWS.sources).toContain('search');
-    expect(LAB_ENGINE_KNOWS.wins).toEqual(['triple_barrier', 'forward_return']);
+    expect(LAB_ENGINE_KNOWS.wins).toEqual(['triple_barrier', 'forward_return', 'spike']);
   });
 });
 
@@ -72,7 +72,24 @@ describe('named rules (N899)', () => {
     expect(labConditionLine({ ...top, side: 'le', q: 0.1 })).toBe(
       'Return over n bars (n 1) in the bottom 10%',
     );
-    expect(LAB_ENGINE_KNOWS.sources).toEqual(['search', 'named']);
+    expect(LAB_ENGINE_KNOWS.sources).toEqual(['search', 'precursor', 'named']);
     expect(labRunTypeLine(named([[top]]) as LabObjective)).toBe('Test rules I name, daily bars');
+  });
+});
+
+describe('spike win and precursor source (N900, N901)', () => {
+  it('reads a spike in bars and says it in words', () => {
+    const o = LabObjective.parse({
+      ...stored,
+      win: { kind: 'spike', movePct: 5, bars: 3 },
+      source: { kind: 'precursor', keep: 20 },
+    });
+    expect(labWinBars(o.win)).toBe(3);
+    expect(labRunTypeLine(o)).toBe('What came before the winners, daily bars');
+    expect(LAB_ENGINE_KNOWS.wins).toContain('spike');
+    expect(LAB_ENGINE_KNOWS.sources).toContain('precursor');
+    expect(
+      LabObjective.safeParse({ ...stored, source: { kind: 'precursor', keep: 0 } }).success,
+    ).toBe(false);
   });
 });

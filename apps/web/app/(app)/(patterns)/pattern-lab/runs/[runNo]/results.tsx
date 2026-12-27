@@ -1,5 +1,7 @@
 import {
   labColumns,
+  labGapLine,
+  labPrecursorLine,
   labPerTrade,
   labResultLine,
   labRuleLines,
@@ -103,6 +105,11 @@ function CandidateCard({
         ))}
       </ul>
       <ul className="space-y-1 text-sm">
+        {c.precursor && (
+          <li data-testid="lab-candidate-precursor">
+            Out of sample: {labPrecursorLine(c.precursor)}
+          </li>
+        )}
         <li>
           Out of sample: {n(c.events)} events on {n(c.days)} days with a signal, {aboveAverage(c)}{' '}
           after costs (t {c.t.toFixed(2)}).
@@ -224,6 +231,7 @@ export function RunResults({
           {result.stability && (
             <li data-testid="lab-stability">{labStabilityLine(result.stability)}</li>
           )}
+          {result.gap && <li data-testid="lab-gap">{labGapLine(result.gap)}</li>}
           <li>Run time {Math.round(result.seconds.total / 60)} minutes on the ML host.</li>
         </ul>
       </Card>

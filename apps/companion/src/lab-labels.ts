@@ -34,6 +34,16 @@ export interface LabLabelSummary {
   instruments: number;
   labels: number;
   wins: number;
+  /** A spike run's winners (N900): the median gap before the entry fill, and its share of the move. */
+  gap?: { winners: number; medianGapPct: number; medianShare: number };
+}
+
+function median(xs: number[]): number {
+  if (xs.length === 0) return 0;
+  const v = [...xs].sort((a, b) => a - b);
+  const m = v.length >> 1;
+  const hi = v[m] ?? 0;
+  return v.length % 2 ? hi : ((v[m - 1] ?? hi) + hi) / 2;
 }
 
 export async function labelRun(
@@ -49,6 +59,8 @@ export async function labelRun(
     where bar_size = '1d' and day between ${searchFrom}::date and ${searchTo}::date
     order by instrument_id`;
   const summary: LabLabelSummary = { instruments: 0, labels: 0, wins: 0 };
+  const gaps: number[] = [];
+  const shares: number[] = [];
   for (const [n, { instrument_id: id }] of ids.entries()) {
     if (report.signal.aborted) throw report.signal.reason ?? new Error('cancelled');
     const bars = await sql<{ day: string; open: number; close: number }[]>`
@@ -70,6 +82,10 @@ export async function labelRun(
       const day = bars[t]?.day;
       const exit = l ? bars[l.exitIndex]?.day : undefined;
       if (!l || !day || !exit) continue;
+      if (win.kind === 'spike' && l.win && Number.isFinite(l.gapPct) && l.movePct > 0) {
+        gaps.push(l.gapPct);
+        shares.push(l.gapPct / l.movePct);
+      }
       rows.push({
         day,
         exit,
@@ -95,5 +111,7 @@ export async function labelRun(
     summary.wins += rows.filter((r) => r.win).length;
     await report.progress(n + 1, ids.length, `Labelled ${n + 1} of ${ids.length} stocks`);
   }
+  if (win.kind === 'spike' && gaps.length > 0)
+    summary.gap = { winners: gaps.length, medianGapPct: median(gaps), medianShare: median(shares) };
   return summary;
 }

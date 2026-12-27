@@ -42,6 +42,18 @@ describe('Pattern Lab labels (N746)', () => {
     expect([l.decidedIndex, l.reason, l.win]).toEqual([2, 'time', true]);
   });
 
+  it('a spike wins on a close at the move within its bars, with no stop (N900)', () => {
+    const spike = { kind: 'spike', movePct: 5, bars: 3 } as const;
+    // A fall of 10% doesn't stop it; close 3 = 106 ≥ +5% from the 100 fill.
+    const won = labLabelAt(s([95, 100, 90, 100, 106], [95, 90, 92, 106, 106]), 0, spike, 0)!;
+    expect([won.decidedIndex, won.reason, won.win]).toEqual([3, 'target', true]);
+    // The gap from the 95 close to the 100 open is 5.26% of an 11.58% move.
+    expect(won.gapPct).toBeCloseTo((100 / 95 - 1) * 100, 10);
+    expect(won.movePct).toBeCloseTo((106 / 95 - 1) * 100, 10);
+    const lost = labLabelAt(s([0, 100, 100, 100, 100], [100, 80, 104, 104, 104]), 0, spike, 0)!;
+    expect([lost.decidedIndex, lost.reason, lost.win]).toEqual([3, 'time', false]);
+  });
+
   it('is unknown until the exit fills', () => {
     const labels = labLabels(s([100, 100, 100, 100], [100, 100, 100, 100]), tb, 0);
     expect(labels.map((l) => l !== null)).toEqual([false, false, false, false]);

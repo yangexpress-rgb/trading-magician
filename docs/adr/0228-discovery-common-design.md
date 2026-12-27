@@ -43,3 +43,10 @@ came before the winners, and for rules he names, specified the same way as every
 - **Named rules (N899).** Conditions use tenths (0.1 to 0.9) because the engine's rule keys and the
   ledger write `q` with one decimal and Run 8's digest depends on that text. Every fold keeps every
   named rule (a search keeps its top 5), so each is scored in every test year.
+- **The spike (N900)** is the triple barrier without a stop, in the label code; it counts `bars`.
+- **What came before the winners (N901)** ranks a sign against the average stock on the same days,
+  not against all rows (owner's call of 2026-12-26), so signs are chosen the way rules are judged
+  (excess over the day). A sign on SPY, QQQ or VIX alone scores exactly 1 on that figure and is never
+  kept alone; it may be half of a pair. Only the kept rules (at most 2 × keep a fold) are trials:
+  choosing them reads training rows only, and the out-of-sample correction counts the candidates
+  tested, as for every source.

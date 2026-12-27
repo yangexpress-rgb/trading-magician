@@ -46,6 +46,15 @@ export const LabWin = z.discriminatedUnion('kind', [
     kind: z.literal('forward_return'),
     sessions: z.number().int().min(1).max(60),
   }),
+  /**
+   * A spike (N900): counted from the entry fill, a close at least `movePct` up within `bars`
+   * bars, the fill's own bar the first. No stop: the triple barrier's target and time limit.
+   */
+  z.object({
+    kind: z.literal('spike'),
+    movePct: z.number().min(0.5).max(50),
+    bars: z.number().int().min(1).max(60),
+  }),
 ]);
 export type LabWin = z.infer<typeof LabWin>;
 
@@ -54,8 +63,11 @@ export const LAB_FIRST_WIN_KINDS: readonly LabWin['kind'][] = ['triple_barrier',
 
 /** How many bars of the run's period a label is held at most (the engine's horizon). */
 export function labWinBars(win: LabWin): number {
-  return win.sessions;
+  return win.kind === 'spike' ? win.bars : win.sessions;
 }
+
+/** The spike form's default (common design v1 §4): +5% within 3 sessions. */
+export const LAB_DEFAULT_SPIKE = { kind: 'spike', movePct: 5, bars: 3 } as const;
 
 /**
  * The bar a run works in (discovery common design v1 §3, N898). Only `day` runs now; `1h` and
@@ -107,6 +119,9 @@ export const LabNamedRule = z
     message: 'A rule needs at least one condition on the stock itself',
   });
 export type LabNamedRule = z.infer<typeof LabNamedRule>;
+/** Signs a precursor run may keep a fold (and as many pairs); the form's default is 20. */
+export const LAB_MAX_PRECURSOR_KEEP = 50;
+export const LAB_DEFAULT_PRECURSOR_KEEP = 20;
 /** Rules one named run may test (common design v1 §6). */
 export const LAB_MAX_NAMED_RULES = 10;
 
@@ -121,11 +136,20 @@ export const LabSource = z.discriminatedUnion('kind', [
     kind: z.literal('named'),
     rules: z.array(LabNamedRule).min(1).max(LAB_MAX_NAMED_RULES),
   }),
+  /**
+   * What came before the winners (N901): per fold, the `keep` signs a win followed most often
+   * against the average stock on the same days, near copies counted once, then as many pairs.
+   */
+  z.object({
+    kind: z.literal('precursor'),
+    keep: z.number().int().min(1).max(LAB_MAX_PRECURSOR_KEEP),
+  }),
 ]);
 export type LabSource = z.infer<typeof LabSource>;
 export type LabSourceKind = LabSource['kind'];
 export const LAB_SOURCE_WORDS: Record<LabSourceKind, string> = {
   search: 'Search combinations',
+  precursor: 'What came before the winners',
   named: 'Test rules I name',
 };
 
@@ -209,7 +233,7 @@ export function labRunTypeLine(o: Pick<LabObjective, 'period' | 'source'>): stri
 export const LAB_ENGINE_KNOWS = {
   periods: [...LAB_RUNNING_PERIODS],
   sources: Object.keys(LAB_SOURCE_WORDS) as LabSourceKind[],
-  wins: [...LAB_FIRST_WIN_KINDS],
+  wins: [...LAB_FIRST_WIN_KINDS, 'spike'] as LabWin['kind'][],
 };
 
 const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, ''));
@@ -219,6 +243,8 @@ const UNIVERSE_WORDS: Record<LabObjective['universe'], string> = { sp500: 'S&P 5
 export function labObjectiveLine(o: Pick<LabObjective, 'universe' | 'win'>): string {
   const u = UNIVERSE_WORDS[o.universe];
   const w = o.win;
+  if (w.kind === 'spike')
+    return `${u} stocks that close at least ${num(w.movePct)}% up within ${w.bars} sessions of buying`;
   if (w.kind === 'triple_barrier')
     return `${u} stocks that gain ${num(w.targetPct)}% before they lose ${num(w.stopPct)}%, within ${w.sessions} sessions`;
   return `${u} stocks' return over the next ${w.sessions} sessions`;

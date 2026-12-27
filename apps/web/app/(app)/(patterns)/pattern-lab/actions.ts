@@ -86,6 +86,7 @@ const hostOnline = (tenant: Awaited<ReturnType<typeof requireAdmin>>): Promise<b
 /** The form's type of run as the objective's `source` (N898, N899). */
 function sourceFrom(form: FormData): unknown {
   const kind = String(form.get('sourceKind') ?? 'search');
+  if (kind === 'precursor') return { kind, keep: num(form.get('keep')) };
   if (kind !== 'named') return { kind };
   let rules: unknown = [];
   try {
@@ -101,7 +102,8 @@ export async function requestRunAction(
   form: FormData,
 ): Promise<RequestRunState> {
   const tenant = await requireAdmin();
-  const kind = form.get('winKind') === 'forward_return' ? 'forward_return' : 'triple_barrier';
+  const asked = form.get('winKind');
+  const kind = asked === 'forward_return' || asked === 'spike' ? asked : 'triple_barrier';
   const sessions = num(form.get('sessions'));
   const candidate = {
     universe: 'sp500',
@@ -114,7 +116,9 @@ export async function requestRunAction(
             stopPct: num(form.get('stopPct')),
             sessions,
           }
-        : { kind, sessions },
+        : kind === 'spike'
+          ? { kind, movePct: num(form.get('movePct')), bars: num(form.get('bars')) }
+          : { kind, sessions },
     costs: { slippageBps: num(form.get('slippageBps')) },
     searchFrom: String(form.get('searchFrom') ?? ''),
     searchTo: String(form.get('searchTo') ?? ''),
