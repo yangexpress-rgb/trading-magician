@@ -36,7 +36,7 @@ export interface LocalStore {
 }
 
 /** Local-only tables: reference data from the cloud and what was synced when. */
-const COMPANION_SCHEMA = [
+export const COMPANION_SCHEMA = [
   `CREATE SCHEMA IF NOT EXISTS companion`,
   `CREATE TABLE IF NOT EXISTS companion.instrument (
      id uuid PRIMARY KEY,
@@ -56,6 +56,10 @@ const COMPANION_SCHEMA = [
      from_date date NOT NULL,
      to_date date,
      PRIMARY KEY (group_id, symbol, from_date)
+   )`,
+  // The same list with the periods N880 corrected; only Pattern Lab reads it, once switched (N904).
+  `CREATE TABLE IF NOT EXISTS companion.membership_corrected (
+     LIKE companion.membership_period INCLUDING ALL
    )`,
   `CREATE TABLE IF NOT EXISTS companion.sync_state (
      job text PRIMARY KEY,

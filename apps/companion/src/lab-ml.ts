@@ -682,12 +682,13 @@ const ML_GROUPS = ['sp500', 'ndx'] as const;
 export async function membershipSignature(
   sql: postgres.Sql,
   groups: readonly string[],
+  view: 'membership' | 'pattern_membership' = 'membership',
 ): Promise<string> {
   const [row] = await sql<{ sig: string }[]>`
     select md5(coalesce(string_agg(group_id || ':' || instrument_id::text || ':' || from_date::text
              || ':' || coalesce(to_date::text, ''), ',' order by group_id, instrument_id, from_date), ''))
            as sig
-      from lab.membership where group_id in ${sql([...groups])} and instrument_id is not null`;
+      from lab.${sql(view)} where group_id in ${sql([...groups])} and instrument_id is not null`;
   return row?.sig ?? '';
 }
 

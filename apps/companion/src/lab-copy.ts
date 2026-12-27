@@ -4,6 +4,7 @@ import { LAB_LIBRARY_VERSION, samePrice, TOLERANCES, type LabCheckResult } from 
 import type postgres from 'postgres';
 import type { OpenBarStore } from './backtest-store';
 import { claimBlocked } from './backtest-windows';
+import { memberList, type MemberList } from './lab-members';
 import type { RunResult } from './python';
 
 /**
@@ -20,6 +21,8 @@ import type { RunResult } from './python';
  * - A day only lab.bar has is never removed. A stock whose prices differ on more days than T1
  *   allows, other than by a re-adjustment, waits until it is named (`accept`), and nothing is copied
  *   when the other stocks' days together pass T1; a day of a vendor's correction can be named too.
+ * - A company only Pattern Lab's corrected member list names (N904) has all its bars from here: the
+ *   Lab holds nothing to compare them with.
  * - Switched off, the bars and what rests on them go back to the kept values.
  */
 
@@ -331,7 +334,9 @@ export async function applyCopy(
     other: 0,
     new: 0,
   };
-  const ids = await sql<{ id: string; symbol: string; last: string | null; status: string }[]>`
+  const ids = await sql<
+    { id: string; symbol: string; last: string | null; status: string | null }[]
+  >`
     with d as (
       select distinct s.instrument_id from lab.bar_copy_in s
         left join lab.bar b on b.instrument_id = s.instrument_id and b.bar_size = ${BAR} and b.day = s.day
@@ -340,7 +345,7 @@ export async function applyCopy(
              is distinct from (b.open, b.high, b.low, b.close, b.volume, b.close_raw, b.volume_raw))
     select d.instrument_id::text as id, t.last_day::text as last, t.status,
            coalesce(f.symbol, x.symbol, i.symbol, m.symbol, d.instrument_id::text) as symbol
-      from d join lab.bar_state t on t.instrument_id = d.instrument_id and t.bar_size = ${BAR}
+      from d left join lab.bar_state t on t.instrument_id = d.instrument_id and t.bar_size = ${BAR}
       left join lab.former_member f on f.instrument_id = d.instrument_id
       left join lab.context_symbol x on x.instrument_id = d.instrument_id
       left join companion.instrument i on i.id = d.instrument_id
@@ -381,7 +386,7 @@ export async function applyCopy(
     }
     const judged = judgeCopy(pairs, it.last, accepted);
     if (!judged.changes.length) continue;
-    if (!accepted.has(it.symbol)) {
+    if (it.last !== null && !accepted.has(it.symbol)) {
       if (judged.off.length > TOLERANCES.t1.barsOffPerStock) {
         held.push({ symbol: it.symbol, days: judged.off.length });
         continue;
@@ -406,10 +411,18 @@ export async function applyCopy(
         (held.length ? `; held: ${held.map((h) => `${h.symbol} (${h.days})`).join(', ')}` : ''),
     );
   }
-  for (const { id, symbol, judged, stagedTo } of todo) {
+  for (const { id, symbol, last, judged, stagedTo } of todo) {
     await sql.begin(async (t) => {
       const tx = t as unknown as postgres.Sql;
       const list = judged.changes;
+      if (last === null) {
+        await tx`
+          insert into lab.bar_state (instrument_id, bar_size, status, note)
+          values (${id}::uuid, ${BAR}, 'ok', 'from the market store only')
+          on conflict (instrument_id, bar_size) do nothing`;
+        // Days ranked without it are ranked again.
+        await marks.ranks(tx, list[0]?.pair.day as string);
+      }
       for (let i = 0; i < list.length; i += 1_000) {
         const part = list.slice(i, i + 1_000);
         const text = (f: Figures | null) =>
@@ -478,7 +491,7 @@ export async function applyCopy(
   }
   await sql`
     insert into lab.bar_copy (store_version, data_through, accept, counts, held, missing)
-    values (${laid.version}, ${through}::date, ${acceptKey(accept)}, ${JSON.stringify(counts)}::text::jsonb,
+    values (${laid.version}, ${through}::date, ${acceptKey(accept, await memberList(sql))}, ${JSON.stringify(counts)}::text::jsonb,
             ${JSON.stringify(held)}::text::jsonb, ${JSON.stringify(laid.missing)}::text::jsonb)`;
   log?.(copyLine({ version: laid.version, through, counts, held, missing: laid.missing }));
   return { version: laid.version, through, counts, held, missing: laid.missing };
@@ -487,7 +500,9 @@ export async function applyCopy(
 /** Why an ml_v1 row is kept when the copy brings the bar its day lacked. */
 const NO_BAR = 'a row of a day without a bar, before the market store brought one';
 
-const acceptKey = (accept: readonly string[]) => [...accept].sort().join(',');
+/** What a copy was made with: the newest night is copied again when a name or the member list changes. */
+const acceptKey = (accept: readonly string[], list: MemberList) =>
+  [...accept].sort().join(',') + (list === 'corrected' ? ' + corrected members' : '');
 const n = (x: number) => x.toLocaleString('en-US');
 
 export function copyLine(r: CopyResult): string {
@@ -546,8 +561,8 @@ export async function runCopy(
     return null;
   }
   const last = await lastCopy(sql);
-  const after = last && last.accept === acceptKey(settings.accept) ? last.version : 0;
-  const laid = await job.layOut(after);
+  const key = acceptKey(settings.accept, await memberList(sql));
+  const laid = await job.layOut(last?.accept === key ? last.version : 0);
   if ('nothing' in laid) return null;
   return applyCopy(sql, laid, settings.accept, marketIds, marks, log);
 }
@@ -603,6 +618,16 @@ async function undoCopies(
              volume = u.before[5], close_raw = u.before[6], volume_raw = u.before[7]
         from lab_undo u
        where b.instrument_id = u.instrument_id and b.bar_size = ${BAR} and b.day = u.day and u.before is not null`;
+    // A company the Lab had no bar of before the copy goes whole, its later days too.
+    await tx`
+      create temp table lab_undo_new on commit drop as
+      select distinct instrument_id from lab_undo u
+       where not exists (select 1 from lab.bar b where b.instrument_id = u.instrument_id
+                            and b.bar_size = ${BAR} and b.day <= ${since?.through ?? null}::date)`;
+    for (const table of ['bar', 'feature', 'bar_state'])
+      await tx`
+        delete from lab.${tx(table)} where bar_size = ${BAR}
+           and instrument_id in (select instrument_id from lab_undo_new)`;
     await tx`
       update lab.bar_state s set first_day = b.first, last_day = b.last, updated_at = now(),
              ml_from = case when s.ml_from <= ${since?.through ?? null}::date then null else s.ml_from end

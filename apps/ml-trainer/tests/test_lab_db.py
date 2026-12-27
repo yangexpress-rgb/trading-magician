@@ -41,6 +41,7 @@ create view lab.membership as
   select p.group_id, p.symbol, coalesce(p.instrument_id, f.instrument_id) as instrument_id, p.from_date, p.to_date
     from companion.membership_period p
     left join lab.former_member f on p.instrument_id is null and f.symbol = p.symbol and f.status = 'verified';
+create view lab.pattern_membership as select * from lab.membership;
 """
 
 

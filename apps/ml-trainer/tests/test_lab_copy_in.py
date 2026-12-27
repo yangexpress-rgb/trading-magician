@@ -48,6 +48,32 @@ def test_the_newest_finished_night_is_laid_out_once(dbs) -> None:  # noqa: F811
         assert lay_out(lab, sc, store, 0)["version"] == version
 
 
+@needs_db
+def test_a_company_only_the_corrected_list_names_comes_from_the_store(dbs) -> None:  # noqa: F811
+    lab_url, store_url = dbs
+    with psycopg.connect(lab_url, autocommit=True) as lab, psycopg.connect(store_url, autocommit=True) as sc:
+        lab.execute(COPY_DDL)
+        lab.execute("delete from lab.bar_state")
+        lab.execute("insert into lab.bar_state (instrument_id, bar_size, status, last_day) values (%s, '1d', 'ok', '2025-01-03')", (U_SPY,))
+        # AAA leaves the held list, so only the corrected one names it.
+        assert lab.execute("delete from lab.membership where instrument_id = %s returning 1", (U_AAA,)).fetchall()
+        lab.execute("create schema companion")
+        lab.execute("create table companion.membership_corrected (group_id text, symbol text, instrument_id uuid, from_date date, to_date date)")
+        lab.execute("insert into companion.membership_corrected values ('sp500', 'AAA.2020', %s, '2016-01-04', '2024-06-03')", (U_AAA,))
+        lab.execute("create table lab.pattern_membership (like companion.membership_corrected)")
+        sc.execute("insert into store.store_version (kind, status, data_through) values ('update', 'done', '2024-12-31')")
+        store = lb.MarketStoreSource(sc, ad.Rounding(), AS_OF)
+        assert lay_out(lab, sc, store, 0)["instruments"] == 1
+        lab.execute("insert into lab.pattern_membership select * from companion.membership_corrected")
+        # A period over before the Lab's first day asks for nothing.
+        lab.execute("insert into lab.pattern_membership values ('sp500', 'GONE', %s, '2001-01-02', '2015-12-31')", (GONE,))
+        told = lay_out(lab, sc, store, 0)
+        assert (told["instruments"], told["missing"]) == (2, [])
+        assert lab.execute("select count(*) from lab.bar_copy_in where instrument_id = %s", (U_AAA,)).fetchone()[0] > 0
+        ref = lb.lab_refs(lab, [U_AAA])[0]
+        assert (ref.symbol, ref.member_from, ref.local) == ("AAA.2020", "2016-01-04", False)
+
+
 def test_the_last_line_is_all_the_companion_reads() -> None:
     from lab.bars import copy_in
 

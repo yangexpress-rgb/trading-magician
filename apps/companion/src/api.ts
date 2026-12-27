@@ -206,8 +206,10 @@ export class CompanionClient {
     }
   }
 
-  async membership(): Promise<MembershipPeriod[]> {
-    return (await this.call('GET', '/membership', MembershipReply)).periods;
+  /** The held list, whose periods N880 corrected are as they were, or the corrected one. */
+  async membership(list: 'held' | 'corrected' = 'held'): Promise<MembershipPeriod[]> {
+    const path = list === 'corrected' ? '/membership?list=corrected' : '/membership';
+    return (await this.call('GET', path, MembershipReply)).periods;
   }
 
   mlState(): Promise<z.infer<typeof MlStateReply>> {

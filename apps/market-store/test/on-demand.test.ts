@@ -511,7 +511,14 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     // Longer than the 50 ms it waits for a download; the fetch then ends and its turn comes.
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    const writer = withRunLock(sql, () => held);
+    // The download has its turn before the two ask, or one of them could take the lock first.
+    let locked!: () => void;
+    const turn = new Promise<void>((resolve) => (locked = resolve));
+    const writer = withRunLock(sql, () => {
+      locked();
+      return held;
+    });
+    await turn;
     const started = Date.now();
     const waiting = ensure([request('KO')], {}, {});
     const lacking = ensure([request('NEW')]);

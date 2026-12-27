@@ -4,12 +4,15 @@
  *   DATABASE_URL=<clone> TM_MARKET_STORE_DSN=<store or its clone> TM_LAB_PYTHON=<python with the trainer's
  *   requirements> npx tsx src/lab-copy-trial.ts on [--accept A,B] [--per-pass N]
  *   DATABASE_URL=<clone> npx tsx src/lab-copy-trial.ts off
+ *   DATABASE_URL=<clone> TM_MARKET_STORE_DSN=<store or its clone> npx tsx src/lab-copy-trial.ts members corrected|held
  *   DATABASE_URL=<clone> npx tsx src/lab-copy-trial.ts relabel <run id> <new run id>
  *   DATABASE_URL=<clone> npx tsx src/lab-copy-trial.ts digest
  *
  * `on` and `off` run the companion's own lab passes until nothing is left to work out; `relabel`
  * works a run's labels out again under another id, so the stored run's stay; `digest` prints one
- * hash per table. There is no cloud here: a pass that asks for a download stops with an error.
+ * hash per table. `members` switches Pattern Lab's member list (N904) and changes nothing else: the
+ * passes of `on` follow it. The corrected list is the store's, which the companion pulls from the app.
+ * There is no cloud here: a pass that asks for a download stops with an error.
  * It refuses the live companion's database.
  */
 import postgres from 'postgres';
@@ -17,7 +20,10 @@ import type { LabObjective } from '@tm/domain';
 import { LAB_SCHEMA, runLabPass } from './lab';
 import { storeLayOut } from './lab-copy';
 import { labelRun } from './lab-labels';
+import { memberListLines, memberListStatus, refusal, setMemberList } from './lab-members';
 import { runProcess, TRAINER_DIR } from './python';
+import { COMPANION_SCHEMA } from './store';
+import { saveMembership } from './sync';
 
 const [what = '', ...args] = process.argv.slice(2);
 const flag = (name: string) => {
@@ -43,6 +49,7 @@ const TABLES: Record<string, string> = {
   trials: 'select * from lab.trial',
   runs: 'select * from lab.run',
   membership: 'select * from lab.membership',
+  pattern_membership: 'select * from lab.pattern_membership',
 };
 
 async function digest(url: string): Promise<void> {
@@ -99,6 +106,40 @@ async function passes(sql: postgres.Sql, on: boolean): Promise<void> {
   throw new Error('not settled after 30 passes');
 }
 
+async function members(sql: postgres.Sql, list: string | undefined): Promise<void> {
+  if (list !== 'corrected' && list !== 'held') throw new Error('members corrected|held');
+  for (const statement of [...COMPANION_SCHEMA, ...LAB_SCHEMA]) await sql.unsafe(statement);
+  if (list === 'corrected') {
+    const from = postgres(needed('TM_MARKET_STORE_DSN'), {
+      max: 1,
+      connection: { default_transaction_read_only: true },
+    });
+    const rows = await from<
+      { group: string; symbol: string; id: string | null; from: string; to: string | null }[]
+    >`
+      select group_id as "group", symbol, app_instrument_id::text as id, from_date::text as "from",
+             to_date::text as "to" from store.membership_period`;
+    await from.end();
+    await saveMembership(
+      sql,
+      rows.map((r) => ({
+        groupId: r.group,
+        symbol: r.symbol,
+        instrumentId: r.id,
+        fromDate: r.from,
+        toDate: r.to,
+      })),
+      'membership_corrected',
+    );
+  }
+  const status = await memberListStatus(sql);
+  memberListLines(status).forEach(say);
+  const why = list === 'corrected' ? refusal(status, true) : null;
+  if (why) throw new Error(why);
+  await setMemberList(sql, list);
+  say(`switched to the ${list} list`);
+}
+
 const url = needed('DATABASE_URL');
 const sql = postgres(url, { max: 4, onnotice: () => undefined });
 try {
@@ -106,6 +147,7 @@ try {
   if (!at || at.dir.includes('Trading Magician Companion'))
     throw new Error('this is the live companion’s database: the trial runs on a clone');
   if (what === 'on' || what === 'off') await passes(sql, what === 'on');
+  else if (what === 'members') await members(sql, args[0]);
   else if (what === 'digest') await digest(url);
   else if (what === 'relabel') {
     const [run, copy] = args;
@@ -120,7 +162,7 @@ try {
       { signal: new AbortController().signal, progress: async () => undefined },
     );
     say(JSON.stringify(summary));
-  } else throw new Error('on | off | relabel | digest');
+  } else throw new Error('on | off | members | relabel | digest');
 } finally {
   await sql.end();
 }
