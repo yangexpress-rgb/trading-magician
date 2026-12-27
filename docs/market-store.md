@@ -4,7 +4,7 @@
 Algo Trader Plus key, SIP feed), scope (b): every index and group member past and present plus
 every stock and ETF the app lists (N834), from 2016-01-04. The indices' daily histories (VIX, SPX,
 NDX, FNG) are the one thing Alpaca does not have: they are copied from Railway. It holds **daily bars** (P1), and since N818 (P2) **1-minute
-bars** from 2020-01-02, **options daily bars** from February 2024 and a mirror of **Railway's
+bars** from 2016-01-04, **options daily bars** from February 2024 and a mirror of **Railway's
 recorded option chains**, in the same tables' pattern (see "1-minute, options daily and the chain
 mirror (N818)" below).
 
@@ -324,7 +324,7 @@ pnpm --filter @tm/market-store cli drill
 
 ### What is kept, and how it is read
 
-- **1-minute bars** of every instrument in scope from 2020-01-02 (setting `minuteFrom`), exactly as
+- **1-minute bars** of every instrument in scope from 2016-01-04, Alpaca's first day (setting `minuteFrom`), exactly as
   Alpaca returns them with `adjustment=raw` on the SIP feed, extended hours included, in
   `store.bar_1m_raw` (partitioned by the bar's UTC month; partitions 2020–2027 are made by the
   migration, later ones as needed). Alpaca's time text is kept only when it is not the usual
@@ -351,8 +351,8 @@ pnpm --filter @tm/market-store cli drill
   (symbols in name order, each one's bars oldest first, `limit` per page, a page token while more
   may follow), so the app's own `createAlpacaHistory` reads 5-minute bars from it exactly as on
   Railway (it does not take 1-minute requests; the transport serves them to code that asks
-  Alpaca's endpoint directly). A symbol-month of the asked range that was never filled (before
-  2020, a stopped backfill, an instrument never asked) is **refused**, never answered empty.
+  Alpaca's endpoint directly). A symbol-month of the asked range that was never filled (a
+  stopped backfill, an instrument never asked) is **refused**, never answered empty.
 - **Options**: the contracts of the app's options seed list (`OPTION_SEED_SYMBOLS`) and every S&P
   500 member since February 2024 (the universe's `sp500` periods and the app's current list),
   listed through Alpaca's contracts endpoint, expired and active, with expiries from 2024-02-01 to
@@ -378,7 +378,7 @@ pnpm --filter @tm/market-store cli drill
 ```sh
 cd ~/tm-market-store && pnpm --filter @tm/market-store cli migrate      # adds the N818 tables
 pnpm --filter @tm/market-store cli plan                                 # counts and times, no request
-pnpm --filter @tm/market-store cli backfill-minute                      # 1-minute bars from 2020-01-02
+pnpm --filter @tm/market-store cli backfill-minute                      # 1-minute bars from 2016-01-04
 pnpm --filter @tm/market-store cli compare-1h                           # built hourly bars against Alpaca's
 pnpm --filter @tm/market-store cli compare-5m --apply                   # which 5-minute source matches Alpaca
 pnpm --filter @tm/market-store cli backfill-minute --series 5m          # only if compare-5m chose `stored`
@@ -628,10 +628,13 @@ of an index ends as early as the old one, the run goes on and says where the ind
 data-through day is the day its own stocks were read through. What was read for a run, with the days,
 is recorded on it (`store_fetched`) and shown beside where it ran; a failure names the missing days.
 
-**What goes to Railway while the setting is the Mac Studio (N836).** Only a run that reads hourly or
-5-minute bars from before 2020-01-02, its warm-up included. It is marked `railway_only` when it is
-queued, and only Railway claims it. It shows "Ran on: Railway staging worker" and why it went there.
-Every other run waits for the Studio, with no fallback. 5-minute runs joined it on 2026-12-26 (N862),
+**What goes to Railway while the setting is the Mac Studio (N836).** Since the 1-minute bars are filled
+from Alpaca's first day, 2016-01-04 (N893), nothing goes there when it is queued: every run waits for the
+Studio, with no fallback. A warm-up that reaches back before that day reads nothing on either runner. The
+one exception is a run whose data the store lacks while another program writes to it (N851). A run the
+store could not serve would be marked `railway_only` when it is queued, and only Railway claims it: setting
+`STUDIO_MINUTES_FROM` (`packages/db/src/backtest-studio.ts`) back to `2020-01-02` sends the runs that read
+earlier minutes there again. 5-minute runs joined it on 2026-12-26 (N862),
 hourly ones (N864) and those with option legs (N867) after them, each once its pairs matched
 Railway's. An options run reads contracts, their daily bars and the first 30 minutes' prices from the
 store, which first fetches what it lacks of the underlyings the run trades (N846).

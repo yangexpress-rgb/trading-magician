@@ -34,9 +34,9 @@ export function BacktestRunnerPanel({
       <p className="mt-1 mb-3 text-sm text-ink-muted">
         Railway is the app&apos;s server. The Mac Studio is the computer that is the ML host; it
         reads prices only from its own market store. While this is the Mac Studio, back tests wait
-        for it and never move to Railway by themselves. Only hourly and 5-minute ones that start
-        before 2020 still run on Railway, because the Mac Studio&apos;s store doesn&apos;t have
-        their data; each run shows where it ran.
+        for it and never move to Railway by themselves. The exception is one whose data the store
+        lacks while a download or its nightly update is writing to it: that one runs on Railway and
+        says so. Each run shows where it ran.
       </p>
       <fieldset className="space-y-2 text-sm" disabled={!canChange || busy}>
         <legend className="sr-only">Where back tests run</legend>
