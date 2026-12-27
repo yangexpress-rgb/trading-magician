@@ -133,6 +133,16 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
         insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
         values ('sp500', ${s.symbol}, ${s.id}, ${START}, null)`;
     await pass();
+    // Two ml_v1 rows of days without a bar, as a history read earlier leaves them: one on a day the
+    // store has a bar for (S04), one on a Saturday (S03). The way back must bring both back.
+    for (const [symbol, day] of [
+      ['S04', '2022-12-29'],
+      ['S03', '2024-10-26'],
+    ] as const)
+      await sql`
+        insert into lab.ml_feature (version, instrument_id, day, v)
+        select version, instrument_id, ${day}::date, v from lab.ml_feature
+         where instrument_id = ${id(symbol)}::uuid order by day desc limit 1`;
     before = await everything();
     // The store: the same bars, but for
     await sql`
