@@ -10,7 +10,7 @@ import {
   LAB_MARKET,
   LAB_RANKED,
   labColumns,
-  labHourlyColumns,
+  labIntradayColumns,
   marketColumn,
   nyDate,
   priorDayIndex,
@@ -19,6 +19,7 @@ import {
   type BarRequest,
   type LabBarSeries,
   type LabColumn,
+  type LabIntradayPeriod,
 } from '@tm/domain';
 import type postgres from 'postgres';
 import type { StudioBarStore } from './backtest-store';
@@ -42,8 +43,29 @@ export const LAB_HOURLY_BAR = '1h';
 /** Regular-hours clock-hour bars on a full day. */
 export const HOURS_PER_DAY = 7;
 
-export const LAB_HOURLY_SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS lab.bar_1h (
+/**
+ * A bar size within the day that Pattern Lab lays out (N912 hourly, N915 5-minute): the store's
+ * interval, its own tables (`lab.bar_1h`, `lab.bar_5m` …) and how a bar's start names its slot.
+ */
+export interface IntradayBar {
+  period: LabIntradayPeriod;
+  /** Words for the log. */
+  words: string;
+  /** The slot of a regular-hours bar from its start: 0 for the first of the day. */
+  slotOf: (startIso: string) => number;
+  /** How many bars a regular session holds. */
+  barsIn: (day: string) => number;
+}
+
+/** `lab.<name>_<period>`: the period's own table. */
+export const intradayTable = (bar: Pick<IntradayBar, 'period'>, name: string) =>
+  `lab.${name}_${bar.period}`;
+
+export function intradaySchema(bar: Pick<IntradayBar, 'period'>): string[] {
+  const t = (name: string) => intradayTable(bar, name);
+  const p = bar.period;
+  return [
+    `CREATE TABLE IF NOT EXISTS ${t('bar')} (
      instrument_id uuid NOT NULL,
      ts timestamptz NOT NULL,
      day date NOT NULL,
@@ -57,9 +79,9 @@ export const LAB_HOURLY_SCHEMA = [
      volume_raw double precision NOT NULL,
      PRIMARY KEY (instrument_id, ts)
    )`,
-  `CREATE INDEX IF NOT EXISTS lab_bar_1h_day_idx ON lab.bar_1h (day)`,
-  // One row per stock and year laid out: the store version it came from, and what it held.
-  `CREATE TABLE IF NOT EXISTS lab.bar_1h_state (
+    `CREATE INDEX IF NOT EXISTS lab_bar_${p}_day_idx ON ${t('bar')} (day)`,
+    // One row per stock and year laid out: the store version it came from, and what it held.
+    `CREATE TABLE IF NOT EXISTS ${t('bar_state')} (
      instrument_id uuid NOT NULL,
      year integer NOT NULL,
      store_version text,
@@ -69,7 +91,11 @@ export const LAB_HOURLY_SCHEMA = [
      built_at timestamptz NOT NULL DEFAULT now(),
      PRIMARY KEY (instrument_id, year)
    )`,
-];
+  ];
+}
+
+/** The hourly tables (N912). */
+export const LAB_HOURLY_SCHEMA = intradaySchema({ period: '1h' });
 
 /** One daily bar's factors: adjusted ÷ as traded, for prices and for volume. */
 export interface DayFactor {
@@ -114,6 +140,7 @@ export function scaleHours(
     volume: number;
   }[],
   factors: ReadonlyMap<string, DayFactor>,
+  bar: Pick<IntradayBar, 'slotOf' | 'barsIn'> = { slotOf: hourSlot, barsIn: () => HOURS_PER_DAY },
 ): HourlyRow[] {
   const out: HourlyRow[] = [];
   for (const b of bars) {
@@ -121,8 +148,8 @@ export function scaleHours(
     const f = factors.get(day);
     if (!f || !(f.price > 0) || !Number.isFinite(f.price)) continue;
     const vf = f.volume > 0 && Number.isFinite(f.volume) ? f.volume : 1;
-    const slot = hourSlot(b.start);
-    if (slot < 0 || slot >= HOURS_PER_DAY) continue;
+    const slot = bar.slotOf(b.start);
+    if (slot < 0 || slot >= bar.barsIn(day)) continue;
     out.push({
       ts: b.start,
       day,
@@ -174,11 +201,54 @@ export function hoursIn(day: string): number {
   return Math.ceil(close / HOUR) - Math.floor(open / HOUR);
 }
 
-/** Each day's last hourly close against the daily close, both as traded (pure). */
+const nyMinutes = (startIso: string) => {
+  const [h, m] = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    hour: 'numeric',
+    minute: 'numeric',
+    hourCycle: 'h23',
+  })
+    .format(new Date(startIso))
+    .split(':')
+    .map(Number);
+  return (h as number) * 60 + (m as number);
+};
+
+/** The slot of a regular-hours 5-minute bar: 0 for 9:30–9:35, 77 for 15:55–16:00. */
+export function fiveMinuteSlot(startIso: string): number {
+  return Math.floor((nyMinutes(startIso) - 570) / 5);
+}
+
+/** The 5-minute bars a regular session holds: 78 on a full day, 42 on a 13:00 close. */
+export function fiveMinutesIn(day: string): number {
+  const s = regularSession(day);
+  if (!s) return 0;
+  return Math.round((Date.parse(s.close) - Date.parse(s.open)) / 300_000);
+}
+
+export const HOURLY_BARS: IntradayBar = {
+  period: '1h',
+  words: 'hourly',
+  slotOf: hourSlot,
+  barsIn: hoursIn,
+};
+export const FIVE_MINUTE_BARS: IntradayBar = {
+  period: '5m',
+  words: '5-minute',
+  slotOf: fiveMinuteSlot,
+  barsIn: fiveMinutesIn,
+};
+export const INTRADAY_BARS: Record<LabIntradayPeriod, IntradayBar> = {
+  '1h': HOURLY_BARS,
+  '5m': FIVE_MINUTE_BARS,
+};
+
+/** Each day's last intraday close against the daily close, both as traded (pure). */
 export function checkDays(
   symbol: string,
   rows: readonly HourlyRow[],
   daily: ReadonlyMap<string, { closeRaw: number }>,
+  bar: IntradayBar = HOURLY_BARS,
 ): HourlyCheck {
   const byDay = new Map<string, HourlyRow[]>();
   for (const r of rows) {
@@ -191,7 +261,7 @@ export function checkDays(
     const d = daily.get(day);
     if (!d || !Number.isFinite(d.closeRaw)) continue;
     out.days++;
-    const hours = hoursIn(day);
+    const hours = bar.barsIn(day);
     const last = list.reduce((a, b) => (b.slot > a.slot ? b : a));
     if (last.slot === hours - 1 && samePrice(last.closeRaw, d.closeRaw)) out.matched++;
     else out.worst.push({ symbol, day, hourly: last.closeRaw, daily: d.closeRaw });
@@ -211,6 +281,8 @@ export interface HourlyBuildOptions {
   concurrency?: number;
   /** Lay out again what a state row already says is built. */
   again?: boolean;
+  /** The bar size (default hourly). */
+  bar?: IntradayBar;
   log?: (line: string) => void;
 }
 
@@ -235,7 +307,9 @@ export async function buildHourly(
   store: StudioBarStore,
   options: HourlyBuildOptions = {},
 ): Promise<HourlyBuildResult> {
-  for (const ddl of LAB_HOURLY_SCHEMA) await sql.unsafe(ddl);
+  const bar = options.bar ?? HOURLY_BARS;
+  const state = sql.unsafe(intradayTable(bar, 'bar_state'));
+  for (const ddl of intradaySchema(bar)) await sql.unsafe(ddl);
   const log = options.log ?? (() => undefined);
   const first = options.from ?? Number(LAB_FROM.slice(0, 4));
   const last = options.to ?? Number(nyDate(new Date()).slice(0, 4));
@@ -251,7 +325,7 @@ export async function buildHourly(
       ? []
       : (
           await sql<{ k: string }[]>`
-            select instrument_id::text || ':' || year as k from lab.bar_1h_state
+            select instrument_id::text || ':' || year as k from ${state}
              where note is null`
         ).map((r) => r.k),
   );
@@ -275,7 +349,7 @@ export async function buildHourly(
       const job = jobs[next++];
       if (!job) return;
       try {
-        const n = await buildOne(sql, store, job, storeVersion, result);
+        const n = await buildOne(sql, store, bar, job, storeVersion, result);
         if (n === null) result.skipped++;
         else {
           result.built++;
@@ -285,7 +359,8 @@ export async function buildHourly(
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
         result.failed.push({ symbol: job.t.symbol, year: job.year, error: message });
         await sql`
-          insert into lab.bar_1h_state (instrument_id, year, store_version, days, bars, note)
+          insert into ${sql.unsafe(intradayTable(bar, 'bar_state'))}
+            (instrument_id, year, store_version, days, bars, note)
           values (${job.t.id}::uuid, ${job.year}, ${storeVersion}, 0, 0, ${message})
           on conflict (instrument_id, year) do update
              set store_version = excluded.store_version, days = 0, bars = 0,
@@ -294,7 +369,7 @@ export async function buildHourly(
       const doneJobs = result.built + result.skipped + result.failed.length;
       if (doneJobs - reported >= 100 || doneJobs === jobs.length) {
         reported = doneJobs;
-        log(`lab hourly: ${doneJobs} of ${jobs.length} stock-years, ${result.bars} bars`);
+        log(`lab ${bar.words}: ${doneJobs} of ${jobs.length} stock-years, ${result.bars} bars`);
       }
     }
   };
@@ -306,6 +381,7 @@ export async function buildHourly(
 async function buildOne(
   sql: postgres.Sql,
   store: StudioBarStore,
+  bar: IntradayBar,
   { t, year }: Job,
   storeVersion: string | null,
   result: HourlyBuildResult,
@@ -338,7 +414,7 @@ async function buildOne(
     instrumentId: t.id,
     symbol: t.symbol,
     assetClass: t.assetClass as BarRequest['assetClass'],
-    interval: '1h',
+    interval: bar.period,
     from: (daily[0] as { day: string }).day,
     to: (daily.at(-1) as { day: string }).day,
     adjustment: 'none',
@@ -359,8 +435,9 @@ async function buildOne(
       volume: b.volume.toNumber(),
     })),
     factors,
+    bar,
   );
-  const check = checkDays(t.symbol, rows, closes);
+  const check = checkDays(t.symbol, rows, closes, bar);
   result.check.days += check.days;
   result.check.matched += check.matched;
   result.check.short += check.short;
@@ -368,7 +445,7 @@ async function buildOne(
   const days = new Set(rows.map((r) => r.day)).size;
   await sql.begin(async (tx) => {
     await tx`
-      delete from lab.bar_1h where instrument_id = ${t.id}::uuid
+      delete from ${tx.unsafe(intradayTable(bar, 'bar'))} where instrument_id = ${t.id}::uuid
          and day between ${`${year}-01-01`}::date and ${`${year}-12-31`}::date`;
     for (let i = 0; i < rows.length; i += 2_000) {
       const part = rows.slice(i, i + 2_000).map((r) => ({
@@ -384,10 +461,11 @@ async function buildOne(
         close_raw: r.closeRaw,
         volume_raw: r.volumeRaw,
       }));
-      await tx`insert into lab.bar_1h ${tx(part)}`;
+      await tx`insert into ${tx.unsafe(intradayTable(bar, 'bar'))} ${tx(part)}`;
     }
     await tx`
-      insert into lab.bar_1h_state (instrument_id, year, store_version, days, bars, note)
+      insert into ${tx.unsafe(intradayTable(bar, 'bar_state'))}
+        (instrument_id, year, store_version, days, bars, note)
       values (${t.id}::uuid, ${year}, ${storeVersion}, ${days}, ${rows.length}, null)
       on conflict (instrument_id, year) do update
          set store_version = excluded.store_version, days = excluded.days,
@@ -397,8 +475,11 @@ async function buildOne(
 }
 
 /** What is laid out: stock-years, bars, the newest store version, failures by note. */
-export async function hourlyStatus(sql: postgres.Sql): Promise<Record<string, unknown>> {
-  for (const ddl of LAB_HOURLY_SCHEMA) await sql.unsafe(ddl);
+export async function hourlyStatus(
+  sql: postgres.Sql,
+  bar: IntradayBar = HOURLY_BARS,
+): Promise<Record<string, unknown>> {
+  for (const ddl of intradaySchema(bar)) await sql.unsafe(ddl);
   const [s] = await sql<
     { stock_years: number; bars: number; stocks: number; failed: number; versions: string[] }[]
   >`
@@ -406,14 +487,17 @@ export async function hourlyStatus(sql: postgres.Sql): Promise<Record<string, un
            count(distinct instrument_id)::int as stocks,
            count(*) filter (where note is not null)::int as failed,
            array_agg(distinct store_version) filter (where store_version is not null) as versions
-      from lab.bar_1h_state`;
-  return { library: LAB_LIBRARY_VERSION, ...s };
+      from ${sql.unsafe(intradayTable(bar, 'bar_state'))}`;
+  return { library: LAB_LIBRARY_VERSION, bar: bar.period, ...s };
 }
 
 /* ---------- Features, ranks and market context on hourly bars (N913) ---------- */
 
-export const LAB_HOURLY_DERIVED_SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS lab.column_manifest_1h (
+export function intradayDerivedSchema(bar: Pick<IntradayBar, 'period'>): string[] {
+  const t = (name: string) => intradayTable(bar, name);
+  const p = bar.period;
+  return [
+    `CREATE TABLE IF NOT EXISTS ${t('column_manifest')} (
      version integer NOT NULL,
      idx integer NOT NULL,
      key text NOT NULL,
@@ -423,7 +507,7 @@ export const LAB_HOURLY_DERIVED_SCHEMA = [
      label text NOT NULL,
      PRIMARY KEY (version, idx)
    )`,
-  `CREATE TABLE IF NOT EXISTS lab.feature_1h (
+    `CREATE TABLE IF NOT EXISTS ${t('feature')} (
      instrument_id uuid NOT NULL,
      version integer NOT NULL,
      ts timestamptz NOT NULL,
@@ -431,21 +515,43 @@ export const LAB_HOURLY_DERIVED_SCHEMA = [
      v bytea NOT NULL,
      PRIMARY KEY (instrument_id, version, ts)
    )`,
-  `CREATE INDEX IF NOT EXISTS lab_feature_1h_ts_idx ON lab.feature_1h (version, ts)`,
-  `CREATE TABLE IF NOT EXISTS lab.feature_rank_1h (
+    `CREATE INDEX IF NOT EXISTS lab_feature_${p}_ts_idx ON ${t('feature')} (version, ts)`,
+    `CREATE TABLE IF NOT EXISTS ${t('feature_rank')} (
      instrument_id uuid NOT NULL,
      version integer NOT NULL,
      ts timestamptz NOT NULL,
      v bytea NOT NULL,
      PRIMARY KEY (version, ts, instrument_id)
    )`,
-  `CREATE TABLE IF NOT EXISTS lab.market_1h (
+    `CREATE TABLE IF NOT EXISTS ${t('market')} (
      version integer NOT NULL,
      ts timestamptz NOT NULL,
      v bytea NOT NULL,
      PRIMARY KEY (version, ts)
    )`,
-];
+  ];
+}
+
+/** Calendar months from one day to another, as [first, last] day pairs (pure). */
+export function months(from: string | null, to: string | null): [string, string][] {
+  if (!from || !to) return [];
+  const out: [string, string][] = [];
+  let y = Number(from.slice(0, 4));
+  let m = Number(from.slice(5, 7));
+  const endY = Number(to.slice(0, 4));
+  const endM = Number(to.slice(5, 7));
+  while (y < endY || (y === endY && m <= endM)) {
+    const mm = String(m).padStart(2, '0');
+    const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    out.push([`${y}-${mm}-01`, `${y}-${mm}-${String(last).padStart(2, '0')}`]);
+    m++;
+    if (m > 12) {
+      m = 1;
+      y++;
+    }
+  }
+  return out;
+}
 
 const TS_TEXT = `to_char(ts at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
 /**
@@ -475,7 +581,11 @@ export interface HourlySeries extends LabBarSeries {
 }
 
 /** One stock's hourly bars, in order. */
-export async function loadHourly(sql: postgres.Sql, id: string): Promise<HourlySeries> {
+export async function loadHourly(
+  sql: postgres.Sql,
+  id: string,
+  bar: Pick<IntradayBar, 'period'> = HOURLY_BARS,
+): Promise<HourlySeries> {
   const rows = await sql<
     {
       ts: string;
@@ -492,7 +602,7 @@ export async function loadHourly(sql: postgres.Sql, id: string): Promise<HourlyS
   >`
     select ${sql.unsafe(TS_TEXT)} as ts, day::text as day, slot, open, high, low, close, volume,
            close_raw, volume_raw
-      from lab.bar_1h where instrument_id = ${id}::uuid order by ts`;
+      from ${sql.unsafe(intradayTable(bar, 'bar'))} where instrument_id = ${id}::uuid order by ts`;
   const f = (pick: (r: (typeof rows)[number]) => number) => Float64Array.from(rows, pick);
   return {
     ts: rows.map((r) => r.ts),
@@ -533,16 +643,20 @@ export function hourlyOwnRows(
   return [...own, hour, sinceOpen, ...carried];
 }
 
-async function ensureHourlyManifest(sql: postgres.Sql): Promise<LabColumn[]> {
-  for (const ddl of LAB_HOURLY_DERIVED_SCHEMA) await sql.unsafe(ddl);
-  const columns = labHourlyColumns();
+async function ensureIntradayManifest(
+  sql: postgres.Sql,
+  bar: Pick<IntradayBar, 'period'>,
+): Promise<LabColumn[]> {
+  for (const ddl of intradayDerivedSchema(bar)) await sql.unsafe(ddl);
+  const columns = labIntradayColumns(bar.period);
+  const manifest = sql.unsafe(intradayTable(bar, 'column_manifest'));
   const [have] = await sql<{ n: number }[]>`
-    select count(*)::int as n from lab.column_manifest_1h where version = ${LAB_LIBRARY_VERSION}`;
+    select count(*)::int as n from ${manifest} where version = ${LAB_LIBRARY_VERSION}`;
   if ((have?.n ?? 0) !== columns.length) {
-    await sql`delete from lab.column_manifest_1h where version = ${LAB_LIBRARY_VERSION}`;
+    await sql`delete from ${sql.unsafe(intradayTable(bar, 'column_manifest'))} where version = ${LAB_LIBRARY_VERSION}`;
     for (const [idx, c] of columns.entries())
       await sql`
-        insert into lab.column_manifest_1h (version, idx, key, kind, family, params, label)
+        insert into ${sql.unsafe(intradayTable(bar, 'column_manifest'))} (version, idx, key, kind, family, params, label)
         values (${LAB_LIBRARY_VERSION}, ${idx}, ${c.key}, ${c.kind}, ${c.family},
           ${JSON.stringify(c.params)}::text::jsonb, ${c.label})`;
   }
@@ -563,16 +677,22 @@ export interface HourlyDerivedResult {
  */
 export async function buildHourlyDerived(
   sql: postgres.Sql,
-  options: { symbols?: readonly string[]; log?: (line: string) => void } = {},
+  options: {
+    symbols?: readonly string[];
+    bar?: IntradayBar;
+    log?: (line: string) => void;
+  } = {},
 ): Promise<HourlyDerivedResult> {
   const log = options.log ?? (() => undefined);
-  const columns = await ensureHourlyManifest(sql);
+  const bar = options.bar ?? HOURLY_BARS;
+  const T = (name: string) => sql.unsafe(intradayTable(bar, name));
+  const columns = await ensureIntradayManifest(sql, bar);
   const all = await targets(sql);
   const wanted = options.symbols ? new Set(options.symbols) : null;
   const held = new Set(
     (
       await sql<{ id: string }[]>`
-        select distinct instrument_id::text as id from lab.bar_1h_state where bars > 0`
+        select distinct instrument_id::text as id from ${T('bar_state')} where bars > 0`
     ).map((r) => r.id),
   );
   const stocks = all.filter((t) => held.has(t.id) && (!wanted || wanted.has(t.symbol)));
@@ -585,7 +705,7 @@ export async function buildHourlyDerived(
   };
 
   for (const t of stocks) {
-    const s = await loadHourly(sql, t.id);
+    const s = await loadHourly(sql, t.id, bar);
     if (s.ts.length === 0) continue;
     const daily = await sql<{ day: string; v: (number | null)[] }[]>`
       select day::text as day, v from lab.feature
@@ -596,7 +716,7 @@ export async function buildHourlyDerived(
       v: daily.map((d) => d.v.slice(0, dailyOwn)),
     });
     await sql.begin(async (tx) => {
-      await tx`delete from lab.feature_1h where instrument_id = ${t.id}::uuid and version = ${LAB_LIBRARY_VERSION}`;
+      await tx`delete from ${tx.unsafe(intradayTable(bar, 'feature'))} where instrument_id = ${t.id}::uuid and version = ${LAB_LIBRARY_VERSION}`;
       for (let i = 0; i < s.ts.length; i += 2_000) {
         const end = Math.min(s.ts.length, i + 2_000);
         const ts: string[] = [];
@@ -608,7 +728,7 @@ export async function buildHourlyDerived(
           vs.push(packRow(cols.map((c) => c[k] as number)));
         }
         await tx`
-          insert into lab.feature_1h (instrument_id, version, ts, day, v)
+          insert into ${tx.unsafe(intradayTable(bar, 'feature'))} (instrument_id, version, ts, day, v)
           select ${t.id}::uuid, ${LAB_LIBRARY_VERSION}, ts, day, v from unnest(
             ${ts}::text[]::timestamptz[], ${days}::text[]::date[], ${vs}::text[]::bytea[]
           ) as x(ts, day, v)`;
@@ -617,7 +737,7 @@ export async function buildHourlyDerived(
     result.instruments++;
     result.featureRows += s.ts.length;
     if (result.instruments % 50 === 0)
-      log(`lab hourly features: ${result.instruments} of ${stocks.length} stocks`);
+      log(`lab ${bar.words} features: ${result.instruments} of ${stocks.length} stocks`);
   }
   if (wanted) return result;
 
@@ -635,16 +755,17 @@ export async function buildHourlyDerived(
   }
   const memberOn = (id: string, d: string) =>
     (spans.get(id) ?? []).some((x) => x.from <= d && (x.to === null || d < x.to));
-  await sql`delete from lab.feature_rank_1h where version = ${LAB_LIBRARY_VERSION}`;
-  const [range] = await sql<{ a: number | null; b: number | null }[]>`
-    select extract(year from min(day))::int as a, extract(year from max(day))::int as b
-      from lab.feature_1h where version = ${LAB_LIBRARY_VERSION}`;
-  for (let year = range?.a ?? 0; range?.a && year <= (range.b ?? 0); year++) {
+  await sql`delete from ${T('feature_rank')} where version = ${LAB_LIBRARY_VERSION}`;
+  const [range] = await sql<{ a: string | null; b: string | null }[]>`
+    select min(day)::text as a, max(day)::text as b
+      from ${T('feature')} where version = ${LAB_LIBRARY_VERSION}`;
+  // A month at a time: a year of 5-minute rows would not fit in memory.
+  for (const [from, to] of months(range?.a ?? null, range?.b ?? null)) {
     const rows = await sql<{ id: string; ts: string; day: string; v: Uint8Array }[]>`
       select instrument_id::text as id, ${sql.unsafe(TS_TEXT)} as ts, day::text as day, v
-        from lab.feature_1h
+        from ${T('feature')}
        where version = ${LAB_LIBRARY_VERSION}
-         and day between ${`${year}-01-01`}::date and ${`${year}-12-31`}::date`;
+         and day between ${from}::date and ${to}::date`;
     const byTs = new Map<string, { id: string; v: number[] }[]>();
     for (const r of rows) {
       if (!memberOn(r.id, r.day)) continue;
@@ -663,24 +784,24 @@ export async function buildHourlyDerived(
     for (let k = 0; k < out.length; k += 5_000) {
       const part = out.slice(k, k + 5_000);
       await sql`
-        insert into lab.feature_rank_1h (instrument_id, version, ts, v)
+        insert into ${T('feature_rank')} (instrument_id, version, ts, v)
         select id, ${LAB_LIBRARY_VERSION}, ts, v from unnest(
           ${part.map((r) => r.id)}::uuid[], ${part.map((r) => r.ts)}::text[]::timestamptz[],
           ${part.map((r) => r.v)}::text[]::bytea[]
         ) as x(id, ts, v)`;
     }
     result.rankHours += byTs.size;
-    log(`lab hourly ranks: ${year}, ${byTs.size} hours`);
+    if (to.endsWith('-12-31')) log(`lab ${bar.words} ranks: to ${to}, ${result.rankHours} bars`);
   }
 
   // Market context at each of SPY's hours: SPY and QQQ in hours, VIX as at yesterday's close.
   const bySymbol = new Map(all.map((t) => [t.symbol, t]));
   const spy = bySymbol.get('SPY');
   if (!spy || !held.has(spy.id)) return result;
-  const spyHours = await loadHourly(sql, spy.id);
+  const spyHours = await loadHourly(sql, spy.id, bar);
   const series = new Map<string, HourlySeries>([['SPY', spyHours]]);
   const qqq = bySymbol.get('QQQ');
-  if (qqq && held.has(qqq.id)) series.set('QQQ', await loadHourly(sql, qqq.id));
+  if (qqq && held.has(qqq.id)) series.set('QQQ', await loadHourly(sql, qqq.id, bar));
   const marketCols: Float64Array[] = [];
   for (const m of LAB_MARKET) {
     if (LAB_HOURLY_DAILY_MARKET.includes(m.symbol)) {
@@ -705,13 +826,13 @@ export async function buildHourlyDerived(
         : new Float64Array(spyHours.ts.length).fill(NaN),
     );
   }
-  await sql`delete from lab.market_1h where version = ${LAB_LIBRARY_VERSION}`;
+  await sql`delete from ${T('market')} where version = ${LAB_LIBRARY_VERSION}`;
   for (let i = 0; i < spyHours.ts.length; i += 5_000) {
     const end = Math.min(spyHours.ts.length, i + 5_000);
     const ts = spyHours.ts.slice(i, end);
     const vs = ts.map((_, k) => packRow(marketCols.map((c) => c[i + k] as number)));
     await sql`
-      insert into lab.market_1h (version, ts, v)
+      insert into ${T('market')} (version, ts, v)
       select ${LAB_LIBRARY_VERSION}, ts, v from unnest(
         ${ts as string[]}::text[]::timestamptz[], ${vs}::text[]::bytea[]) as x(ts, v)`;
   }

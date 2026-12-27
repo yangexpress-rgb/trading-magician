@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { labHourlyColumns } from './hourly';
+import { labHourlyColumns, labIntradayColumns } from './hourly';
 import { labColumns } from './library';
 import { labDay } from './status';
 
@@ -71,15 +71,15 @@ export function labWinBars(win: LabWin): number {
 export const LAB_DEFAULT_SPIKE = { kind: 'spike', movePct: 5, bars: 3 } as const;
 
 /**
- * The bar a run works in (discovery common design v1 §3, N898): `day`, and `1h` since N914
- * (regular hours on clock hours, 7 bars a session); `5m` is a reserved name. Everything counted
+ * The bar a run works in (discovery common design v1 §3, N898): `day`, `1h` since N914
+ * (regular hours on clock hours, 7 bars a session) and `5m` since N915 (78 bars a session). Everything counted
  * in sessions is counted in bars of the period, and for `day` a bar is a session.
  */
 export const LAB_PERIODS = ['day', '1h', '5m'] as const;
 export const LabPeriod = z.enum(LAB_PERIODS);
 export type LabPeriod = z.infer<typeof LabPeriod>;
 /** The periods a run can be asked for today. */
-export const LAB_RUNNING_PERIODS: readonly LabPeriod[] = ['day', '1h'];
+export const LAB_RUNNING_PERIODS: readonly LabPeriod[] = ['day', '1h', '5m'];
 export const LAB_PERIOD_WORDS: Record<LabPeriod, string> = {
   day: 'Day',
   '1h': 'Hour',
@@ -94,11 +94,14 @@ export const LAB_PERIOD_WORDS: Record<LabPeriod, string> = {
 const LAB_DAY_KEYS = new Set(labColumns().map((c) => c.key));
 /** The hourly columns' keys (N913): the daily library in hours, the hour, and yesterday's. */
 const LAB_HOUR_KEYS = new Set(labHourlyColumns().map((c) => c.key));
-const LAB_COLUMN_KEYS = new Set([...LAB_DAY_KEYS, ...LAB_HOUR_KEYS]);
+/** The 5-minute columns' keys (N915): the same layout in 5-minute bars, `bar` for the hour. */
+const LAB_5M_KEYS = new Set(labIntradayColumns('5m').map((c) => c.key));
+const LAB_COLUMN_KEYS = new Set([...LAB_DAY_KEYS, ...LAB_HOUR_KEYS, ...LAB_5M_KEYS]);
 
 /** Whether a column key is one of the period's columns. */
 export function labPeriodHasColumn(period: LabPeriod, key: string): boolean {
-  return (period === '1h' ? LAB_HOUR_KEYS : LAB_DAY_KEYS).has(key);
+  const keys = period === '1h' ? LAB_HOUR_KEYS : period === '5m' ? LAB_5M_KEYS : LAB_DAY_KEYS;
+  return keys.has(key);
 }
 /** The cut points a condition may use: tenths, as the engine's rule keys write them. */
 export const LAB_TENTHS = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9] as const;
@@ -179,7 +182,7 @@ export const LabObjective = z
     source: LabSource.optional(),
   })
   .refine((o) => LAB_RUNNING_PERIODS.includes(o.period ?? 'day'), {
-    message: '5-minute bars are not available yet',
+    message: 'That bar is not available yet',
     path: ['period'],
   })
   .refine(
@@ -215,6 +218,7 @@ export const LAB_DEFAULT_OBJECTIVE: LabObjective = {
 };
 
 const COLUMN_LABELS = new Map([
+  ...labIntradayColumns('5m').map((c) => [c.key, c.label] as const),
   ...labHourlyColumns().map((c) => [c.key, c.label] as const),
   ...labColumns().map((c) => [c.key, c.label] as const),
 ]);

@@ -24,12 +24,13 @@ describe('period and source (N898)', () => {
     expect(labRunTypeLine(parsed)).toBe('Search combinations, daily bars');
   });
 
-  it('refuses the reserved period and unknown sources; hourly bars run since N914', () => {
-    const five = LabObjective.safeParse({ ...stored, period: '5m' });
-    expect(five.success).toBe(false);
-    expect(five.error?.issues[0]?.path).toEqual(['period']);
+  it('refuses unknown periods and sources; hourly bars run since N914, 5-minute since N915', () => {
+    const one = LabObjective.safeParse({ ...stored, period: '1m' });
+    expect(one.success).toBe(false);
+    expect(one.error?.issues[0]?.path).toEqual(['period']);
     expect(LabObjective.safeParse({ ...stored, period: '1h' }).success).toBe(true);
-    const named = (column: string, period: 'day' | '1h') =>
+    expect(LabObjective.safeParse({ ...stored, period: '5m' }).success).toBe(true);
+    const named = (column: string, period: 'day' | '1h' | '5m') =>
       LabObjective.safeParse({
         ...stored,
         period,
@@ -38,13 +39,17 @@ describe('period and source (N898)', () => {
     expect(named('since_open', '1h')).toBe(true);
     expect(named('since_open', 'day')).toBe(false);
     expect(named('ret[n=1]', '1h')).toBe(true);
+    expect(named('bar', '5m')).toBe(true);
+    expect(named('bar', '1h')).toBe(false);
+    expect(named('hour', '5m')).toBe(false);
+    expect(named('since_open', '5m')).toBe(true);
     expect(LabObjective.safeParse({ ...stored, source: { kind: 'magic' } }).success).toBe(false);
     expect(LabObjective.safeParse(LAB_DEFAULT_OBJECTIVE).success).toBe(true);
   });
 
   it('counts a win in bars and says what the engine knows', () => {
     expect(labWinBars(LAB_DEFAULT_OBJECTIVE.win)).toBe(10);
-    expect(LAB_ENGINE_KNOWS.periods).toEqual(['day', '1h']);
+    expect(LAB_ENGINE_KNOWS.periods).toEqual(['day', '1h', '5m']);
     expect(LAB_ENGINE_KNOWS.sources).toContain('search');
     expect(LAB_ENGINE_KNOWS.wins).toEqual(['triple_barrier', 'forward_return', 'spike']);
   });

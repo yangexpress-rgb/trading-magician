@@ -88,7 +88,7 @@ class Dataset:
     # Sessions a label is held at most: neighbouring days' outcomes overlap by up to this much,
     # so t-scores and the deflated Sharpe allow for it (Newey-West, Bartlett weights).
     horizon: int = 10
-    # Bars of the period in a session (N914): 1 on daily bars, 7 on hourly ones. The purge and the
+    # Bars of the period in a session (N914, N915): 1 on daily bars, 7 on hourly, 78 on 5-minute. The purge and the
     # control's shuffled blocks are counted in sessions, so they are this many bars long.
     bars_per_day: int = 1
     excess: np.ndarray = field(init=False)
