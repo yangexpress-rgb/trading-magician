@@ -5,12 +5,15 @@ import {
   LAB_MAX_NAMED_RULES,
   LAB_TENTHS,
   labColumns,
+  labHourlyColumns,
   type LabCondition,
+  type LabPeriod,
 } from '@tm/domain';
 import { Button, SelectField } from '@tm/ui';
 import { useState } from 'react';
 
-const COLUMNS = labColumns();
+const DAY_COLUMNS = labColumns();
+const HOUR_COLUMNS = labHourlyColumns();
 const FIRST: LabCondition = { column: 'ret[n=1]', side: 'ge', q: 0.9 };
 /** "Top 10%" is ge 0.9; "bottom 10%" is le 0.1. */
 const share = (c: LabCondition) => Math.round((c.side === 'ge' ? 1 - c.q : c.q) * 10) / 10;
@@ -21,7 +24,15 @@ const qOf = (side: LabCondition['side'], s: number) =>
  * The rules a "Test rules I name" run tests (N899): up to ten, each of up to three conditions
  * on the library's features. Each threshold is the feature's tenth on the fold's training rows.
  */
-export function NamedRules({ error }: { error?: string | undefined }) {
+export function NamedRules({
+  error,
+  period = 'day',
+}: {
+  error?: string | undefined;
+  /** Hourly runs name the hourly columns (N913). */
+  period?: LabPeriod;
+}) {
+  const COLUMNS = period === '1h' ? HOUR_COLUMNS : DAY_COLUMNS;
   const [rules, setRules] = useState<LabCondition[][]>([[FIRST]]);
   const set = (r: number, c: number, next: Partial<LabCondition>) =>
     setRules((all) =>
@@ -34,7 +45,8 @@ export function NamedRules({ error }: { error?: string | undefined }) {
       <input type="hidden" name="namedRules" value={JSON.stringify(rules)} />
       <p className="text-sm text-ink-muted">
         Each rule is tested in every year, with its cut points worked out from the years before. A
-        stock that meets every condition of a rule is bought at the next session&rsquo;s open.
+        stock that meets every condition of a rule is bought at the next{' '}
+        {period === '1h' ? 'hour' : 'session'}&rsquo;s open.
       </p>
       {error && <p className="text-xs font-medium text-danger">{error}</p>}
       {rules.map((rule, r) => (

@@ -207,6 +207,124 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
     )
 
 
+#: Hourly bars of regular hours on a full day (N914).
+HOURS_PER_DAY = 7
+
+
+def load_dataset_1h(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+    """An hourly run's rows (N914): (member stock, hourly bar) with a label, in the search period.
+
+    The engine's "days" are the hourly bars here: excess is over the stocks' average in the same
+    hour, the walk-forward years are the bars' years. The features are stored as float32 rows
+    (`bytea`), so a year of them is read with one frombuffer.
+    """
+    members = members_view(conn)
+    manifest = conn.execute(
+        "select idx, key, kind from lab.column_manifest_1h where version = %s order by idx", (LIBRARY_VERSION,)
+    ).fetchall()
+    if not manifest:
+        raise SystemExit("This computer has no hourly features yet (tm-companion lab-hourly features)")
+    own = [k for _, k, kind in manifest if kind == "own"]
+    rank = [k for _, k, kind in manifest if kind == "rank"]
+    market = [k for _, k, kind in manifest if kind == "market"]
+    columns = own + rank + market
+    n_own, n_rank, n_mkt = len(own), len(rank), len(market)
+    ts_text = "to_char({c} at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+
+    days = [
+        r[0]
+        for r in conn.execute(
+            f"select distinct {ts_text.format(c='ts')} from lab.label_1h where run_id = %s order by 1", (run_id,)
+        ).fetchall()
+    ]
+    day_ix = {d: i for i, d in enumerate(days)}
+    mkt: dict[str, np.ndarray] = {}
+    for d, v in conn.execute(
+        f"select {ts_text.format(c='ts')}, v from lab.market_1h where version = %s and ts::date between %s and %s",
+        (LIBRARY_VERSION, search_from, search_to),
+    ):
+        mkt[d] = np.frombuffer(v, dtype="<f4")[:n_mkt]
+    nan_mkt = np.full(n_mkt, np.nan, dtype=np.float32)
+    nan_rank = np.full(n_rank, np.nan, dtype=np.float32).tobytes()
+
+    inst_ix: dict[str, int] = {}
+    parts: dict[str, list[Any]] = {k: [] for k in ("X", "ret", "win", "day", "exit", "inst")}
+    years = sorted({d[:4] for d in days})
+    for year in years:
+        rows = conn.execute(
+            f"""
+            select l.instrument_id::text, {ts_text.format(c='l.ts')}, {ts_text.format(c='l.exit_ts')},
+                   l.ret, l.win, f.v, r.v
+              from lab.label_1h l
+              join lab.feature_1h f on f.instrument_id = l.instrument_id and f.version = %(v)s and f.ts = l.ts
+              left join lab.feature_rank_1h r on r.instrument_id = l.instrument_id and r.version = %(v)s
+                   and r.ts = l.ts
+             where l.run_id = %(run)s and l.ts >= %(a)s::date and l.ts < (%(b)s::date + 1)
+               and exists (select 1 from {members} p
+                            where p.group_id = %(g)s and p.instrument_id = l.instrument_id
+                              and p.from_date <= f.day and (p.to_date is null or f.day < p.to_date))
+             order by l.ts, l.instrument_id
+            """,
+            {"v": LIBRARY_VERSION, "run": run_id, "a": f"{year}-01-01", "b": f"{year}-12-31", "g": GROUP},
+        ).fetchall()
+        if not rows:
+            continue
+        n = len(rows)
+        X = np.full((n, len(columns)), np.nan, dtype=np.float32)
+        X[:, :n_own] = np.frombuffer(b"".join(bytes(r[5]) for r in rows), dtype="<f4").reshape(n, -1)[:, :n_own]
+        X[:, n_own : n_own + n_rank] = np.frombuffer(
+            b"".join(bytes(r[6]) if r[6] is not None else nan_rank for r in rows), dtype="<f4"
+        ).reshape(n, -1)[:, :n_rank]
+        X[:, n_own + n_rank :] = np.stack([mkt.get(r[1], nan_mkt) for r in rows])
+        parts["X"].append(X)
+        parts["ret"].extend(r[3] for r in rows)
+        parts["win"].extend(r[4] for r in rows)
+        parts["day"].extend(day_ix[r[1]] for r in rows)
+        parts["exit"].extend(day_ix.get(r[2], len(days)) for r in rows)
+        parts["inst"].extend(inst_ix.setdefault(r[0], len(inst_ix)) for r in rows)
+
+    left = {
+        r[0]
+        for r in conn.execute(
+            f"""select instrument_id::text from {members} where group_id = %s
+                and instrument_id is not null group by instrument_id having bool_and(to_date is not null)""",
+            (GROUP,),
+        ).fetchall()
+    }
+    by_ix = {i: k for k, i in inst_ix.items()}
+    inst = np.asarray(parts["inst"], dtype=np.int64)
+    left_index = np.array([by_ix[i] in left for i in range(len(by_ix))], dtype=bool)[inst] if len(inst) else np.zeros(0, bool)
+    # Member-days without a daily bar, by year (O315), counted in hours so they weigh as the rows do.
+    unpriced: dict[int, int] = {}
+    session_days = sorted({d[:10] for d in days})
+    for y, n in conn.execute(
+        f"""select extract(year from d)::int, count(*)::int
+             from {members} p,
+                  lateral unnest(%s::text[]::date[]) as d
+            where p.group_id = %s
+              and p.from_date <= d and (p.to_date is null or d < p.to_date)
+              and not exists (select 1 from lab.bar_1h b where b.instrument_id = p.instrument_id and b.day = d)
+            group by 1""",
+        (session_days, GROUP),
+    ).fetchall():
+        unpriced[int(y)] = int(n) * HOURS_PER_DAY
+
+    return Dataset(
+        X=np.concatenate(parts["X"]) if parts["X"] else np.zeros((0, len(columns)), np.float32),
+        ret=np.asarray(parts["ret"], dtype=np.float64),
+        win=np.asarray(parts["win"], dtype=bool),
+        day=np.asarray(parts["day"], dtype=np.int64),
+        exit_day=np.asarray(parts["exit"], dtype=np.int64),
+        inst=inst,
+        days=days,
+        columns=columns,
+        left_index=left_index,
+        unpriced_by_year=unpriced,
+        market_cols=tuple(range(n_own + n_rank, len(columns))),
+        bars_per_day=HOURS_PER_DAY,
+    )
+
+
 def fingerprint(ds: Dataset, spec: dict[str, Any]) -> str:
     """The dataset's snapshot fingerprint: same data and spec, same fingerprint. A default
     period and source are left out of the spec first (N898), so a daily search keeps the

@@ -4,6 +4,7 @@ import {
   LAB_DEFAULT_OBJECTIVE,
   LAB_DEFAULT_PRECURSOR_KEEP,
   LAB_DEFAULT_SPIKE,
+  LAB_HOURLY_DEFAULTS,
   LAB_MAX_PRECURSOR_KEEP,
   LAB_PERIODS,
   LAB_PERIOD_WORDS,
@@ -14,6 +15,7 @@ import {
   LAB_SEARCH_LAST_DAY,
   labDay,
   labWinBars,
+  type LabPeriod,
 } from '@tm/domain';
 import { Alert, Button, SelectField, TextField } from '@tm/ui';
 import { useActionState, useState } from 'react';
@@ -40,7 +42,21 @@ export function RunForm({
   const [state, action, pending] = useActionState<RequestRunState, FormData>(requestRunAction, {});
   const [kind, setKind] = useState<'triple_barrier' | 'forward_return' | 'spike'>('triple_barrier');
   const [source, setSource] = useState<LabSourceKind>('search');
+  const [period, setPeriod] = useState<LabPeriod>('day');
   const f = state.fields ?? {};
+  // Hourly bars (N914): holdings in hourly bars of regular hours, with defaults of about a day.
+  const hourly = period === '1h';
+  const unit = hourly ? 'hourly bars' : 'sessions';
+  const h = LAB_HOURLY_DEFAULTS;
+  const target = hourly ? h.triple_barrier.targetPct : tb?.targetPct;
+  const stop = hourly ? h.triple_barrier.stopPct : tb?.stopPct;
+  const move = hourly ? h.spike.movePct : sp.movePct;
+  const within = hourly ? h.spike.bars : sp.bars;
+  const holding = hourly
+    ? kind === 'triple_barrier'
+      ? h.triple_barrier.sessions
+      : h.forward_return.sessions
+    : labWinBars(d.win);
   return (
     <form action={action} className="space-y-6" data-testid="lab-run-form">
       {blocked && <Alert tone="warn">{blocked}</Alert>}
@@ -61,7 +77,18 @@ export function RunForm({
               </option>
             ))}
           </SelectField>
-          <SelectField label="Bar" name="period" defaultValue="day" error={f.period}>
+          <SelectField
+            label="Bar"
+            name="period"
+            value={period}
+            onChange={(e) => setPeriod(e.target.value as LabPeriod)}
+            error={f.period}
+            hint={
+              hourly
+                ? 'Regular hours on clock hours, 7 bars a day (9:30–10:00 first), as hourly back tests use them.'
+                : undefined
+            }
+          >
             {LAB_PERIODS.map((p) => (
               <option key={p} value={p} disabled={!LAB_RUNNING_PERIODS.includes(p)}>
                 {LAB_PERIOD_WORDS[p]}
@@ -70,7 +97,7 @@ export function RunForm({
             ))}
           </SelectField>
         </div>
-        {source === 'named' && <NamedRules error={f.rules} />}
+        {source === 'named' && <NamedRules key={period} period={period} error={f.rules} />}
         {source === 'precursor' && (
           <TextField
             label="Signs to keep each year"
@@ -101,10 +128,10 @@ export function RunForm({
           <option value="triple_barrier">
             Gains the target before it hits the stop, within a time limit
           </option>
-          <option value="forward_return">The return over a fixed number of sessions</option>
+          <option value="forward_return">The return over a fixed number of {unit}</option>
           <option value="spike">A spike: at least X% up within N bars</option>
         </SelectField>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div key={`${period}-${kind}`} className="grid gap-3 sm:grid-cols-3">
           {kind === 'triple_barrier' && (
             <>
               <TextField
@@ -114,7 +141,7 @@ export function RunForm({
                 step="0.5"
                 min="0.5"
                 max="50"
-                defaultValue={tb?.targetPct}
+                defaultValue={target}
                 error={f.targetPct}
               />
               <TextField
@@ -124,7 +151,7 @@ export function RunForm({
                 step="0.5"
                 min="0.5"
                 max="50"
-                defaultValue={tb?.stopPct}
+                defaultValue={stop}
                 error={f.stopPct}
               />
             </>
@@ -138,31 +165,31 @@ export function RunForm({
                 step="0.5"
                 min="0.5"
                 max="50"
-                defaultValue={sp.movePct}
+                defaultValue={move}
                 error={f.movePct}
                 hint="A close at least this much above the buy, which fills at the next open."
               />
               <TextField
-                label="Within, sessions"
+                label={`Within, ${unit}`}
                 name="bars"
                 type="number"
                 step="1"
                 min="1"
                 max="60"
-                defaultValue={sp.bars}
+                defaultValue={within}
                 error={f.bars}
-                hint="The buy's own session counts as the first. No stop."
+                hint={`The buy's own ${hourly ? 'bar' : 'session'} counts as the first. No stop.`}
               />
             </>
           ) : (
             <TextField
-              label={kind === 'triple_barrier' ? 'Time limit, sessions' : 'Holding, sessions'}
+              label={kind === 'triple_barrier' ? `Time limit, ${unit}` : `Holding, ${unit}`}
               name="sessions"
               type="number"
               step="1"
               min="1"
               max="60"
-              defaultValue={labWinBars(d.win)}
+              defaultValue={holding}
               error={f.sessions}
             />
           )}
