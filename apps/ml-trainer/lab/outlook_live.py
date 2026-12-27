@@ -676,9 +676,10 @@ def reconcile_stage(conn: Any, home: Path, events_by_kind: Path | None, day: dt.
     from lab import outlook_features as of
     from lab import outlook_inputs as oi
     from lab import outlook_live_model as lm
+    from lab import outlook_source as src
 
-    got = conn.execute("select features from lab.outlook_snapshot where day = %s and snapshot = %s", (day, kind)).fetchone()
-    frozen = (got[0] if isinstance(got[0], dict) else json.loads(got[0])) if got else None
+    got = conn.execute("select features, context from lab.outlook_snapshot where day = %s and snapshot = %s", (day, kind)).fetchone()
+    frozen, context = (x if isinstance(x, dict) else json.loads(x) for x in got) if got else (None, {})
     model = (frozen or {}).get("model") or {}
     if not model.get("series"):
         return {"ready": True, "result": None, "reason": "no model numbers were frozen in this snapshot"}
@@ -692,7 +693,9 @@ def reconcile_stage(conn: Any, home: Path, events_by_kind: Path | None, day: dt.
     body = path.read_bytes() if path.exists() else b""
     if hashlib.sha256(body).hexdigest() != model.get("sha256"):
         return {"ready": True, "result": None, "reason": f"{model['file']} is no longer the file the snapshot used"}
-    inp = oi.load_inputs(conn, v, of.load_events(events_by_kind), prior, next_day=day)
+    # So are its daily bars: the source the snapshot's record names (reading 69).
+    with src.reading(src.again(conn, context.get("bars"), str(prior))):
+        inp = oi.load_inputs(conn, v, of.load_events(events_by_kind), prior, next_day=day)
     result = lm.reconcile(json.loads(body), frozen, of.build(inp, only=day), day)
     return {"ready": True, "result": clean(result), "reason": None}
 
@@ -840,6 +843,8 @@ def main(argv: list[str] | None = None) -> int:
         p.error(f"{a.stage} needs --snapshot close|preopen")
     import psycopg
 
+    from lab import outlook_source as src
+
     day, prior = dt.date.fromisoformat(a.day), dt.date.fromisoformat(a.prior)
     if a.stage in ("snapshot", "reconcile") and live_model_file(Path(a.home))[0] is not None:
         from lab.model import (
@@ -858,7 +863,10 @@ def main(argv: list[str] | None = None) -> int:
                 result = reconcile_stage(conn, Path(a.home), Path(a.events_by_kind) if a.events_by_kind else None, day, prior, a.snapshot)
             elif a.stage == "outcome":
                 # Scored on the publishers' closes alone: a quote's close does not count here (reading 29).
-                result = outcome(ol.load_lake(conn, a.day), ol.load_series(conn, names), premarket, day, prior, late=a.late)
+                # The session's own bars, which the market store has only after its night update (reading 69).
+                with src.reading(src.LAB):
+                    scored = ol.load_lake(conn, a.day)
+                result = outcome(scored, ol.load_series(conn, names), premarket, day, prior, late=a.late)
             else:
                 series = ol.load_series(conn, names, quotes=True)
                 quoted = ol.load_quote_days(conn, names)
@@ -868,7 +876,10 @@ def main(argv: list[str] | None = None) -> int:
 
                 # The stored inputs, or the corrected version taken into use (reading 68).
                 v = oi.in_force(Path(a.home))
-                lake, fix = oi.load_lake(conn, v, a.prior, day)
+                # The market store or lab.bar, one for the whole run (reading 69).
+                daily = src.choose(conn, a.prior)
+                with src.reading(daily):
+                    lake, fix = oi.load_lake(conn, v, a.prior, day)
 
                 def every_day() -> dict[dt.date, dict[str, tuple[int, float | None, float | None]]]:
                     held = ol.load_premarket(conn, a.day)
@@ -887,8 +898,11 @@ def main(argv: list[str] | None = None) -> int:
                     all_premarket=every_day, late=a.late, suffix=v.suffix,
                 )
                 kinds = Path(a.events_by_kind) if a.events_by_kind else None
-                doc, numbers, withheld, meta = model_numbers(conn, Path(a.home), kinds, day, prior, a.snapshot, v)
+                with src.reading(daily):
+                    doc, numbers, withheld, meta = model_numbers(conn, Path(a.home), kinds, day, prior, a.snapshot, v)
                 result = with_model(result, doc, numbers, withheld, rule_record(conn, day, a.snapshot) if doc else {}, meta)
+                if daily.meta:
+                    result["bars"] = daily.meta
     except NotReady as wait:
         out.write_text(json.dumps({"ready": False, "reason": str(wait)}))
         print(f"Not ready: {wait}")
@@ -899,4 +913,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Started with -m this file is "__main__"; the modules it calls import it as lab.outlook_live. Two
+    # copies have two NotReady classes, and one raised there would stop the run instead of giving its reason.
+    from lab.outlook_live import main as run
+
+    raise SystemExit(run())

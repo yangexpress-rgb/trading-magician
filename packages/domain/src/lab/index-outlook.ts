@@ -340,6 +340,12 @@ export type OutlookRule = NonNullable<OutlookIndexSnapshot['rules']>[number];
 export type OutlookExpectedRange = NonNullable<OutlookIndexSnapshot['expectedRange']>;
 
 /** One snapshot as the ML host freezes it and sends it; the server stamps the arrival. */
+export const OutlookRunBars = z.object({
+  source: z.enum(['market_store', 'lab']),
+  reason: z.string().max(500).optional(),
+});
+export type OutlookRunBars = z.infer<typeof OutlookRunBars>;
+
 export const OutlookSnapshotPush = z.object({
   /** The session predicted. */
   day: DAY,
@@ -350,6 +356,11 @@ export const OutlookSnapshotPush = z.object({
   version: z.string().min(1).max(60),
   codeVersion: z.string().min(1).max(60),
   indexes: z.array(OutlookIndexSnapshot).min(1).max(OUTLOOK_INDEXES.length),
+  /**
+   * The daily bars the run read, once it is set to read the market store (reading 69, N894): the
+   * store, or the companion's own with the reason. Left out while it is set to its own.
+   */
+  bars: OutlookRunBars.optional(),
 });
 export type OutlookSnapshotPush = z.infer<typeof OutlookSnapshotPush>;
 

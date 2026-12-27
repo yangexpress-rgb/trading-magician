@@ -914,13 +914,17 @@ def low_float_limits(lake: Lake) -> dict[str, np.ndarray]:
 def outlook_bars(conn: Any, ids: list[str], columns: tuple[str, ...], through: str | None = None) -> list[tuple[Any, ...]]:
     """The outlook's daily bars from DATA_FROM (through ``through``), as lab.bar rows.
 
-    The outlook runs (09:10, the pre-close, 16:31, 21:30) and the research on their lake read
-    lab.bar whatever ``bar_source`` says; only ``outlook_bar_source: market_store`` (lab.bars
-    settings, default lab) moves them to the market store, read as ``live`` (N819)."""
+    The live runs read the source ``lab.outlook_source`` settled for the run. The research on their
+    lake reads lab.bar whatever ``bar_source`` says; only ``outlook_bar_source: market_store``
+    (lab.bars settings, default lab) moves it to the market store, read as ``live`` (N819)."""
     from lab import bars as lb  # noqa: PLC0415
+    from lab import outlook_source
 
-    settings = lb.load_settings()
-    if settings.source_for("outlook") == "market_store":
+    run = outlook_source.current()
+    if run is not None and run.source == "market_store":
+        return run.rows(ids, columns, through)
+    settings = lb.load_settings() if run is None else None
+    if settings is not None and settings.source_for("outlook") == "market_store":
         source, store_conn = lb.open_source("outlook", conn, settings)
         try:
             end = through or lb.sources.ny_today()

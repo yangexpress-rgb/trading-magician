@@ -339,7 +339,7 @@ def test_a_frozen_snapshot_is_rebuilt_on_the_inputs_it_was_made_with(files, monk
 
     def frozen(path, **more):
         model = {"series": {"x": 1}, "file": path.name, "sha256": oc.sha_of(path), **more}
-        return type("C", (), {"execute": lambda *_: type("R", (), {"fetchone": lambda _s: ({"model": model},)})()})()
+        return type("C", (), {"execute": lambda *_: type("R", (), {"fetchone": lambda _s: ({"model": model}, {})})()})()
 
     # The stored inputs are in use, the snapshot was made with the corrected ones; then the reverse.
     assert lv.reconcile_stage(frozen(live, inputs="corrected-1"), home, None, day, prior, "preopen")["result"] == {"columns_differ": 0}

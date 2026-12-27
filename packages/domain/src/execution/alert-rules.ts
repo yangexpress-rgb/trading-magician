@@ -26,6 +26,7 @@ export const RULE_READINGS = [
   'ml_host_silent_min',
   'alpaca_key_refused_pct',
   'store_bars_differing',
+  'outlook_own_bars',
   'store_update_late',
   'sit_out_spread_days',
   'sit_out_iv_days',
@@ -63,6 +64,8 @@ export type ReadingSource =
    * night's update has finished (system, admin only; N849, N892).
    */
   | 'market_store'
+  /** When the index outlook's 09:10 numbers arrive (system, admin only; N894). */
+  | 'outlook_run'
   /** At each options decision day of a run. */
   | 'run_options'
   /** At each rebalance step of a state-machine run. */
@@ -183,6 +186,16 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
     lead: 'the store’s bars that differ from Alpaca’s are',
     detail:
       'Bars different from Alpaca’s: in the nightly check of the Mac Studio’s market store, the adjusted daily and 5-minute bars of the night’s stocks whose price or volume is not exactly Alpaca’s. A stock that differed is checked again every night until it matches.',
+  },
+  outlook_own_bars: {
+    name: 'without the market store',
+    unit: 'flag',
+    source: 'outlook_run',
+    lead: 'without the market store is',
+    whenSet: 'the 9:10 outlook run could not use the market store',
+    shown: ['on the companion’s own bars', 'on the market store'],
+    detail:
+      'Without the market store: the index outlook’s 9:10 run is set to read the Mac Studio’s market store and read the companion’s own daily bars instead, because the store’s update for the session before was not finished or the store could not be read.',
   },
   store_update_late: {
     name: 'market store update late',
@@ -496,6 +509,19 @@ export const SEED_RULES: readonly SeedRule[] = [
     adminOnly: true,
     returnNotice: 'The market store’s prices match Alpaca’s again',
     definition: notifyOnly('store_bars_differing', 'gt', '0'),
+  },
+  {
+    key: 'outlook_own_bars',
+    name: 'Outlook run without the market store',
+    description:
+      'The 9:10 index outlook used the companion’s own daily bars, because the market store’s update for the session before was not finished or the store could not be read. The numbers were made on time; the reason is below and in the run’s record.',
+    scope: 'system',
+    watches: 'Watches the index outlook’s 9:10 run, when its numbers arrive (admin only).',
+    inventory: 'N894',
+    notificationKind: 'lab_alert',
+    adminOnly: true,
+    returnNotice: 'The outlook run reads the market store again',
+    definition: notifyOnly('outlook_own_bars', 'gte', '1'),
   },
   {
     key: 'store_update_late',

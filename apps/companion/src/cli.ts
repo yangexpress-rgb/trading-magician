@@ -1146,6 +1146,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
   try {
     if (live) return await mlOutlookLive(stage, args, home, config, store);
     const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+    const { outlookEnv } = await import('./lab-outlook');
     const { MACRO_EVENTS } = await import('@tm/domain');
     const { mkdir, mkdtemp, writeFile } = await import('node:fs/promises');
     const { tmpdir } = await import('node:os');
@@ -1242,7 +1243,7 @@ async function mlOutlook(args: string[], home: string): Promise<number> {
                         ],
       {
         cwd: TRAINER_DIR,
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
+        env: outlookEnv(home, store.url),
         log: out,
       },
     );
@@ -1326,7 +1327,7 @@ async function mlOutlookLive(
             .join(' ') || 'nothing'
         : '';
       out(
-        `${r.day}  ${r.snapshot.padEnd(8)}  ${(r.frozenAt ?? 'not frozen').padEnd(19)}  ${(r.receivedAt ?? '').padEnd(19)}  ${inTime.padEnd(12)}  ${r.version ?? ''}${r.lateMinutes ? `  (${r.lateMinutes} min late)` : ''}${r.missed ? `  missed: ${r.missed}` : ''}`,
+        `${r.day}  ${r.snapshot.padEnd(8)}  ${(r.frozenAt ?? 'not frozen').padEnd(19)}  ${(r.receivedAt ?? '').padEnd(19)}  ${inTime.padEnd(12)}  ${r.version ?? ''}${r.lateMinutes ? `  (${r.lateMinutes} min late)` : ''}${r.barSource === 'lab' ? `  on the companion's own bars: ${r.barReason}` : r.barSource ? '  on the market store' : ''}${r.missed ? `  missed: ${r.missed}` : ''}`,
       );
     }
     return 0;
@@ -1984,7 +1985,7 @@ async function labBars(args: string[], home: string): Promise<number> {
     (what === 'switch' && args[1] !== 'store' && args[1] !== 'lab')
   ) {
     err(
-      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--accept-opens DAY:N] [--accept-after-membership N] [--accept-scaled N] [--out FILE]\n       tm-companion lab-bars copy <status|on|off> [--accept A,B]',
+      'Usage: tm-companion lab-bars <status|compare|switch store|switch lab> [--symbols A,B] [--from DAY] [--to DAY] [--accept-opens DAY:N] [--accept-after-membership N] [--accept-scaled N] [--accept-days SYMBOL:N] [--outlook] [--out FILE]\n       tm-companion lab-bars copy <status|on|off> [--accept A,B]',
     );
     return 2;
   }
@@ -2005,14 +2006,10 @@ async function labBars(args: string[], home: string): Promise<number> {
   }
   try {
     const { ensurePython, runProcess, TRAINER_DIR } = await import('./python');
+    const { outlookEnv } = await import('./lab-outlook');
     const result = await runProcess(await ensurePython(home, out), ['-m', 'lab.bars', ...args], {
       cwd: TRAINER_DIR,
-      env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
-        TM_COMPANION_HOME: home,
-        DATABASE_URL: store.url,
-      },
+      env: outlookEnv(home, store.url),
       log: out,
     });
     return result.code;
