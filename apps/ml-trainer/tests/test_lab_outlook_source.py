@@ -49,6 +49,8 @@ def run(dbs, tmp_path, monkeypatch):  # noqa: F811
     """The outlook's switch on the store, whose night update is finished; AAA is the member priced."""
     lab_url, store_url = dbs
     write_settings(tmp_path, monkeypatch, store_url, outlook_bar_source="market_store")
+    # Whole, password included: a connection's own ``info.dsn`` leaves that out.
+    monkeypatch.setenv("DATABASE_URL", lab_url)
     with psycopg.connect(lab_url, autocommit=True) as conn:
         conn.execute(RUNS)
         yield conn, store_url
@@ -153,7 +155,6 @@ def test_the_outcome_run_reads_lab_bar_whatever_the_switch_says(run, tmp_path, m
     night(store_url)
     seen = {}
     monkeypatch.setattr(lv, "outcome", lambda lake, *_a, **_k: seen.update(c=lake.C[lake.symbol.index("AAA"), 0]) or {"ready": True})
-    monkeypatch.setenv("DATABASE_URL", conn.info.dsn)
     assert lv.main(["outcome", "--home", str(tmp_path), "--day", PRIOR, "--prior", DAYS[-2], "--out", str(tmp_path / "o.json")]) == 0
     assert seen["c"] == 100.125 * 0.5 != store_close(DAYS[0]) and DAYS[0] < SPLIT
 
@@ -161,7 +162,6 @@ def test_the_outcome_run_reads_lab_bar_whatever_the_switch_says(run, tmp_path, m
 @needs_db
 def test_the_outlooks_switch_is_its_own_and_takes_an_instrument_accepted_by_name(run, tmp_path, monkeypatch, capsys) -> None:
     conn, store_url = run
-    monkeypatch.setenv("DATABASE_URL", conn.info.dsn)
     write_settings(tmp_path, monkeypatch, store_url)
     path = Path(os.environ["TM_LAB_BARS_SETTINGS"])
     with psycopg.connect(store_url, autocommit=True) as c:  # the lab's bars are without the last dividend
@@ -193,7 +193,7 @@ def test_started_as_the_companion_starts_it_an_unreadable_pointer_gives_the_reas
     out = tmp_path / "o.json"
     r = subprocess.run(
         [sys.executable, "-m", "lab.outlook_live", "snapshot", "--home", str(tmp_path), "--day", "2025-01-08", "--prior", PRIOR, "--snapshot", "preopen", "--out", str(out)],
-        cwd=Path(__file__).parent.parent, env={**os.environ, "DATABASE_URL": conn.info.dsn}, capture_output=True, text=True, check=False,
+        cwd=Path(__file__).parent.parent, capture_output=True, text=True, check=False,
     )
     assert r.returncode == lv.NOT_READY, r.stderr
     said = json.loads(out.read_text())
