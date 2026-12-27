@@ -9,6 +9,7 @@ import {
 } from '@tm/db';
 import { addDays, nyDate, shortInterestPublicationDate } from '@tm/domain';
 import type { FinraClient } from './finra';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The FINRA short interest job (data inputs part 2, item B, N323, ADR 0111),
@@ -134,7 +135,9 @@ export function startShortInterestLoop(
   const tick = () => {
     if (stopped) return;
     let next = pollMs;
-    running = runShortInterestPass(o, state)
+    running = setupRuns
+      .time('railway.short-interest', () => runShortInterestPass(o, state))
+
       .then((r) => {
         if (r.pending > 0) next = backlogMs;
       })

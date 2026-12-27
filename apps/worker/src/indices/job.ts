@@ -14,6 +14,7 @@ import {
   type IndexSnapshot,
 } from '@tm/domain';
 import type { CboeProvider } from '../cboe';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The indices strip's poll (ADR 0146, N525), one small loop in the worker,
@@ -196,7 +197,7 @@ export function startIndexLoop(o: IndexJobOptions & { pollMs?: number }): IndexL
   const done = (async () => {
     while (running) {
       try {
-        await runIndexPass(o, state);
+        await setupRuns.time('railway.index-strip', () => runIndexPass(o, state));
       } catch (e) {
         o.logger.warn({ err: shortError(e) }, 'index strip pass failed');
       }

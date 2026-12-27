@@ -4579,6 +4579,55 @@ export const researchCompanions = pgTable(
 );
 
 /**
+ * Patterns › Setup v2 (N911): the last runs of each scheduled job, whichever host ran it (the
+ * Studio through its hello, Railway's worker, backup and trainer themselves). Kept to the newest
+ * 14 a job (`recordSetupRuns`). Times and one plain line, nothing private.
+ */
+export const setupRuns = pgTable(
+  'setup_run',
+  {
+    jobId: text('job_id').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+    /** null while it runs. */
+    ok: boolean('ok'),
+    result: text('result'),
+    host: text('host').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.jobId, t.startedAt] }),
+    check('setup_run_job', sql`char_length(${t.jobId}) BETWEEN 1 AND 60`),
+    check('setup_run_result', sql`char_length(${t.result}) <= 240`),
+    check('setup_run_host', sql`${t.host} in ('studio', 'railway', 'store')`),
+  ],
+);
+
+/**
+ * Patterns › Setup v2 (N911): restarts, installs and switches, newest first on the page. Written
+ * when a host's report shows a commit, a store version or a switch other than the one before.
+ */
+export const setupChanges = pgTable(
+  'setup_change',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    at: timestamp('at', { withTimezone: true }).notNull(),
+    kind: text('kind').notNull(),
+    /** A switch's registry id, or the host for a restart or an install. */
+    what: text('what').notNull(),
+    fromValue: text('from_value'),
+    toValue: text('to_value'),
+  },
+  (t) => [
+    index('setup_change_at_idx').on(t.at),
+    uniqueIndex('setup_change_once').on(t.kind, t.what, t.at),
+    check('setup_change_kind', sql`${t.kind} in ('restart', 'install', 'switch')`),
+    check('setup_change_what', sql`char_length(${t.what}) BETWEEN 1 AND 60`),
+    check('setup_change_from', sql`char_length(${t.fromValue}) <= 120`),
+    check('setup_change_to', sql`char_length(${t.toValue}) <= 120`),
+  ],
+);
+
+/**
  * The Local Companion's inbox (ADR 0117): each Frozen Output a companion
  * pushes (an ML run with its predictions, an evaluation, a report) lands here
  * first, written by the web app as the person who paired it. The worker

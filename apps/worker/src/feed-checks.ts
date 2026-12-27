@@ -13,6 +13,7 @@ import { runCustomFeedTests } from './custom-feed-tests';
 import type { Transport } from './custom-rest-transport';
 import type { OptionsFeedProvider } from './options/feed';
 import { withTimeout, type FundamentalsRegistry, type ProviderRegistry } from './providers';
+import { setupRuns } from './setup-runs';
 
 /**
  * Checks data feeds (§9.2; ADR 0016): every feed someone pressed "Test" on,
@@ -134,7 +135,8 @@ export function startFeedCheckLoop(options: FeedCheckOptions & { pollMs: number 
   const done = (async () => {
     while (running) {
       try {
-        await runFeedChecks(options);
+        await setupRuns.time('railway.feed-checks', () => runFeedChecks(options));
+
         // Tests of custom feeds that are not saved yet ride along (ADR 0041).
         await runCustomFeedTests({ ...options, transport: options.customTransport });
       } catch (error) {

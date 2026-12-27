@@ -13,6 +13,7 @@ import {
 import { BrokerUnavailableError } from '@tm/domain';
 import type { Logger } from 'pino';
 import { withTimeout, type FundamentalsRegistry } from './providers';
+import { setupRuns } from './setup-runs';
 
 /**
  * Answers company pages for Quantitative Research (ADR 0031) from the
@@ -139,7 +140,7 @@ export function startCompanyReportLoop(
     while (running) {
       let handled = 0;
       try {
-        handled = await runCompanyReports(options);
+        handled = await setupRuns.time('railway.company-reports', () => runCompanyReports(options));
       } catch (error) {
         options.logger.warn(
           { err: { name: (error as Error).name } },

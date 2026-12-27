@@ -62,6 +62,8 @@ export const MarketStoreDatasetCoverage = z.object({
   dataThrough: day.nullable(),
   /** When the store last wrote this dataset. */
   updatedAt: z.iso.datetime({ offset: true }).nullable(),
+  /** N911: its tables' size on disk, indexes included; absent from a store older than this. */
+  bytes: z.number().int().min(0).nullable().optional(),
   /** Stretches of trading days missing inside first..last, counted over every symbol. */
   gapCount: z.number().int().min(0),
   gapSample: z.array(MarketStoreGap).max(MARKET_STORE_GAP_SAMPLE_MAX),

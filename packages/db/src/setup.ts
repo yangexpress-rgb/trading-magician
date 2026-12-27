@@ -1,7 +1,9 @@
 import {
   MarketStoreCoveragePush,
+  SETUP_RUNS_KEPT,
   SetupReport,
   type MarketStoreCoveragePush as CoveragePush,
+  type SetupRun,
 } from '@tm/domain';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Transaction } from './client';
@@ -13,6 +15,8 @@ import {
   marketStoreCoverage,
   researchCompanions,
   serviceHeartbeats,
+  setupChanges,
+  setupRuns,
 } from './schema';
 
 /**
@@ -56,6 +60,150 @@ export interface SetupState {
   heartbeats: { service: string; beatAt: string }[];
   /** Open alerts by rule key, with when each opened. */
   alerts: Record<string, string>;
+  /** N911: each job's last runs, newest first, whichever host reported them. */
+  runs: Record<string, SetupRun[]>;
+  /** N911: the last restarts, installs and switches, newest first. */
+  changes: SetupChange[];
+}
+
+export type SetupChangeKind = 'restart' | 'install' | 'switch';
+
+export interface SetupChange {
+  at: string;
+  kind: SetupChangeKind;
+  /** A switch's registry id, or the host ('studio', 'store', 'railway'). */
+  what: string;
+  from: string | null;
+  to: string | null;
+}
+
+/** How many changes the page shows (spec v1 §3.5) and how many are kept. */
+export const SETUP_CHANGES_SHOWN = 20;
+const SETUP_CHANGES_KEPT = 200;
+
+const clipped = (v: string | null | undefined, max: number) => (v ? v.slice(0, max) : null);
+
+/**
+ * Keeps runs of jobs (N911): a run already there (same job and start) takes the newer end and
+ * result; each job keeps its newest SETUP_RUNS_KEPT.
+ */
+export async function recordSetupRuns(
+  tx: Transaction,
+  host: 'studio' | 'railway' | 'store',
+  runs: readonly (SetupRun & { jobId: string })[],
+): Promise<void> {
+  if (!runs.length) return;
+  const rows = runs.map((r) => ({
+    jobId: r.jobId.slice(0, 60),
+    startedAt: new Date(r.start),
+    endedAt: r.end ? new Date(r.end) : null,
+    ok: r.ok,
+    result: clipped(r.result, 240),
+    host,
+  }));
+  await tx
+    .insert(setupRuns)
+    .values(rows)
+    .onConflictDoUpdate({
+      target: [setupRuns.jobId, setupRuns.startedAt],
+      set: {
+        endedAt: sql`excluded.ended_at`,
+        ok: sql`excluded.ok`,
+        result: sql`excluded.result`,
+      },
+    });
+  const ids = [...new Set(rows.map((r) => r.jobId))];
+  await tx.execute(sql`
+    delete from setup_run r using (
+      select job_id, started_at,
+             row_number() over (partition by job_id order by started_at desc) as n
+        from setup_run where job_id in (${sql.join(
+          ids.map((i) => sql`${i}`),
+          sql`, `,
+        )})
+    ) x
+    where r.job_id = x.job_id and r.started_at = x.started_at and x.n > ${SETUP_RUNS_KEPT}`);
+}
+
+/** Records one restart, install or switch (N911); the same one twice is kept once. */
+export async function recordSetupChange(tx: Transaction, change: SetupChange): Promise<void> {
+  await tx
+    .insert(setupChanges)
+    .values({
+      at: new Date(change.at),
+      kind: change.kind,
+      what: change.what.slice(0, 60),
+      fromValue: clipped(change.from, 120),
+      toValue: clipped(change.to, 120),
+    })
+    .onConflictDoNothing();
+  await tx.execute(sql`
+    delete from setup_change where id not in (
+      select id from setup_change order by at desc limit ${SETUP_CHANGES_KEPT})`);
+}
+
+/**
+ * Notes an install on a host that reports nothing else (Railway's worker, at start): a commit other
+ * than the last one noted is a new change (N911).
+ */
+export async function recordInstall(
+  tx: Transaction,
+  what: string,
+  commit: string,
+  at: Date,
+): Promise<boolean> {
+  const [last] = await tx
+    .select({ to: setupChanges.toValue })
+    .from(setupChanges)
+    .where(and(eq(setupChanges.kind, 'install'), eq(setupChanges.what, what)))
+    .orderBy(desc(setupChanges.at))
+    .limit(1);
+  if (last?.to === commit) return false;
+  await recordSetupChange(tx, {
+    at: at.toISOString(),
+    kind: 'install',
+    what,
+    from: last?.to ?? null,
+    to: commit,
+  });
+  return true;
+}
+
+/**
+ * What changed on the Studio between two of its reports (N911): a new commit or a new start is a
+ * restart, a switch set to another value is a switch.
+ */
+export function studioChanges(
+  before: { commit: string | null; report: SetupReport | null },
+  after: { commit: string | null; report: SetupReport },
+  now: Date,
+): SetupChange[] {
+  const out: SetupChange[] = [];
+  const startedAt = after.report.startedAt;
+  if (
+    (after.commit && before.commit && after.commit !== before.commit) ||
+    (startedAt && before.report?.startedAt && startedAt !== before.report.startedAt)
+  )
+    out.push({
+      at: startedAt ?? now.toISOString(),
+      kind: 'restart',
+      what: 'studio',
+      from: before.commit,
+      to: after.commit,
+    });
+  if (before.report)
+    for (const sw of after.report.switches) {
+      const was = before.report.switches.find((x) => x.id === sw.id);
+      if (was && was.value !== sw.value)
+        out.push({
+          at: sw.since ?? now.toISOString(),
+          kind: 'switch',
+          what: sw.id,
+          from: was.value,
+          to: sw.value,
+        });
+    }
+  return out;
 }
 
 const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
@@ -130,6 +278,27 @@ export async function setupState(
     if (!alerts[a.key] || at < (alerts[a.key] as string)) alerts[a.key] = at;
   }
 
+  const runRows = await tx
+    .select()
+    .from(setupRuns)
+    .orderBy(setupRuns.jobId, desc(setupRuns.startedAt));
+  const runs: Record<string, SetupRun[]> = {};
+  for (const r of runRows) {
+    const list = (runs[r.jobId] ??= []);
+    if (list.length < SETUP_RUNS_KEPT)
+      list.push({
+        start: r.startedAt.toISOString(),
+        end: iso(r.endedAt),
+        ok: r.ok,
+        result: r.result,
+      });
+  }
+  const changes = await tx
+    .select()
+    .from(setupChanges)
+    .orderBy(desc(setupChanges.at))
+    .limit(SETUP_CHANGES_SHOWN);
+
   return {
     studio,
     store: cov
@@ -158,5 +327,13 @@ export async function setupState(
     },
     heartbeats: beats.map((b) => ({ service: b.service, beatAt: b.beatAt.toISOString() })),
     alerts,
+    runs,
+    changes: changes.map((c) => ({
+      at: c.at.toISOString(),
+      kind: c.kind as SetupChangeKind,
+      what: c.what,
+      from: c.fromValue,
+      to: c.toValue,
+    })),
   };
 }

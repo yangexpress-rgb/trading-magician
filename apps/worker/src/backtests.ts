@@ -26,6 +26,7 @@ import { buildWorkPackage, pickMembers } from './backtest-package';
 import { BacktestTrace } from './backtest-trace';
 import type { FundamentalsLoader } from './fundamentals';
 import type { OptionsHistory } from './options-trading/backtest-data';
+import { setupRuns } from './setup-runs';
 
 /**
  * Runs queued back tests (Design v1.0 §7.2, ADR 0009). One run at a time per
@@ -410,7 +411,7 @@ export function startBacktestLoop(
     while (running) {
       let outcome: ProcessOutcome = 'idle';
       try {
-        outcome = await processNextRun(options);
+        outcome = await setupRuns.time('railway.backtests', () => processNextRun(options));
       } catch (error) {
         // The queue itself is unreachable (database down): back off and retry.
         const e = error as { name?: string; message?: string };

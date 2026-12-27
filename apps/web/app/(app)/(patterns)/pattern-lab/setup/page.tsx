@@ -24,6 +24,7 @@ import {
   hostCards,
   jobRows,
   switchRows,
+  changeRows,
   type SetupInputs,
 } from '@/lib/setup-view';
 
@@ -36,7 +37,13 @@ export const dynamic = 'force-dynamic';
  * and which choices are switched on. Read-only, from the registry in @tm/domain and what the hosts
  * report: nothing here is typed by hand, and nothing here reaches the Studio.
  */
-export default async function SetupPage() {
+export default async function SetupPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ focus?: string | string[] }>;
+}) {
+  const asked = (await searchParams).focus;
+  const focus = typeof asked === 'string' ? asked.slice(0, 60) : undefined;
   const tenant = await requireTenant();
   const admin = await isAdmin();
   if (!admin)
@@ -83,12 +90,14 @@ export default async function SetupPage() {
         jobs={jobRows(input)}
         data={data}
         switches={switchRows(input)}
+        changes={changeRows(state)}
         rules={SETUP_RULES}
         backupWarning={backupWarning(data)}
         reportAt={state.studio?.reportAt ?? null}
         labUnreachable={lab === undefined}
         locale={profile.locale}
         now={now.toISOString()}
+        focus={focus}
       />
     </div>
   );

@@ -77,6 +77,14 @@ export interface JobRow {
   status: SetupJobStatus;
   /** An open alert, for alert rows. */
   alertSince?: string;
+  /** N911: its last runs, newest first, as the hosts kept them (at most 14). */
+  history: {
+    start: string;
+    end: string | null;
+    seconds: number | null;
+    ok: boolean | null;
+    result: string | null;
+  }[];
 }
 
 interface Found extends SetupJobRun {
@@ -202,9 +210,17 @@ export function jobRows(input: SetupInputs): JobRow[] {
     let f: Found | null = null;
     const own = reported.get(job.id);
     const cloud = fromCloud(job, input);
-    if (own && (own.running || !cloud || (own.end ?? own.start ?? '') >= (cloud.end ?? '')))
-      f = { ...own };
-    else if (cloud) f = cloud;
+    // N911: the run history the hosts write themselves (Railway's loops, backup and trainer).
+    const h = state.runs[job.id]?.[0];
+    const kept: Found | null = h
+      ? { start: h.start, end: h.end, ok: h.ok, running: h.end === null, result: h.result }
+      : null;
+    const at = (x: Found | null | undefined) => (x ? (x.end ?? x.start ?? '') : '');
+    const newest = [own ? { ...own } : null, cloud, kept]
+      .filter((x): x is Found => x !== null)
+      .sort((a, b) => at(b).localeCompare(at(a)))[0];
+    if (own?.running) f = { ...own };
+    else if (newest && job.source.kind !== 'alert') f = newest;
     else if (job.source.kind === 'worker')
       f = beat
         ? {
@@ -218,10 +234,11 @@ export function jobRows(input: SetupInputs): JobRow[] {
         : null;
     else if (job.source.kind === 'alert') {
       const since = state.alerts[job.source.rule];
-      f = beat
+      const seen = kept?.end ?? kept?.start ?? beat;
+      f = seen
         ? {
-            start: beat,
-            end: beat,
+            start: kept?.start ?? seen,
+            end: seen,
             ok: since ? false : true,
             result: since ? 'Alert open' : 'No alert open',
           }
@@ -277,6 +294,15 @@ export function jobRows(input: SetupInputs): JobRow[] {
       next,
       status,
       ...(alertSince ? { alertSince } : {}),
+      history: (state.runs[job.id] ?? []).map((r) => ({
+        start: r.start,
+        end: r.end,
+        seconds: r.end
+          ? Math.max(0, Math.round((Date.parse(r.end) - Date.parse(r.start)) / 1000))
+          : null,
+        ok: r.ok,
+        result: r.result ? plainLine(r.result) : null,
+      })),
     };
   });
 }
@@ -338,7 +364,7 @@ export function dataRows(input: SetupInputs): DataRow[] {
         ? {
             firstDay: ds.firstDay,
             lastDay: ds.lastDay,
-            howMuch: `${n(ds.symbols)} ${s.dataset === 'index_history' ? 'series' : 'symbols'}, ${n(ds.rows)} rows`,
+            howMuch: `${n(ds.symbols)} ${s.dataset === 'index_history' ? 'series' : 'symbols'}, ${n(ds.rows)} rows${ds.bytes != null ? `, ${bytes(ds.bytes)} on disk` : ''}`,
             updatedAt: ds.updatedAt,
             version: ds.version ?? (state.store ? `store v${state.store.storeVersion}` : null),
             note: ds.note ? plainLine(ds.note) : null,
@@ -567,4 +593,41 @@ export function backupWarning(rows: DataRow[]): string | null {
   if (rows.find((r) => r.id === 'backup.store')?.note)
     return "The market store reports no backup of its own: its data has no copy outside the Mac Studio's disk that the app knows of.";
   return null;
+}
+
+export interface ChangeRow {
+  at: string;
+  kind: string;
+  what: string;
+  from: string | null;
+  to: string | null;
+}
+
+const HOST_NAME: Record<string, string> = {
+  studio: "Mac Studio's companion",
+  store: 'Market store',
+  railway: 'Railway (web app and worker)',
+};
+
+/** A commit as the page shows it: its first 8 characters; other values as they are. */
+const shown = (v: string | null) =>
+  v === null ? null : /^[0-9a-f]{40,64}$/.test(v) ? v.slice(0, 8) : plainLine(v, 120);
+
+/** Section 3.5 (N911): the last restarts, installs and switches, newest first. */
+export function changeRows(state: SetupState): ChangeRow[] {
+  return state.changes.map((c) => {
+    const sw = c.kind === 'switch' ? SETUP_SWITCHES.find((x) => x.id === c.what) : undefined;
+    const label = (v: string | null) =>
+      v === null ? null : (sw?.choices.find((x) => x.value === v)?.label ?? shown(v));
+    return {
+      at: c.at,
+      kind: { restart: 'Restart', install: 'Install', switch: 'Switch' }[c.kind],
+      what:
+        c.kind === 'switch'
+          ? (SETUP_SWITCHES.find((x) => x.id === c.what)?.name ?? c.what)
+          : (HOST_NAME[c.what] ?? c.what),
+      from: sw ? label(c.from) : shown(c.from),
+      to: sw ? label(c.to) : shown(c.to),
+    };
+  });
 }

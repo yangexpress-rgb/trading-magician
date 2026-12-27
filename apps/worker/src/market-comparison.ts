@@ -19,6 +19,7 @@ import {
 } from '@tm/db';
 import type { HistoricalDataProvider } from '@tm/domain';
 import type { Logger } from 'pino';
+import { setupRuns } from './setup-runs';
 
 /**
  * Sets each completed back test against the market (N883, ADR 0224): SPY over the trades' own
@@ -134,14 +135,16 @@ export function startMarketComparisonLoop(
   let wake: (() => void) | undefined;
   const done = (async () => {
     while (running) {
-      const worked = await runMarketComparison(options).catch((error: unknown) => {
-        const e = error as { name?: string; message?: string };
-        options.logger.warn(
-          { err: { name: e.name, message: e.message } },
-          'market comparison queue unavailable',
-        );
-        return false;
-      });
+      const worked = await setupRuns
+        .time('railway.market-comparison', () => runMarketComparison(options))
+        .catch((error: unknown) => {
+          const e = error as { name?: string; message?: string };
+          options.logger.warn(
+            { err: { name: e.name, message: e.message } },
+            'market comparison queue unavailable',
+          );
+          return false;
+        });
       if (!worked && running)
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, options.pollMs ?? 5_000);

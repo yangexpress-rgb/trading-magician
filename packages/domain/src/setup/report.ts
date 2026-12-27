@@ -14,6 +14,19 @@ const text = (max: number) => z.string().max(max);
 
 export const SETUP_REPORT_MAX_JOBS = 80;
 
+/** How many runs of a job are kept and shown (spec v1 §3.2: "its last 14 runs"). */
+export const SETUP_RUNS_KEPT = 14;
+
+/** One finished or running run of a job (N911). */
+export const SetupRun = z.object({
+  start: iso,
+  end: iso.nullable(),
+  /** null while it runs. */
+  ok: z.boolean().nullable(),
+  result: text(240).nullable(),
+});
+export type SetupRun = z.infer<typeof SetupRun>;
+
 export const SetupReportJob = z.object({
   /** A row of SETUP_JOBS. */
   id: z.string().regex(/^[a-z0-9.-]{1,60}$/),
@@ -22,6 +35,8 @@ export const SetupReportJob = z.object({
   ok: z.boolean().nullable(),
   running: z.boolean().optional(),
   result: text(240).nullable(),
+  /** N911: the runs since the companion started, newest first (the app keeps them past a restart). */
+  recent: z.array(SetupRun).max(SETUP_RUNS_KEPT).optional(),
 });
 export type SetupReportJob = z.infer<typeof SetupReportJob>;
 

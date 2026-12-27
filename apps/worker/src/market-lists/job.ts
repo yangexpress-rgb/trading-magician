@@ -8,6 +8,7 @@ import {
 } from '@tm/alpaca';
 import { saveMarketList, setScanState, type Database } from '@tm/db';
 import { regularSession, nyDate } from '@tm/domain';
+import { setupRuns } from '../setup-runs';
 
 /**
  * Alpaca's screener lists (N665, ADR 0181), shared by everyone: the most
@@ -101,7 +102,7 @@ export function startMarketListLoop(o: MarketListJobOptions & { pollMs?: number 
   const done = (async () => {
     while (running) {
       try {
-        await runMarketListPass(o);
+        await setupRuns.time('railway.market-lists', () => runMarketListPass(o));
       } catch (e) {
         o.logger.warn({ err: shortError(e) }, 'market lists pass failed');
       }

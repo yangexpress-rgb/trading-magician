@@ -30,6 +30,7 @@ import { permanentCboeError, type ChainSource } from './cboe-options';
 import { dividendYieldOn, type MarketInputs } from './market-inputs';
 import { realizedVol20 } from './recording';
 import type { UnderlyingSpot, UnderlyingSpotSource } from './underlying-spot';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The on-demand live chain behind Research › Options (options data brief v2
@@ -247,7 +248,8 @@ export function startLiveChainLoop(o: LiveChainOptions): LiveChainLoop {
   const done = (async () => {
     while (running) {
       try {
-        await answerLiveChains(o);
+        await setupRuns.time('railway.live-chains', () => answerLiveChains(o));
+
         if (Date.now() - prunedAt > 3600_000) {
           await pruneLiveChains(o.db);
           prunedAt = Date.now();

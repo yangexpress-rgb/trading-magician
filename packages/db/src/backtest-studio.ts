@@ -3,6 +3,7 @@ import { LAB_HOST_OFFLINE_AFTER_MS, type BarInterval } from '@tm/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAudit } from './audit';
+import { recordSetupChange } from './setup';
 import type { Database, Transaction } from './client';
 import { backtestRuns } from './schema';
 
@@ -172,6 +173,15 @@ export async function setBacktestRunsOn(
     resourceType: 'backtest_runner_setting',
     context: { from: before?.runs_on ?? 'railway', to: runsOn },
   });
+  // N911: Patterns › Setup's recent changes.
+  if ((before?.runs_on ?? 'railway') !== runsOn)
+    await recordSetupChange(tx, {
+      at: new Date().toISOString(),
+      kind: 'switch',
+      what: 'backtests.runs_on',
+      from: before?.runs_on ?? 'railway',
+      to: runsOn,
+    });
 }
 
 /** The ML host's claim (N817): a run and its tenant, or null when none is for the Studio. */

@@ -9,6 +9,7 @@ import {
   type Database,
 } from '@tm/db';
 import type { Logger } from 'pino';
+import { setupRuns } from './setup-runs';
 
 /**
  * The worker's billing jobs. Every minute: payment grace reminders and the
@@ -106,10 +107,12 @@ export function startBillingLoop(options: BillingLoopOptions): BillingLoop {
   const done = (async () => {
     while (running) {
       try {
-        await runBillingGrace(options.db, {
-          prices: (tx) => planPrices(tx, options.fakePrices),
+        await setupRuns.time('railway.billing', async () => {
+          await runBillingGrace(options.db, {
+            prices: (tx) => planPrices(tx, options.fakePrices),
+          });
+          if (provider) await runSubscriptionSyncs({ ...options, provider });
         });
-        if (provider) await runSubscriptionSyncs({ ...options, provider });
       } catch (error) {
         const e = error as { name?: string; message?: string };
         options.logger.warn({ err: { name: e.name, message: e.message } }, 'billing jobs failed');

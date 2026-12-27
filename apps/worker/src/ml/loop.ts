@@ -1,6 +1,7 @@
 import { sharedFeedOwner, type Database } from '@tm/db';
 import type { Logger } from 'pino';
 import { runSnapshotPass, type SnapshotJobOptions } from './snapshots';
+import { setupRuns } from '../setup-runs';
 
 /**
  * The ML snapshot loop (ML brief v1 §5, ADR 0086): every few minutes it looks
@@ -66,9 +67,10 @@ export function startMlSnapshotLoop(options: MlSnapshotLoopOptions): MlSnapshotL
       );
   };
 
+  const timedPass = () => setupRuns.time('railway.ml-snapshots', pass);
   const tick = () => {
     if (stopped) return;
-    running = pass()
+    running = timedPass()
       .catch((e: unknown) => options.logger.warn({ err: shortError(e) }, 'ml snapshot pass failed'))
       .finally(() => {
         running = undefined;

@@ -1,5 +1,6 @@
 import { applyCompanionPushes, type Database } from '@tm/db';
 import type { Logger } from 'pino';
+import { setupRuns } from './setup-runs';
 
 /**
  * Applies the Local Companion's pushes (ADR 0117): ML runs with their
@@ -46,13 +47,14 @@ export function startCompanionInboxLoop(options: {
     }
   };
 
+  const timedPass = () => setupRuns.time('railway.companion-inbox', pass);
   const schedule = () => {
     if (stopped) return;
     timer = setTimeout(() => {
-      running = pass().finally(schedule);
+      running = timedPass().finally(schedule);
     }, pollMs);
   };
-  running = pass().finally(schedule);
+  running = timedPass().finally(schedule);
 
   return {
     async stop() {

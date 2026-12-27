@@ -7,6 +7,7 @@ import {
   type Database,
 } from '@tm/db';
 import type { Logger } from 'pino';
+import { setupRuns } from './setup-runs';
 
 export interface HeartbeatLoop {
   stop(): Promise<void>;
@@ -40,7 +41,16 @@ export function startHeartbeatLoop(options: HeartbeatOptions): HeartbeatLoop {
   const done = (async () => {
     while (running) {
       try {
-        await recordHeartbeat(options.db, 'worker', options.instance);
+        // N911: the other loops' newest passes, for Patterns › Setup's run history.
+        await setupRuns.flush(options.db);
+      } catch (error) {
+        const e = error as { name?: string; message?: string };
+        options.logger.warn({ err: { name: e.name, message: e.message } }, 'setup runs not saved');
+      }
+      try {
+        await setupRuns.time('railway.heartbeat', () =>
+          recordHeartbeat(options.db, 'worker', options.instance),
+        );
         if (Date.now() - lastPrune >= 3_600_000) {
           lastPrune = Date.now();
           await pruneRateLimits(options.db);

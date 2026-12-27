@@ -13,6 +13,7 @@ import { liveTradingEnabled } from '@tm/domain';
 import type { Logger } from 'pino';
 import type { BrokerRegistry } from './brokers';
 import { withTimeout } from './providers';
+import { setupRuns } from './setup-runs';
 
 /**
  * Checks trading platforms (§9.3; ADR 0018): each one someone connected or
@@ -155,7 +156,7 @@ export function startBrokerCheckLoop(
   const done = (async () => {
     while (running) {
       try {
-        await runBrokerChecks(options);
+        await setupRuns.time('railway.broker-checks', () => runBrokerChecks(options));
       } catch (error) {
         const e = error as { name?: string; message?: string };
         options.logger.warn(

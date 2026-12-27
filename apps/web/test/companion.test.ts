@@ -3,6 +3,7 @@ import {
   pairCompanion,
   revokeAgentConnection,
   schema,
+  setupState,
   withTenant,
   type Transaction,
 } from '@tm/db';
@@ -110,6 +111,62 @@ describe('Local Companion API (ADR 0116)', () => {
     );
     expect((row?.setup as { madeAt: string } | null)?.madeAt).toBe('2026-12-27T16:45:00.000Z');
     expect(row?.at).toBeInstanceOf(Date);
+  });
+
+  it("keeps each job's runs and notes a restart and a switch from the hello (N911)", async () => {
+    const run = (i: number) => ({
+      start: new Date(Date.UTC(2026, 11, 27, 17, i)).toISOString(),
+      end: new Date(Date.UTC(2026, 11, 27, 17, i, 30)).toISOString(),
+      ok: i % 5 !== 0,
+      result: `pass ${i}`,
+    });
+    const recent = Array.from({ length: 14 }, (_, i) => run(20 - i));
+    const hello = (setup: unknown, commit: string) =>
+      handleHello(
+        req('hello', companionToken, { version: '0.1.0', platform: 'darwin-arm64', commit, setup }),
+        { db: t.app.db },
+      );
+    const base = {
+      madeAt: '2026-12-27T17:21:00.000Z',
+      jobs: [{ id: 'studio.lab', ...run(20), recent }],
+      data: [],
+      disk: null,
+    };
+    expect(
+      (
+        await hello(
+          {
+            ...base,
+            startedAt: '2026-12-27T16:43:00.000Z',
+            switches: [{ id: 'lab.copy', value: 'on', since: null }],
+          },
+          'a'.repeat(40),
+        )
+      ).status,
+    ).toBe(200);
+    // A restart on another commit, with Pattern Lab's copy now off and one more run.
+    expect(
+      (
+        await hello(
+          {
+            ...base,
+            startedAt: '2026-12-27T17:30:00.000Z',
+            jobs: [{ id: 'studio.lab', ...run(40), recent: [run(40)] }],
+            switches: [{ id: 'lab.copy', value: 'off', since: '2026-12-27T17:31:00.000Z' }],
+          },
+          'b'.repeat(40),
+        )
+      ).status,
+    ).toBe(200);
+    const state = await as(userA, (tx) => setupState(tx, []));
+    const lab = state.runs['studio.lab'] ?? [];
+    expect(lab).toHaveLength(14);
+    expect(lab[0]?.result).toBe('pass 40');
+    expect(lab.at(-1)?.result).toBe('pass 8');
+    expect(state.changes.map((c) => [c.kind, c.what, c.from, c.to])).toEqual([
+      ['switch', 'lab.copy', 'on', 'off'],
+      ['restart', 'studio', 'a'.repeat(40), 'b'.repeat(40)],
+    ]);
   });
 
   it('refuses no token, a bad body and an AI agent token', async () => {

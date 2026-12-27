@@ -19,6 +19,7 @@ import {
   type YearRange,
 } from '@tm/domain';
 import type { Logger } from 'pino';
+import { setupRuns } from './setup-runs';
 
 /**
  * The 52-week low and high job (N290, ADR 0099). After each close it works
@@ -206,9 +207,10 @@ export function startPriceRangeLoop(options: {
       );
   };
 
+  const timedPass = () => setupRuns.time('railway.price-ranges', pass);
   const tick = () => {
     if (stopped) return;
-    running = pass()
+    running = timedPass()
       .catch((e: unknown) =>
         options.logger.warn({ err: shortError(e) }, '52-week range pass failed'),
       )

@@ -49,6 +49,33 @@ describe('Setup registry', () => {
     expect(new Set(of('worker').map((s) => s.start))).toEqual(started);
   });
 
+  it('times every worker loop and both crons under their own row (N911)', () => {
+    const walk = (dir: string): string[] =>
+      readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory()
+          ? walk(join(dir, e.name))
+          : e.name.endsWith('.ts') && !e.name.endsWith('.test.ts')
+            ? [join(dir, e.name)]
+            : [],
+      );
+    const code = walk('apps/worker/src')
+      .map((f) => read(f))
+      .join('\n');
+    const timed = new Set([...code.matchAll(/setupRuns\.time\('([a-z.-]+)'/g)].map((m) => m[1]));
+    for (const m of code.matchAll(/setupRuns\s*\.time\('([a-z.-]+)'/g)) timed.add(m[1]);
+    for (const m of code.matchAll(/const \w+ = \(\) => setupRuns\.time\('([a-z.-]+)'/g))
+      timed.add(m[1]);
+    const rows = SETUP_JOBS.filter((j) => j.source.kind === 'worker').map((j) => j.id);
+    for (const id of rows) expect(timed, id).toContain(id);
+    for (const id of timed)
+      expect(
+        SETUP_JOBS.map((j) => j.id),
+        id,
+      ).toContain(id);
+    expect(read('deploy/backup/backup.sh')).toContain("'railway.backup'");
+    expect(read('apps/ml-trainer/trainer/__main__.py')).toContain("'railway.ml-trainer'");
+  });
+
   it("holds every Railway cron, at Railway's own time", () => {
     const dir = join(ROOT, 'deploy/railway');
     const crons = new Map<string, string>();
