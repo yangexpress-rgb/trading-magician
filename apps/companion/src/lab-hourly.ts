@@ -1,3 +1,4 @@
+import { LAB_PRICE_SOURCES } from './lab-former';
 import {
   alignAsOf,
   computeOwnFeatures,
@@ -136,6 +137,17 @@ export function scaleHours(
     });
   }
   return out;
+}
+
+/**
+ * The ticker to ask the market store for when it does not hold a stock under
+ * its own: a stock Pattern Lab stitches from several feed tickers
+ * (`LAB_PRICE_SOURCES`) may be held under its newest one, as BHGE's days,
+ * BHI's included, are under BKR.
+ */
+export function storeSymbol(symbol: string): string {
+  const source = LAB_PRICE_SOURCES.find((s) => s.symbol === symbol);
+  return source?.segments.at(-1)?.ticker ?? symbol;
 }
 
 export interface HourlyCheck {
@@ -332,7 +344,11 @@ async function buildOne(
     adjustment: 'none',
     session: 'regular',
   };
-  const series = await store.bars.getBars(request);
+  const series = await store.bars.getBars(request).catch((error: unknown) => {
+    const other = storeSymbol(t.symbol);
+    if (other === t.symbol) throw error;
+    return store.bars.getBars({ ...request, symbol: other });
+  });
   const rows = scaleHours(
     series.bars.map((b) => ({
       start: b.start,
