@@ -774,7 +774,9 @@ needed for a change.
 - **Causes:** `company` (days the Lab lacked, or another price as traded), `readjustment` (the same
   trades adjusted again), `volume`, `other` (another price correction), `new` (a day since).
 - **Held back:** a stock with more than five days beyond T1, other than by a re-adjustment, unless
-  `--accept` names it. The status check `bars_from_store` lists them.
+  `--accept` names it. When the other stocks' days together pass T1 (0.01% of all bars), nothing is
+  copied, and the message names the days with the most. `--accept` also takes a day, such as
+  2021-10-25, on which the vendor corrected many stocks. The status check `bars_from_store` lists both.
 - **Still downloaded by the companion:** the day's bars after the close, the 20:15 second read, the
   whole history after a dividend, and first downloads.
 

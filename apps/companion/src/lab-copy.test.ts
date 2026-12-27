@@ -25,9 +25,9 @@ const bar = (raw: number, k = 1, volume = 1_000): Figures => [
 const pairs = (store: (i: number) => Figures, lab: (i: number) => Figures | null): CopyPair[] =>
   days.map((day, i) => ({ day, lab: lab(i), store: store(i) }));
 const raw = (i: number) => 50 + i;
-const causes = (p: CopyPair[], last = days.at(-1) as string) => {
-  const j = judgeCopy(p, last);
-  return { off: j.off, list: j.changes.map((c) => `${c.pair.day.slice(-2)} ${c.cause}`) };
+const causes = (p: CopyPair[], last = days.at(-1) as string, accepted: string[] = []) => {
+  const j = judgeCopy(p, last, new Set(accepted));
+  return { off: j.off.length, list: j.changes.map((c) => `${c.pair.day.slice(-2)} ${c.cause}`) };
 };
 
 describe('why a copied bar changes (N896)', () => {
@@ -99,6 +99,20 @@ describe('why a copied bar changes (N896)', () => {
     ]);
     // The two days the Lab lacked, the open and the other close as traded.
     expect(got.off).toBe(4);
+  });
+
+  it('a named day changes as any other, but is not counted as off', () => {
+    const p = pairs(
+      (i) => bar(raw(i)),
+      (i) => {
+        const b = [...bar(raw(i))] as unknown as [number, number, ...number[]];
+        if (i === 5 || i === 8) b[1] = b[1] * 1.02;
+        return b as unknown as Figures;
+      },
+    );
+    expect(causes(p).off).toBe(2);
+    const got = causes(p, undefined, [days[5] as string]);
+    expect(got).toEqual({ off: 1, list: ['06 other', '09 other'] });
   });
 });
 

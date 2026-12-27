@@ -17,8 +17,9 @@ import type { RunResult } from './python';
  *
  * - Off by default: `lab-copy.json` in the companion's folder (`tm-companion lab-bars copy on|off`).
  * - Every replaced bar is kept in `lab.bar_prior` with its cause.
- * - A day only lab.bar has is never removed, and a stock whose prices differ on more days than T1
- *   allows, other than by a re-adjustment, waits for the owner to name it (`accept`).
+ * - A day only lab.bar has is never removed. A stock whose prices differ on more days than T1
+ *   allows, other than by a re-adjustment, waits until it is named (`accept`), and nothing is copied
+ *   when the other stocks' days together pass T1; a day of a vendor's correction can be named too.
  * - Switched off, the bars and what rests on them go back to the kept values.
  */
 
@@ -80,7 +81,10 @@ export const LAB_COPY_SCHEMA = [
 
 export interface LabCopySettings {
   on: boolean;
-  /** Stocks whose larger differences the owner has seen and accepted, by symbol. */
+  /**
+   * What has been looked at and accepted beyond T1: a stock by its symbol, or a day (YYYY-MM-DD) on
+   * which the vendor corrected many stocks at once.
+   */
   accept: string[];
 }
 
@@ -224,27 +228,34 @@ export interface Judged {
   /** The days that change and why, in day order. */
   changes: { pair: CopyPair; cause: CopyCause }[];
   /** Days whose prices differ beyond T1 for another reason than a re-adjustment. */
-  off: number;
+  off: string[];
 }
 
-/** What a copy would change of one stock and why (pure). `lastDay` is the last one the Lab holds. */
-export function judgeCopy(pairs: readonly CopyPair[], lastDay: string | null): Judged {
+/**
+ * What a copy would change of one stock and why (pure). `lastDay` is the last one the Lab holds;
+ * an accepted day changes like any other and is not counted as off.
+ */
+export function judgeCopy(
+  pairs: readonly CopyPair[],
+  lastDay: string | null,
+  acceptedDays: ReadonlySet<string> = new Set(),
+): Judged {
   const again = adjustedAgain(pairs);
   const changes: Judged['changes'] = [];
-  let off = 0;
+  const off: string[] = [];
   for (const pair of pairs) {
     const { lab, store } = pair;
     if (!lab) {
       const fresh = lastDay !== null && pair.day > lastDay;
       changes.push({ pair, cause: fresh ? 'new' : 'company' });
-      if (!fresh) off++;
+      if (!fresh) off.push(pair.day);
       continue;
     }
     if (lab.every((x, i) => x === store[i])) continue;
     const prices = [0, 1, 2, 3];
     if (!same(lab[5], store[5])) {
       changes.push({ pair, cause: 'company' });
-      off++;
+      off.push(pair.day);
     } else if (prices.every((i) => lab[i] === store[i])) {
       changes.push({ pair, cause: 'volume' });
     } else {
@@ -253,10 +264,11 @@ export function judgeCopy(pairs: readonly CopyPair[], lastDay: string | null): J
         lab[C] !== store[C] &&
         prices.every((i) => samePrice((lab[i] as number) * k, store[i] as number));
       changes.push({ pair, cause: follows ? 'readjustment' : 'other' });
-      if (!follows && !prices.every((i) => samePrice(lab[i] as number, store[i] as number))) off++;
+      if (!follows && !prices.every((i) => samePrice(lab[i] as number, store[i] as number)))
+        off.push(pair.day);
     }
   }
-  return { changes, off };
+  return { changes, off: off.filter((d) => !acceptedDays.has(d)) };
 }
 
 export type CopyCounts = Record<CopyCause, number> & {
@@ -337,7 +349,8 @@ export async function applyCopy(
   const accepted = new Set(accept);
   const held: CopyResult['held'] = [];
   const todo: ((typeof ids)[number] & { judged: Judged; stagedTo: string })[] = [];
-  let off = 0;
+  /** Days off of the stocks within T1's own allowance, together under the allowance for all bars. */
+  const off = new Map<string, number>();
   for (const it of ids) {
     const rows = await sql<Record<string, unknown>[]>`
       select s.day::text, b.instrument_id is not null as held,
@@ -366,14 +379,14 @@ export async function applyCopy(
         continue;
       }
     }
-    const judged = judgeCopy(pairs, it.last);
+    const judged = judgeCopy(pairs, it.last, accepted);
     if (!judged.changes.length) continue;
     if (!accepted.has(it.symbol)) {
-      if (judged.off > TOLERANCES.t1.barsOffPerStock) {
-        held.push({ symbol: it.symbol, days: judged.off });
+      if (judged.off.length > TOLERANCES.t1.barsOffPerStock) {
+        held.push({ symbol: it.symbol, days: judged.off.length });
         continue;
       }
-      off += judged.off;
+      for (const day of judged.off) off.set(day, (off.get(day) ?? 0) + 1);
     }
     todo.push({ ...it, judged, stagedTo });
   }
@@ -381,10 +394,18 @@ export async function applyCopy(
     TOLERANCES.t1.barsOffPerStock,
     Math.floor((1 - TOLERANCES.t1.barsSameShare) * counts.bars),
   );
-  if (off > allowed)
+  const total = [...off.values()].reduce((a, b) => a + b, 0);
+  if (total > allowed) {
+    const days = [...off].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     throw new Error(
-      `${off} bars differ beyond T1 (at most ${allowed} of ${counts.bars}): nothing copied from store version ${laid.version}`,
+      `${total} bars differ beyond T1 (at most ${allowed} of ${counts.bars}): nothing copied from store version ${laid.version}. ` +
+        `Most on ${days
+          .slice(0, 5)
+          .map(([day, k]) => `${day} (${k})`)
+          .join(', ')}` +
+        (held.length ? `; held: ${held.map((h) => `${h.symbol} (${h.days})`).join(', ')}` : ''),
     );
+  }
   for (const { id, symbol, judged, stagedTo } of todo) {
     await sql.begin(async (t) => {
       const tx = t as unknown as postgres.Sql;

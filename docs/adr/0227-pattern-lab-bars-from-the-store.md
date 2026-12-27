@@ -26,7 +26,7 @@ after a dividend. Two copies of the same prices drift apart, and only one of the
    runs with their labels and ledgers, and the outlook's frozen tables, are never written.
 4. **Tolerance.** A stock whose prices differ beyond T1 on more than five days, for another reason
    than a re-adjustment, waits until it is named with `--accept`. When the rest together exceed T1,
-   nothing is copied. A day only the Lab has is never removed.
+   nothing is copied until the day it comes from is named too. A day only the Lab has is never removed.
 5. **Off by default, one command each way**: `tm-companion lab-bars copy on --accept A,B` and
    `tm-companion lab-bars copy off`. Off puts the kept values back at the next lab pass; a stock whose
    bars changed again since is downloaded as before the copy.
