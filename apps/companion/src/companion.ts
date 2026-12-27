@@ -33,6 +33,8 @@ import {
 import { forkExecutor } from './backtest-child';
 import { barStoreModule, loadBarStore } from './backtest-store';
 import { companionCommit } from './commit';
+import type { SetupReport } from '@tm/domain';
+import { buildSetupReport, resultLine, setupJobId, setupTracker } from './setup-report';
 
 /** The companion's version, sent with each hello. */
 export const COMPANION_VERSION = '0.4.0';
@@ -77,6 +79,8 @@ export function companionJobs(
   commit: string | null = null,
   /** N896: Pattern Lab's daily bars from the Mac Studio's market store; tests leave it out. */
   labCopy?: LabCopyJob,
+  /** N909: Patterns › Setup's report, sent with each hello; tests leave it out. */
+  setupReport?: () => Promise<SetupReport>,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -86,10 +90,18 @@ export function companionJobs(
       name: 'hello',
       everyMs: HELLO_EVERY_MS,
       run: async () => {
+        // A report that cannot be built is left out: the hello itself must go.
+        const setup = setupReport
+          ? await setupReport().catch((error: unknown) => {
+              log?.(`setup report: not sent: ${String(error)}`);
+              return undefined;
+            })
+          : undefined;
         const reply = await client.hello({
           version: COMPANION_VERSION,
           platform: platformName(),
           ...(commit ? { commit } : {}),
+          ...(setup ? { setup } : {}),
         });
         return { seenAt: reply.seenAt };
       },
@@ -346,33 +358,42 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
       options.labExecutor || options.trainer
         ? undefined
         : async () =>
-            runProcess(
-              await ensurePython(options.home, options.log),
-              ['-m', 'lab.features', '--out', join(options.home, 'lab', 'ml')],
-              {
-                cwd: TRAINER_DIR,
-                env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
-                log: options.log,
-              },
+            timedRun('step:ml-features', async () =>
+              runProcess(
+                await ensurePython(options.home, options.log),
+                ['-m', 'lab.features', '--out', join(options.home, 'lab', 'ml')],
+                {
+                  cwd: TRAINER_DIR,
+                  env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
+                  log: options.log,
+                },
+              ),
             );
     // A copy of the Parquet files on a folder Yong chooses (TM_ML_BACKUP_DIR or `ml-backup <dir>`).
     const backupDir = mlBackupDir(options.config.mlBackupDir);
     const mlBackup =
       mlExport && backupDir
-        ? () => backupMlStore(join(options.home, 'lab', 'ml'), backupDir)
+        ? () =>
+            setupTracker.time(
+              'studio.ml-backup',
+              () => backupMlStore(join(options.home, 'lab', 'ml'), backupDir),
+              (r) => `${r.status}: ${r.note}`,
+            )
         : undefined;
     const mlSummary: MlSummaryJob | undefined = mlExport
       ? {
           file: mlSummaryFile(options.home),
           build: async () =>
-            runProcess(
-              await ensurePython(options.home, options.log),
-              ['-m', 'lab.meta', 'summary', '--home', options.home],
-              {
-                cwd: TRAINER_DIR,
-                env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
-                log: options.log,
-              },
+            timedRun('step:ml-summary', async () =>
+              runProcess(
+                await ensurePython(options.home, options.log),
+                ['-m', 'lab.meta', 'summary', '--home', options.home],
+                {
+                  cwd: TRAINER_DIR,
+                  env: { PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: store.url },
+                  log: options.log,
+                },
+              ),
             ),
         }
       : undefined;
@@ -393,19 +414,21 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
         ? undefined
         : {
             settings: () => readLabCopy(options.home),
-            layOut: storeLayOut({
-              openStore,
-              run: async (args) =>
-                runProcess(await ensurePython(options.home, options.log), args, {
-                  cwd: TRAINER_DIR,
-                  env: {
-                    PATH: process.env.PATH,
-                    HOME: process.env.HOME,
-                    TM_COMPANION_HOME: options.home,
-                    DATABASE_URL: store.url,
-                  },
-                }),
-            }),
+            layOut: trackedLayOut(
+              storeLayOut({
+                openStore,
+                run: async (args) =>
+                  runProcess(await ensurePython(options.home, options.log), args, {
+                    cwd: TRAINER_DIR,
+                    env: {
+                      PATH: process.env.PATH,
+                      HOME: process.env.HOME,
+                      TM_COMPANION_HOME: options.home,
+                      DATABASE_URL: store.url,
+                    },
+                  }),
+              }),
+            ),
           };
     const backtests =
       storeModule && openStore
@@ -469,13 +492,28 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
               // for its official closes,
               // with the owner's FRED key when saved.
               readFiles: (sql, only) =>
-                fetchIndexSeries(sql, {
-                  ...(only ? { only } : {}),
-                  ...(options.config.fredApiKey ? { fredKey: options.config.fredApiKey } : {}),
-                }),
+                setupTracker.time(
+                  'outlook.files',
+                  () =>
+                    fetchIndexSeries(sql, {
+                      ...(only ? { only } : {}),
+                      ...(options.config.fredApiKey ? { fredKey: options.config.fredApiKey } : {}),
+                    }),
+                  (results) => {
+                    const failed = results.filter((r) => r.error).length;
+                    return `${results.length - failed} read${failed ? `, ${failed} not read` : ''}`;
+                  },
+                ),
               log: options.log,
               ...(backupDir
-                ? { backup: () => backupOutlookRecord(store.sql, options.home, backupDir) }
+                ? {
+                    backup: () =>
+                      setupTracker.time(
+                        'outlook.backup',
+                        () => backupOutlookRecord(store.sql, options.home, backupDir),
+                        (r) => `${r.status}: ${r.note}`,
+                      ),
+                  }
                 : {}),
             },
             clockStop.signal,
@@ -487,11 +525,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
       ? runJobs(
           [{ name: BACKTEST_JOB, everyMs: BACKTESTS_EVERY_MS, run: () => backtests.pass() }],
           backtestsStop.signal,
-          {
-            ...options.hooks,
-            log: options.log,
-            onResult: (job, outcome) => recordJob(store.sql, job, outcome),
-          },
+          { ...options.hooks, log: options.log, ...trackedHooks(store.sql) },
         )
       : undefined;
     try {
@@ -509,13 +543,20 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
           mlSummary,
           commit,
           labCopy,
+          // N909: what this Studio runs and holds, with each hello (tests with stand-ins leave it out).
+          options.labExecutor || options.trainer
+            ? undefined
+            : () =>
+                buildSetupReport({
+                  home: options.home,
+                  sql: store.sql,
+                  labRunSlots: labRunSlots(options.config.labRunSlots),
+                  backtestSlots: backtests ? backtestSlots(options.config.backtestSlots) : null,
+                  backupDir,
+                }),
         ),
         options.signal,
-        {
-          ...options.hooks,
-          log: options.log,
-          onResult: (job, outcome) => recordJob(store.sql, job, outcome),
-        },
+        { ...options.hooks, log: options.log, ...trackedHooks(store.sql) },
       );
     } finally {
       // The back tests still running go back to the queue, to run again later.
@@ -530,4 +571,51 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
   } finally {
     await store.stop();
   }
+}
+
+/** Times a step as a run of its registry row (N909); the process's exit code says how it went. */
+async function timedRun(step: string, run: () => Promise<RunResult>): Promise<RunResult> {
+  const id = setupJobId(step);
+  if (!id) return run();
+  setupTracker.start(id);
+  try {
+    const result = await run();
+    setupTracker.end(
+      id,
+      result.code === 0,
+      result.code === 0 ? 'done' : (result.tail.at(-1) ?? `exit ${result.code}`),
+    );
+    return result;
+  } catch (error) {
+    setupTracker.end(id, false, error instanceof Error ? error.message : String(error));
+    throw error;
+  }
+}
+
+/** The store copy as a run only when it laid something out; "nothing new" keeps the last one. */
+function trackedLayOut(layOut: LabCopyJob['layOut']): LabCopyJob['layOut'] {
+  return (after) =>
+    setupTracker.time(
+      'studio.lab-copy',
+      () => layOut(after),
+      (r) =>
+        'nothing' in r
+          ? null
+          : `store version ${r.version}, data through ${r.data_through}: ${r.instruments} stocks, ${r.rows} rows`,
+    );
+}
+
+/** The job loop's hooks: each job's start and end for Patterns › Setup, and its sync state. */
+function trackedHooks(sql: LocalStore['sql']): Pick<SchedulerHooks, 'onStart' | 'onResult'> {
+  return {
+    onStart: (job) => setupTracker.start(setupJobId(job)),
+    onResult: async (job, outcome) => {
+      setupTracker.end(
+        setupJobId(job),
+        outcome.ok,
+        outcome.ok ? resultLine(outcome.detail) : outcome.error,
+      );
+      await recordJob(sql, job, outcome);
+    },
+  };
 }

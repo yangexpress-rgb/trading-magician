@@ -25,6 +25,8 @@ export const PATTERNS_SECTIONS: readonly {
     also: ['/pattern-lab/new', '/pattern-lab/runs'],
   },
   { href: '/library', label: 'Theory Library' },
+  // N909: what is set up in the system, where and when (owner only; spec patterns_setup_tab_spec_v1).
+  { href: '/pattern-lab/setup', label: 'Setup' },
 ];
 
 /**

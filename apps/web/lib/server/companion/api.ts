@@ -1,5 +1,5 @@
 import { decodeValue, ENGINE_FAILURE_TEXT, type BacktestResult } from '@tm/backtest';
-import { readsEarlierShare, storeWasBusy } from '@tm/domain';
+import { readsEarlierShare, SetupReport, storeWasBusy } from '@tm/domain';
 import {
   completeRun,
   failRun,
@@ -133,6 +133,11 @@ const HelloBody = z.object({
     .string()
     .regex(/^[0-9a-f]{7,64}$/)
     .optional(),
+  /**
+   * N909: what the Studio runs and holds, for Patterns › Setup; older companions leave it out. Checked
+   * apart, so a report that fails its check is dropped and never refuses the hello.
+   */
+  setup: z.unknown().optional(),
 });
 
 /** POST /api/companion/v1/hello: the companion is alive; returns who it acts for. */
@@ -148,8 +153,14 @@ export function handleHello(request: Request, deps: CompanionDeps): Promise<Resp
     if (!parsed.success) {
       return refuse(400, 'bad_request', 'Send version and platform, each 1 to 40 characters');
     }
+    const { setup, ...hello } = parsed.data;
+    const report = setup === undefined ? undefined : SetupReport.safeParse(setup);
     const seen = await asUser((tx) =>
-      companionHello(tx, { connectionId: cred.connectionId, userId: cred.userId }, parsed.data),
+      companionHello(
+        tx,
+        { connectionId: cred.connectionId, userId: cred.userId },
+        { ...hello, ...(report?.success ? { setup: report.data } : {}) },
+      ),
     );
     return json({
       connectionId: cred.connectionId,

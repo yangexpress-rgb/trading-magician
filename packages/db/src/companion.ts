@@ -152,10 +152,18 @@ const clip = (s: string) => s.trim().slice(0, 40) || 'unknown';
 export async function companionHello(
   tx: Transaction,
   who: { connectionId: string; userId: string },
-  input: { version: string; platform: string; commit?: string | undefined },
+  input: {
+    version: string;
+    platform: string;
+    commit?: string | undefined;
+    /** N909: Patterns › Setup's report (SetupReport), checked by the caller; older companions leave it out. */
+    setup?: unknown;
+  },
 ): Promise<{ seenAt: string }> {
   // N817: the code commit it runs, when it says (older companions don't).
   const commit = input.commit?.trim().slice(0, 64) || null;
+  // N909: a hello without a report keeps the last one, so an older companion's page stays as it was.
+  const setup = input.setup === undefined ? {} : { setup: input.setup, setupAt: sql`now()` };
   const [row] = await tx
     .insert(researchCompanions)
     .values({
@@ -165,6 +173,7 @@ export async function companionHello(
       platform: clip(input.platform),
       commit,
       seenAt: sql`now()`,
+      ...setup,
     })
     .onConflictDoUpdate({
       target: researchCompanions.connectionId,
@@ -173,6 +182,7 @@ export async function companionHello(
         platform: clip(input.platform),
         ...(input.commit !== undefined ? { commit } : {}),
         seenAt: sql`now()`,
+        ...setup,
       },
     })
     .returning({ seenAt: researchCompanions.seenAt });
