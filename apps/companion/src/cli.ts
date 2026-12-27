@@ -2059,7 +2059,7 @@ async function labHourly(args: string[], home: string): Promise<number> {
       return 0;
     }
     if (what === 'features') {
-      const symbols = flag(args, '--symbols');
+      const symbols = flag(args, 'symbols');
       const started = Date.now();
       const result = await buildHourlyDerived(store.sql, {
         ...(symbols ? { symbols: symbols.split(',').map((x) => x.trim()) } : {}),
@@ -2076,10 +2076,10 @@ async function labHourly(args: string[], home: string): Promise<number> {
     }
     const bars = await (await loadBarStore(path))();
     try {
-      const from = flag(args, '--from');
-      const to = flag(args, '--to');
-      const symbols = flag(args, '--symbols');
-      const concurrency = flag(args, '--concurrency');
+      const from = flag(args, 'from');
+      const to = flag(args, 'to');
+      const symbols = flag(args, 'symbols');
+      const concurrency = flag(args, 'concurrency');
       const result = await buildHourly(store.sql, bars, {
         ...(from ? { from: Number(from) } : {}),
         ...(to ? { to: Number(to) } : {}),

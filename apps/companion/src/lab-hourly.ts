@@ -144,8 +144,13 @@ export interface HourlyCheck {
   matched: number;
   /** Days with fewer hours than their session holds (a stock that did not trade an hour). */
   short: number;
+  /** The days whose last hour differs most from the daily close, largest first. */
   worst: { symbol: string; day: string; hourly: number; daily: number }[];
 }
+
+const gapOf = (w: { hourly: number; daily: number }) => Math.abs(w.hourly / w.daily - 1);
+const largestFirst = (list: HourlyCheck['worst'], n: number) =>
+  [...list].sort((a, b) => gapOf(b) - gapOf(a)).slice(0, n);
 
 /** The clock-hour bars a regular session holds: 7 on a full day, 4 on a 13:00 close. */
 export function hoursIn(day: string): number {
@@ -180,7 +185,7 @@ export function checkDays(
     else out.worst.push({ symbol, day, hourly: last.closeRaw, daily: d.closeRaw });
     if (list.length < hours) out.short++;
   }
-  out.worst = out.worst.slice(0, 5);
+  out.worst = largestFirst(out.worst, 5);
   return out;
 }
 
@@ -282,7 +287,6 @@ export async function buildHourly(
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, options.concurrency ?? 4) }, work));
-  result.check.worst = result.check.worst.slice(0, 20);
   return result;
 }
 
@@ -344,7 +348,7 @@ async function buildOne(
   result.check.days += check.days;
   result.check.matched += check.matched;
   result.check.short += check.short;
-  if (result.check.worst.length < 200) result.check.worst.push(...check.worst);
+  result.check.worst = largestFirst([...result.check.worst, ...check.worst], 20);
   const days = new Set(rows.map((r) => r.day)).size;
   await sql.begin(async (tx) => {
     await tx`
