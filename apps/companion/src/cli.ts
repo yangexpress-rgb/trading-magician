@@ -2027,14 +2027,14 @@ async function labBarsMembers(args: string[], home: string): Promise<number> {
  * Neither database is written; `switch` writes the small settings file the readers look at.
  */
 /**
- * Pattern Lab's hourly bars (N907): `build` lays them out from the Studio's market store,
+ * Pattern Lab's hourly bars (N912): `build` lays them out from the Studio's market store,
  * `status` says what is laid out. The companion must be running (its store is written).
  */
 async function labHourly(args: string[], home: string): Promise<number> {
   const what = args[0] ?? '';
-  if (what !== 'build' && what !== 'status') {
+  if (what !== 'build' && what !== 'status' && what !== 'features') {
     err(
-      'Usage: tm-companion lab-hourly build [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly status',
+      'Usage: tm-companion lab-hourly build [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly features [--symbols A,B]\n       tm-companion lab-hourly status',
     );
     return 2;
   }
@@ -2053,9 +2053,19 @@ async function labHourly(args: string[], home: string): Promise<number> {
     return 3;
   }
   try {
-    const { buildHourly, hourlyStatus } = await import('./lab-hourly');
+    const { buildHourly, buildHourlyDerived, hourlyStatus } = await import('./lab-hourly');
     if (what === 'status') {
       out(JSON.stringify(await hourlyStatus(store.sql)));
+      return 0;
+    }
+    if (what === 'features') {
+      const symbols = flag(args, '--symbols');
+      const started = Date.now();
+      const result = await buildHourlyDerived(store.sql, {
+        ...(symbols ? { symbols: symbols.split(',').map((x) => x.trim()) } : {}),
+        log: out,
+      });
+      out(JSON.stringify({ ...result, seconds: Math.round((Date.now() - started) / 1000) }));
       return 0;
     }
     const { barStoreModule, loadBarStore } = await import('./backtest-store');

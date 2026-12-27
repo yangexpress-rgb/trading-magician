@@ -1,16 +1,30 @@
 import {
+  alignAsOf,
+  computeOwnFeatures,
+  crossRanks,
+  hourlyExtras,
+  LAB_HOURLY_DAILY,
+  LAB_HOURLY_DAILY_MARKET,
   LAB_LIBRARY_VERSION,
+  LAB_MARKET,
+  LAB_RANKED,
+  labColumns,
+  labHourlyColumns,
+  marketColumn,
   nyDate,
+  priorDayIndex,
   regularSession,
   samePrice,
   type BarRequest,
+  type LabBarSeries,
+  type LabColumn,
 } from '@tm/domain';
 import type postgres from 'postgres';
 import type { StudioBarStore } from './backtest-store';
-import { LAB_FROM, targets, type Target } from './lab';
+import { LAB_FROM, LAB_GROUP, loadSeries, targets, type Target } from './lab';
 
 /**
- * Pattern Lab's hourly bars (N907, ADR 0230, period `1h` of the common design N898).
+ * Pattern Lab's hourly bars (N912, ADR 0230, period `1h` of the common design N898).
  *
  * The bars are the app's own hourly back-test bars from the Mac Studio's market store: regular
  * hours on clock hours (9:30–10:00, then 10–11 … 15–16), the first one opening at the official
@@ -374,4 +388,313 @@ export async function hourlyStatus(sql: postgres.Sql): Promise<Record<string, un
            array_agg(distinct store_version) filter (where store_version is not null) as versions
       from lab.bar_1h_state`;
   return { library: LAB_LIBRARY_VERSION, ...s };
+}
+
+/* ---------- Features, ranks and market context on hourly bars (N913) ---------- */
+
+export const LAB_HOURLY_DERIVED_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS lab.column_manifest_1h (
+     version integer NOT NULL,
+     idx integer NOT NULL,
+     key text NOT NULL,
+     kind text NOT NULL,
+     family text NOT NULL,
+     params jsonb NOT NULL,
+     label text NOT NULL,
+     PRIMARY KEY (version, idx)
+   )`,
+  `CREATE TABLE IF NOT EXISTS lab.feature_1h (
+     instrument_id uuid NOT NULL,
+     version integer NOT NULL,
+     ts timestamptz NOT NULL,
+     day date NOT NULL,
+     v bytea NOT NULL,
+     PRIMARY KEY (instrument_id, version, ts)
+   )`,
+  `CREATE INDEX IF NOT EXISTS lab_feature_1h_ts_idx ON lab.feature_1h (version, ts)`,
+  `CREATE TABLE IF NOT EXISTS lab.feature_rank_1h (
+     instrument_id uuid NOT NULL,
+     version integer NOT NULL,
+     ts timestamptz NOT NULL,
+     v bytea NOT NULL,
+     PRIMARY KEY (version, ts, instrument_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS lab.market_1h (
+     version integer NOT NULL,
+     ts timestamptz NOT NULL,
+     v bytea NOT NULL,
+     PRIMARY KEY (version, ts)
+   )`,
+];
+
+const TS_TEXT = `to_char(ts at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`;
+/**
+ * A row of values as stored: float32, little-endian, NaN for unknown (`bytea`, so the engine reads
+ * a year of rows with one `numpy.frombuffer`). Infinities are unknown too.
+ */
+export function packRow(values: ArrayLike<number>): string {
+  const f = new Float32Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    const x = values[i] as number;
+    f[i] = Number.isFinite(x) ? x : NaN;
+  }
+  return `\\x${Buffer.from(f.buffer).toString('hex')}`;
+}
+
+/** A stored row back as numbers. */
+export function unpackRow(b: Uint8Array): Float32Array {
+  const copy = new Uint8Array(b);
+  return new Float32Array(copy.buffer, 0, copy.length / 4);
+}
+const numOf = (x: number | null | undefined) => (x === null || x === undefined ? NaN : x);
+
+export interface HourlySeries extends LabBarSeries {
+  /** Each bar's start (UTC ISO), its New York day and its slot. */
+  ts: readonly string[];
+  slot: Int16Array;
+}
+
+/** One stock's hourly bars, in order. */
+export async function loadHourly(sql: postgres.Sql, id: string): Promise<HourlySeries> {
+  const rows = await sql<
+    {
+      ts: string;
+      day: string;
+      slot: number;
+      open: number;
+      high: number;
+      low: number;
+      close: number;
+      volume: number;
+      close_raw: number;
+      volume_raw: number;
+    }[]
+  >`
+    select ${sql.unsafe(TS_TEXT)} as ts, day::text as day, slot, open, high, low, close, volume,
+           close_raw, volume_raw
+      from lab.bar_1h where instrument_id = ${id}::uuid order by ts`;
+  const f = (pick: (r: (typeof rows)[number]) => number) => Float64Array.from(rows, pick);
+  return {
+    ts: rows.map((r) => r.ts),
+    days: rows.map((r) => r.day),
+    slot: Int16Array.from(rows, (r) => r.slot),
+    open: f((r) => r.open),
+    high: f((r) => r.high),
+    low: f((r) => r.low),
+    close: f((r) => r.close),
+    volume: f((r) => r.volume),
+    closeRaw: f((r) => r.close_raw),
+    volumeRaw: f((r) => r.volume_raw),
+  };
+}
+
+/**
+ * Every hourly column of one stock but the ranked and market ones (pure): the library in hours,
+ * the hour and the move since the open, and the carried daily features as at the close before.
+ */
+export function hourlyOwnRows(
+  s: HourlySeries,
+  daily: { days: readonly string[]; v: readonly (readonly (number | null)[])[] },
+): Float64Array[] {
+  const columns = labColumns().filter((c) => c.kind === 'own');
+  const own = computeOwnFeatures(s, columns);
+  const { hour, sinceOpen } = hourlyExtras(s);
+  const at = new Map(columns.map((c, i) => [c.key, i]));
+  const prior = priorDayIndex(s.days, daily.days);
+  const carried = LAB_HOURLY_DAILY.map((key) => {
+    const k = at.get(key) as number;
+    const out = new Float64Array(s.close.length).fill(NaN);
+    for (let i = 0; i < out.length; i++) {
+      const j = prior[i] as number;
+      if (j >= 0) out[i] = numOf(daily.v[j]?.[k]);
+    }
+    return out;
+  });
+  return [...own, hour, sinceOpen, ...carried];
+}
+
+async function ensureHourlyManifest(sql: postgres.Sql): Promise<LabColumn[]> {
+  for (const ddl of LAB_HOURLY_DERIVED_SCHEMA) await sql.unsafe(ddl);
+  const columns = labHourlyColumns();
+  const [have] = await sql<{ n: number }[]>`
+    select count(*)::int as n from lab.column_manifest_1h where version = ${LAB_LIBRARY_VERSION}`;
+  if ((have?.n ?? 0) !== columns.length) {
+    await sql`delete from lab.column_manifest_1h where version = ${LAB_LIBRARY_VERSION}`;
+    for (const [idx, c] of columns.entries())
+      await sql`
+        insert into lab.column_manifest_1h (version, idx, key, kind, family, params, label)
+        values (${LAB_LIBRARY_VERSION}, ${idx}, ${c.key}, ${c.kind}, ${c.family},
+          ${JSON.stringify(c.params)}::text::jsonb, ${c.label})`;
+  }
+  return columns;
+}
+
+export interface HourlyDerivedResult {
+  instruments: number;
+  featureRows: number;
+  rankHours: number;
+  marketHours: number;
+}
+
+/**
+ * Works out, from lab.bar_1h, every stock's hourly features, then each hour's ranks over that
+ * day's members and the market context. Whole tables, stock by stock and year by year; the old
+ * rows of a stock are replaced in one transaction.
+ */
+export async function buildHourlyDerived(
+  sql: postgres.Sql,
+  options: { symbols?: readonly string[]; log?: (line: string) => void } = {},
+): Promise<HourlyDerivedResult> {
+  const log = options.log ?? (() => undefined);
+  const columns = await ensureHourlyManifest(sql);
+  const all = await targets(sql);
+  const wanted = options.symbols ? new Set(options.symbols) : null;
+  const held = new Set(
+    (
+      await sql<{ id: string }[]>`
+        select distinct instrument_id::text as id from lab.bar_1h_state where bars > 0`
+    ).map((r) => r.id),
+  );
+  const stocks = all.filter((t) => held.has(t.id) && (!wanted || wanted.has(t.symbol)));
+  const dailyOwn = labColumns().filter((c) => c.kind === 'own').length;
+  const result: HourlyDerivedResult = {
+    instruments: 0,
+    featureRows: 0,
+    rankHours: 0,
+    marketHours: 0,
+  };
+
+  for (const t of stocks) {
+    const s = await loadHourly(sql, t.id);
+    if (s.ts.length === 0) continue;
+    const daily = await sql<{ day: string; v: (number | null)[] }[]>`
+      select day::text as day, v from lab.feature
+       where instrument_id = ${t.id}::uuid and bar_size = '1d' and version = ${LAB_LIBRARY_VERSION}
+       order by day`;
+    const cols = hourlyOwnRows(s, {
+      days: daily.map((d) => d.day),
+      v: daily.map((d) => d.v.slice(0, dailyOwn)),
+    });
+    await sql.begin(async (tx) => {
+      await tx`delete from lab.feature_1h where instrument_id = ${t.id}::uuid and version = ${LAB_LIBRARY_VERSION}`;
+      for (let i = 0; i < s.ts.length; i += 2_000) {
+        const end = Math.min(s.ts.length, i + 2_000);
+        const ts: string[] = [];
+        const days: string[] = [];
+        const vs: string[] = [];
+        for (let k = i; k < end; k++) {
+          ts.push(s.ts[k] as string);
+          days.push(s.days[k] as string);
+          vs.push(packRow(cols.map((c) => c[k] as number)));
+        }
+        await tx`
+          insert into lab.feature_1h (instrument_id, version, ts, day, v)
+          select ${t.id}::uuid, ${LAB_LIBRARY_VERSION}, ts, day, v from unnest(
+            ${ts}::text[]::timestamptz[], ${days}::text[]::date[], ${vs}::text[]::bytea[]
+          ) as x(ts, day, v)`;
+      }
+    });
+    result.instruments++;
+    result.featureRows += s.ts.length;
+    if (result.instruments % 50 === 0)
+      log(`lab hourly features: ${result.instruments} of ${stocks.length} stocks`);
+  }
+  if (wanted) return result;
+
+  // Ranks over each hour's members, a year at a time.
+  const ownKeys = columns.filter((c) => c.kind === 'own').map((c) => c.key);
+  const rankIdx = LAB_RANKED.map((k) => ownKeys.indexOf(k));
+  const periods = await sql<{ instrument_id: string; from_date: string; to_date: string | null }[]>`
+    select instrument_id::text, from_date::text, to_date::text from lab.pattern_membership
+     where group_id = ${LAB_GROUP} and instrument_id is not null`;
+  const spans = new Map<string, { from: string; to: string | null }[]>();
+  for (const p of periods) {
+    const list = spans.get(p.instrument_id) ?? [];
+    list.push({ from: p.from_date, to: p.to_date });
+    spans.set(p.instrument_id, list);
+  }
+  const memberOn = (id: string, d: string) =>
+    (spans.get(id) ?? []).some((x) => x.from <= d && (x.to === null || d < x.to));
+  await sql`delete from lab.feature_rank_1h where version = ${LAB_LIBRARY_VERSION}`;
+  const [range] = await sql<{ a: number | null; b: number | null }[]>`
+    select extract(year from min(day))::int as a, extract(year from max(day))::int as b
+      from lab.feature_1h where version = ${LAB_LIBRARY_VERSION}`;
+  for (let year = range?.a ?? 0; range?.a && year <= (range.b ?? 0); year++) {
+    const rows = await sql<{ id: string; ts: string; day: string; v: Uint8Array }[]>`
+      select instrument_id::text as id, ${sql.unsafe(TS_TEXT)} as ts, day::text as day, v
+        from lab.feature_1h
+       where version = ${LAB_LIBRARY_VERSION}
+         and day between ${`${year}-01-01`}::date and ${`${year}-12-31`}::date`;
+    const byTs = new Map<string, { id: string; v: number[] }[]>();
+    for (const r of rows) {
+      if (!memberOn(r.id, r.day)) continue;
+      const all = unpackRow(r.v);
+      const list = byTs.get(r.ts) ?? [];
+      list.push({ id: r.id, v: rankIdx.map((k) => all[k] as number) });
+      byTs.set(r.ts, list);
+    }
+    const out: { id: string; ts: string; v: string }[] = [];
+    for (const [ts, list] of byTs) {
+      const perCol = rankIdx.map((_, k) => crossRanks(list.map((r) => r.v[k] as number)));
+      list.forEach((r, j) =>
+        out.push({ id: r.id, ts, v: packRow(perCol.map((c) => c[j] as number)) }),
+      );
+    }
+    for (let k = 0; k < out.length; k += 5_000) {
+      const part = out.slice(k, k + 5_000);
+      await sql`
+        insert into lab.feature_rank_1h (instrument_id, version, ts, v)
+        select id, ${LAB_LIBRARY_VERSION}, ts, v from unnest(
+          ${part.map((r) => r.id)}::uuid[], ${part.map((r) => r.ts)}::text[]::timestamptz[],
+          ${part.map((r) => r.v)}::text[]::bytea[]
+        ) as x(id, ts, v)`;
+    }
+    result.rankHours += byTs.size;
+    log(`lab hourly ranks: ${year}, ${byTs.size} hours`);
+  }
+
+  // Market context at each of SPY's hours: SPY and QQQ in hours, VIX as at yesterday's close.
+  const bySymbol = new Map(all.map((t) => [t.symbol, t]));
+  const spy = bySymbol.get('SPY');
+  if (!spy || !held.has(spy.id)) return result;
+  const spyHours = await loadHourly(sql, spy.id);
+  const series = new Map<string, HourlySeries>([['SPY', spyHours]]);
+  const qqq = bySymbol.get('QQQ');
+  if (qqq && held.has(qqq.id)) series.set('QQQ', await loadHourly(sql, qqq.id));
+  const marketCols: Float64Array[] = [];
+  for (const m of LAB_MARKET) {
+    if (LAB_HOURLY_DAILY_MARKET.includes(m.symbol)) {
+      const t = bySymbol.get(m.symbol);
+      const d = t ? await loadSeries(sql, t.id) : null;
+      const out = new Float64Array(spyHours.ts.length).fill(NaN);
+      if (d && d.days.length > 0) {
+        const values = marketColumn(d, m.feature);
+        const prior = priorDayIndex(spyHours.days, d.days);
+        for (let i = 0; i < out.length; i++) {
+          const j = prior[i] as number;
+          if (j >= 0) out[i] = values[j] as number;
+        }
+      }
+      marketCols.push(out);
+      continue;
+    }
+    const s = series.get(m.symbol);
+    marketCols.push(
+      s
+        ? alignAsOf(spyHours.ts, { days: s.ts, values: marketColumn(s, m.feature) })
+        : new Float64Array(spyHours.ts.length).fill(NaN),
+    );
+  }
+  await sql`delete from lab.market_1h where version = ${LAB_LIBRARY_VERSION}`;
+  for (let i = 0; i < spyHours.ts.length; i += 5_000) {
+    const end = Math.min(spyHours.ts.length, i + 5_000);
+    const ts = spyHours.ts.slice(i, end);
+    const vs = ts.map((_, k) => packRow(marketCols.map((c) => c[i + k] as number)));
+    await sql`
+      insert into lab.market_1h (version, ts, v)
+      select ${LAB_LIBRARY_VERSION}, ts, v from unnest(
+        ${ts as string[]}::text[]::timestamptz[], ${vs}::text[]::bytea[]) as x(ts, v)`;
+  }
+  result.marketHours = spyHours.ts.length;
+  return result;
 }

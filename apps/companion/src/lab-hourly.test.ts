@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { checkDays, hourSlot, hoursIn, scaleHours } from './lab-hourly';
+import { labColumns, labHourlyColumns } from '@tm/domain';
+import {
+  checkDays,
+  hourlyOwnRows,
+  hourSlot,
+  hoursIn,
+  packRow,
+  scaleHours,
+  unpackRow,
+} from './lab-hourly';
 
 const bar = (start: string, close: number) => ({
   start,
@@ -10,7 +19,7 @@ const bar = (start: string, close: number) => ({
   volume: 1_000,
 });
 
-describe('hourly bars (N907)', () => {
+describe('hourly bars (N912)', () => {
   it('numbers the clock hours of the regular session, 9:30–10:00 first', () => {
     expect(hourSlot('2024-06-10T13:30:00.000Z')).toBe(0); // 9:30 EDT
     expect(hourSlot('2024-06-10T14:00:00.000Z')).toBe(1);
@@ -60,5 +69,51 @@ describe('hourly bars (N907)', () => {
     const off = checkDays('X', rows.slice(0, 6), new Map([['2024-06-10', { closeRaw: 106 }]]));
     expect(off).toMatchObject({ days: 1, matched: 0, short: 1 });
     expect(off.worst[0]).toMatchObject({ symbol: 'X', day: '2024-06-10', daily: 106 });
+  });
+});
+
+describe('hourly features (N913)', () => {
+  it('stores a row as float32 and reads it back, unknowns as NaN', () => {
+    const hex = packRow([1.5, NaN, Infinity, -2]);
+    expect(hex.startsWith('\\x')).toBe(true);
+    const back = unpackRow(Buffer.from(hex.slice(2), 'hex'));
+    expect(back[0]).toBe(1.5);
+    expect(Number.isNaN(back[1])).toBe(true);
+    expect(Number.isNaN(back[2])).toBe(true);
+    expect(back[3]).toBe(-2);
+  });
+
+  it('lays out the library in hours, then the hour, the move since the open and yesterday', () => {
+    const n = 30;
+    const days = Array.from(
+      { length: n },
+      (_, i) => `2024-06-${String(10 + Math.floor(i / 7)).padStart(2, '0')}`,
+    );
+    const close = Float64Array.from({ length: n }, (_, i) => 100 + i);
+    const s = {
+      ts: days.map((d, i) => `${d}T${String(13 + (i % 7)).padStart(2, '0')}:30:00Z`),
+      days,
+      slot: Int16Array.from({ length: n }, (_, i) => i % 7),
+      open: Float64Array.from(close, (c) => c - 0.5),
+      high: Float64Array.from(close, (c) => c + 1),
+      low: Float64Array.from(close, (c) => c - 1),
+      close,
+      volume: new Float64Array(n).fill(1_000),
+      closeRaw: close,
+      volumeRaw: new Float64Array(n).fill(1_000),
+    };
+    const own = labColumns().filter((c) => c.kind === 'own');
+    const daily = { days: ['2024-06-07', '2024-06-10'], v: [own.map(() => 1), own.map(() => 2)] };
+    const cols = hourlyOwnRows(s, daily);
+    const keys = labHourlyColumns().filter((c) => c.kind === 'own');
+    expect(cols).toHaveLength(keys.length);
+    const at = (key: string) => cols[keys.findIndex((c) => c.key === key)] as Float64Array;
+    expect(at('hour')[0]).toBe(1);
+    expect(at('hour')[8]).toBe(2);
+    expect(at('since_open')[1]).toBeCloseTo(101 / 99.5 - 1);
+    // Monday's hours read Friday's daily row, Tuesday's Monday's.
+    expect(at('day:ret[n=1]')[0]).toBe(1);
+    expect(at('day:ret[n=1]')[7]).toBe(2);
+    expect(at('ret[n=1]')[1]).toBeCloseTo(101 / 100 - 1);
   });
 });
