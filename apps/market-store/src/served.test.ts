@@ -109,6 +109,24 @@ describe('factors as Alpaca applied them (N852)', () => {
     expect(read(m, [], r.rows).rows).toEqual(r.rows);
   });
 
+  it('comes to an end when a long stretch agrees except for its own newest days (N910)', () => {
+    // The walk stayed on one day for good: 99% of the days agree, and the three it starts with do not.
+    const m = market(85, [{ day: '2024-06-26', rest: paid('12.5') }]);
+    const r = read(m, []);
+    expect(r.rows).toMatchObject([{ exDate: '2024-06-26', status: 'vendor_adjusted' }]);
+    expect(error(m, r.rows)).toBeLessThan(1e-6);
+    expect(r.after).toBe(r.prices);
+    expect(read(m, [], r.rows).rows).toEqual(r.rows);
+    // The same before a listed event, where the days after it have no such move.
+    const both = market(85, [
+      { day: B, rest: paid('9.25') },
+      { day: '2022-09-20', rest: paid('0.4') },
+    ]);
+    const s = read(both, [dividend('2022-09-20', '0.4')]);
+    expect(s.rows.map((x) => x.exDate)).toEqual([B, '2022-09-20']);
+    expect(error(both, s.rows)).toBeLessThan(1e-6);
+  });
+
   it('leaves the arithmetic alone where it gives Alpaca’s prices', () => {
     const m = market(61, [
       { day: A, rest: paid('0.41') },
