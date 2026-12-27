@@ -10,6 +10,7 @@ import {
   provisionWorkspace,
   schema,
   setBacktestRunsOn,
+  EARLIER_SHARE_NOTE,
   STORE_BUSY_NOTE,
   startBacktest,
   withTenant,
@@ -336,6 +337,19 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     await as(member, (tx) => cancelBacktest(tx, member, canceled));
     const c = await act(canceled, 'fail', studioToken, { message: busy });
     expect(await c.json()).toEqual({ status: 'canceled' });
+  });
+
+  it('sends a run on an earlier share of a ticker to Railway, and says why (N898)', async () => {
+    const message =
+      "The Mac Studio's market store lacks daily bars for RAD (its present share trades since 2019-04-22): only an earlier share traded under this ticker then";
+    const runId = await held();
+    const r = await act(runId, 'fail', studioToken, { message });
+    expect(await r.json()).toEqual({ status: 'queued' });
+    const run = await as(member, (tx) => getBacktest(tx, runId));
+    expect(run).toMatchObject({ status: 'queued', error: null, runNote: EARLIER_SHARE_NOTE });
+    expect(await claimStudioBacktestRun(t.app.db, studioId)).toBeNull();
+    const queue = { leaseSeconds: 60, maxAttempts: 3 };
+    expect((await claimBacktestRun(t.app.db, 'railway-1', queue))?.runId).toBe(runId);
   });
 
   it('hands a run back to the queue before an outlook window', async () => {

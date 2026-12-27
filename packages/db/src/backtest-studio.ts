@@ -241,6 +241,10 @@ export async function recordStudioStore(
 export const STORE_BUSY_NOTE =
   "The Mac Studio's market store was being written to (a download or the nightly update) and lacked data for this run, so the run was sent to Railway.";
 
+/** The note of a run Railway took because it ends before a ticker's present share began (N898). */
+export const EARLIER_SHARE_NOTE =
+  "The run ends before the present share of one of its tickers began to trade. The Mac Studio's market store has no daily bars of the earlier share, so the run was sent to Railway.";
+
 /**
  * Hands a run back to the queue untouched (N817): the Studio stops it before an index-outlook
  * window, or finds it trades options. The attempt is not counted, and what the claim wrote
