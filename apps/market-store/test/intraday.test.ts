@@ -22,7 +22,7 @@ import { runCompareFive } from '../src/compare-5m';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { runDrill } from '../src/drill';
 import { exportCopy, importCopy } from '../src/export';
-import { readTickerRows } from '../src/intraday';
+import { missingIntraday, readTickerRows } from '../src/intraday';
 import { MIGRATIONS, TAGGED_TABLES } from '../src/migrations';
 import { fetchOptions, lackingOptions, listedThrough } from '../src/options-store';
 import { createStoreHistory, createStoreOptionsHistory, storeTransport } from '../src/read';
@@ -693,6 +693,14 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
         end: '2024-06-04T00:00:00Z',
       }),
     ).rejects.toThrow(/Not held by the market store: 1-minute bars for KO 2024-06/);
+  });
+
+  it('lacks nothing before Alpaca’s first day, which a warm-up may reach back over (N893)', async () => {
+    expect(await missingIntraday(sql, 'bar_1m', [1], '2015-11-20', '2015-12-31')).toEqual([]);
+    expect(await missingIntraday(sql, 'bar_1m', [1], '2015-11-20', '2016-02-10')).toEqual([
+      { instrumentId: 1, month: '2016-01' },
+      { instrumentId: 1, month: '2016-02' },
+    ]);
   });
 
   it('compare-5m finds Alpaca’s 5Min bars differ; stored 5Min bars then match exactly', async () => {

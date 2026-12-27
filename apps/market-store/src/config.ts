@@ -130,7 +130,7 @@ export const StoreSettings = z.object({
   minuteFrom: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
-    .default('2020-01-02'),
+    .default('2016-01-04'),
   /** Units of the intraday and options backfills fetched side by side (all under the cap). */
   backfillConcurrency: z.number().int().min(1).max(16).default(4),
 });

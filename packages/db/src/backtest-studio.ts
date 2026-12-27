@@ -1,3 +1,4 @@
+import { ALPACA_FIRST_DAY } from '@tm/backtest';
 import { LAB_HOST_OFFLINE_AFTER_MS, type BarInterval } from '@tm/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -39,10 +40,11 @@ export const STUDIO_OFFLINE_AFTER_MS = LAB_HOST_OFFLINE_AFTER_MS;
  */
 export const STUDIO_BARS: readonly BarInterval[] = ['1d', '1h', '5m'];
 /**
- * The first day the store's 1-minute bars are filled from (`backfill-minute`, N818). A run that
- * reads 5-minute or hourly bars before it goes to Railway (N862).
+ * The first day the store's 1-minute bars are filled from (`backfill-minute`, N818): Alpaca's own
+ * first day since N893. A run that reads 5-minute or hourly bars before it goes to Railway (N862);
+ * days before Alpaca's first are not counted, since neither runner has bars for them.
  */
-export const STUDIO_MINUTES_FROM = '2020-01-02';
+export const STUDIO_MINUTES_FROM = '2016-01-04';
 /**
  * The sizes a run pinned to the Studio may read (N824): 5-minute and hourly (N844) bars too,
  * whose minutes the store then fetches for that run alone (N834), so pairs can be compared
@@ -72,7 +74,9 @@ export const studioServes = (
     run.series.every(
       (s) =>
         bars.includes(s.interval) &&
-        (pinned || s.interval === '1d' || s.from >= STUDIO_MINUTES_FROM),
+        (pinned ||
+          s.interval === '1d' ||
+          (s.from > ALPACA_FIRST_DAY ? s.from : ALPACA_FIRST_DAY) >= STUDIO_MINUTES_FROM),
     )
   );
 };

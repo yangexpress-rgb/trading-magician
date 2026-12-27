@@ -225,7 +225,7 @@ export const MIGRATIONS: readonly Migration[] = [
       // Raw 1-minute and 5-minute bars exactly as Alpaca returns them (adjustment=raw, SIP),
       // partitioned by month of the bar's start (UTC). `ts` is the bar's start; Alpaca's own
       // text for it is kept in `t_text` only when it is not the canonical second-precision form,
-      // so a row is small (about 1.1 billion 1-minute rows for scope (b) from 2020).
+      // so a row is small (about 1.7 billion 1-minute rows for scope (b) from 2016).
       ...(['bar_1m_raw', 'bar_5m_raw'] as const).flatMap((table) => [
         `CREATE TABLE store.${table} (
            instrument_id bigint NOT NULL REFERENCES store.instrument (instrument_id),
