@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BarInterval } from './catalog';
 import {
+  beforeCloseNote,
   defaultSchedule,
   isCalendarSchedule,
   scheduleBarMinutes,
@@ -202,6 +203,44 @@ describe('Which bar, bar size and days (N226, N227)', () => {
     // Before the open on month end: the evening before the last trading day of March.
     const closes = ['2026-03-27', '2026-03-30', '2026-03-31'].map((d) => at(`${d}T20:00:00Z`));
     expect(checks(s('beforeOpen', '5m', 'monthEnd'), closes, true)).toEqual([closes[1]]);
+  });
+
+  it('checks before the close once a day, one bar before the close, never after it (N925)', () => {
+    // 2026-03-10 closes 20:00Z: 5-minute checks at 19:55Z, hourly at 19:00Z.
+    expect(checks(s('beforeClose', '5m'), bars5)).toEqual([at('2026-03-10T19:55:00Z')]);
+    expect(checks(s('beforeClose', '1h'), bars5)).toEqual([at('2026-03-10T19:00:00Z')]);
+    expect(checks(s('beforeClose', '30m'), bars5)).toEqual([at('2026-03-10T19:30:00Z')]);
+    // A missing 19:55 bar: nothing at or after the close, so no order waits for the open.
+    expect(checks(s('beforeClose', '5m'), [at('2026-03-10T20:00:00Z')])).toEqual([]);
+    // Early close (day after Thanksgiving, 13:00 ET = 18:00Z): 12:55 ET.
+    const early = Array.from(
+      { length: 42 },
+      (_, i) => at('2026-11-27T14:30:00Z') + (i + 1) * 300_000,
+    );
+    expect(checks(s('beforeClose', '5m'), early)).toEqual([at('2026-11-27T17:55:00Z')]);
+    // Month end only on the last trading day.
+    const days = ['2026-03-30', '2026-03-31'].map((d) => at(`${d}T19:55:00Z`));
+    expect(checks(s('beforeClose', '5m', 'monthEnd'), days)).toEqual([days[1]]);
+    // Over two days: once each.
+    const two = [
+      at('2026-03-10T19:55:00Z'),
+      at('2026-03-10T19:58:00Z'),
+      at('2026-03-11T19:55:00Z'),
+    ];
+    expect(checks(s('beforeClose', '5m'), two)).toEqual([two[0], two[2]]);
+  });
+
+  it('says Last is checked after the close, and names Before the close (N925)', () => {
+    expect(scheduleLabel(s('last', '5m'))).toBe(
+      'Last 5-minute bar (after the close), every trading day',
+    );
+    expect(scheduleLabel(s('beforeClose', '5m'))).toBe(
+      'Before the close, 5-minute bar, every trading day',
+    );
+    expect(scheduleLabel(s('beforeClose', '1d'))).toBe('After the close, every trading day');
+    expect(scheduleBarMinutes(s('beforeClose', '5m'))).toBe(5);
+    expect(beforeCloseNote('5m')).toContain('3:55 PM ET');
+    expect(beforeCloseNote('1h')).toContain('3:00 PM ET');
   });
 
   it('counts a daily bar ending at the close, so daily runs check the 1st bar at the close', () => {

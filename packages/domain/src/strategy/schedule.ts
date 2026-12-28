@@ -22,7 +22,7 @@ import { definitionExpressions } from './selection';
  * trading days from the exchange calendar the rest of the app uses.
  *
  * A schedule is three choices: which bar (every, 1st, 2nd, last, before the
- * open), its size (1, 5, 30 minutes, an hour, a day) and the days (every
+ * open, before the close), its size (1, 5, 30 minutes, an hour, a day) and the days (every
  * trading day, or the last of each week, month, quarter or year). A strategy
  * without a Check Exit checks Exit on every bar, as before schema 3.
  */
@@ -33,7 +33,27 @@ export const SCHEDULE_WHICH_LABELS: Record<ScheduleWhich, string> = {
   second: '2nd',
   last: 'Last',
   beforeOpen: 'Before the open',
+  beforeClose: 'Before the close',
 };
+
+/**
+ * What a "Last" bar check means in the builder (N925): the last bar ends at the
+ * close, so it is checked after the close and its orders fill at the next open.
+ */
+export const LAST_BAR_NOTE = 'checked after the close; orders fill at the next open';
+
+/**
+ * What a "Before the close" check means (N925): at the end of the bar that
+ * ends one bar before the close (15:55 on 5-minute bars, 12:55 on early-close
+ * days), so its market orders fill in the same session, as paper's do.
+ */
+export function beforeCloseNote(bar: ScheduleBar): string {
+  const m = SCHEDULE_BAR_MINUTES[bar];
+  const at = new Date(Date.UTC(2000, 0, 1, 16, 0) - m * 60_000);
+  const hh = at.getUTCHours() > 12 ? at.getUTCHours() - 12 : at.getUTCHours();
+  const mm = String(at.getUTCMinutes()).padStart(2, '0');
+  return `checked at ${hh}:${mm} PM ET (one ${SCHEDULE_BAR_LABELS[bar]} before the close; earlier on early-close days); market orders fill before the close`;
+}
 
 export const SCHEDULE_BAR_LABELS: Record<ScheduleBar, string> = {
   '1m': '1-minute bar',
@@ -81,6 +101,9 @@ export function scheduleLabel(schedule: Schedule): string {
   const days = SCHEDULE_DAYS_LABELS[s.days];
   if (s.which === 'beforeOpen') return `Before the open, ${days}`;
   if (!intraday(s)) return `After the close, ${days}`;
+  if (s.which === 'beforeClose') return `Before the close, ${SCHEDULE_BAR_LABELS[s.bar]}, ${days}`;
+  // N925: the last bar ends at the close, so it is checked after the close.
+  if (s.which === 'last') return `Last ${SCHEDULE_BAR_LABELS[s.bar]} (after the close), ${days}`;
   return `${SCHEDULE_WHICH_LABELS[s.which]} ${SCHEDULE_BAR_LABELS[s.bar]}, ${days}`;
 }
 
@@ -95,6 +118,8 @@ export function scheduleBarMinutes(schedule: Schedule | undefined): number | und
   if (schedule.which === 'every') return m;
   if (schedule.which === 'first') return m;
   if (schedule.which === 'second') return 2 * m;
+  // Before the close (N925): the run must step on that bar to see its end.
+  if (schedule.which === 'beforeClose') return m;
   return undefined;
 }
 
@@ -253,6 +278,9 @@ export interface ScheduleOptions {
  *   each scheduled day.
  * - Before the open: on each scheduled day, from one bar before its open (or
  *   at the prior close, see `beforeOpenAtClose`).
+ * - Before the close (N925): on each scheduled day, at the first check whose
+ *   newest bar ends at least one bar before the close, while the session is
+ *   still open, so orders it places fill in that session. Never after the close.
  */
 export function scheduledPeriod(
   schedule: Schedule,
@@ -277,6 +305,13 @@ export function scheduledPeriod(
   } else if (s.which === 'every' && intraday(s)) {
     if (s.days !== 'daily' && !isPeriodEnd(s.days, barDay(barTime))) return undefined;
     key = `B${minutes}:${Math.floor(barTime / (minutes * 60_000))}`;
+  } else if (s.which === 'beforeClose' && intraday(s)) {
+    const day = barDay(barTime);
+    const session = regularSession(day);
+    if (!session || !isPeriodEnd(s.days, day)) return undefined;
+    const close = Date.parse(session.close);
+    if (barTime < close - minutes * 60_000 || t >= close || barTime >= close) return undefined;
+    key = `C${periodKey(s.days, day)}`;
   } else if ((s.which === 'first' || s.which === 'second') && intraday(s)) {
     const day = barDay(barTime);
     const session = regularSession(day);
