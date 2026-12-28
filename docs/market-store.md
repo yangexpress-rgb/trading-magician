@@ -460,6 +460,16 @@ later. A batch whose file is there is not asked again, so a stopped run resumes.
 `optionQuotes.requestsPerMinute` (200), waits out the outlook windows and stops by itself at 21:30 New
 York (`--until`), before the nightly update. `--rpm` sets its pace, up to the store's cap.
 
+**Into the store (N927, migration 7).** `load-option-files` loads both folders as the store's only
+writer (the run lock), one store version of kind `backfill` (`dataset: option-files`): the minute files
+into `store.option_bar_1m_raw` (by month of the bar), the quote files into `store.option_quote_raw` (one
+row per contract and slot: bid, ask, sizes, exchanges, the quote's time, last trade, IV, greeks and the
+underlying's price; contracts with neither a quote nor a trade are left out). Each file is one batch,
+its rows carry the file's fetch time, and it goes in through COPY in one transaction with its line in
+`store.option_file_load`, so a load stopped half way leaves nothing of that file and the next run goes on.
+A contract the store has not listed is added from its OCC symbol. Trial snapshots are not loaded. It
+stops by itself at 21:30 New York (`--until`); `--kind minutes|quotes` loads one folder.
+
 ## Checking the adjusted prices (N849)
 
 Alpaca's rounding rule (N843) was measured, not published, so it is checked against Alpaca, bar by

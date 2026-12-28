@@ -505,6 +505,61 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE UNIQUE INDEX instrument_former_uq ON store.instrument (ticker_of, ticker_until)`,
     ],
   },
+  {
+    id: 7,
+    name: '1-minute option bars and recorded option quotes (N927)',
+    statements: [
+      // Alpaca's 1-minute OPRA bars of the contracts near the money (from 2024-01-18), raw as
+      // served, partitioned by month of the bar's start (UTC), loaded from the download's files.
+      `CREATE TABLE store.option_bar_1m_raw (
+         contract_id bigint NOT NULL REFERENCES store.option_contract (contract_id),
+         ts timestamptz NOT NULL,
+         o numeric NOT NULL,
+         h numeric NOT NULL,
+         l numeric NOT NULL,
+         c numeric NOT NULL,
+         v numeric NOT NULL,
+         n bigint,
+         vw numeric,
+         ${SOURCE},
+         PRIMARY KEY (contract_id, ts)
+       ) PARTITION BY RANGE (ts)`,
+      ...monthPartitions('option_bar_1m_raw', '2024-01', '2027-12'),
+      // Recorded option quotes (Alpaca has no past bid/ask): one row per contract and 5-minute
+      // slot, the OPRA best bid and offer, last trade, IV and greeks at the slot, as served.
+      `CREATE TABLE store.option_quote_raw (
+         contract_id bigint NOT NULL REFERENCES store.option_contract (contract_id),
+         slot timestamptz NOT NULL,
+         underlying_price numeric,
+         bid numeric,
+         bid_size numeric,
+         bid_exchange text,
+         ask numeric,
+         ask_size numeric,
+         ask_exchange text,
+         quote_at timestamptz,
+         trade_price numeric,
+         trade_size numeric,
+         trade_at timestamptz,
+         iv numeric,
+         delta numeric,
+         gamma numeric,
+         theta numeric,
+         vega numeric,
+         ${SOURCE},
+         PRIMARY KEY (contract_id, slot)
+       ) PARTITION BY RANGE (slot)`,
+      ...monthPartitions('option_quote_raw', '2026-12', '2027-12'),
+      // The files loaded (relative to their folder), so a load runs again without double work.
+      `CREATE TABLE store.option_file_load (
+         kind text NOT NULL CHECK (kind IN ('option_1m', 'option_quote')),
+         path text NOT NULL,
+         rows integer NOT NULL,
+         ${SOURCE},
+         PRIMARY KEY (kind, path)
+       )`,
+    ],
+  },
 ];
 
 /** `YYYY-MM` plus one month. */
@@ -531,7 +586,12 @@ export function monthPartitions(table: string, from: string, to: string): string
 }
 
 /** The partitioned (by month) tables. */
-export const PARTITIONED_TABLES = ['store.bar_1m_raw', 'store.bar_5m_raw'] as const;
+export const PARTITIONED_TABLES = [
+  'store.bar_1m_raw',
+  'store.bar_5m_raw',
+  'store.option_bar_1m_raw',
+  'store.option_quote_raw',
+] as const;
 
 /**
  * Each table's class for ADR 0223 addition B: vendor prices, derived from
@@ -553,6 +613,9 @@ export const TABLE_CLASSES: Readonly<Record<string, 'vendor' | 'derived' | 'neit
   'store.option_contract': 'vendor',
   'store.option_bar_1d_raw': 'vendor',
   'store.option_bar_open30_raw': 'vendor',
+  'store.option_bar_1m_raw': 'vendor',
+  'store.option_quote_raw': 'vendor',
+  'store.option_file_load': 'derived',
   // Railway's recorded chains: vendor prices (CBOE's or Alpaca's), mirrored from the cloud.
   'store.option_chain_mirror': 'vendor',
   // The indices' histories (Cboe's, FRED's, CNN's values), mirrored from the cloud (N834).
@@ -575,6 +638,9 @@ export const TAGGED_TABLES = [
   'store.bar_1m_raw',
   'store.bar_5m_raw',
   'store.option_progress',
+  'store.option_file_load',
+  'store.option_bar_1m_raw',
+  'store.option_quote_raw',
   'store.option_bar_1d_raw',
   'store.option_bar_open30_raw',
   'store.option_contract',

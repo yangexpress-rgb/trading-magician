@@ -32,7 +32,9 @@ import { openRunContext, openVendor } from './context';
 import { coverageSummary } from './coverage';
 import {
   assertDbName,
+  closeVersion,
   connect,
+  openVersion,
   currentStoreVersion,
   ensureDatabase,
   migrate,
@@ -102,6 +104,7 @@ import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from 
 import { ALPACA_VENDOR, createAlpacaVendor } from './alpaca';
 import { recordQuotesTick } from './option-quotes';
 import { downloadOptionMinutes } from './option-minutes';
+import { loadOptionFiles, type LoadCounts } from './option-load';
 import { realClock, TokenBucket } from './rate-limit';
 import { windowAt, WindowGuard } from './windows';
 import { feedDay } from './factors';
@@ -140,6 +143,9 @@ import { scopeInstruments } from './universe';
  *   download-option-minutes --underlyings A,B [--dir D] [--to D] [--band 10] [--days 60] [--until HH:MM] [--rpm n]
  *                                  1-minute OPRA option bars to files (N927), resumable, no database;
  *                                  stops by itself at 21:30 New York (or --until)
+ *   load-option-files [--kind minutes|quotes|both] [--until HH:MM]
+ *                                  the option files (N927) into the store, as the store's only
+ *                                  writer; resumable, stops by itself at 21:30 New York
  *   record-quotes [--dir D] [--force] [--trial]
  *                                  one market-hours tick: this slot's option bid/ask snapshot to a
  *                                  file (N927); no database, run by its own LaunchAgent
@@ -731,6 +737,54 @@ async function main(argv: string[]): Promise<number> {
         `Option minutes: ${r.batches} batches, ${r.bars} bars, ${r.requests} requests (${r.skipped} batches already there).`,
       );
       return 0;
+    }
+    case 'load-option-files': {
+      const e = await env();
+      const kind = f.str('kind') ?? 'both';
+      if (!['minutes', 'quotes', 'both'].includes(kind))
+        throw new Error('--kind is minutes, quotes or both');
+      const until = f.str('until') ?? '21:30';
+      const stopIso = zonedWallTimeToIso(`${nyDate(new Date())}T${until}`, NYSE_ZONE);
+      let stopAt = stopIso ? Date.parse(stopIso) : undefined;
+      if (stopAt !== undefined && stopAt <= Date.now()) stopAt += 24 * 3_600_000;
+      const [quotesDir, minutesDir] = optionFileDirs(e.settings);
+      return withStore(e, (sql) =>
+        withRunLock(sql, async () => {
+          const version = await openVersion(sql, 'backfill', { dataset: 'option-files', kind });
+          const detail: Record<string, LoadCounts> = {};
+          try {
+            const say = (line: string) => {
+              e.log(line);
+              out(line);
+            };
+            const opts = stopAt !== undefined ? { stopAt } : {};
+            if (kind !== 'quotes')
+              detail.option_1m = await loadOptionFiles(
+                sql,
+                'option_1m',
+                must(minutesDir),
+                version,
+                opts,
+                say,
+              );
+            if (kind !== 'minutes')
+              detail.option_quote = await loadOptionFiles(
+                sql,
+                'option_quote',
+                must(quotesDir),
+                version,
+                opts,
+                say,
+              );
+            await closeVersion(sql, version, 'done', detail);
+          } catch (err) {
+            await closeVersion(sql, version, 'failed', { error: String(err) }).catch(() => {});
+            throw err;
+          }
+          out(`Store version ${version} done.`);
+          return 0;
+        }),
+      );
     }
     case 'record-quotes': {
       const e = await env();
@@ -1420,7 +1474,7 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       out(
-        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, download-option-minutes, record-quotes, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
+        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, download-option-minutes, load-option-files, record-quotes, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
       );
       return command ? 1 : 0;
   }
