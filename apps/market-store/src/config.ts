@@ -35,6 +35,16 @@ export function storeHome(
 export const isTrialStore = (env: NodeJS.ProcessEnv = process.env): boolean =>
   env.TM_MARKET_STORE_TRIAL?.trim() === '1';
 
+/**
+ * Whether a daily backfill takes the companion's connection to the app: a whole one for the
+ * universe, and one of single stocks to send its own price check, so that a repair ends the app's
+ * alert (N929). A trial copy sends nothing and needs it for the universe only.
+ */
+export const backfillNeedsApp = (
+  symbols: readonly string[] | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean => !symbols?.length || !isTrialStore(env);
+
 /** The companion's folder (apps/companion/src/paths.ts), read only. */
 export function companionHome(
   env: NodeJS.ProcessEnv = process.env,

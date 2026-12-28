@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readStoreSettings, StoreSettings } from './config';
+import { backfillNeedsApp, readStoreSettings, StoreSettings } from './config';
 import {
   checkInstance,
   destroyInstance,
@@ -292,5 +292,16 @@ describe('the binaries', () => {
     const s = await readStoreSettings(home);
     expect(s.exportDirs).toEqual([]);
     expect(s.port).toBe(54332);
+  });
+});
+
+describe("a daily backfill's connection to the app (N929)", () => {
+  it('sends the check of a repair of single stocks, but not from a trial copy', () => {
+    const trial = { TM_MARKET_STORE_TRIAL: '1' };
+    expect(backfillNeedsApp(['SKYD'], {})).toBe(true);
+    expect(backfillNeedsApp(undefined, {})).toBe(true);
+    expect(backfillNeedsApp(['SKYD'], trial)).toBe(false);
+    // The universe still comes from the app.
+    expect(backfillNeedsApp([], trial)).toBe(true);
   });
 });

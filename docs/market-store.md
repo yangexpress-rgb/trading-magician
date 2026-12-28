@@ -591,7 +591,7 @@ pass, the notification says why where that is known: "Alpaca re-adjusted 12 stoc
 history is off by the very factor of an event the store holds and has not counted yet, and nothing else of it
 is off; every other stock is named under "Cause not known yet". So a routine dividend never covers a lost
 correction, as SKYD, GE and CSR had on 2026-12-27. `backfill-daily` checks the daily bars again at its end
-and sends the result (`recheckedAt`), so a repair closes the alert at once; `checkedAt` stays the night's,
+and sends the result (`recheckedAt`), also with `--symbols`, so a repair closes the alert at once; `checkedAt` stays the night's,
 because the app takes it as the sign that the nightly update finished (N892).
 
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
