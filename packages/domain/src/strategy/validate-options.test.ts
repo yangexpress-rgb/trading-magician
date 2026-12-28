@@ -112,3 +112,24 @@ describe('options legs (ADR 0123)', () => {
     expect(() => parseDefinition(bad)).toThrow();
   });
 });
+
+describe('Before the close with options (N925)', () => {
+  const beforeClose = { which: 'beforeClose', bar: '5m', days: 'daily' } as const;
+  it('refuses a set with an options leg, in plain words', () => {
+    const def = withOption();
+    def.exit.orders[0] = { ...def.exit.orders[0]!, option: opt };
+    def.entry.schedule = beforeClose;
+    const v = validateStrategy(def, on());
+    const e = v.errors.find((x) => x.code === 'before_close_options');
+    expect(e?.path).toEqual(['entry', 'schedule']);
+    expect(e?.message).toMatch(/stock and ETF legs only/);
+  });
+  it('accepts it on a stock strategy, and refuses it on daily bars', () => {
+    const def = validDefinition();
+    def.entry.schedule = beforeClose;
+    def.exit.schedule = beforeClose;
+    expect(codes(def)).toEqual([]);
+    def.exit.schedule = { ...beforeClose, bar: '1d' };
+    expect(codes(def)).toEqual(['before_close_needs_intraday']);
+  });
+});

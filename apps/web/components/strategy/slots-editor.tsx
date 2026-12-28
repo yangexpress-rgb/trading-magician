@@ -16,6 +16,8 @@ import {
   SCHEDULE_DAYS_LABELS,
   SCHEDULE_WHICH,
   SCHEDULE_WHICH_LABELS,
+  LAST_BAR_NOTE,
+  beforeCloseNote,
   isCalendarSchedule,
   scheduleLabel,
   defaultSchedule,
@@ -1004,6 +1006,15 @@ export function ExitRulesEditor({
   );
 }
 
+/** N925: what a Last or Before the close check means, in one line. */
+function ScheduleNote({ schedule }: { schedule: Schedule }) {
+  if (schedule.bar === '1d') return null;
+  if (schedule.which === 'last') return <> {`Last: ${LAST_BAR_NOTE}.`}</>;
+  if (schedule.which === 'beforeClose')
+    return <> {`Before the close: ${beforeCloseNote(schedule.bar)}.`}</>;
+  return null;
+}
+
 /** The three Check Entry / Check Exit boxes (N227): which bar, its size, and the days. */
 function ScheduleBoxes({
   prefix,
@@ -1125,8 +1136,11 @@ export function ScheduleField({
           ? 'Each check filters and ranks the group again, then checks Enter when for each candidate. '
           : ''}
         &ldquo;Every&rdquo; checks as each bar of that size closes; 1st and 2nd check once that bar
-        after the open is in; Last checks at the close; Before the open checks one bar (at most an
-        hour) before 9:30, so orders go in at the open. Exit has its own Check Exit.
+        after the open is in; Last checks after the close, so its orders fill at the next open;
+        Before the close checks one bar before 4:00 PM (3:55 on 5-minute bars), so market orders
+        fill before the close; Before the open checks one bar (at most an hour) before 9:30, so
+        orders go in at the open. Exit has its own Check Exit.
+        <ScheduleNote schedule={value} />
       </p>
     </div>
   );
@@ -1168,6 +1182,15 @@ export function ExitScheduleField({
           ? ' (no feed serves 1- or 30-minute bars yet)'
           : ''}
         ; the ATR itself stays daily.
+        {picked && <ScheduleNote schedule={picked} />}
+        {picked?.which === 'beforeClose' && (
+          <>
+            {' '}
+            Days held counts the day the position opened: after a Before the close entry, the next
+            day&rsquo;s check reads 1, so &ldquo;days held = 1&rdquo; exits at the next day&rsquo;s
+            check.
+          </>
+        )}
       </p>
     </div>
   );

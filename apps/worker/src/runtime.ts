@@ -1840,6 +1840,12 @@ async function planPass(tx: Transaction, ctx: PassContext) {
   ): string | undefined => {
     const s = normalSchedule(schedule);
     if (s.which === 'beforeOpen') return dt > 0 ? scheduledPeriod(s, at, last, at) : undefined;
+    // Before the close (N925): once that bar is in on intraday rules, by the clock
+    // on daily ones; never after the close, so its orders go in the session.
+    if (s.which === 'beforeClose' && s.bar !== '1d') {
+      if (intraday && (dt <= 0 || !newBar)) return undefined;
+      return scheduledPeriod(s, at, last, intraday ? dt : at);
+    }
     if ((s.which === 'first' || s.which === 'second') && s.bar !== '1d') {
       if (dt <= 0 || (intraday && !newBar)) return undefined;
       return scheduledPeriod(s, at, last, intraday ? dt : at);

@@ -228,6 +228,7 @@ export function validateStrategy(
   checkAtrStops(def, add);
   checkExpectedMoveExits(def, add);
   checkTrailingStops(def, add);
+  checkBeforeClose(def, add);
   checkBacktest(ctx, add);
 
   // An options process, the Wheel among them (N403, ADR 0126, ADR 0127): the rules-form checks that don't apply are set
@@ -264,6 +265,39 @@ type Add = (
 ) => void;
 
 // ---------------------------------------------------------------------------
+
+/**
+ * Before the close (N925): an intraday check, so its orders fill in the session.
+ * Options and options processes fill on daily bars in back tests (N446, ADR
+ * 0123, ADR 0132), so a set that holds them would fill its legs at different
+ * times: refused rather than split silently.
+ */
+export const BEFORE_CLOSE_OPTIONS_MESSAGE =
+  'Before the close works for stock and ETF legs only: options back test on daily bars, so their legs would fill at the next open while the stock legs fill before the close. Pick another check time, or trade the options in their own strategy';
+
+function checkBeforeClose(def: StrategyDefinition, add: Add) {
+  for (const phase of ['entry', 'exit'] as const) {
+    const s = def[phase].schedule;
+    if (s?.which !== 'beforeClose') continue;
+    const label = phase === 'entry' ? 'Check Entry' : 'Check Exit';
+    if (s.bar === '1d')
+      add(
+        'error',
+        'before_close_needs_intraday',
+        `${label}: Before the close needs a bar size under a day (for example 5-minute, checked at 3:55 PM)`,
+        [phase, 'schedule'],
+      );
+    if (def.process)
+      add(
+        'error',
+        'before_close_process',
+        'An options process decides on daily bars: Before the close is for rules strategies on stocks and ETFs',
+        [phase, 'schedule'],
+      );
+    else if (hasOptionLegs(def) || hasOptionRules(def))
+      add('error', 'before_close_options', BEFORE_CLOSE_OPTIONS_MESSAGE, [phase, 'schedule']);
+  }
+}
 
 function checkUniqueIds(def: StrategyDefinition, add: Add) {
   const seen = new Set<string>();

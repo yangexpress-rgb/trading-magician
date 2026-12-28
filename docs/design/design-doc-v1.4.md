@@ -415,12 +415,14 @@ Entry and Exit each have a schedule (`entry.schedule`, `exit.schedule`), edited 
 
 | Box      | Choices                                                                                         |
 | -------- | ----------------------------------------------------------------------------------------------- |
-| Which    | Every bar, 1st bar, 2nd bar, Last bar, Before the open                                          |
+| Which    | Every bar, 1st bar, 2nd bar, Last bar, Before the open, Before the close                        |
 | Bar size | 1 minute, 5 minutes, 30 minutes, 1 hour, 1 day                                                  |
 | Days     | Every trading day, or the last trading day of each week, month, quarter or year (NYSE calendar) |
 
 - "Every 1-day bar" is once a day after the close; on daily bars 1st, 2nd and Last mean the same.
 - **Before the open** is meant to check one bar (at most an hour) before 09:30 in paper runs and at the prior close in back tests: same data, same fill at the open (Yong's reading of "before", 2026-11-11). **Known deviation (N227, not yet fixed):** the paper runtime has no upper bound on that window (`apps/worker/src/runtime.ts`, the `beforeOpen` branch fires whenever data exists), so a runtime that starts mid-session still fires the check that day. Back tests behave as designed. A code fix is owed (§25).
+- **Last bar** ends at the close, so it is checked after the close, in back tests and in paper alike, and its market orders fill at the next session's open. The builder and the schedule's words say so: "Last 5-minute bar (after the close)" (N925, ADR 0233).
+- **Before the close** (N925, ADR 0233) checks at the end of the bar that ends one bar before the close: 15:55 on 5-minute bars, 15:30 on 30-minute, 15:00 on hourly, and one bar before 13:00 on early-close days. It never checks at or after the close. Back tests fill its market orders at the next bar's open in the same session, with the run's slippage; paper sends them as soon as the check fires, so both fill before the close. Rules on daily bars read the day before's daily close at that time (today's daily bar is not complete yet). Days held counts the day a position opened, so after a Before-the-close entry the next day's check reads 1 and "days held = 1" exits then. Not on 1-day bars (`before_close_needs_intraday`), not with options legs or options rules (`before_close_options`: options back test on daily bars, so a set would fill its legs at different times), and not in an options process (`before_close_process`). State machines have no Check Entry and are unchanged.
 - Every bar of a size can be limited to calendar days (for example every hourly bar on month-end days).
 - Back tests check at the first run bar ending at least that long after the open and warn when the run steps on coarser bars; paper runs check when that bar is in, or by the clock when the rules read only daily bars (N226).
 - Picking 1st, 2nd or Last from "every bar the run steps on" or on daily bars sets the bar size to 5 minutes in one step. "Last" only times when Exit when is checked; it closes nothing by itself (N257; flatten is §8.6).
