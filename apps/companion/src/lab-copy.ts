@@ -21,12 +21,15 @@ import type { RunResult } from './python';
  * - A day only lab.bar has is never removed. A stock whose prices differ on more days than T1
  *   allows, other than by a re-adjustment, waits until it is named (`accept`), and nothing is copied
  *   when the other stocks' days together pass T1; a day of a vendor's correction can be named too.
+ * - A history that has ended is left to the store: the companion no longer downloads it (N935).
  * - A company only Pattern Lab's corrected member list names (N904) has all its bars from here: the
  *   Lab holds nothing to compare them with.
  * - Switched off, the bars and what rests on them go back to the kept values.
  */
 
 const BAR = '1d';
+/** Calendar days without a bar, up to the store's last day, after which a history has ended (N935). */
+const ENDED_DAYS = 10;
 
 export const LAB_COPY_SCHEMA = [
   // The store's bars as last laid out by `python -m lab.bars.copy_in`; filled again each time.
@@ -542,6 +545,27 @@ async function lastCopy(sql: postgres.Sql): Promise<LastCopy | null> {
     held: JSON.parse(row.held) as LastCopy['held'],
     counts: JSON.parse(row.counts) as CopyCounts,
   };
+}
+
+/**
+ * A history that ended before the last copied day is the store's alone (N935): a former member's, cut
+ * soon after it left. The feed adds nothing to it, and where the store has corrected its prices the
+ * feed's no longer fit, so the companion's download would bring the uncorrected history back until
+ * the next copy, and rank every day again twice. It counts as read instead. A stock that trades on
+ * is read as before, also one that has missed some days; should an ended one trade again, the store
+ * brings its days.
+ */
+export async function leaveEndedToStore(sql: postgres.Sql, expected: string): Promise<number> {
+  const last = await lastCopy(sql);
+  if (!last) return 0;
+  const left = await sql`
+    update lab.bar_state s set tried_for = ${expected}::date, settled_for = ${expected}::date
+     where s.bar_size = ${BAR} and s.status = 'ok'
+       and s.last_day < ${last.through}::date - ${ENDED_DAYS}::int
+       and (s.tried_for is distinct from ${expected}::date or s.settled_for is distinct from ${expected}::date)
+       and exists (select 1 from lab.bar_copy_in c where c.instrument_id = s.instrument_id)
+    returning 1`;
+  return left.count;
 }
 
 /** The copy's part of a lab pass; without a new night update it changes nothing. */
