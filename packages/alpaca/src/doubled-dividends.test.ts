@@ -2,7 +2,7 @@ import { isTradingDay } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
 import { DOUBLED_DIVIDENDS, doubledDividendsOf, undoubled } from './doubled-dividends';
 
-describe('dividends the feed takes off twice (N916)', () => {
+describe('dividends the feed takes off twice (N922)', () => {
   it('lists each ex-date of a stock once, in order, with a payment that is a part of the price', () => {
     const keys = DOUBLED_DIVIDENDS.map(([s, day]) => `${s} ${day}`);
     expect(new Set(keys).size).toBe(keys.length);

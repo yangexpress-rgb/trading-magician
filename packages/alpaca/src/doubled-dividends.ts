@@ -1,5 +1,5 @@
 /**
- * Dividends the price feed takes off twice (N916).
+ * Dividends the price feed takes off twice (N922).
  *
  * After a reverse split or a reorganisation the feed lists one payment under the old and the new
  * CUSIP, and now and then once as regular and once as special. Its dividend-adjusted prices then

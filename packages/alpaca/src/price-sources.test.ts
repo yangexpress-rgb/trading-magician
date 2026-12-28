@@ -352,7 +352,7 @@ describe('each company under its own symbol (N880)', () => {
     expect(asked[0]).toMatchObject({ symbols: 'SPY' });
   });
 
-  it('takes a stray print off a daily bar in every adjustment, and off nothing else (N915)', async () => {
+  it('takes a stray print off a daily bar in every adjustment, and off nothing else (N921)', async () => {
     const bars = (f: number) => [
       { t: '2024-06-07T04:00:00Z', o: 100 * f, h: 180 * f, l: 99 * f, c: 101 * f, v: 5 },
       { t: '2024-06-10T04:00:00Z', o: 100 * f, h: 180 * f, l: 60 * f, c: 101 * f, v: 5 },
@@ -385,7 +385,7 @@ describe('each company under its own symbol (N880)', () => {
     expect((await get({ asof: '2024-06-10' })).bars.XYZ![1]!.h).toBe(180);
   });
 
-  it('takes a dividend off once where the feed takes it off twice (N916)', async () => {
+  it('takes a dividend off once where the feed takes it off twice (N922)', async () => {
     const { ask, asked } = fake();
     const doubled = (symbol: string, part: number) =>
       symbol === 'TWO' ? [['TWO', '2020-03-02', part] as const] : undefined;

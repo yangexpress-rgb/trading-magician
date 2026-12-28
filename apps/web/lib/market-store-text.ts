@@ -127,7 +127,7 @@ const FALSE_KINDS = {
   jump: 'jump made by the adjusting',
 } as const;
 
-/** The last days' prices that Alpaca itself has wrong (N917). */
+/** The last days' prices that Alpaca itself has wrong (N923). */
 export function falsePricesCheckText(f: NonNullable<MarketStorePriceCheck['falsePrices']>): string {
   if (f.failed) return `Not finished: ${f.failed}`;
   return f.count === 0

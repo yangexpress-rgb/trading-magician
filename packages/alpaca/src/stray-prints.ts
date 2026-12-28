@@ -1,7 +1,7 @@
 import { asAlpacaRounds } from './price-adjustment';
 
 /**
- * Daily prices that no trade of the session made (N915).
+ * Daily prices that no trade of the session made (N921).
  *
  * Two faults of the price feed's daily bars, in every adjustment:
  * - A close that is a later trade instead of the closing auction. On the days of March 2020 with a

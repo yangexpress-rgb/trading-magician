@@ -186,7 +186,7 @@ import { scopeInstruments } from './universe';
  *   compare --false-prices [--symbols A,B] [--from D] [--to D]
  *                                  prices the feed itself has wrong: closes, highs and lows against the
  *                                  minutes and auctions, dividends taken off twice, jumps from the
- *                                  adjusting (N917); asks Alpaca nothing, reads only; also every night
+ *                                  adjusting (N923); asks Alpaca nothing, reads only; also every night
  *   compare --companies --export DIR [--from D]
  *                                  the own bars of the former members (N877), asked as of their
  *                                  last day, daily and by the minute, in files; stores nothing

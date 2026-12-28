@@ -160,7 +160,7 @@ export const MarketStorePriceCheck = z.object({
     })
     .optional(),
   /**
-   * Prices the feed itself has wrong (N917): the last days' bars against their minutes, auctions and
+   * Prices the feed itself has wrong (N923): the last days' bars against their minutes, auctions and
    * dividends. They raise no alert. Absent from a store that does not check it.
    */
   falsePrices: z

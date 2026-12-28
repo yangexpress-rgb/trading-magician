@@ -22,7 +22,7 @@ import type { AlpacaBar } from './types';
  * and the company's own adjustment (`ownAdjustment`), rounded as Alpaca rounds.
  *
  * Two faults of the feed inside one company's days are corrected here as well: daily highs, lows and
- * closes from a trade outside the session (N915), and dividends taken off twice (N916).
+ * closes from a trade outside the session (N921), and dividends taken off twice (N922).
  */
 
 type Query = Record<string, string | number | boolean | undefined>;

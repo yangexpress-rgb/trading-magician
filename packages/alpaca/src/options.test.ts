@@ -76,7 +76,7 @@ describe('first 30 minutes of option trades (N664)', () => {
   });
 });
 
-describe('a ticker another company had before (N918)', () => {
+describe('a ticker another company had before (N924)', () => {
   const days = { expirationGte: '2024-09-01', expirationLte: '2025-12-31' };
   it('gives Paramount its own contracts and the present PARA only later ones', () => {
     expect(ownContracts({ underlying: 'PARA.2025', ...days, strikeGte: 5 })).toEqual({

@@ -392,7 +392,7 @@ export async function indexDays(
         const s = stays[k] as Stay;
         const mine = s.instrumentId === null ? new Map() : await barsOf(s.instrumentId);
         const days = tradingDays(s.from, s.to);
-        // Asked as of a day, Alpaca's bars still hold the stray prints the store takes off (N915).
+        // Asked as of a day, Alpaca's bars still hold the stray prints the store takes off (N921).
         const served = (m: Map<string, Bar>) => {
           const name = s.heldAs;
           return name === null

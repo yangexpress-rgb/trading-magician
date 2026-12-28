@@ -13,7 +13,7 @@ const url = process.env.TEST_DATABASE_URL;
 const server = url ? serverFromUrl(url) : null;
 const DB = `tm_market_store_false_prices_${process.pid}`;
 
-describe('one day’s prices (N917)', () => {
+describe('one day’s prices (N923)', () => {
   const day = { o: 100, h: 103, l: 98, c: 101, print: 101, last: 101.1, top: 103, bottom: 98 };
   it('passes a day whose prices the minutes and the auction bear out', () => {
     expect(falseOn({ ...day, minutes: 390 })).toEqual([]);
@@ -34,7 +34,7 @@ describe('one day’s prices (N917)', () => {
   });
 });
 
-describe('a payment taken off more than once (N917)', () => {
+describe('a payment taken off more than once (N923)', () => {
   it('names Viper’s two payments listed twice each, and not once they are taken off once', () => {
     const parts = [0.008358, 0.008024];
     expect(paidAgain({ each: parts, again: parts, step: 0.967769 })).toBeCloseTo(0.016382, 6);
@@ -47,7 +47,7 @@ describe('a payment taken off more than once (N917)', () => {
   });
 });
 
-describe.skipIf(!server)('the store’s own prices (N917)', () => {
+describe.skipIf(!server)('the store’s own prices (N923)', () => {
   let sql: Sql;
   beforeAll(async () => {
     await ensureDatabase(server!, DB);

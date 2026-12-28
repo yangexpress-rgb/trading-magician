@@ -982,7 +982,7 @@ async function nightlyPrices(
   }
 }
 
-/** The last days' prices that cannot be true (N917). Null while the store holds no minute bars. */
+/** The last days' prices that cannot be true (N923). Null while the store holds no minute bars. */
 async function nightlyFalsePrices(
   ctx: RunContext,
   to: string,

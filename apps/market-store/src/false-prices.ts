@@ -5,10 +5,10 @@ import { jumps } from './jumps';
 import { earlyCloses, monthsOf } from './minute-days';
 
 /**
- * Prices the feed itself has wrong (N917): `compare --false-prices`, and every night over the last
+ * Prices the feed itself has wrong (N923): `compare --false-prices`, and every night over the last
  * days. The other checks ask whether the store holds what Alpaca serves; this one asks whether it can
  * be true, from the store's own minute bars, auctions and dividends. The kinds are the ones the check
- * of all stored prices on 2026-12-27 found (N915, N916, N905). It asks nobody and changes nothing: a
+ * of all stored prices on 2026-12-27 found (N921, N922, N905). It asks nobody and changes nothing: a
  * new case goes into the lists of @tm/alpaca by hand, for the app and the store alike.
  */
 

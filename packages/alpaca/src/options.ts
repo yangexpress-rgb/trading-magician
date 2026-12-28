@@ -77,7 +77,7 @@ const formerOf = PRICE_SOURCES.flatMap((s) => {
 /**
  * Alpaca lists contracts by ticker, so PARA's of 2024 are Paramount's, beside the stock price of the
  * company that has the ticker now. A former company's contracts end with its last day, and the
- * present one's begin after it (N918). Null when the days asked for hold none of the company's.
+ * present one's begin after it (N924). Null when the days asked for hold none of the company's.
  */
 export function ownContracts(query: ContractQuery): ContractQuery | null {
   const former = formerOf.find((f) => f.symbol === query.underlying);

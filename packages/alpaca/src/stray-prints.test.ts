@@ -10,7 +10,7 @@ import {
 
 const cents = (x: number) => Math.round(x * 100) / 100;
 
-describe('daily prices no trade of the session made (N915)', () => {
+describe('daily prices no trade of the session made (N921)', () => {
   it('lists each price of a trading day once, by symbol and day, a close from 1% off', () => {
     const keys = STRAY_PRINTS.map(([s, d, side]) => `${s} ${d} ${side}`);
     expect(new Set(keys).size).toBe(keys.length);
@@ -56,7 +56,7 @@ describe('daily prices no trade of the session made (N915)', () => {
   });
 });
 
-describe('one raw bar as served (N917)', () => {
+describe('one raw bar as served (N923)', () => {
   it('takes a listed day’s stray close off and leaves every other bar alone', () => {
     const bar = { o: 100, h: 110, l: 95, c: 104.4589, v: 5 };
     expect(correctedDay('ADS', '2020-03-09', bar)).toMatchObject({ c: 100, v: 5 });

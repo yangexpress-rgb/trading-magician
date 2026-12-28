@@ -68,7 +68,7 @@ describe('Market data store words (N816)', () => {
     ]);
   });
 
-  it('names prices Alpaca itself has wrong (N917)', () => {
+  it('names prices Alpaca itself has wrong (N923)', () => {
     const close = { symbol: 'NFX', day: '2026-12-21', kind: 'close', off: 1.031, member: false };
     const paid = { symbol: 'TDG', day: '2025-09-02', kind: 'dividend', off: 0.0643, member: true };
     const list = { from: '2026-12-10', to: '2026-12-24', count: 1, failed: null };
