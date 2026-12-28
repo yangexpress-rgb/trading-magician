@@ -760,7 +760,7 @@ function PositionFields({
       )}
       <p className="col-span-full text-xs text-ink-muted">
         {expr.field === 'days_held'
-          ? 'Trading days since Entry first filled, counting that day. "Is greater than or equal to 5" exits after five closes held: a holding-period exit.'
+          ? 'Trading days since Entry first filled, counting that day from its open: a check during a session counts it, a check before the open does not. "Is greater than or equal to 5" exits on the fifth session held: a holding-period exit.'
           : expr.field === 'minutes_held'
             ? 'Whole minutes since Entry first filled, at the end of the bar being checked. "Is greater than or equal to 30" exits 30 minutes after the fill: an intraday time stop.'
             : expr.field === 'atrs_below_entry'

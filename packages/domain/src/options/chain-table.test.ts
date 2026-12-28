@@ -6,6 +6,7 @@ import {
   chainStrikeWindow,
   defaultChainStrikeWindow,
   expiryLabel,
+  noOpenInterestNote,
 } from './chain-table';
 import type { LiveChainSide } from './live';
 import { bsmPrice } from './pricing';
@@ -195,5 +196,57 @@ describe('the chain layout (N722)', () => {
     expect(asChainLayout('standard')).toBe('standard');
     expect(asChainLayout('sideways')).toBe('standard');
     expect(asChainLayout(undefined)).toBe('standard');
+  });
+});
+
+/** N930: the plain line above the table when no strike on the expiry has open interest. */
+describe('the no-open-interest line', () => {
+  const side = (o: Partial<LiveChainSide>): LiveChainSide => ({
+    iv: null,
+    delta: null,
+    gamma: null,
+    openInterest: null,
+    volume: null,
+    bid: null,
+    ask: null,
+    spreadPct: null,
+    ...o,
+  });
+  const row = (strike: number, call: LiveChainSide | null, put: LiveChainSide | null) => ({
+    strike,
+    call,
+    put,
+    callGex: null,
+    putGex: null,
+  });
+
+  it('says so, with the quoted count, when every contract has none or zero', () => {
+    const note = noOpenInterestNote({
+      strikes: [
+        row(60, side({ bid: 1.2, ask: 1.3 }), side({ openInterest: 0 })),
+        row(61, side({}), side({ bid: 0.1, ask: 0.9 })),
+      ],
+    });
+    expect(note).toMatch(/^No strike on this expiry has any open interest yet\./);
+    expect(note).toMatch(/1 of 4 contracts here have a usable quote right now\.$/);
+  });
+
+  it('stays silent when any contract has open interest, or the expiry is empty', () => {
+    expect(
+      noOpenInterestNote({ strikes: [row(60, side({ openInterest: 3 }), side({}))] }),
+    ).toBeNull();
+    expect(noOpenInterestNote({ strikes: [] })).toBeNull();
+  });
+
+  it('leaves out the quote count on a chain saved before quotes were kept', () => {
+    const old: LiveChainSide = {
+      iv: null,
+      delta: null,
+      gamma: null,
+      openInterest: null,
+      volume: null,
+    };
+    const note = noOpenInterestNote({ strikes: [row(60, old, null)] });
+    expect(note).not.toMatch(/usable quote/);
   });
 });

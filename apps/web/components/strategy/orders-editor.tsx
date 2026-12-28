@@ -23,6 +23,7 @@ import {
   pctOfCapital,
 } from '@tm/domain';
 import { Alert } from '@tm/ui';
+import { HintedCheck } from '@/components/hinted-check';
 import { useState } from 'react';
 import {
   describeTiming,
@@ -763,7 +764,7 @@ export function OptionLegFields({
                   ? {
                       right: 'call',
                       strikeRule: { type: 'atm' },
-                      expiryRule: { targetDte: 30, minDte: 7 },
+                      expiryRule: { targetDte: 30, minDte: 7, skipNoOpenInterest: true },
                     }
                   : undefined,
               )
@@ -877,6 +878,34 @@ export function OptionLegFields({
             }
           />
         </div>
+      )}
+      {o && (
+        <HintedCheck
+          className="text-sm"
+          control={
+            <input
+              id={idOf('option-skip-no-oi')}
+              type="checkbox"
+              className="mt-1"
+              checked={!!o.expiryRule.skipNoOpenInterest}
+              onChange={(e) =>
+                onChange({
+                  ...o,
+                  expiryRule: { ...o.expiryRule, skipNoOpenInterest: e.target.checked },
+                })
+              }
+            />
+          }
+          hint={
+            <span className="text-xs text-ink-muted">
+              A newly listed expiry has no open interest and often no bid. With this on, the nearest
+              expiry that has some is used instead, still at least the minimum days out. Back tests
+              skip an expiry none of whose contracts traded before the decision day.
+            </span>
+          }
+        >
+          Skip an expiry with no open interest yet
+        </HintedCheck>
       )}
       {o && !fixedRight && (
         <p className="text-xs text-ink-muted">

@@ -1,4 +1,5 @@
 import {
+  accountPositions,
   applyBrokerUpdates,
   idempotencyKey,
   markOrderSubmitted,
@@ -74,6 +75,11 @@ export async function settleAssignedOptions(tx: Transaction, ctx: Ctx): Promise<
     throw e;
   }
   const state = optionsState(work);
+  // What every run on the account holds by the app's fills (N933): the broker
+  // keeps one position per symbol per account, so on an account where stock
+  // runs trade the same stock, only shares beyond all the runs' books are an
+  // assignment's.
+  const app = await accountPositions(tx, work.accountId);
   // Shares already explained this pass, by underlying.
   const explained = new Map<string, Decimal>();
   let settled = 0;
@@ -83,15 +89,16 @@ export async function settleAssignedOptions(tx: Transaction, ctx: Ctx): Promise<
     const underlying = option ? work.instruments.get(option.underlyingId) : undefined;
     if (!ref || !option || !underlying) continue;
     const book = work.book.positions.get(id) ?? ZERO;
+    const onAccount = app.get(id) ?? ZERO;
     const atBroker = brokerQuantity(held, id, ref.symbol);
-    // Fewer contracts short at the broker than the run holds: some were assigned.
-    if (!book.lt(0) || !atBroker.gt(book)) continue;
-    const contracts = Decimal.min(atBroker.minus(book), quantity.abs());
+    // Fewer contracts short at the broker than the account's runs hold: some were assigned.
+    if (!book.lt(0) || !atBroker.gt(onAccount)) continue;
+    const contracts = Decimal.min(atBroker.minus(onAccount), quantity.abs());
     if (!contracts.isInteger() || contracts.lte(0)) continue;
     const shares = contracts.times(ref.multiplier ?? '100');
     const call = option.right === 'call';
-    // Shares the broker holds that the run's book doesn't, net of any explained already.
-    const bookShares = work.book.positions.get(option.underlyingId) ?? ZERO;
+    // Shares the broker holds that no run's book does, net of any explained already.
+    const bookShares = app.get(option.underlyingId) ?? ZERO;
     const brokerShares = brokerQuantity(held, option.underlyingId, underlying.symbol);
     const unexplained = brokerShares
       .minus(bookShares)
