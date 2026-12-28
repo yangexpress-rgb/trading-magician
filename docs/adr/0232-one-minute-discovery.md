@@ -19,3 +19,13 @@ The store holds 1-minute bars for every stock from 2016. Every stock on 1-minute
 
 - Every stock on 1-minute bars. That would need an engine that reads a year at a time, which is option 2 of the options document.
 - Keeping the tables up to date each night, and the lockbox for 1-minute candidates.
+
+## Amendment 2026-12-28: missing minutes are carried
+
+The Studio's 2024 trial found that the store's 1-minute bars leave out minutes with no round-lot
+trade: 8,422 of 25,234 full stock-days had fewer than 390 bars, and BKNG averaged 150 a day.
+Features and labels count bars, so for such a stock "N bars back" meant N trades back. The build
+now fills each minute after the day's first trade that has no bar with the bar before's close
+(open, high, low and close) and no volume, up to the session's close. Minutes before the day's
+first trade stay out, since filling them would need a later price. Hourly and 5-minute bars are
+unchanged.

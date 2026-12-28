@@ -251,6 +251,68 @@ export function minutesIn(day: string): number {
   return Math.round((Date.parse(s.close) - Date.parse(s.open)) / 60_000);
 }
 
+/**
+ * Fills the minutes inside a day that had no round-lot trade (pure). The store's 1-minute bars
+ * leave out odd lots, so a high-priced stock misses many minutes (BKNG about 150 of 390 a day in
+ * 2024); without a fill, "N bars back" would reach N trades back, not N minutes. A minute after
+ * the day's first trade with no bar of its own takes the bar before's close as its open, high,
+ * low and close, with no volume. Minutes before the day's first trade stay out: filling them
+ * would need a later price.
+ */
+export function fillMinutes(rows: readonly HourlyRow[]): HourlyRow[] {
+  const out: HourlyRow[] = [];
+  for (const r of rows) {
+    const prev = out.at(-1);
+    if (prev && prev.day === r.day) {
+      const t0 = Date.parse(prev.ts);
+      for (let slot = prev.slot + 1; slot < r.slot; slot++) {
+        out.push({
+          ts: new Date(t0 + (slot - prev.slot) * 60_000).toISOString(),
+          day: r.day,
+          slot,
+          open: prev.close,
+          high: prev.close,
+          low: prev.close,
+          close: prev.close,
+          volume: 0,
+          closeRaw: prev.closeRaw,
+          volumeRaw: 0,
+        });
+      }
+    }
+    out.push(r);
+  }
+  return out;
+}
+
+/**
+ * The minutes after the day's last trade up to the close (pure), carried as in `fillMinutes`, so
+ * that every day after its first trade holds its session's minutes.
+ */
+export function fillMinutesToClose(rows: readonly HourlyRow[], barsIn: (day: string) => number) {
+  const out: HourlyRow[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] as HourlyRow;
+    out.push(r);
+    const next = rows[i + 1];
+    if (next && next.day === r.day) continue;
+    const t0 = Date.parse(r.ts);
+    for (let slot = r.slot + 1; slot < barsIn(r.day); slot++) {
+      out.push({
+        ...r,
+        ts: new Date(t0 + (slot - r.slot) * 60_000).toISOString(),
+        slot,
+        open: r.close,
+        high: r.close,
+        low: r.close,
+        volume: 0,
+        volumeRaw: 0,
+      });
+    }
+  }
+  return out;
+}
+
 export const ONE_MINUTE_BARS: IntradayBar = {
   period: '1m',
   words: '1-minute',
@@ -496,7 +558,9 @@ async function buildOne(
   };
   const raw =
     bar.period === '1m' ? await storeMinutes(store, request) : await storeBars(store, request);
-  const rows = scaleHours(raw, factors, bar);
+  const scaled = scaleHours(raw, factors, bar);
+  // Missing 1-minute bars are minutes with no round-lot trade: carried (N916).
+  const rows = bar.period === '1m' ? fillMinutesToClose(fillMinutes(scaled), bar.barsIn) : scaled;
   const check = checkDays(t.symbol, rows, closes, bar);
   result.check.days += check.days;
   result.check.matched += check.matched;
