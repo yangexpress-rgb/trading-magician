@@ -57,7 +57,7 @@ const data = (loaded: boolean): OptionsBacktestData => ({
       .filter((c) => loaded || c.expiry === OLD)
       .map((c) => [c.symbol, [bar(c.expiry === NEW ? DAY : addDays(DAY, -7))]]),
   ),
-  slippagePct: new Decimal(0),
+  slippagePct: '0',
 });
 const underlying = { symbol: 'ZZZ', price: new Decimal(100) };
 
