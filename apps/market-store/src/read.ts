@@ -27,7 +27,7 @@ import {
 import { lastFinalDay, lastTradingDayOnOrBefore } from './coverage';
 import { currentStoreVersion, type Sql } from './db';
 import { dayStart, firstDailyDays } from './earlier-share';
-import { multipliers, type EventFactors } from './factors';
+import { feedDay, multipliers, type EventFactors } from './factors';
 import {
   aggregateBars,
   missingIntraday,
@@ -352,7 +352,7 @@ export async function tickerEvents(sql: Sql, owners: TickerOwners, holders: read
 
 export interface StoreReadOptions {
   rounding: Rounding;
-  /** The day actions count up to (an ex-date after it is not applied yet). Default: today in New York. */
+  /** The day actions count up to (an ex-date after it is not applied yet). Default: today, on the feed's date (N926). */
   now?: () => Date;
   /**
    * Where 5-minute bars come from (N818): built from the stored 1-minute bars
@@ -410,6 +410,7 @@ export function storeTransport(
       throw new AlpacaRequestError(422, undefined, 'start and end must be RFC 3339 times');
     }
     const asOf = nyDate(now());
+    const actionsTo = feedDay(now());
     const resolved = await resolveSymbols(sql, symbols, asOf);
     const ids = [...new Set([...resolved.values()].map((r) => r.instrumentId))];
     const owners = await tickerOwners(sql, ids);
@@ -475,7 +476,7 @@ export function storeTransport(
         rows = buckets.slice(0, remaining);
         more = more || buckets.length > remaining;
         if (mine.length && options.rounding.roundVolume)
-          shares = minuteShares(read, size, splitOn(mine, asOf));
+          shares = minuteShares(read, size, splitOn(mine, actionsTo));
       } else {
         const first = i === cursor.i && cursor.ts !== undefined ? cursor.ts : begin;
         const inclusive = !(i === cursor.i && cursor.ts !== undefined);
@@ -494,7 +495,7 @@ export function storeTransport(
       if (rows.length) {
         const stored = rows.map(toStoredBar);
         // N843: Railway reads Alpaca's own adjusted bars, so these are rounded as Alpaca rounds.
-        const bars = adjustBars(stored, mine, adjustment, asOf, {
+        const bars = adjustBars(stored, mine, adjustment, actionsTo, {
           ...options.rounding,
           ...(options.unrounded ? { priceDecimals: null } : {}),
           asAlpaca: !options.unrounded,
@@ -535,6 +536,7 @@ export function storeTransport(
     const start = Date.parse(String(query.start));
     const end = query.end ? Date.parse(String(query.end)) : now().getTime();
     const asOf = nyDate(now());
+    const actionsTo = feedDay(now());
     const resolved = await resolveSymbols(sql, symbols, asOf);
     const ids = [...new Set([...resolved.values()].map((r) => r.instrumentId))];
     const unread = await unreadDaily(sql, ids);
@@ -629,7 +631,7 @@ export function storeTransport(
         list,
         events.get(r.instrumentId) ?? [],
         adjustment,
-        asOf,
+        actionsTo,
         options.rounding,
       );
     }

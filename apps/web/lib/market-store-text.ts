@@ -104,7 +104,11 @@ export function fiveMinuteCheckText(p: MarketStorePriceCheck): string {
 export function differenceText(d: MarketStorePriceDifference): string {
   const size = d.series === '5m' ? '5-minute bars' : 'daily bars';
   const how = d.adjustment === 'all' ? 'split and dividend adjusted' : 'split-adjusted';
-  return `${d.symbol} · ${size}, ${how}: ${count(d.bars)} ${d.bars === 1 ? 'bar' : 'bars'}, the first on ${d.first.slice(0, 10)}`;
+  return `${d.symbol} · ${size}, ${how}: ${count(d.bars)} ${d.bars === 1 ? 'bar' : 'bars'}, the first on ${d.first.slice(0, 10)}${
+    d.cause
+      ? `. Alpaca re-adjusted it for a ${d.cause.event} on ${d.cause.day}; the store follows with its next update`
+      : ''
+  }`;
 }
 
 /** "PARA, a member 2022-02-17 to 2025-08-06: 869 days with another company's bars or none" (N879) */
@@ -117,6 +121,30 @@ export function membersCheckText(m: NonNullable<MarketStorePriceCheck['members']
   if (m.failed) return `Not finished: ${m.failed}`;
   const off = m.differing.length + m.known.length;
   return `${count(m.stays - off)} of ${count(m.stays)} stays in the S&P 500 and the Nasdaq-100 since 2016 hold the right company’s bars`;
+}
+
+const FALSE_KINDS = {
+  close: 'close off the exchange’s closing price',
+  high: 'high above every trade of the day',
+  low: 'low below every trade of the day',
+  dividend: 'dividend taken off twice',
+  jump: 'jump made by the adjusting',
+} as const;
+
+/** The last days' prices that Alpaca itself has wrong (N923). */
+export function falsePricesCheckText(f: NonNullable<MarketStorePriceCheck['falsePrices']>): string {
+  if (f.failed) return `Not finished: ${f.failed}`;
+  return f.count === 0
+    ? `None from ${f.from} to ${f.to}`
+    : `${count(f.count)} from ${f.from} to ${f.to}, to be corrected by hand`;
+}
+
+/** "NFX on 2026-12-21: close off the exchange’s closing price by 3.1%" */
+export function falsePriceText(
+  f: NonNullable<MarketStorePriceCheck['falsePrices']>['found'][number],
+): string {
+  const by = f.kind === 'dividend' ? f.off : Math.abs(f.off - 1);
+  return `${f.symbol} on ${f.day}: ${FALSE_KINDS[f.kind]}${f.kind === 'dividend' ? ',' : ' by'} ${(by * 100).toFixed(1)}%${f.member ? ' (index member)' : ''}`;
 }
 
 /** What differs for a known reason and raises no alert, one line each (N865). */

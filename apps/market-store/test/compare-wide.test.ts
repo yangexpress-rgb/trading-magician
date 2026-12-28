@@ -9,9 +9,13 @@ import {
   mismatchText,
   offCsv,
   offText,
+  nightlyPriceCheck,
+  readjustedFor,
   runWide,
   summarise,
   tonights,
+  type Mismatch,
+  type StockOff,
 } from '../src/compare-wide';
 import {
   daysCsv,
@@ -24,7 +28,7 @@ import {
 import { FORMER_MEMBERS, memberBars } from '../src/companies';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { indexDays, indexDaysClean, membersReport } from '../src/index-days';
-import { lastPriceCheck } from '../src/report';
+import { lastPriceCheck, recentWithin } from '../src/report';
 import {
   ACTIVITY_EVERY_MS,
   backfillDaily,
@@ -43,6 +47,54 @@ import type { IntradayVendor, MarketDataVendor, VendorAction } from '../src/vend
 const url = process.env.TEST_DATABASE_URL;
 const server = url ? serverFromUrl(url) : null;
 const DB = `tm_market_store_wide_${process.pid}`;
+
+describe('why a stock differs (N929)', () => {
+  const days = Array.from({ length: 40 }, (_, k) =>
+    new Date(Date.UTC(2026, 9, 1 + k, 4)).toISOString(),
+  );
+  const event = { symbol: 'MO', day: '2026-12-28', event: 'dividend', factor: 0.985663 };
+  const off = (list: readonly Mismatch[]) =>
+    readjustedFor(list, { off: [{ symbol: 'MO', bars: 80 } as StockOff] }, [event]);
+  const step = (by: (k: number) => number): Mismatch[] =>
+    days.map((t, k) => ({
+      symbol: 'MO',
+      series: '1d',
+      adjustment: 'all',
+      t,
+      field: 'c',
+      store: 60 + k,
+      alpaca: Math.round((60 + k) * by(k) * 100) / 100,
+    }));
+
+  it('names the dividend when the whole history moved by its own factor', () => {
+    expect(off(step(() => 0.985663)).get('MO')).toEqual({
+      kind: 'readjusted',
+      event: 'dividend',
+      day: '2026-12-28',
+    });
+  });
+
+  it('leaves the cause open when anything else is off', () => {
+    // An older correction lost under the same dividend: SKYD, GE and CSR on Dec 27.
+    expect(off(step((k) => (k < 10 ? 0.985663 * 1.02 : 0.985663))).size).toBe(0);
+    // Another step than the dividend's.
+    expect(off(step(() => 0.95)).size).toBe(0);
+    // Only part of the history.
+    expect(off(step(() => 0.985663).slice(0, 20)).size).toBe(0);
+    // A volume too, or a split-adjusted price.
+    const [first, ...rest] = step(() => 0.985663);
+    expect(off([{ ...first!, field: 'v', alpaca: 1, store: 2 }, ...rest]).size).toBe(0);
+    expect(off([{ ...first!, adjustment: 'split' }, ...rest]).size).toBe(0);
+    // No event at all.
+    expect(
+      readjustedFor(
+        step(() => 0.985663),
+        { off: [] },
+        [],
+      ).size,
+    ).toBe(0);
+  });
+});
 
 describe('which bars and stocks a check takes', () => {
   it('goes through a list in turn, and round again', () => {
@@ -602,6 +654,77 @@ describe.skipIf(!server)('checked against Alpaca on Postgres (N849, N850)', () =
     fault = null;
     await updateNightly(ctx());
     expect(sent.at(-1)!.prices).toMatchObject({ differing: 0, differences: [], failed: null });
+  });
+
+  it('ends a difference with a repair, and keeps the night’s own time (N929)', async () => {
+    dailyFault = { symbol: 'MID', by: 5 };
+    await updateNightly(ctx());
+    const night = sent.at(-1)!.prices!;
+    expect(night.differing).toBeGreaterThan(0);
+    dailyFault = null;
+    now = new Date(now.getTime() + 3_600_000);
+    await backfillDaily(ctx(), {});
+    const repaired = sent.at(-1)!.prices!;
+    expect(repaired).toMatchObject({
+      checkedAt: night.checkedAt,
+      recheckedAt: now.toISOString(),
+      differing: 0,
+      differences: [],
+      known: { tolerance: { passed: true } },
+      fiveMinute: night.fiveMinute,
+      members: night.members,
+      failed: null,
+    });
+    // The drift note counts nights, not repairs.
+    expect(await recentWithin(sql, 100)).toHaveLength(
+      Number(
+        (
+          await sql`SELECT count(*) AS n FROM store.store_version
+                     WHERE kind = 'update' AND status = 'done' AND detail ? 'prices'`
+        )[0]!.n,
+      ),
+    );
+  });
+
+  it('says so when Alpaca counted a dividend the store still waits with (N929)', async () => {
+    // Alpaca's bars of MID, dividends included, already carry a dividend of the day after `now`.
+    const day = new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10);
+    const rolledBack = new Error('rolled back');
+    const run = sql.begin(async (tx) => {
+      const own = tx as unknown as Sql;
+      await own`INSERT INTO store.factor_set (instrument_id, set_no, digest, is_current, vendor, feed, fetched_at,
+                       batch_id)
+                SELECT i.instrument_id, 99, 'test',
+                       NOT EXISTS (SELECT 1 FROM store.factor_set s
+                                    WHERE s.instrument_id = i.instrument_id AND s.is_current),
+                       'alpaca', 'sip', now(), (SELECT batch_id FROM store.fetch_batch LIMIT 1)
+                  FROM store.instrument i WHERE i.symbol = 'MID'`;
+      await own`INSERT INTO store.factor (instrument_id, set_no, ex_date, split_ratio, dividend_factor,
+                       spinoff_factor, cum_split, cum_all, status, action_ids, vendor, feed,
+                       fetched_at, batch_id)
+                SELECT s.instrument_id, s.set_no, ${day}::date, 1, 0.98, 1, 1, 1, 'pending',
+                       '{}', 'alpaca', 'sip', now(), (SELECT batch_id FROM store.fetch_batch LIMIT 1)
+                  FROM store.factor_set s JOIN store.instrument i USING (instrument_id)
+                 WHERE i.symbol = 'MID' AND s.is_current`;
+      await own`UPDATE store.bar_1d_adj b
+                   SET o = o * 0.98, h = h * 0.98, l = l * 0.98, c = c * 0.98
+                  FROM store.instrument i
+                 WHERE i.instrument_id = b.instrument_id AND i.symbol = 'MID'
+                   AND b.adjustment = 'all'`;
+      const r = await nightlyPriceCheck(own, null, await scopeInstruments(own), {
+        now,
+        asOf: now.toISOString().slice(0, 10),
+        to: '2024-06-14',
+        read: { rounding: { priceDecimals: null, roundVolume: true } },
+        previous: null,
+      });
+      expect(r.check.differing).toBeGreaterThan(5);
+      expect(r.check.differences.map((d) => [d.symbol, d.cause])).toEqual([
+        ['MID', { kind: 'readjusted', event: 'dividend', day }],
+      ]);
+      throw rolledBack;
+    });
+    await expect(run).rejects.toBe(rolledBack);
   });
 
   it('counts a price on a half apart, and raises nothing for it (N865)', async () => {

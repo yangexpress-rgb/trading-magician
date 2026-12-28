@@ -350,7 +350,9 @@ describe.skipIf(isRoot)('ML on the Local Companion (ADR 0117)', () => {
     expect(fetchKinds).toContain('pattern_members');
     // Its coverage report goes up for the Patterns page, at most once an hour (N499).
     const coverage = pushes.filter((p) => p.kind === 'factor_coverage_report');
-    expect(coverage).toHaveLength(1);
+    expect(coverage.length).toBeGreaterThan(0);
+    // Once a clock hour: a second one only where these tests ran across the full hour.
+    expect(new Set(coverage.map((p) => p.clientKey)).size).toBe(coverage.length);
     expect(coverage[0]!.clientKey).toMatch(/^coverage:\d{4}-\d{2}-\d{2}T\d{2}$/);
     expect(coverage[0]!.payload).toMatchObject({ report: { instruments: 2 } });
   });

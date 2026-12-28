@@ -95,8 +95,38 @@ export const MarketStorePriceDifference = z.object({
   bars: z.number().int().min(1),
   /** The first bar that differs. */
   first: z.iso.datetime({ offset: true }),
+  /**
+   * Why, when it is known (N929): Alpaca re-adjusted the stock's whole history for this event and
+   * the store has not counted it yet. Absent when the cause is not known.
+   */
+  cause: z.object({ kind: z.literal('readjusted'), event: text(60).min(1), day }).optional(),
 });
 export type MarketStorePriceDifference = z.infer<typeof MarketStorePriceDifference>;
+
+/**
+ * What differs in plain words (N929): the stocks Alpaca re-adjusted for an event the store counts
+ * with its next update, by event, and the others by name. Null when nothing differs.
+ */
+export function differencesInWords(
+  differences: readonly MarketStorePriceDifference[],
+): string | null {
+  const groups = new Map<string, Set<string>>();
+  const unknown = new Set<string>();
+  for (const d of differences)
+    if (d.cause) {
+      const key = `${d.cause.event} on ${d.cause.day}`;
+      groups.set(key, (groups.get(key) ?? new Set()).add(d.symbol));
+    } else unknown.add(d.symbol);
+  const names = (s: ReadonlySet<string>) =>
+    [...s].slice(0, 10).join(', ') + (s.size > 10 ? ` and ${s.size - 10} more` : '');
+  const stocks = (s: ReadonlySet<string>) => `${s.size} ${s.size === 1 ? 'stock' : 'stocks'}`;
+  const known = [...groups].map(
+    ([event, s]) =>
+      `Alpaca re-adjusted ${stocks(s)} for a ${event}; the store follows with its next update: ${names(s)}.`,
+  );
+  if (unknown.size) known.push(`Cause not known yet for ${stocks(unknown)}: ${names(unknown)}.`);
+  return known.length ? known.join(' ') : null;
+}
 
 /** A member's stay in an index whose stored bars are not the ones of the company it was (N879). */
 export const MarketStoreMemberStay = z.object({
@@ -114,7 +144,10 @@ export type MarketStoreMemberStay = z.infer<typeof MarketStoreMemberStay>;
  * every night: how many bars it compared, how many differ and which stocks they belong to.
  */
 export const MarketStorePriceCheck = z.object({
+  /** When a nightly update made it: the app's sign that the night's update finished (N892). */
   checkedAt: z.iso.datetime({ offset: true }),
+  /** When a repair of the daily bars checked them again since (N929); the rest is the night's. */
+  recheckedAt: z.iso.datetime({ offset: true }).optional(),
   daily: MarketStorePriceCount,
   /** Null while the store holds no 1-minute history, or when Alpaca could not be asked. */
   fiveMinute: MarketStorePriceCount.nullable(),
@@ -156,6 +189,31 @@ export const MarketStorePriceCheck = z.object({
       differing: z.array(MarketStoreMemberStay).max(MARKET_STORE_DIFFERENCES_MAX),
       /** Stays looked into: they raise no alert, and each says why. */
       known: z.array(MarketStoreMemberStay.extend({ why: text(200) })).max(60),
+      failed: text(300).nullable(),
+    })
+    .optional(),
+  /**
+   * Prices the feed itself has wrong (N923): the last days' bars against their minutes, auctions and
+   * dividends. They raise no alert. Absent from a store that does not check it.
+   */
+  falsePrices: z
+    .object({
+      from: day,
+      to: day,
+      count: z.number().int().min(0),
+      found: z
+        .array(
+          z.object({
+            symbol: text(40).min(1),
+            day,
+            kind: z.enum(['close', 'high', 'low', 'dividend', 'jump']),
+            /** How many times off the price is; for a dividend, the payment as a part of the price. */
+            off: z.number(),
+            /** In an index on that day. */
+            member: z.boolean(),
+          }),
+        )
+        .max(100),
       failed: text(300).nullable(),
     })
     .optional(),

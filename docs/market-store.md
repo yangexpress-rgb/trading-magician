@@ -563,6 +563,37 @@ another company had before starts on its new owner's `first` day (LB for LandBri
 DoubleVerify). A day whose raw prices are wrong stays as the feed has it: JWN on 2018-03-26 mixes two
 securities' trades.
 
+**Can the feed's own prices be true? (N923)** The checks above ask whether the store holds what Alpaca
+serves. `compare --false-prices` asks whether that can be right, from the store alone: a daily close more
+than 1% off both the listing exchange's own closing print and the last regular minute while those agree
+(a stock that moved to another exchange in the month can show here for days), a high or low 5% beyond
+every minute and closing print of the day, a dividend listed twice and taken off twice, and the first two kinds of
+`--jumps`. The nightly update does it for its last 14 days; the log and Admin › Market data store name
+what it finds. Nothing is corrected by itself: a close, high or low goes into `STRAY_PRINTS` (N921) with
+how many times off it is, a dividend into `DOUBLED_DIVIDENDS` (N922) with the payment as a part of the
+close before. After a deploy of the app and an update of the store's code,
+`backfill-daily --symbols` reads the stocks named again.
+
+**Which day are dividends and splits counted to? (N926)** Alpaca takes a dividend or split off its adjusted
+bars once the date in UTC reaches the ex-date, which is 7 pm New York on the evening before (8 pm in summer).
+The store counts to the same date (`feedDay`): the nightly update of 10 pm already has the next day's
+ex-dates, and its price check agrees with Alpaca's bars. Trading days, tickers and option expiries stay on
+New York's date. An ex-date that has come since the last update waits for the next one, minutes included, so
+a stock's daily and minute bars always stand on one basis. Should the two dates ever differ again,
+the level that the newest bars are under without an event is set apart before older factors are judged
+(`readMoves`): on 2026-12-27 it was not, and SKYD's, GE's and CSR's corrections of earlier years were lost
+for one night.
+
+**When is the owner told? (N929)** The alert follows T1's pass rule: a check that passes (99.99% of bars the
+same, no stock with more than five that are not) sends 0 bars, whatever single bars it logs. When it does not
+pass, the notification says why where that is known: "Alpaca re-adjusted 12 stocks for a dividend on
+2026-12-28; the store follows with its next update". A stock counts as re-adjusted only when its whole
+history is off by the very factor of an event the store holds and has not counted yet, and nothing else of it
+is off; every other stock is named under "Cause not known yet". So a routine dividend never covers a lost
+correction, as SKYD, GE and CSR had on 2026-12-27. `backfill-daily` checks the daily bars again at its end
+and sends the result (`recheckedAt`), so a repair closes the alert at once; `checkedAt` stays the night's,
+because the app takes it as the sign that the nightly update finished (N892).
+
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
 Alpaca's as of a day inside the stay, and companies in an index twice on one day. Alpaca is asked as of

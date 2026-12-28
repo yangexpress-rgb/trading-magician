@@ -18,6 +18,7 @@ import {
 import { runDrill } from '../src/drill';
 import { exportCopy, exportDump, ExportRefused, importCopy } from '../src/export';
 import { TAGGED_TABLES } from '../src/migrations';
+import { feedDay } from '../src/factors';
 import { recomputeFactors } from '../src/ingest';
 import { createStoreHistory, dailyBars } from '../src/read';
 import { checkGaps, gapList, unpricedEvents } from '../src/report';
@@ -933,5 +934,37 @@ describe.skipIf(!server)('adjusted series across an ex-date between fetches (N82
     const [split] = await nightly<{ n: string }[]>`
       SELECT count(*) AS n FROM store.bar_1d_adj_prior WHERE adjustment = 'split'`;
     expect(split!.n).toBe('0');
+  });
+
+  it("takes a dividend off the night before its ex-date, once the feed's date has come (N926)", async () => {
+    // Thursday 2024-06-20, 23:00 New York: June 21 in UTC, so Alpaca's bars have Friday's off.
+    rawBars.PEP!.push(bar('2024-06-18', 172), bar('2024-06-20', 175));
+    actions = [
+      ...actions,
+      { ...actions.at(-1)!, vendorActionId: 'pep-div-2', exDate: '2024-06-21', cashRate: '1' },
+    ];
+    now = new Date('2024-06-21T03:00:00Z');
+    const r = await updateNightly(pepCtx(nightly));
+    expect(r.prices.check).toMatchObject({
+      differing: 0,
+      daily: { bars: 16 },
+      known: { tolerance: { passed: true } },
+    });
+    const status = () =>
+      nightly<{ ex_date: string; status: string }[]>`
+        SELECT f.ex_date::text, f.status FROM store.factor f
+          JOIN store.factor_set s USING (instrument_id, set_no)
+         WHERE s.is_current AND f.ex_date = '2024-06-21'`;
+    expect((await status()).map((x) => x.status)).toEqual(['ok']);
+
+    // Before 8 pm in summer both dates are still the same, and the dividend waits.
+    now = new Date('2024-06-20T23:30:00Z');
+    await recomputeFactors(nightly, {
+      version: (await currentStoreVersion(nightly))!.version,
+      vendor: 'alpaca',
+      feed: 'sip',
+      asOf: feedDay(now),
+    });
+    expect((await status()).map((x) => x.status)).toEqual(['pending']);
   });
 });

@@ -1,4 +1,5 @@
 import {
+  differencesInWords,
   formatDateTime,
   MARKET_STORE_COVERAGE_KEEP,
   MarketStoreCoveragePush,
@@ -108,9 +109,10 @@ export async function applyMarketStoreCoverage(
 export const MARKET_STORE_SUBJECT = '00000000-0000-4000-8000-00000000c0a3';
 
 /**
- * The admin's rule on the store's nightly price check (N849): one incident while any bar differs
- * from Alpaca's or a former index member's are another company's, one notice when all match again. A check that could not be made and knows of no
- * difference says nothing either way.
+ * The admin's rule on the store's price check (N849): one incident while the check does not pass
+ * T1 (N884: a check that passes sends no difference) or an index member's bars are another
+ * company's, one notice when it passes again, which a repair's own check can bring (N929). A check
+ * that could not be made and knows of no difference says nothing either way.
  */
 async function judgePrices(
   tx: Transaction,
@@ -124,12 +126,19 @@ async function judgePrices(
   const differing = (prices?.differing ?? 0) + stays.reduce((a, s) => a + s.days, 0);
   const failed = prices?.failed ?? prices?.members?.failed ?? null;
   if (!prices || (failed !== null && differing === 0)) return undefined;
-  const names = [
-    ...new Set([
-      ...stays.map((s) => `${s.symbol} (another company’s bars, or none, while an index member)`),
-      ...prices.differences.map((d) => d.symbol),
-    ]),
+  const members = [
+    ...new Set(
+      stays.map((s) => `${s.symbol} (another company’s bars, or none, while an index member)`),
+    ),
   ];
+  const words = [
+    ...(members.length
+      ? [
+          `Index members: ${members.slice(0, 10).join(', ')}${members.length > 10 ? ` and ${members.length - 10} more` : ''}.`,
+        ]
+      : []),
+    ...[differencesInWords(prices.differences)].flatMap((w) => w ?? []),
+  ].join(' ');
   const judged = await evaluateRules(
     tx,
     {
@@ -139,9 +148,9 @@ async function judgePrices(
       label: 'The market data store',
       link: '/admin/market-data-store',
       readings: { store_bars_differing: String(differing) },
-      detail: names.length
-        ? `Stocks: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}.`
-        : `${(prices.daily.bars + (prices.fiveMinute?.bars ?? 0)).toLocaleString('en-US')} bars compared, all the same as Alpaca’s.`,
+      detail:
+        words ||
+        `${(prices.daily.bars + (prices.fiveMinute?.bars ?? 0)).toLocaleString('en-US')} bars compared; the check passes.`,
     },
     'market_store',
     new Date(),
