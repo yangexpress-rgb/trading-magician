@@ -27,6 +27,7 @@ import {
   seriesText,
   withinBars,
   exactText,
+  type SeriesResult,
 } from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
@@ -217,7 +218,8 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
         { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: actionsTo },
         ctx.log,
       );
-      const check = await checkEveryStock(ctx);
+      const { check, daily } = await everyStock(ctx);
+      const prices = await recheckedPrices(ctx, daily, { actionsTo, to });
       const coverage = await refreshCoverage(ctx.sql, {
         version,
         vendor: ctx.vendor.vendor,
@@ -234,6 +236,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
         factors,
         check,
         coverage,
+        ...(prices ? { prices } : {}),
       };
       await closeVersion(ctx.sql, version, 'done', detail);
       ctx.log(
@@ -274,7 +277,12 @@ export const everyStockStops = (c: Pick<EveryStockCheck, 'open' | 'passed'> | nu
  * Every stock's daily bars as the store works them out against Alpaca's, no request (N875): after a
  * ticker split and after a backfill, before their version ends.
  */
-export async function checkEveryStock(ctx: RunContext): Promise<EveryStockCheck> {
+export const checkEveryStock = async (ctx: RunContext): Promise<EveryStockCheck> =>
+  (await everyStock(ctx)).check;
+
+async function everyStock(
+  ctx: RunContext,
+): Promise<{ check: EveryStockCheck; daily: SeriesResult }> {
   const r = await checkDaily(ctx.sql, await scopeInstruments(ctx.sql), feedDay(ctx.now()));
   const open = [...openBars(r)].map(([symbol, bars]) => ({ symbol, bars }));
   const gate = gateOf([r]);
@@ -290,13 +298,54 @@ export async function checkEveryStock(ctx: RunContext): Promise<EveryStockCheck>
   );
   ctx.log(`${gate.line} ${exactText(r.mismatches)} ${tolerancesText('t1')}`);
   return {
-    stocks: r.stocks,
-    bars: r.bars,
-    reproduced: r.reproduced,
-    open,
-    within,
-    passed: gate.passed,
-    gate: gate.line,
+    check: {
+      stocks: r.stocks,
+      bars: r.bars,
+      reproduced: r.reproduced,
+      open,
+      within,
+      passed: gate.passed,
+      gate: gate.line,
+    },
+    daily: r,
+  };
+}
+
+/**
+ * The last price check with its daily part as a backfill leaves it (N929), so that a repair ends
+ * the app's alert itself instead of the next nightly update. The rest stays the night's: the
+ * 5-minute sample, the index members, the feed's own faults, and `checkedAt`, which the app reads
+ * as the sign that the night's update finished (N892). Null before the first nightly check.
+ */
+async function recheckedPrices(
+  ctx: RunContext,
+  daily: SeriesResult,
+  days: { actionsTo: string; to: string },
+): Promise<StoredPriceCheck | null> {
+  const previous = await lastPriceCheck(ctx.sql);
+  if (!previous) return null;
+  const { check, again } = await nightlyPriceCheck(ctx.sql, null, [], {
+    now: ctx.now(),
+    asOf: days.actionsTo,
+    to: days.to,
+    read: ctx.read ?? { rounding: { priceDecimals: null, roundVolume: true } },
+    previous,
+    daily,
+  });
+  const { daily: counted, differing, differences, known } = check;
+  // A failed 5-minute half is still missing; a daily half that failed has now been made.
+  const failed = previous.check.failed?.startsWith('5-minute') ? previous.check.failed : null;
+  return {
+    check: {
+      ...previous.check,
+      recheckedAt: check.checkedAt,
+      daily: counted,
+      differing,
+      differences,
+      ...(known ? { known } : {}),
+      failed,
+    },
+    again,
   };
 }
 

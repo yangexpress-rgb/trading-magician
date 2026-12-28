@@ -194,7 +194,7 @@ export async function recentWithin(sql: Sql, nights: number): Promise<number[]> 
   const rows = await sql<{ within: string | null }[]>`
     SELECT detail->'prices'->'check'->'known'->'tolerance'->>'within' AS within
       FROM store.store_version
-     WHERE status = 'done' AND detail ? 'prices'
+     WHERE status = 'done' AND kind = 'update' AND detail ? 'prices'
      ORDER BY version DESC LIMIT ${nights}`;
   return rows.flatMap((r) => (r.within === null ? [] : [Number(r.within)])).reverse();
 }

@@ -92,12 +92,18 @@ export async function ensureSeedRules(tx: Transaction, userId: string): Promise<
     .onConflictDoNothing();
 }
 
+/** A person's own words stay; words a seed had before and nobody edited are the seed's of today. */
+function currentDescription(key: string, stored: string): string {
+  const seed = seedRuleFor(key);
+  return seed?.formerDescriptions?.includes(stored) ? seed.description : stored;
+}
+
 function toRule(r: typeof alertRules.$inferSelect): StoredRule {
   return {
     id: r.id,
     key: r.key,
     name: r.name,
-    description: r.description,
+    description: currentDescription(r.key, r.description),
     scope: r.scope as StoredRule['scope'],
     enabled: r.enabled,
     definition: {

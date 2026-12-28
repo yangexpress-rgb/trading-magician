@@ -816,6 +816,8 @@ export async function nightlyPriceCheck(
     previous: Pick<NightlyResult, 'check' | 'again'> | null;
     /** Bars within tolerance on the nights before, oldest first, for the drift note (N884). */
     withinBefore?: readonly number[];
+    /** The daily part where it was just made; worked out here when absent (N929). */
+    daily?: SeriesResult;
   },
 ): Promise<NightlyResult> {
   const night = Math.floor(Date.parse(input.asOf) / 86_400_000);
@@ -828,7 +830,7 @@ export async function nightlyPriceCheck(
   const held = (symbols: readonly string[]) =>
     symbols.flatMap((s) => bySymbol.get(s) ?? []) as ScopeInstrument[];
 
-  const daily = await checkDaily(sql, instruments, input.asOf);
+  const daily = input.daily ?? (await checkDaily(sql, instruments, input.asOf));
   let five: SeriesResult | null = null;
   let failed: string | null = null;
   let samples: FiveMinuteSample[] = [];
@@ -866,7 +868,8 @@ export async function nightlyPriceCheck(
       again;
   // Not asked tonight: what differed beyond tolerance before still counts.
   const kept = five ? [] : before.filter((d) => d.series === '5m');
-  const differences = [...summarise(open), ...kept];
+  const causes = readjustedFor(open, daily, await comingEvents(sql, open, input.asOf));
+  const differences = [...summarise(open, causes), ...kept];
   return {
     check: {
       checkedAt: input.now.toISOString(),
@@ -904,12 +907,92 @@ const countOf = (r: SeriesResult): MarketStorePriceCount => ({
   adjustedBars: r.adjusted.bars,
 });
 
+/** An event the store holds and does not count yet, with what it will multiply earlier prices by. */
+export interface ComingEvent {
+  symbol: string;
+  day: string;
+  event: string;
+  factor: number;
+}
+
+/** How far ahead of the store's day Alpaca may have counted an event: a long weekend. */
+const AHEAD_DAYS = 4;
+/** How close the step between the two sides must be to the event's factor. */
+const SAME_STEP = 0.0003;
+/** The part of a stock's daily bars that must be off for its whole history to be. */
+const WHOLE_HISTORY = 0.95;
+
+/** The events with an ex-date just after `asOf`, of the stocks that differ. */
+async function comingEvents(
+  sql: Sql,
+  open: readonly Mismatch[],
+  asOf: string,
+): Promise<ComingEvent[]> {
+  const symbols = [...new Set(open.map((m) => m.symbol))];
+  if (!symbols.length) return [];
+  const rows = await sql<{ symbol: string; day: string; factor: string; spun: boolean }[]>`
+    SELECT i.symbol, f.ex_date::text AS day,
+           (f.dividend_factor * f.spinoff_factor)::text AS factor, f.spinoff_factor <> 1 AS spun
+      FROM store.factor f
+      JOIN store.factor_set s
+        ON s.instrument_id = f.instrument_id AND s.set_no = f.set_no AND s.is_current
+      JOIN store.instrument i ON i.instrument_id = f.instrument_id
+     WHERE i.symbol IN ${sql(symbols)} AND i.in_scope AND i.ticker_of IS NULL
+       AND f.status = 'pending' AND f.split_ratio = 1
+       AND f.ex_date > ${asOf}::date AND f.ex_date <= ${addDays(asOf, AHEAD_DAYS)}::date
+     ORDER BY f.ex_date`;
+  return rows.map((r) => ({
+    symbol: r.symbol,
+    day: r.day,
+    event: r.spun ? 'spin-off' : 'dividend',
+    factor: Number(r.factor),
+  }));
+}
+
+/**
+ * The stocks that differ only because Alpaca re-adjusted their whole history for an event the store
+ * counts from its ex-date (N929): one even step, equal to the event's own factor, on every daily bar
+ * and nothing else off. A stock with a second fault keeps no cause, so it is never explained away.
+ */
+export function readjustedFor(
+  open: readonly Mismatch[],
+  daily: Pick<SeriesResult, 'off'>,
+  events: readonly ComingEvent[],
+): Map<string, NonNullable<MarketStorePriceDifference['cause']>> {
+  const out = new Map<string, NonNullable<MarketStorePriceDifference['cause']>>();
+  for (const e of events) {
+    const mine = open.filter((m) => m.symbol === e.symbol);
+    const priced = mine.filter((m) => m.field !== 'v' && m.field !== 'bar');
+    if (!priced.length || priced.length !== mine.length) continue;
+    const even = priced.every(
+      (m) =>
+        m.adjustment === 'all' &&
+        nyDate(new Date(m.t)) < e.day &&
+        m.alpaca !== null &&
+        m.store !== null &&
+        samePrice(m.alpaca, m.store * e.factor),
+    );
+    const sum = (side: 'alpaca' | 'store') => priced.reduce((a, m) => a + (m[side] ?? 0), 0);
+    const step = sum('alpaca') / sum('store') / e.factor;
+    // Both adjustments are counted in a stock's bars; only the one with dividends can be off here.
+    const bars = (daily.off.find((o) => o.symbol === e.symbol)?.bars ?? 0) / 2;
+    const off = new Set(priced.filter((m) => m.series === '1d').map((m) => m.t)).size;
+    if (even && Math.abs(step - 1) <= SAME_STEP && bars > 0 && off >= WHOLE_HISTORY * bars)
+      out.set(e.symbol, { kind: 'readjusted', event: e.event, day: e.day });
+  }
+  return out;
+}
+
 /** Mismatches as the app gets them: one line per stock, series and adjustment, without prices. */
-export function summarise(mismatches: readonly Mismatch[]): MarketStorePriceDifference[] {
+export function summarise(
+  mismatches: readonly Mismatch[],
+  causes: ReadonlyMap<string, NonNullable<MarketStorePriceDifference['cause']>> = new Map(),
+): MarketStorePriceDifference[] {
   const by = new Map<string, MarketStorePriceDifference & { seen: Set<string> }>();
   for (const m of mismatches) {
     const key = `${m.symbol}|${m.series}|${m.adjustment}`;
     const d = by.get(key);
+    const cause = causes.get(m.symbol);
     if (!d)
       by.set(key, {
         symbol: m.symbol.slice(0, 40),
@@ -917,6 +1000,7 @@ export function summarise(mismatches: readonly Mismatch[]): MarketStorePriceDiff
         adjustment: m.adjustment,
         bars: 1,
         first: m.t,
+        ...(cause ? { cause } : {}),
         seen: new Set([m.t]),
       });
     else if (!d.seen.has(m.t)) {
