@@ -67,6 +67,23 @@ export interface OptionsHistory {
   ): Promise<Map<string, OptionSlotQuote[]>>;
 }
 
+/** N928: 1-minute option bars start here (Alpaca OPRA). */
+export const OPTION_MINUTES_FROM = '2024-01-18';
+
+/**
+ * N928 (Yong 2026-12-28): an options process runs intraday when the history has
+ * 1-minute bars (the Studio's store) and the run starts on or after they do,
+ * unless the run asks for daily.
+ */
+export function intradayOn(
+  history: Pick<OptionsHistory, 'minuteBars'>,
+  inputs: { from: string },
+  asked: boolean | undefined,
+): boolean {
+  if (asked === false || !history.minuteBars) return false;
+  return inputs.from >= OPTION_MINUTES_FROM;
+}
+
 /** One 1-minute option trade bar (N927). `t` is the bar's start (ISO). */
 export interface OptionMinuteBar {
   t: string;
@@ -299,11 +316,37 @@ export async function simulateProcessWithOptions(
   /** Runs before each fetch, so a long run can keep its lease (ADR 0132). */
   beforeLoad?: () => Promise<void>,
   /** The fill slippage; the server's setting unless the work package carries it (N814). */
-  settings: { fillSlippagePct: string } = optionsSettings(),
+  settings: { fillSlippagePct: string; intraday?: boolean } = optionsSettings(),
 ): Promise<BacktestResult> {
   const bars = new Map<string, Bar[]>();
   const fetch = skippingUnrequestable(history);
+  const minuteBars = history.minuteBars?.bind(history);
+  const intraday = intradayOn(
+    history,
+    input.inputs,
+    input.inputs.optionsTiming ? input.inputs.optionsTiming === 'intraday' : settings.intraday,
+  );
+  const minutes = new Map<string, OptionMinuteBar[]>();
   const result = await simulateProcess({
+    ...(intraday && minuteBars
+      ? {
+          intraday: {
+            minutes,
+            loadMinutes: async (symbols: readonly string[], from: string, to: string) => {
+              await beforeLoad?.();
+              // A store without the 1-minute table (before migration 7) runs daily, with the warning.
+              const got = await minuteBars(symbols, from, to).catch(
+                () => new Map<string, OptionMinuteBar[]>(),
+              );
+              for (const s of symbols) {
+                const list = got.get(s) ?? [];
+                const had = minutes.get(s);
+                minutes.set(s, had ? [...had, ...list] : list);
+              }
+            },
+          },
+        }
+      : {}),
     ...input,
     contracts,
     bars,

@@ -17,7 +17,8 @@ import {
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { seriesKey, type LoadedData } from './data';
-import { simulateProcess } from './process-engine';
+import type { OptionMinuteBar } from './options-history';
+import { PROCESS_INTRADAY_DAILY_CODE, simulateProcess } from './process-engine';
 import { A, ACCOUNT, INSTRUMENTS, inputs } from './test-utils';
 
 /**
@@ -146,10 +147,22 @@ async function run(
   allBars: Record<string, Bar[]>,
   to: string,
   patch: Partial<ReturnType<typeof inputs>> = {},
+  allMinutes?: Record<string, OptionMinuteBar[]>,
 ) {
   const bars = new Map<string, Bar[]>();
   const loads: string[][] = [];
+  const minutes = new Map<string, OptionMinuteBar[]>();
   const result = await simulateProcess({
+    ...(allMinutes
+      ? {
+          intraday: {
+            minutes,
+            loadMinutes: async (symbols: readonly string[]) => {
+              for (const s of symbols) minutes.set(s, allMinutes[s] ?? []);
+            },
+          },
+        }
+      : {}),
     definition: def,
     instruments: INSTRUMENTS,
     inputs: inputs(FROM, to, { slippageBps: '0', interval: '1d', ...patch }),
@@ -1885,5 +1898,125 @@ describe('the minimum net credit guard (N805, ADR 0219)', () => {
     expect(report.minCredit?.skips).toEqual([
       { on: day(1), blockId: 'short', net: '200', minCredit: '250' },
     ]);
+  });
+});
+
+describe('intraday exits on 1-minute bars (N928)', () => {
+  // The long straddle above: both legs bought at day 1's open for 3 each; on
+  // day 10 the call trades at 15 and the put at 0.50 from 10:00 New York.
+  const price = (i: number) => (i < 10 ? 100 : 115);
+  const C = contract(E1, 'call', 100);
+  const P = contract(E1, 'put', 100);
+  const C2 = contract(E2, 'call', 115);
+  const P2 = contract(E2, 'put', 115);
+  const all = {
+    [C.symbol]: contractBars(0, 24, (i) => (i < 10 ? 3 : 15)),
+    [P.symbol]: contractBars(0, 24, (i) => (i < 10 ? 3 : 0.5)),
+    [C2.symbol]: contractBars(0, 44, () => 4),
+    [P2.symbol]: contractBars(0, 44, () => 4),
+  };
+  /** Day 10's minutes from 09:30: `before` until 10:00, then `after`; no trades where v is 0. */
+  const minutesOf = (before: number, after: number, tradedFrom = 0): OptionMinuteBar[] => {
+    const open = Date.parse(regularSession(day(10))!.open);
+    return Array.from({ length: 390 }, (_, k) => {
+      const p = k < 30 ? before : after;
+      return {
+        t: new Date(open + k * 60_000).toISOString(),
+        o: p,
+        h: p,
+        l: p,
+        c: p,
+        v: k < 30 || k >= tradedFrom ? 5 : 0,
+        vw: p,
+      };
+    });
+  };
+  const straddle = () =>
+    oneBlock(
+      [
+        leg('call', 'Buy call', 'buy', {
+          ...spec('call', { type: 'atm' }),
+          expiryRule: { targetDte: 30, minDte: 20 },
+        }),
+        leg('put', 'Buy put', 'buy', {
+          ...spec('put', { type: 'atm' }),
+          expiryRule: { targetDte: 30, minDte: 20 },
+        }),
+      ],
+      { exits: [{ kind: 'optionTarget', id: 't', pct: '50' }] },
+    );
+  const at = (hhmm: string) => {
+    const open = Date.parse(regularSession(day(10))!.open);
+    const [h, m] = hhmm.split(':').map(Number) as [number, number];
+    return new Date(open + ((h - 9) * 60 + m - 30) * 60_000).toISOString();
+  };
+
+  it('takes the target at the 10:05 check and fills both legs at the 10:05 trades, the same day', async () => {
+    const { result, report } = await run(
+      straddle(),
+      underlying(20, price),
+      [C, P, C2, P2],
+      all,
+      day(19),
+      {},
+      {
+        [C.symbol]: minutesOf(3, 15),
+        [P.symbol]: minutesOf(3, 0.5),
+      },
+    );
+    expect(report.sales.slice(0, 2).map((s) => [s.closedOn, s.closePrice, s.outcome])).toEqual([
+      [day(10), '15', 'closedEarly'],
+      [day(10), '0.5', 'closedEarly'],
+    ]);
+    const exits = result.fills.filter((f) => f.phase === 'exit').slice(0, 2);
+    expect(exits.map((f) => f.time)).toEqual([at('10:05'), at('10:05')]);
+    expect(result.assumptions.some((a) => a.startsWith('Intraday (1-minute)'))).toBe(true);
+  });
+
+  it('waits for a trade: a leg that trades again only at 10:20 fills both legs then', async () => {
+    const { result } = await run(
+      straddle(),
+      underlying(20, price),
+      [C, P, C2, P2],
+      all,
+      day(19),
+      {},
+      {
+        [C.symbol]: minutesOf(3, 15),
+        // The put's 10:00 trade fires the check; its next trade is at 10:20.
+        [P.symbol]: minutesOf(3, 0.5).map((b, k) =>
+          k === 30 || k >= 50 ? b : { ...b, v: k < 30 ? 5 : 0 },
+        ),
+      },
+    );
+    const exits = result.fills.filter((f) => f.phase === 'exit').slice(0, 2);
+    // Checks at 10:05 to 10:15 find no put trade before 10:20 within their 30 minutes: 10:05's
+    // window already holds 10:20, so both legs fill at 10:20 from the 10:05 check.
+    expect(exits.map((f) => f.time)).toEqual([at('10:05'), at('10:20')]);
+  });
+
+  it('keeps the daily timing, with a warning, for a contract that has no 1-minute bars', async () => {
+    const { result, report } = await run(
+      straddle(),
+      underlying(20, price),
+      [C, P, C2, P2],
+      all,
+      day(19),
+      {},
+      {
+        [C.symbol]: minutesOf(3, 15),
+      },
+    );
+    expect(report.sales.slice(0, 2).map((s) => [s.closedOn, s.closePrice])).toEqual([
+      [day(11), '15'],
+      [day(11), '0.5'],
+    ]);
+    // The put, and the next set's two legs when they are held.
+    expect(result.warnings.find((w) => w.code === PROCESS_INTRADAY_DAILY_CODE)?.count).toBe(3);
+  });
+
+  it('gives the daily result when no 1-minute bars are passed', async () => {
+    const { report } = await run(straddle(), underlying(20, price), [C, P, C2, P2], all, day(19));
+    expect(report.sales[0]?.closedOn).toBe(day(11));
   });
 });

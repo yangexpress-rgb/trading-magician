@@ -169,6 +169,11 @@ export const backtestInputsSchema = z
     maxVolumePct: decimalString.refine((v) => Number(v) > 0 && Number(v) <= 100, '0–100'),
     /** Annual cost of borrowing shares sold short, charged daily on their value. */
     borrowRatePct: nonNegative.refine((v) => Number(v) <= 100, 'At most 100%'),
+    /**
+     * N928: when an options process checks its exits. Absent = intraday
+     * (1-minute) where the Studio's store has 1-minute bars for the run, else daily.
+     */
+    optionsTiming: z.enum(['daily', 'intraday']).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.from > v.to) {

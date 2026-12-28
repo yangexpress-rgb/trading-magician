@@ -65,6 +65,7 @@ import {
   type StrategyDefinition,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
+import type { OptionMinuteBar } from './options-history';
 import {
   planExprs,
   seriesExprs,
@@ -170,7 +171,28 @@ export interface ProcessSimulationInput {
   slippagePct: string;
   /** N664: contract bars open at the first 30 minutes' trade VWAP. */
   openingVwap?: boolean;
+  /**
+   * N928: intraday mode. Each block's exits are checked every 5 minutes on the
+   * contracts' last 1-minute close, and a fired exit closes at the next 1-minute
+   * trade within 30 minutes (its VWAP, plus or minus slippage). Contracts with
+   * no 1-minute bars keep the daily checks.
+   */
+  intraday?: {
+    /** 1-minute bars by contract (OCC symbol); `loadMinutes` adds to it. */
+    minutes: Map<string, OptionMinuteBar[]>;
+    loadMinutes: (symbols: readonly string[], from: string, to: string) => Promise<void>;
+  };
 }
+
+/** N928: the Assumption a run in intraday mode adds, and its warning codes. */
+export const PROCESS_INTRADAY_ASSUMPTION =
+  'Intraday (1-minute): the exits are checked every 5 minutes on each contract’s last 1-minute trade price; a fired exit closes at the next 1-minute trade within 30 minutes (its volume-weighted price, plus or minus the options slippage), a set only when every leg trades in that window, and otherwise is checked again; at the close it is checked as on a daily run. Entries and the delta and pin exits stay on the daily timing';
+export const PROCESS_INTRADAY_CODE = 'process_intraday';
+export const PROCESS_INTRADAY_DAILY_CODE = 'process_intraday_daily_fallback';
+
+/** N928: minutes between intraday exit checks, and how long a fired exit waits for a trade. */
+export const INTRADAY_CHECK_MINUTES = 5;
+export const INTRADAY_FILL_WAIT_MINUTES = 30;
 
 /** The underlying's daily series, split-adjusted only so it compares with strikes. */
 export function processSeriesExpr(def: StrategyDefinition): MarketExpr | undefined {
@@ -747,6 +769,176 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     });
   }
 
+  // N928: intraday exits on 1-minute bars.
+  const intra = input.intraday;
+  /** Contracts whose 1-minute bars were asked for, and those that had none. */
+  const minutesAsked = new Set<string>();
+  const minutesNone = new Set<string>();
+  /** Each contract's 1-minute bars of one day, start times in ms. */
+  const minuteDays = new Map<string, Map<string, { ms: number[]; bars: OptionMinuteBar[] }>>();
+  const MINUTE_MS = 60_000;
+  let intradayCloses = 0;
+
+  /** Loads the 1-minute bars of held contracts not asked for yet, from `day` to their expiry. */
+  async function ensureMinutes(list: readonly Holding[], day: string) {
+    if (!intra) return;
+    const byTo = new Map<string, string[]>();
+    for (const h of list) {
+      const s = h.contract.symbol;
+      if (minutesAsked.has(s)) continue;
+      minutesAsked.add(s);
+      const to = h.contract.expiry < inputs.to ? h.contract.expiry : inputs.to;
+      byTo.set(to, [...(byTo.get(to) ?? []), s]);
+    }
+    for (const [to, symbols] of byTo) {
+      await intra.loadMinutes(symbols, day, to);
+      for (const s of symbols) if (!intra.minutes.get(s)?.length) minutesNone.add(s);
+    }
+  }
+
+  function minutesOn(symbol: string, day: string) {
+    let days = minuteDays.get(symbol);
+    if (!days) {
+      days = new Map();
+      for (const b of intra?.minutes.get(symbol) ?? []) {
+        const d = nyDate(b.t);
+        const e = days.get(d) ?? { ms: [], bars: [] };
+        e.ms.push(Date.parse(b.t));
+        e.bars.push(b);
+        days.set(d, e);
+      }
+      minuteDays.set(symbol, days);
+    }
+    return days.get(day);
+  }
+
+  /** The last 1-minute close finished by `at` (ms) on `day`; undefined before the first trade. */
+  function minuteCloseAt(symbol: string, day: string, at: number): Decimal | undefined {
+    const m = minutesOn(symbol, day);
+    if (!m) return undefined;
+    let found: OptionMinuteBar | undefined;
+    for (let k = 0; k < m.ms.length; k++) {
+      if ((m.ms[k] ?? 0) + MINUTE_MS > at) break;
+      if ((m.bars[k]?.v ?? 0) > 0) found = m.bars[k];
+    }
+    return found ? new Decimal(found.c) : undefined;
+  }
+
+  /** The first 1-minute bar with a trade starting at or after `at`, within the wait. */
+  function nextMinuteTrade(symbol: string, day: string, at: number) {
+    const m = minutesOn(symbol, day);
+    if (!m) return undefined;
+    const until = at + INTRADAY_FILL_WAIT_MINUTES * MINUTE_MS;
+    for (let k = 0; k < m.ms.length; k++) {
+      const t = m.ms[k] ?? 0;
+      const b = m.bars[k];
+      if (t < at || !b || b.v <= 0) continue;
+      if (t >= until) return undefined;
+      return b;
+    }
+    return undefined;
+  }
+
+  /** A fill at a 1-minute bar: its VWAP (else close), plus or minus slippage, inside its range. */
+  function minuteFill(b: OptionMinuteBar, h: Holding) {
+    const base = new Decimal(b.vw ?? b.c);
+    const price = saneFill(
+      { open: base, low: new Decimal(b.l), high: new Decimal(b.h) },
+      h.quantity < 0 ? 'buy' : 'sell',
+      h.contract,
+      undefined,
+    );
+    return { price, base };
+  }
+
+  /**
+   * N928: every 5 minutes from the open to before the close, each held block's
+   * exits (profit target, stop, days before expiry) read the last 1-minute
+   * closes; a fired exit closes at the next trade within 30 minutes, a set only
+   * when every leg trades in that window. What doesn't fill is checked again at
+   * the next check, and at the close as on a daily run.
+   */
+  async function intradayExits(day: string, u: Bar, closing: ReadonlySet<Holding>) {
+    if (!intra) return;
+    const singles: Holding[] = [];
+    const sets: { key: string; held: Holding[]; exits: ReturnType<typeof positionExits> }[] = [];
+    for (const h of holdings) {
+      if (h.quantity === 0 || closing.has(h)) continue;
+      const b = blockOf(h.sale.blockId ?? '');
+      if (!b || isLegSet(b) || positionExits(b.block.exits).length === 0) continue;
+      singles.push(h);
+    }
+    for (const t of tracks) {
+      const b = blockOf(t.blockId);
+      const open = t.open;
+      if (!b || !isLegSet(b) || !open || open.topUp?.length) continue;
+      const exits = positionExits(b.block.exits);
+      if (!exits.length) continue;
+      const held = setHoldings(b, open, legExited.has(setKey(b.block.id, open.attempt)));
+      if (!held?.length || held.some((h) => closing.has(h))) continue;
+      sets.push({ key: setKey(b.block.id, open.attempt), held, exits });
+    }
+    await ensureMinutes([...singles, ...sets.flatMap((s) => s.held)], day);
+    const usable = (h: Holding) =>
+      !minutesNone.has(h.contract.symbol) && !!minutesOn(h.contract.symbol, day);
+    const live = singles.filter(usable);
+    const liveSets = sets.filter((s) => s.held.every(usable));
+    if (!live.length && !liveSets.length) return;
+    const openMs = Date.parse(u.start);
+    const closeMs = Date.parse(u.end);
+    const step = INTRADAY_CHECK_MINUTES * MINUTE_MS;
+    for (let at = openMs + step; at < closeMs; at += step) {
+      for (const h of live) {
+        if (h.quantity === 0) continue;
+        const b = blockOf(h.sale.blockId ?? '');
+        if (!b) continue;
+        const hit = blockExitDue({
+          exits: positionExits(b.block.exits),
+          side: h.quantity > 0 ? 'buy' : 'sell',
+          openPrice: h.openPrice,
+          priceNow: minuteCloseAt(h.contract.symbol, day, at),
+          expiry: h.contract.expiry,
+          today: day,
+        });
+        if (!hit) continue;
+        const bar = nextMinuteTrade(h.contract.symbol, day, at);
+        if (!bar || Date.parse(bar.t) >= closeMs) continue;
+        const f = minuteFill(bar, h);
+        closeHolding(h, f.price, f.base, bar.t, 'closedEarly', day, exitWhy(hit));
+        intradayCloses += 1;
+      }
+      for (const s of liveSets) {
+        if (s.held.some((h) => h.quantity === 0)) continue;
+        const pos = setPosition(
+          s.held.map((h) => ({
+            openPrice: h.openPrice,
+            priceNow: minuteCloseAt(h.contract.symbol, day, at),
+            sign: h.quantity < 0 ? (-1 as const) : (1 as const),
+          })),
+        );
+        const hit = blockExitDue({
+          exits: s.exits,
+          side: pos.side,
+          openPrice: pos.openPrice,
+          priceNow: pos.priceNow,
+          expiry: s.held[0]?.contract.expiry ?? day,
+          today: day,
+        });
+        if (!hit) continue;
+        const bars = s.held.map((h) => nextMinuteTrade(h.contract.symbol, day, at));
+        if (bars.some((b) => !b || Date.parse(b.t) >= closeMs)) continue;
+        closingSets.add(s.key);
+        s.held.forEach((h, k) => {
+          const bar = bars[k] as OptionMinuteBar;
+          const f = minuteFill(bar, h);
+          closeHolding(h, f.price, f.base, bar.t, 'closedEarly', day, exitWhy(hit));
+        });
+        closingSets.delete(s.key);
+        intradayCloses += 1;
+      }
+    }
+  }
+
   /** Shares moved at `price` (+ bought, − sold), with the realised result of a sale. */
   function moveShares(
     qty: number,
@@ -1053,6 +1245,14 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
     pending = still;
     openingSets = new Map();
     closingSets = new Set();
+
+    // A2 (N928): intraday exits on 1-minute bars, every 5 minutes until the close.
+    if (intra)
+      await intradayExits(
+        day,
+        u,
+        new Set(pending.flatMap((o) => (o.kind === 'close' ? [o.holding] : []))),
+      );
 
     // B. The close. 1. Expiry day (§8.3; D2, D3).
     // A sold set's expiry-day close is one order too (O292).
@@ -1931,6 +2131,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
       ...ivGateAssumptions(report.ivGate),
       ...minCreditAssumptions(report.minCredit),
       ...(entryWait ? [PROCESS_ENTRY_WAIT_ASSUMPTION] : []),
+      ...(intra ? [PROCESS_INTRADAY_ASSUMPTION] : []),
     ],
     sharpeMethod: SHARPE_METHOD,
     metrics: computeMetrics({
@@ -1953,6 +2154,16 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         warnings.set(OPTION_FILL_ADJUSTED_CODE, {
           message: optionFillAdjustedText(fillProblems),
           count: adjusted,
+        });
+      if (intra && minutesNone.size > 0)
+        warnings.set(PROCESS_INTRADAY_DAILY_CODE, {
+          message: `${minutesNone.size} contract${minutesNone.size === 1 ? '' : 's'} had no 1-minute bars, so ${minutesNone.size === 1 ? 'its' : 'their'} exits were checked on daily closes`,
+          count: minutesNone.size,
+        });
+      if (intra)
+        warnings.set(PROCESS_INTRADAY_CODE, {
+          message: `Intraday (1-minute): ${intradayCloses} exit${intradayCloses === 1 ? '' : 's'} closed during the day at the next 1-minute trade`,
+          count: Math.max(1, intradayCloses),
         });
       return [...warnings].map(([code, w]) => ({ code, ...w }));
     })(),
