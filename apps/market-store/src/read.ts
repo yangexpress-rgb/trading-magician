@@ -881,6 +881,117 @@ export interface StoreOptionsHistory {
     from: string,
     to: string,
   ): Promise<Map<string, Map<string, number>>>;
+  minuteBars(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, OptionMinuteBar[]>>;
+  quotes(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, OptionSlotQuote[]>>;
+}
+
+/** One 1-minute option trade bar (N927), the shape @tm/backtest's OptionsHistory reads. */
+export interface OptionMinuteBar {
+  t: string;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+  vw: number | null;
+}
+
+/** One recorded quote (N927) at a 5-minute slot. */
+export interface OptionSlotQuote {
+  slot: string;
+  bid: number | null;
+  ask: number | null;
+  quoteAt: string | null;
+}
+
+/** New York day bounds of [from, to] as UTC instants (generous: a day either side, filtered after). */
+const nyBounds = (from: string, to: string) => ({
+  lo: `${addDays(from, -1)}T00:00:00Z`,
+  hi: `${addDays(to, 2)}T00:00:00Z`,
+});
+
+/** N927: 1-minute option bars from `store.option_bar_1m_raw`, by symbol, New York days [from, to]. */
+export async function optionMinuteBars(
+  sql: Sql,
+  symbols: readonly string[],
+  from: string,
+  to: string,
+): Promise<Map<string, OptionMinuteBar[]>> {
+  const out = new Map<string, OptionMinuteBar[]>();
+  if (!symbols.length) return out;
+  const { lo, hi } = nyBounds(from, to);
+  const rows = await sql<
+    {
+      symbol: string;
+      ts: Date;
+      o: string;
+      h: string;
+      l: string;
+      c: string;
+      v: string;
+      vw: string | null;
+    }[]
+  >`
+    SELECT c.symbol, b.ts, b.o, b.h, b.l, b.c, b.v, b.vw
+      FROM store.option_bar_1m_raw b JOIN store.option_contract c USING (contract_id)
+     WHERE c.symbol IN ${sql(symbols as string[])} AND b.ts >= ${lo} AND b.ts < ${hi}
+     ORDER BY c.symbol, b.ts`;
+  for (const r of rows) {
+    const day = nyDate(r.ts);
+    if (day < from || day > to) continue;
+    const list = out.get(r.symbol) ?? [];
+    list.push({
+      t: r.ts.toISOString(),
+      o: Number(r.o),
+      h: Number(r.h),
+      l: Number(r.l),
+      c: Number(r.c),
+      v: Number(r.v),
+      vw: r.vw === null ? null : Number(r.vw),
+    });
+    out.set(r.symbol, list);
+  }
+  return out;
+}
+
+/** N927: recorded option quotes from `store.option_quote_raw`, by symbol, New York days [from, to]. */
+export async function optionSlotQuotes(
+  sql: Sql,
+  symbols: readonly string[],
+  from: string,
+  to: string,
+): Promise<Map<string, OptionSlotQuote[]>> {
+  const out = new Map<string, OptionSlotQuote[]>();
+  if (!symbols.length) return out;
+  const { lo, hi } = nyBounds(from, to);
+  const rows = await sql<
+    { symbol: string; slot: Date; bid: string | null; ask: string | null; quote_at: Date | null }[]
+  >`
+    SELECT c.symbol, q.slot, q.bid, q.ask, q.quote_at
+      FROM store.option_quote_raw q JOIN store.option_contract c USING (contract_id)
+     WHERE c.symbol IN ${sql(symbols as string[])} AND q.slot >= ${lo} AND q.slot < ${hi}
+     ORDER BY c.symbol, q.slot`;
+  for (const r of rows) {
+    const day = nyDate(r.slot);
+    if (day < from || day > to) continue;
+    const list = out.get(r.symbol) ?? [];
+    list.push({
+      slot: r.slot.toISOString(),
+      bid: r.bid === null ? null : Number(r.bid),
+      ask: r.ask === null ? null : Number(r.ask),
+      quoteAt: r.quote_at ? r.quote_at.toISOString() : null,
+    });
+    out.set(r.symbol, list);
+  }
+  return out;
 }
 
 /**
@@ -902,6 +1013,8 @@ export function createStoreOptionsHistory(
     bars: (symbols, from, to) => fetchOptionBars(client, symbols, from, to),
     openingVwap: (symbols, from, to) =>
       fetchOptionOpeningVwap(client, symbols, from, to, (d) => regularSession(d)?.open),
+    minuteBars: (symbols, from, to) => optionMinuteBars(sql, symbols, from, to),
+    quotes: (symbols, from, to) => optionSlotQuotes(sql, symbols, from, to),
   };
 }
 

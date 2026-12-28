@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { connect, ensureDatabase, migrate, openVersion, serverFromUrl, type Sql } from '../src/db';
 import { MIGRATIONS } from '../src/migrations';
 import { copyValue, loadOptionFiles, optionFiles } from '../src/option-load';
+import { optionMinuteBars, optionSlotQuotes } from '../src/read';
 import type { QuoteSnapshotFile } from '../src/option-quotes';
 
 /**
@@ -155,6 +156,22 @@ describe.skipIf(!server)('option files into the store (N927)', () => {
       underlying_price: '600.12',
       delta: '0.52',
     });
+
+    const read = await optionMinuteBars(sql, [SPY_C, SPY_P], '2024-02-01', '2024-02-01');
+    expect(read.get(SPY_C)?.map((b) => [b.t, b.c, b.vw])).toEqual([
+      ['2024-02-01T14:30:00.000Z', 1.1, 1.05],
+      ['2024-02-01T14:31:00.000Z', 1.1, null],
+    ]);
+    expect((await optionMinuteBars(sql, [SPY_C], '2024-02-02', '2024-02-05')).size).toBe(0);
+    const qs = await optionSlotQuotes(sql, ['SPY270115C00600000'], '2026-12-28', '2026-12-28');
+    expect(qs.get('SPY270115C00600000')).toEqual([
+      {
+        slot: '2026-12-28T14:30:00.000Z',
+        bid: 10.1,
+        ask: 10.3,
+        quoteAt: '2026-12-28T14:29:58.000Z',
+      },
+    ]);
 
     const again = await loadOptionFiles(sql, 'option_1m', minutes, version);
     expect(again).toMatchObject({ files: 0, skipped: 1, rows: 0 });

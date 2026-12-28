@@ -50,6 +50,40 @@ export interface OptionsHistory {
     from: string,
     to: string,
   ): Promise<Map<string, Map<string, number>>>;
+  /**
+   * N927: each contract's 1-minute OPRA trade bars over New York days [from, to], in time order
+   * (the Studio's store only; contracts outside the downloaded band have none).
+   */
+  minuteBars?(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, OptionMinuteBar[]>>;
+  /** N927: recorded quotes every 5 minutes (from Dec 28 2026), by contract, in slot order. */
+  quotes?(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, OptionSlotQuote[]>>;
+}
+
+/** One 1-minute option trade bar (N927). `t` is the bar's start (ISO). */
+export interface OptionMinuteBar {
+  t: string;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+  vw: number | null;
+}
+
+/** One recorded quote (N927) at a 5-minute slot (ISO). */
+export interface OptionSlotQuote {
+  slot: string;
+  bid: number | null;
+  ask: number | null;
+  quoteAt: string | null;
 }
 
 /** Daily bars for `symbols`, opening at the first 30 minutes' VWAP when the history has it (N664). */
