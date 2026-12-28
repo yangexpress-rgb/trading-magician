@@ -133,6 +133,28 @@ export const StoreSettings = z.object({
     .default('2016-01-04'),
   /** Units of the intraday and options backfills fetched side by side (all under the cap). */
   backfillConcurrency: z.number().int().min(1).max(16).default(4),
+  /**
+   * Recorded option quotes in market hours (N927, `record-quotes`): which underlyings, the strike
+   * band around the last trade, the expiries, how often, and where the files go (default
+   * ~/tm-market-store-data/option-quotes).
+   */
+  optionQuotes: z
+    .object({
+      underlyings: z
+        .array(z.string().regex(/^[A-Z][A-Z0-9.]{0,9}$/))
+        .min(1)
+        .max(50)
+        .default(['SPY', 'QQQ', 'IWM', 'XLF', 'XLE']),
+      strikeBandPct: z.number().min(1).max(50).default(10),
+      maxDays: z.number().int().min(0).max(400).default(60),
+      everyMinutes: z.number().int().min(1).max(60).default(5),
+      dir: z.string().min(1).optional(),
+      /** Requests a minute the recorder may send (its own cap, inside the store's budget). */
+      requestsPerMinute: z.number().int().min(1).max(1_000).default(200),
+      /** Skip the slots inside the outlook windows (owner's checks, N835). */
+      skipOutlookWindows: z.boolean().default(true),
+    })
+    .prefault({}),
 });
 export type StoreSettings = z.infer<typeof StoreSettings>;
 

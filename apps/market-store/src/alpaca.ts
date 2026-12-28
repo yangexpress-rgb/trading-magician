@@ -18,11 +18,13 @@ import type {
   Fetched,
   IntradayVendor,
   MarketDataVendor,
+  OptionQuotesVendor,
   OptionsVendor,
   VendorAction,
   VendorListing,
   VendorOptionBar,
   VendorOptionContract,
+  VendorOptionSnapshot,
 } from './vendor';
 import type { WindowGuard } from './windows';
 
@@ -56,6 +58,52 @@ export const BAR_BATCH = 1;
 export const ACTION_BATCH = 50;
 export const ACTION_RANGE_DAYS = 90;
 const MAX_PAGES = 2_000;
+/** Snapshots per option snapshots page (Alpaca's largest). */
+export const SNAPSHOT_PAGE = 1_000;
+
+interface RawSnapshot {
+  latestQuote?: {
+    bp?: number;
+    bs?: number;
+    bx?: string;
+    ap?: number;
+    as?: number;
+    ax?: string;
+    t?: string;
+  } | null;
+  latestTrade?: { p?: number; s?: number; x?: string; t?: string } | null;
+  impliedVolatility?: number | null;
+  greeks?: { delta?: number; gamma?: number; theta?: number; vega?: number; rho?: number } | null;
+}
+
+const fin = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+
+/** An option snapshot as the store keeps it (pure): what is missing stays null. */
+export function snapshotOf(symbol: string, s: RawSnapshot): VendorOptionSnapshot {
+  const q = s.latestQuote;
+  const t = s.latestTrade;
+  return {
+    symbol,
+    quote:
+      q && fin(q.bp) && fin(q.ap) && typeof q.t === 'string'
+        ? {
+            bp: q.bp,
+            bs: fin(q.bs) ? q.bs : 0,
+            ...(q.bx ? { bx: q.bx } : {}),
+            ap: q.ap,
+            as: fin(q.as) ? q.as : 0,
+            ...(q.ax ? { ax: q.ax } : {}),
+            t: q.t,
+          }
+        : null,
+    trade:
+      t && fin(t.p) && typeof t.t === 'string'
+        ? { p: t.p, s: fin(t.s) ? t.s : 0, ...(t.x ? { x: t.x } : {}), t: t.t }
+        : null,
+    iv: fin(s.impliedVolatility) ? s.impliedVolatility : null,
+    greeks: s.greeks ?? null,
+  };
+}
 
 const ADJUST: Record<Adjustment, string> = { raw: 'raw', split: 'split', all: 'all' };
 
@@ -169,7 +217,8 @@ export function dateRanges(from: string, to: string, days: number): [string, str
   return out;
 }
 
-export interface AlpacaVendor extends MarketDataVendor, IntradayVendor, OptionsVendor {
+export interface AlpacaVendor
+  extends MarketDataVendor, IntradayVendor, OptionsVendor, OptionQuotesVendor {
   /** Alpaca's market-data API behind the same cap and guard, for the app's own history code (`compare`). */
   readonly appClient: Pick<AlpacaClient, 'data'>;
 }
@@ -399,6 +448,45 @@ export function createAlpacaVendor(options: AlpacaVendorOptions): AlpacaVendor {
         }
       }
       return { requests };
+    },
+
+    async optionSnapshots(underlying, query) {
+      let requests = 0;
+      const snapshots: VendorOptionSnapshot[] = [];
+      let token: string | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const r = await request<{
+          snapshots?: Record<string, RawSnapshot | null> | null;
+          next_page_token?: string | null;
+        }>(`/v1beta1/options/snapshots/${encodeURIComponent(underlying)}`, {
+          feed: ALPACA_OPTIONS_FEED,
+          strike_price_gte: query.strikeGte,
+          strike_price_lte: query.strikeLte,
+          expiration_date_gte: query.expiryGte,
+          expiration_date_lte: query.expiryLte,
+          limit: SNAPSHOT_PAGE,
+          page_token: token,
+        });
+        requests += 1;
+        for (const [symbol, s] of Object.entries(r.snapshots ?? {}))
+          if (s) snapshots.push(snapshotOf(symbol, s));
+        if (!r.next_page_token) break;
+        token = r.next_page_token;
+      }
+      return { snapshots, requests };
+    },
+
+    async latestPrices(symbols) {
+      const prices = new Map<string, { p: number; t: string }>();
+      if (!symbols.length) return { prices, requests: 0 };
+      const r = await request<{
+        trades?: Record<string, { p?: number; t?: string } | null> | null;
+      }>('/v2/stocks/trades/latest', { symbols: symbols.join(','), feed: ALPACA_FEED });
+      const trades = r.trades ?? {};
+      for (const [symbol, x] of Object.entries(trades))
+        if (x && typeof x.p === 'number' && x.p > 0 && typeof x.t === 'string')
+          prices.set(symbol, { p: x.p, t: x.t });
+      return { prices, requests: 1 };
     },
 
     async auctions(symbols, from, to) {

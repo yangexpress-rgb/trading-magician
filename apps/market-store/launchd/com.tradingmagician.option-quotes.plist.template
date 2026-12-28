@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The market store's option quote recorder (N927). install-quotes.sh fills in
+  the @@…@@ fields. It ticks on every fifth minute of the clock; `record-quotes`
+  takes that slot's option bid/ask snapshot when the market is open and does
+  nothing otherwise. It writes files only: it never starts or signs in to the
+  store's Postgres. Logs go to the store's own folder.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.tradingmagician.option-quotes</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@@NODE@@</string>
+    <string>@@CHECKOUT@@/apps/market-store/node_modules/tsx/dist/cli.mjs</string>
+    <string>@@CHECKOUT@@/apps/market-store/src/cli.ts</string>
+    <string>record-quotes</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@@CHECKOUT@@/apps/market-store</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@@NODE_DIR@@:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Minute</key><integer>5</integer></dict>
+    <dict><key>Minute</key><integer>10</integer></dict>
+    <dict><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Minute</key><integer>20</integer></dict>
+    <dict><key>Minute</key><integer>25</integer></dict>
+    <dict><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Minute</key><integer>35</integer></dict>
+    <dict><key>Minute</key><integer>40</integer></dict>
+    <dict><key>Minute</key><integer>45</integer></dict>
+    <dict><key>Minute</key><integer>50</integer></dict>
+    <dict><key>Minute</key><integer>55</integer></dict>
+  </array>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Standard</string>
+  <key>StandardOutPath</key>
+  <string>@@LOG_DIR@@/option-quotes.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>@@LOG_DIR@@/option-quotes.err.log</string>
+</dict>
+</plist>

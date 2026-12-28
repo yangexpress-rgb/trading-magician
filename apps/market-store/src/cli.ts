@@ -1,7 +1,7 @@
 #!/usr/bin/env -S npx tsx
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { gzipSync } from 'node:zlib';
 import {
@@ -42,6 +42,7 @@ import { EXIT_PART_FAILED, LOGGED_COMMANDS, logExit, type ExitLog } from './exit
 import { exportCopy, exportDump, importCopy } from './export';
 import {
   checkInstance,
+  defaultDataDir,
   defaultDeps,
   destroyInstance,
   exclusionState,
@@ -55,7 +56,7 @@ import {
   type Instance,
   type InstanceDeps,
 } from './instance';
-import { hasStorePgPassword, PG_PASSWORD_SERVICE } from './keychain';
+import { hasStorePgPassword, PG_PASSWORD_SERVICE, readAlpacaKey } from './keychain';
 import { makeLog } from './log';
 import {
   backfillDaily,
@@ -94,7 +95,10 @@ import {
   type SeriesResult,
 } from './compare-wide';
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
-import { ALPACA_VENDOR } from './alpaca';
+import { ALPACA_VENDOR, createAlpacaVendor } from './alpaca';
+import { recordQuotesTick } from './option-quotes';
+import { realClock, TokenBucket } from './rate-limit';
+import { windowAt, WindowGuard } from './windows';
 import { feedDay } from './factors';
 import { refitEvents } from './ingest';
 import type { IntradaySeries } from './intraday';
@@ -128,6 +132,9 @@ import { scopeInstruments } from './universe';
  *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
  *                                  option contracts (expired too) and daily OPRA bars from Feb 2024
  *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
+ *   record-quotes [--dir D] [--force]
+ *                                  one market-hours tick: this slot's option bid/ask snapshot to a
+ *                                  file (N927); no database, run by its own LaunchAgent
  *   mirror-indices                 the indices' daily histories (VIX, SPX, NDX, FNG) from Railway
  *   plan [--to D]                  request counts, run times and sizes of every backfill (no request)
  *   compare-1h [--symbols A,B] [--from D] [--to D]
@@ -647,6 +654,32 @@ async function main(argv: string[]): Promise<number> {
         out(`Store version ${r.version} done.`);
         return 0;
       });
+    }
+    case 'record-quotes': {
+      const e = await env();
+      const q = e.settings.optionQuotes;
+      const now = Date.now();
+      if (q.skipOutlookWindows && !f.has('force')) {
+        const w = windowAt(now);
+        if (w) {
+          e.log(`Option quotes: slot skipped (outlook window ${w.name}).`);
+          return 0;
+        }
+      }
+      const dir = f.str('dir') ?? q.dir ?? join(dirname(defaultDataDir()), 'option-quotes');
+      const credentials = await readAlpacaKey();
+      // Its own cap and no window guard: a slot inside a window is skipped above, never held.
+      const vendor = createAlpacaVendor({
+        credentials,
+        bucket: new TokenBucket(q.requestsPerMinute, Math.min(50, q.requestsPerMinute)),
+        guard: new WindowGuard(realClock, e.log, false),
+        clock: realClock,
+        log: e.log,
+      });
+      const r = await recordQuotesTick(vendor, q, dir, Date.now, e.log);
+      if (r.status === 'taken')
+        out(`Option quotes: ${r.contracts} contracts, ${r.requests} requests, ${r.file}.`);
+      return r.failed.length ? EXIT_PART_FAILED : 0;
     }
     case 'mirror-chains': {
       const e = await env();
@@ -1307,7 +1340,7 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       out(
-        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
+        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, record-quotes, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
       );
       return command ? 1 : 0;
   }

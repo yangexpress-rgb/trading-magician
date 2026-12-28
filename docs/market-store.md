@@ -422,6 +422,31 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
   make missing partitions first). A drill copy of a store holding 1-minute bars is as large as the
   store: check free space first (`plan` gives the size).
 
+## Recorded option quotes (N927)
+
+Alpaca serves no past option bid/ask: its option endpoints give bars and trades back to February 2024,
+and quotes only as the latest. So the store records them while the market is open. Every 5 minutes from
+the open through the close (79 slots on a full day, 43 on a half day), `record-quotes` asks Alpaca's
+option snapshots endpoint (OPRA) for each underlying in `optionQuotes.underlyings` (default SPY, QQQ,
+IWM, XLF, XLE): every contract with a strike within `strikeBandPct` (default 10%) of the underlying's
+last SIP trade and an expiry from today to `maxDays` (default 60) days ahead. Each contract keeps its
+best bid and offer (prices, sizes, exchanges, time), its last trade, implied volatility and greeks.
+
+Each slot is one file, `<dir>/<New York date>/<HHMM>.json.gz` (default dir
+`~/tm-market-store-data/option-quotes`), written atomically; a slot whose file is there is not taken
+again. The recorder never starts or signs in to the store's Postgres and takes no run lock, so it does not
+hold up the nightly update, back tests or the outlook. It has its own cap (`optionQuotes.requestsPerMinute`,
+default 200) inside the store's budget. With `skipOutlookWindows` (the default) a slot inside an outlook
+window is skipped, not held; the owner decides whether the pre-close window is recorded.
+
+Install on the Studio from the checkout it runs from:
+
+    TM_AGENT=option-quotes apps/market-store/launchd/install.sh            (loads it)
+    TM_AGENT=option-quotes apps/market-store/launchd/install.sh --remove   (the way back)
+
+`record-quotes --force` takes the current slot by hand, also inside a window. A failing underlying is
+written into the slot's file with its error and the others go on (exit 2).
+
 ## Checking the adjusted prices (N849)
 
 Alpaca's rounding rule (N843) was measured, not published, so it is checked against Alpaca, bar by
