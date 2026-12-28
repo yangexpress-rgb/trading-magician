@@ -1,4 +1,5 @@
 import { fetchDailyHistory, fetchSnapshots, type AlpacaClient } from '@tm/alpaca';
+import { nyDate } from '@tm/domain';
 import type { EtfPriceRead, EtfPrices } from './job';
 
 /**
@@ -16,7 +17,10 @@ export function alpacaEtfPrices(client: AlpacaClient): EtfPrices {
       for (const [symbol, snap] of found) {
         const tr = snap.latestTrade;
         const q = snap.latestQuote;
+        const d = snap.dailyBar;
         out.set(symbol, {
+          // The day's regular close, as the watch list measures Post from it (N937).
+          dayClose: d && d.c > 0 && d.t ? { date: nyDate(new Date(d.t)), close: d.c } : null,
           trade: tr && tr.p > 0 && tr.t ? { price: tr.p, time: tr.t } : null,
           quote: q && q.t ? { bid: q.bp, ask: q.ap, time: q.t } : null,
         });

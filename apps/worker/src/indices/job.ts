@@ -38,6 +38,8 @@ import { setupRuns } from '../setup-runs';
 
 export interface EtfPriceRead {
   trade: { price: number; time: string } | null;
+  /** The latest daily bar's close and New York date (N937); absent from older stand-ins. */
+  dayClose?: { date: string; close: number } | null;
   quote: { bid: number; ask: number; time: string } | null;
 }
 
@@ -193,6 +195,7 @@ async function estimatePass(
           read?.trade && read.trade.price > 0
             ? { price: read.trade.price, at: new Date(read.trade.time).toISOString() }
             : null,
+        etfDayClose: read?.dayClose ?? null,
       };
       snap.estimateError = null;
     }
