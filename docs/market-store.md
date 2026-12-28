@@ -428,7 +428,7 @@ Alpaca serves no past option bid/ask: its option endpoints give bars and trades 
 and quotes only as the latest. So the store records them while the market is open. Every 5 minutes from
 the open through the close (79 slots on a full day, 43 on a half day), `record-quotes` asks Alpaca's
 option snapshots endpoint (OPRA) for each underlying in `optionQuotes.underlyings` (default SPY, QQQ,
-IWM, XLF, XLE): every contract with a strike within `strikeBandPct` (default 10%) of the underlying's
+IWM, XLF, XLE, ANT): every contract with a strike within `strikeBandPct` (default 10%) of the underlying's
 last SIP trade and an expiry from today to `maxDays` (default 60) days ahead. Each contract keeps its
 best bid and offer (prices, sizes, exchanges, time), its last trade, implied volatility and greeks.
 
@@ -444,7 +444,8 @@ Install on the Studio from the checkout it runs from:
     TM_AGENT=option-quotes apps/market-store/launchd/install.sh            (loads it)
     TM_AGENT=option-quotes apps/market-store/launchd/install.sh --remove   (the way back)
 
-`record-quotes --force` takes the current slot by hand, also inside a window. A failing underlying is
+`record-quotes --force` takes the current slot by hand, also inside a window; `--trial` takes one
+snapshot at any time into `<dir>/trial/`. A failing underlying is
 written into the slot's file with its error and the others go on (exit 2).
 
 ## Checking the adjusted prices (N849)

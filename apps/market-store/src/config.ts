@@ -144,7 +144,7 @@ export const StoreSettings = z.object({
         .array(z.string().regex(/^[A-Z][A-Z0-9.]{0,9}$/))
         .min(1)
         .max(50)
-        .default(['SPY', 'QQQ', 'IWM', 'XLF', 'XLE']),
+        .default(['SPY', 'QQQ', 'IWM', 'XLF', 'XLE', 'ANT']),
       strikeBandPct: z.number().min(1).max(50).default(10),
       maxDays: z.number().int().min(0).max(400).default(60),
       everyMinutes: z.number().int().min(1).max(60).default(5),

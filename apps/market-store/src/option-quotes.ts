@@ -128,9 +128,13 @@ export async function recordQuotesTick(
   dir: string,
   now: () => number = Date.now,
   log: (line: string) => void = () => {},
+  /** A trial outside the session: the moment's own minute, into `<dir>/trial/`. */
+  trial = false,
 ): Promise<TickResult> {
   const startedAt = now();
-  const at = quoteSlot(startedAt, settings.everyMinutes);
+  const at = trial
+    ? { date: 'trial', slot: startedAt, hhmm: hhmmNy(startedAt) }
+    : quoteSlot(startedAt, settings.everyMinutes);
   if (!at) return { status: 'outside', requests: 0, contracts: 0, failed: [] };
   const file = quoteFile(dir, at.date, at.hhmm);
   if (await exists(file)) return { status: 'exists', file, requests: 0, contracts: 0, failed: [] };
@@ -146,7 +150,7 @@ export async function recordQuotesTick(
       out.push({ underlying, price, band: null, error: 'no last trade', contracts: [] });
       continue;
     }
-    const band = bandFor(price.p, at.date, settings);
+    const band = bandFor(price.p, trial ? nyDate(new Date(startedAt)) : at.date, settings);
     try {
       const r = await vendor.optionSnapshots(underlying, band);
       requests += r.requests;

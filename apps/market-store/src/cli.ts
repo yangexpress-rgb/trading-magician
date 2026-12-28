@@ -132,7 +132,7 @@ import { scopeInstruments } from './universe';
  *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
  *                                  option contracts (expired too) and daily OPRA bars from Feb 2024
  *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
- *   record-quotes [--dir D] [--force]
+ *   record-quotes [--dir D] [--force] [--trial]
  *                                  one market-hours tick: this slot's option bid/ask snapshot to a
  *                                  file (N927); no database, run by its own LaunchAgent
  *   mirror-indices                 the indices' daily histories (VIX, SPX, NDX, FNG) from Railway
@@ -676,7 +676,7 @@ async function main(argv: string[]): Promise<number> {
         clock: realClock,
         log: e.log,
       });
-      const r = await recordQuotesTick(vendor, q, dir, Date.now, e.log);
+      const r = await recordQuotesTick(vendor, q, dir, Date.now, e.log, f.has('trial'));
       if (r.status === 'taken')
         out(`Option quotes: ${r.contracts} contracts, ${r.requests} requests, ${r.file}.`);
       return r.failed.length ? EXIT_PART_FAILED : 0;

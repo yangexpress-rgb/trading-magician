@@ -160,3 +160,19 @@ describe('recordQuotesTick', () => {
     expect(body.underlyings[0]).toMatchObject({ underlying: 'SPY', error: 'boom', contracts: [] });
   });
 });
+
+describe('trial', () => {
+  it('takes one snapshot outside the session into trial/', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'quotes-'));
+    const r = await recordQuotesTick(
+      fakeVendor(),
+      SETTINGS,
+      dir,
+      () => ny('02:00'),
+      () => {},
+      true,
+    );
+    expect(r.status).toBe('taken');
+    expect(await readdir(join(dir, 'trial'))).toEqual(['0200.json.gz']);
+  });
+});
