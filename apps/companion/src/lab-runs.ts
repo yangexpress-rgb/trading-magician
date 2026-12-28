@@ -1,6 +1,7 @@
 import type { LabRunsAnswer } from '@tm/db';
 import {
   LAB_ENGINE_KNOWS,
+  labObjectivePeriod,
   LabLockboxTask,
   LabRunSpec,
   type LabRunStage,
@@ -112,7 +113,10 @@ export interface LabRunsOptions {
  * and starts the next ones, in run order, while fewer than `slots` are running (N906).
  */
 export class LabRuns {
-  private readonly current = new Map<string, { abort: AbortController; done: Promise<void> }>();
+  private readonly current = new Map<
+    string,
+    { abort: AbortController; done: Promise<void>; alone: boolean }
+  >();
   private readonly slots: number;
   private stopped = false;
   /** The last refill after a run ended (tests wait on it). */
@@ -248,13 +252,19 @@ export class LabRuns {
        order by run_no limit 1`;
     if (!next) return undefined;
     const spec = LabRunSpec.parse(next.spec);
+    // A 5-minute (N915) or 1-minute (N916) run holds tens of gigabytes of rows: it runs alone, and
+    // runs after it in order wait for it, so neither starts beside the other.
+    const period = labObjectivePeriod(spec.objective);
+    const alone = period === '5m' || period === '1m';
+    if ((alone && taken.length > 0) || [...this.current.values()].some((r) => r.alone))
+      return undefined;
     if (waiting) {
       await this.wait(spec, waiting);
       return undefined;
     }
     this.toldWaiting = undefined;
     const abort = new AbortController();
-    const entry = { abort, done: Promise.resolve() };
+    const entry = { abort, done: Promise.resolve(), alone };
     this.current.set(spec.id, entry);
     entry.done = this.execute(spec, abort).then(
       (ended) => {

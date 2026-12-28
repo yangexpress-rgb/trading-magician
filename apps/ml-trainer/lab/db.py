@@ -209,21 +209,62 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
 
 #: Hourly bars of regular hours on a full day (N914).
 HOURS_PER_DAY = 7
+#: Bars of regular hours on a full day, by period (N914 hourly, N915 5-minute).
+BARS_PER_DAY = {"1h": HOURS_PER_DAY, "5m": 78, "1m": 390}
+_WORDS = {"1h": "hourly", "5m": "5-minute", "1m": "1-minute"}
+
+
+def _months(search_from: str, search_to: str) -> list[tuple[str, str]]:
+    """Calendar months from one day to another, clipped to them, as (first, last) day pairs."""
+    out: list[tuple[str, str]] = []
+    y, m = int(search_from[:4]), int(search_from[5:7])
+    while (y, m) <= (int(search_to[:4]), int(search_to[5:7])):
+        nxt = (y + 1, 1) if m == 12 else (y, m + 1)
+        last = (np.datetime64(f"{nxt[0]:04d}-{nxt[1]:02d}-01") - np.timedelta64(1, "D")).astype(str)
+        out.append((max(f"{y:04d}-{m:02d}-01", search_from), min(str(last), search_to)))
+        y, m = nxt
+    return out
 
 
 def load_dataset_1h(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
-    """An hourly run's rows (N914): (member stock, hourly bar) with a label, in the search period.
+    """An hourly run's rows (N914); see load_dataset_intraday."""
+    return load_dataset_intraday(conn, run_id, search_from, search_to, "1h")
 
-    The engine's "days" are the hourly bars here: excess is over the stocks' average in the same
-    hour, the walk-forward years are the bars' years. The features are stored as float32 rows
-    (`bytea`), so a year of them is read with one frombuffer.
+
+def load_dataset_5m(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+    """A 5-minute run's rows (N915); see load_dataset_intraday."""
+    return load_dataset_intraday(conn, run_id, search_from, search_to, "5m")
+
+
+def load_dataset_1m(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+    """A 1-minute run's rows (N916); see load_dataset_intraday."""
+    return load_dataset_intraday(conn, run_id, search_from, search_to, "1m")
+
+
+def load_dataset_intraday(
+    conn: psycopg.Connection, run_id: str, search_from: str, search_to: str, period: str
+) -> Dataset:
+    """An intraday run's rows: (member stock, bar) with a label, in the search period.
+
+    The engine's "days" are the bars here: excess is over the stocks' average in the same bar,
+    the walk-forward years are the bars' years. The features are stored as float32 rows
+    (`bytea`). The rows are counted first and the feature matrix filled a month at a time, so a
+    5-minute run holds one copy of it and one month of rows from the database at once.
     """
+    if period not in BARS_PER_DAY:
+        raise SystemExit(f"Unknown bar {period}")
+    t = {
+        name: f"lab.{name}_{period}"
+        for name in ("column_manifest", "label", "market", "feature", "feature_rank", "bar", "bar_state")
+    }
     members = members_view(conn)
     manifest = conn.execute(
-        "select idx, key, kind from lab.column_manifest_1h where version = %s order by idx", (LIBRARY_VERSION,)
+        f"select idx, key, kind from {t['column_manifest']} where version = %s order by idx", (LIBRARY_VERSION,)
     ).fetchall()
     if not manifest:
-        raise SystemExit("This computer has no hourly features yet (tm-companion lab-hourly features)")
+        raise SystemExit(
+            f"This computer has no {_WORDS[period]} features yet (tm-companion lab-hourly features --bar {period})"
+        )
     own = [k for _, k, kind in manifest if kind == "own"]
     rank = [k for _, k, kind in manifest if kind == "rank"]
     market = [k for _, k, kind in manifest if kind == "market"]
@@ -234,54 +275,74 @@ def load_dataset_1h(conn: psycopg.Connection, run_id: str, search_from: str, sea
     days = [
         r[0]
         for r in conn.execute(
-            f"select distinct {ts_text.format(c='ts')} from lab.label_1h where run_id = %s order by 1", (run_id,)
+            f"select distinct {ts_text.format(c='ts')} from {t['label']} where run_id = %s order by 1", (run_id,)
         ).fetchall()
     ]
     day_ix = {d: i for i, d in enumerate(days)}
     mkt: dict[str, np.ndarray] = {}
     for d, v in conn.execute(
-        f"select {ts_text.format(c='ts')}, v from lab.market_1h where version = %s and ts::date between %s and %s",
+        f"select {ts_text.format(c='ts')}, v from {t['market']} where version = %s and ts::date between %s and %s",
         (LIBRARY_VERSION, search_from, search_to),
     ):
         mkt[d] = np.frombuffer(v, dtype="<f4")[:n_mkt]
     nan_mkt = np.full(n_mkt, np.nan, dtype=np.float32)
     nan_rank = np.full(n_rank, np.nan, dtype=np.float32).tobytes()
 
+    def rows_sql(rank_join: str) -> str:
+        return f"""
+              from {t['label']} l
+              join {t['feature']} f on f.instrument_id = l.instrument_id and f.version = %(v)s and f.ts = l.ts
+              {rank_join}
+             where l.run_id = %(run)s and l.ts >= %(a)s::date and l.ts < (%(b)s::date + 1)
+               and exists (select 1 from {members} p
+                            where p.group_id = %(g)s and p.instrument_id = l.instrument_id
+                              and p.from_date <= f.day and (p.to_date is null or f.day < p.to_date))"""
+
+    rank_join = (
+        f"left join {t['feature_rank']} r on r.instrument_id = l.instrument_id and r.version = %(v)s and r.ts = l.ts"
+    )
+    whole = {"v": LIBRARY_VERSION, "run": run_id, "a": search_from, "b": search_to, "g": GROUP}
+    total = int(conn.execute(f"select count(*) {rows_sql('')}", whole).fetchone()[0])
+    X = np.full((total, len(columns)), np.nan, dtype=np.float32)
+    ret = np.empty(total, dtype=np.float64)
+    win = np.empty(total, dtype=bool)
+    day = np.empty(total, dtype=np.int64)
+    exit_day = np.empty(total, dtype=np.int64)
+    inst = np.empty(total, dtype=np.int64)
     inst_ix: dict[str, int] = {}
-    parts: dict[str, list[Any]] = {k: [] for k in ("X", "ret", "win", "day", "exit", "inst")}
-    years = sorted({d[:4] for d in days})
-    for year in years:
+    at = 0
+    for a, b in _months(search_from, search_to):
         rows = conn.execute(
             f"""
             select l.instrument_id::text, {ts_text.format(c='l.ts')}, {ts_text.format(c='l.exit_ts')},
                    l.ret, l.win, f.v, r.v
-              from lab.label_1h l
-              join lab.feature_1h f on f.instrument_id = l.instrument_id and f.version = %(v)s and f.ts = l.ts
-              left join lab.feature_rank_1h r on r.instrument_id = l.instrument_id and r.version = %(v)s
-                   and r.ts = l.ts
-             where l.run_id = %(run)s and l.ts >= %(a)s::date and l.ts < (%(b)s::date + 1)
-               and exists (select 1 from {members} p
-                            where p.group_id = %(g)s and p.instrument_id = l.instrument_id
-                              and p.from_date <= f.day and (p.to_date is null or f.day < p.to_date))
+            {rows_sql(rank_join)}
              order by l.ts, l.instrument_id
             """,
-            {"v": LIBRARY_VERSION, "run": run_id, "a": f"{year}-01-01", "b": f"{year}-12-31", "g": GROUP},
+            {**whole, "a": a, "b": b},
         ).fetchall()
         if not rows:
             continue
         n = len(rows)
-        X = np.full((n, len(columns)), np.nan, dtype=np.float32)
-        X[:, :n_own] = np.frombuffer(b"".join(bytes(r[5]) for r in rows), dtype="<f4").reshape(n, -1)[:, :n_own]
-        X[:, n_own : n_own + n_rank] = np.frombuffer(
-            b"".join(bytes(r[6]) if r[6] is not None else nan_rank for r in rows), dtype="<f4"
-        ).reshape(n, -1)[:, :n_rank]
-        X[:, n_own + n_rank :] = np.stack([mkt.get(r[1], nan_mkt) for r in rows])
-        parts["X"].append(X)
-        parts["ret"].extend(r[3] for r in rows)
-        parts["win"].extend(r[4] for r in rows)
-        parts["day"].extend(day_ix[r[1]] for r in rows)
-        parts["exit"].extend(day_ix.get(r[2], len(days)) for r in rows)
-        parts["inst"].extend(inst_ix.setdefault(r[0], len(inst_ix)) for r in rows)
+        if at + n > total:
+            raise SystemExit("The labels changed while the run was reading them")
+        sl = slice(at, at + n)
+        X[sl, :n_own] = np.frombuffer(b"".join(bytes(r[5]) for r in rows), dtype="<f4").reshape(n, -1)[:, :n_own]
+        if n_rank:
+            X[sl, n_own : n_own + n_rank] = np.frombuffer(
+                b"".join(bytes(r[6]) if r[6] is not None else nan_rank for r in rows), dtype="<f4"
+            ).reshape(n, -1)[:, :n_rank]
+        if n_mkt:
+            X[sl, n_own + n_rank :] = np.stack([mkt.get(r[1], nan_mkt) for r in rows])
+        ret[sl] = [r[3] for r in rows]
+        win[sl] = [r[4] for r in rows]
+        day[sl] = [day_ix[r[1]] for r in rows]
+        exit_day[sl] = [day_ix.get(r[2], len(days)) for r in rows]
+        inst[sl] = [inst_ix.setdefault(r[0], len(inst_ix)) for r in rows]
+        at += n
+        del rows
+    if at != total:
+        X, ret, win, day, exit_day, inst = X[:at], ret[:at], win[:at], day[:at], exit_day[:at], inst[:at]
 
     left = {
         r[0]
@@ -292,36 +353,43 @@ def load_dataset_1h(conn: psycopg.Connection, run_id: str, search_from: str, sea
         ).fetchall()
     }
     by_ix = {i: k for k, i in inst_ix.items()}
-    inst = np.asarray(parts["inst"], dtype=np.int64)
     left_index = np.array([by_ix[i] in left for i in range(len(by_ix))], dtype=bool)[inst] if len(inst) else np.zeros(0, bool)
-    # Member-days without a daily bar, by year (O315), counted in hours so they weigh as the rows do.
+    # Member-days without a daily bar, by year (O315), counted in bars so they weigh as the rows do.
     unpriced: dict[int, int] = {}
     session_days = sorted({d[:10] for d in days})
+    # 1-minute bars cover only each year's chosen stocks (N916): only theirs can lack a bar.
+    chosen = (
+        f"""and exists (select 1 from {t['bar_state']} s where s.instrument_id = p.instrument_id
+                       and s.year = extract(year from d)::int and s.bars > 0)"""
+        if period == "1m"
+        else ""
+    )
     for y, n in conn.execute(
         f"""select extract(year from d)::int, count(*)::int
              from {members} p,
                   lateral unnest(%s::text[]::date[]) as d
             where p.group_id = %s
               and p.from_date <= d and (p.to_date is null or d < p.to_date)
-              and not exists (select 1 from lab.bar_1h b where b.instrument_id = p.instrument_id and b.day = d)
+              and not exists (select 1 from {t['bar']} b where b.instrument_id = p.instrument_id and b.day = d)
+              {chosen}
             group by 1""",
         (session_days, GROUP),
     ).fetchall():
-        unpriced[int(y)] = int(n) * HOURS_PER_DAY
+        unpriced[int(y)] = int(n) * BARS_PER_DAY[period]
 
     return Dataset(
-        X=np.concatenate(parts["X"]) if parts["X"] else np.zeros((0, len(columns)), np.float32),
-        ret=np.asarray(parts["ret"], dtype=np.float64),
-        win=np.asarray(parts["win"], dtype=bool),
-        day=np.asarray(parts["day"], dtype=np.int64),
-        exit_day=np.asarray(parts["exit"], dtype=np.int64),
+        X=X,
+        ret=ret,
+        win=win,
+        day=day,
+        exit_day=exit_day,
         inst=inst,
         days=days,
         columns=columns,
         left_index=left_index,
         unpriced_by_year=unpriced,
         market_cols=tuple(range(n_own + n_rank, len(columns))),
-        bars_per_day=HOURS_PER_DAY,
+        bars_per_day=BARS_PER_DAY[period],
     )
 
 

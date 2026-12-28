@@ -8,6 +8,15 @@ import {
   packRow,
   scaleHours,
   unpackRow,
+  storeSymbol,
+  fiveMinuteSlot,
+  fiveMinutesIn,
+  FIVE_MINUTE_BARS,
+  intradayTable,
+  months,
+  minuteSlot,
+  minutesIn,
+  ONE_MINUTE_BARS,
 } from './lab-hourly';
 
 const bar = (start: string, close: number) => ({
@@ -115,5 +124,70 @@ describe('hourly features (N913)', () => {
     expect(at('day:ret[n=1]')[0]).toBe(1);
     expect(at('day:ret[n=1]')[7]).toBe(2);
     expect(at('ret[n=1]')[1]).toBeCloseTo(101 / 100 - 1);
+  });
+});
+
+describe('storeSymbol', () => {
+  it('asks the store for a stitched stock under its newest ticker', () => {
+    expect(storeSymbol('BHGE')).toBe('BKR');
+    expect(storeSymbol('AAPL')).toBe('AAPL');
+  });
+});
+
+describe('5-minute bars (N915)', () => {
+  it('names the slots of the day and counts them, early closes too', () => {
+    expect(fiveMinuteSlot('2024-06-10T13:30:00Z')).toBe(0);
+    expect(fiveMinuteSlot('2024-06-10T13:35:00Z')).toBe(1);
+    expect(fiveMinuteSlot('2024-06-10T19:55:00Z')).toBe(77);
+    expect(fiveMinutesIn('2024-06-10')).toBe(78);
+    expect(fiveMinutesIn('2024-11-29')).toBe(42);
+    expect(fiveMinutesIn('2024-06-09')).toBe(0);
+  });
+
+  it('scales 5-minute bars and drops those outside regular hours', () => {
+    const bar = { open: 10, high: 11, low: 9, close: 10.5, volume: 100 };
+    const rows = scaleHours(
+      [
+        { start: '2024-06-10T13:25:00Z', ...bar },
+        { start: '2024-06-10T13:30:00Z', ...bar },
+        { start: '2024-06-10T19:55:00Z', ...bar },
+        { start: '2024-06-10T20:00:00Z', ...bar },
+      ],
+      new Map([['2024-06-10', { price: 0.5, volume: 2 }]]),
+      FIVE_MINUTE_BARS,
+    );
+    expect(rows.map((r) => r.slot)).toEqual([0, 77]);
+    expect(rows[0]?.close).toBeCloseTo(5.25);
+    expect(rows[0]?.volume).toBe(200);
+    expect(intradayTable(FIVE_MINUTE_BARS, 'bar')).toBe('lab.bar_5m');
+  });
+
+  it('walks months for the ranks', () => {
+    expect(months('2023-11-15', '2024-02-02')).toEqual([
+      ['2023-11-01', '2023-11-30'],
+      ['2023-12-01', '2023-12-31'],
+      ['2024-01-01', '2024-01-31'],
+      ['2024-02-01', '2024-02-29'],
+    ]);
+    expect(months(null, null)).toEqual([]);
+  });
+});
+
+describe('1-minute bars (N916)', () => {
+  it('names the minutes of the day and counts them, early closes too', () => {
+    expect(minuteSlot('2024-06-10T13:30:00Z')).toBe(0);
+    expect(minuteSlot('2024-06-10T19:59:00Z')).toBe(389);
+    expect(minutesIn('2024-06-10')).toBe(390);
+    expect(minutesIn('2024-11-29')).toBe(210);
+    const rows = scaleHours(
+      [
+        { start: '2024-06-10T13:29:00Z', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+        { start: '2024-06-10T13:30:00Z', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+        { start: '2024-06-10T20:00:00Z', open: 1, high: 1, low: 1, close: 1, volume: 1 },
+      ],
+      new Map([['2024-06-10', { price: 1, volume: 1 }]]),
+      ONE_MINUTE_BARS,
+    );
+    expect(rows.map((r) => r.slot)).toEqual([0]);
   });
 });

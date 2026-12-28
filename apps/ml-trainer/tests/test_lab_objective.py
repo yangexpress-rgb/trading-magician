@@ -67,10 +67,23 @@ def test_unknown_sources_and_periods_are_refused():
     with pytest.raises(ValueError):
         run_discovery(synthetic(n_inst=5), seed=1, trial_cap=100, max_conditions=1, source={"kind": "nope"})
     with pytest.raises(SystemExit):
-        check_runnable({"period": "5m"})
+        check_runnable({"period": "15m"})
     check_runnable({})
     check_runnable({"period": "day"})
     check_runnable({"period": "1h"})
+    check_runnable({"period": "5m"})
+    check_runnable({"period": "1m"})
+
+
+def test_months_split_the_search_period():
+    from lab.db import _months
+
+    assert _months("2023-11-15", "2024-02-02") == [
+        ("2023-11-15", "2023-11-30"),
+        ("2023-12-01", "2023-12-31"),
+        ("2024-01-01", "2024-01-31"),
+        ("2024-02-01", "2024-02-02"),
+    ]
 
 
 def test_hourly_bars_count_the_purge_and_the_control_blocks_in_sessions():

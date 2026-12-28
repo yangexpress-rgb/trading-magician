@@ -181,6 +181,36 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     expect(runs.running).toBeUndefined();
   });
 
+  it('runs a 5-minute run alone, and the runs after it wait for it (N915)', async () => {
+    pushes.length = 0;
+    const gates = new Map<string, () => void>();
+    const began: string[] = [];
+    const executor: LabRunExecutor = async (spec) => {
+      began.push(spec.id);
+      await new Promise<void>((r) => gates.set(spec.id, r));
+    };
+    const five = (n: number): LabRunSpec => ({
+      ...spec(n),
+      objective: { ...LAB_DEFAULT_OBJECTIVE, period: '5m' },
+    });
+    answer = { host: true, runs: [spec(60), five(61), spec(62)], cancelled: [], openings: [] };
+    const runs = new LabRuns(store.sql, client, cloud, executor, { slots: 3 });
+    expect(await runs.pass()).toMatchObject({ received: 3, started: ids(60) });
+    expect(runs.runningIds).toEqual([ids(60)]);
+    await vi.waitFor(() => expect(gates.size).toBe(1));
+    gates.get(ids(60))?.();
+    await vi.waitFor(() => expect(runs.runningIds).toEqual([ids(61)]));
+    await vi.waitFor(() => expect(gates.size).toBe(2));
+    answer = { host: true, runs: [], cancelled: [], openings: [] };
+    expect(await runs.pass()).toMatchObject({ started: null });
+    gates.get(ids(61))?.();
+    await vi.waitFor(() => expect(runs.runningIds).toEqual([ids(62)]));
+    await vi.waitFor(() => expect(gates.size).toBe(3));
+    gates.get(ids(62))?.();
+    await runs.settle();
+    expect(began).toEqual([ids(60), ids(61), ids(62)]);
+  });
+
   it('works out its slots from the computer, or takes the number set (N906)', () => {
     expect(labRunSlots(undefined, { cores: 18, memoryBytes: 64 * 1024 ** 3 })).toBe(4);
     expect(labRunSlots(undefined, { cores: 8, memoryBytes: 16 * 1024 ** 3 })).toBe(1);

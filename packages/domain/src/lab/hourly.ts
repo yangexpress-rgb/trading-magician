@@ -35,19 +35,52 @@ export const LAB_HOURLY_DAILY: readonly string[] = [
 /** The market symbol read from its daily closes, as at yesterday's close. */
 export const LAB_HOURLY_DAILY_MARKET: readonly string[] = ['VIX'];
 
+/** A period of bars within the day (N913, N915, N916). */
+export type LabIntradayPeriod = '1h' | '5m' | '1m';
+
+const INTRADAY = {
+  '1h': {
+    bars: 'hourly bars',
+    that: 'that hour',
+    slotKey: 'hour',
+    slotLabel: 'Hour of the day (1 = 9:30–10:00)',
+  },
+  '5m': {
+    bars: '5-minute bars',
+    that: 'that 5-minute bar',
+    slotKey: 'bar',
+    slotLabel: '5-minute bar of the day (1 = 9:30–9:35, 78 = 15:55–16:00)',
+  },
+  '1m': {
+    bars: '1-minute bars',
+    that: 'that minute',
+    slotKey: 'minute',
+    slotLabel: 'Minute of the day (1 = 9:30, 390 = 15:59)',
+  },
+} as const;
+
 /** The hourly columns, in their fixed stored order. */
 export function labHourlyColumns(): LabColumn[] {
+  return labIntradayColumns('1h');
+}
+
+/**
+ * The columns of a period within the day, in their fixed stored order: the same layout on hourly
+ * and on 5-minute bars, the bar of the day named for its size (`hour`, `bar`).
+ */
+export function labIntradayColumns(period: LabIntradayPeriod): LabColumn[] {
+  const p = INTRADAY[period];
   const daily = labColumns();
   const own = daily.filter((c) => c.kind === 'own');
   const byKey = new Map(own.map((c) => [c.key, c]));
-  const out: LabColumn[] = own.map((c) => ({ ...c, label: `${c.label}, in hourly bars` }));
+  const out: LabColumn[] = own.map((c) => ({ ...c, label: `${c.label}, in ${p.bars}` }));
   out.push(
     {
-      key: 'hour',
-      family: 'hour',
+      key: p.slotKey,
+      family: p.slotKey,
       kind: 'own',
       params: {},
-      label: 'Hour of the day (1 = 9:30–10:00)',
+      label: p.slotLabel,
     },
     {
       key: 'since_open',
@@ -75,7 +108,7 @@ export function labHourlyColumns(): LabColumn[] {
       family: c.family,
       kind: 'rank',
       params: c.params,
-      label: `${c.label}, in hourly bars, ranked across the universe that hour`,
+      label: `${c.label}, in ${p.bars}, ranked across the universe ${p.that}`,
     });
   }
   for (const m of LAB_MARKET) {
@@ -86,7 +119,7 @@ export function labHourlyColumns(): LabColumn[] {
       family: c?.family ?? m.feature,
       kind: 'market',
       params: c?.params ?? {},
-      label: `${m.symbol}: ${c?.label ?? 'level'}${daily ? ", daily, at yesterday's close" : ', in hourly bars'}`,
+      label: `${m.symbol}: ${c?.label ?? 'level'}${daily ? ", daily, at yesterday's close" : `, in ${p.bars}`}`,
     });
   }
   return out;
@@ -139,3 +172,26 @@ export const LAB_HOURLY_DEFAULTS = {
   forward_return: { sessions: 7 },
   spike: { movePct: 2, bars: 7 },
 } as const;
+
+/**
+ * The form's defaults on 5-minute bars (N915): about an hour forward, +1% / −0.5% over half a day,
+ * +1% within an hour.
+ */
+export const LAB_5M_DEFAULTS = {
+  triple_barrier: { targetPct: 1, stopPct: 0.5, sessions: 39 },
+  forward_return: { sessions: 12 },
+  spike: { movePct: 1, bars: 12 },
+} as const;
+
+/**
+ * The form's defaults on 1-minute bars (N916): half an hour forward, +0.5% / −0.25% over an hour,
+ * +0.5% within half an hour.
+ */
+export const LAB_1M_DEFAULTS = {
+  triple_barrier: { targetPct: 0.5, stopPct: 0.25, sessions: 60 },
+  forward_return: { sessions: 30 },
+  spike: { movePct: 0.5, bars: 30 },
+} as const;
+
+/** 1-minute runs (N916) cover only the most traded members of each year. */
+export const LAB_1M_STOCKS = 100;
