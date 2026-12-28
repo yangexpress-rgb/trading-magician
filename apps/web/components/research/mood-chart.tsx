@@ -276,13 +276,13 @@ export function MoodChart({
         </div>
       </div>
 
-      {lastFng && (
+      {lastFng && freshness !== 'current' && (
         <p
           className="mt-2 text-sm text-ink-muted"
           data-testid="fng-freshness"
           data-state={freshness}
         >
-          F&amp;G is not updating: last reading {day(lastFng, prefs)}.
+          F&amp;G is behind: last reading {day(lastFng, prefs)}.
           {greyed && ' It is more than 3 trading days old, so strategies read it as unknown.'}
         </p>
       )}

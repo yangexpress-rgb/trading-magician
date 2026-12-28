@@ -239,7 +239,9 @@ export function loadWorkerEnv(source: Record<string, string | undefined> = proce
       CORPORATE_ACTIONS: z.enum(['on', 'off']).default('on'),
       /** Live SPX/NDX estimates from SPY/QQQ on the app's Alpaca key (N687): `off` sends no request. */
       INDEX_ESTIMATES: z.enum(['on', 'off']).default('on'),
-      /** Tests only: runs the Fear & Greed job against an in-process fake; CNN itself is never read. */
+      /** CNN's Fear & Greed (N936, ADR 0218): the kill switch, on by default. `off` sends no request. */
+      FNG_POLL: z.enum(['on', 'off']).default('on'),
+      /** Tests only: runs the Fear & Greed job against an in-process fake instead of CNN. */
       FNG_FAKE: z
         .enum(['true', 'false'])
         .default('false')

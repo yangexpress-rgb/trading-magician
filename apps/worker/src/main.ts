@@ -92,7 +92,7 @@ import {
 } from './short-interest/fake';
 import { finraClient } from './short-interest/finra';
 import { startShortInterestLoop, type ShortInterestLoop } from './short-interest/job';
-import { cnnClient } from './sentiment/cnn';
+import { CNN_BROWSER_HEADERS, CNN_FNG_URL, cnnClient } from './sentiment/cnn';
 import { FAKE_CNN_URL, FakeCnn } from './sentiment/fake';
 import { startSentimentLoop, type SentimentLoop } from './sentiment/job';
 import { startIndexLoop, type IndexLoop } from './indices/job';
@@ -1004,8 +1004,8 @@ if (databaseUrl) {
     });
     logger.info('short interest job started');
   }
-  // CNN's Fear & Greed Index (N498, ADR 0140): the stored days stay, but the app no
-  // longer reads CNN (N806, ADR 0218). The job runs only against the tests' stand-in.
+  // CNN's Fear & Greed Index (N498, ADR 0140): read again with browser-style headers by
+  // the owner's permission of 2026-12-28 (N936, ADR 0218); FNG_POLL=off stops it.
   if (env.FNG_FAKE) {
     sentiment = startSentimentLoop({
       db,
@@ -1013,8 +1013,19 @@ if (databaseUrl) {
       logger,
     });
     logger.info('fear & greed job started on the stand-in');
+  } else if (env.FNG_POLL === 'on') {
+    sentiment = startSentimentLoop({
+      db,
+      client: cnnClient({
+        url: CNN_FNG_URL,
+        fetch: (url, init) => fetch(url, init),
+        headers: CNN_BROWSER_HEADERS,
+      }),
+      logger,
+    });
+    logger.info('fear & greed job started');
   } else {
-    logger.info('fear & greed: not read (ADR 0218); stored days stay');
+    logger.info('fear & greed: FNG_POLL=off; stored days stay');
   }
   // The indices strip (ADR 0146): daily figures for SPX, NDX and the VIX, shared by
   // everyone. Live SPX/NDX estimates from SPY/QQQ on the app's key (N687);

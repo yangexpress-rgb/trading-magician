@@ -77,7 +77,7 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
       <Card>
         <h2 className="text-lg font-semibold">CNN Fear &amp; Greed Index</h2>
         <p className="mt-2 text-sm text-ink-muted">
-          Not updating: the app no longer reads CNN, and no values are stored here.
+          No values are stored yet: the app reads CNN once each trading evening.
         </p>
         <p className="mt-4 text-xs text-ink-muted">{data.attribution}</p>
       </Card>
@@ -108,18 +108,20 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
             </p>
             <p className="mt-2 text-sm text-ink-muted">
               As of {formatDateTime(r.at, prefs)}
-              <span
-                className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-muted"
-                data-testid="fng-not-updating"
-              >
-                Not updating
-              </span>
+              {(data.freshness === 'behind' || data.freshness === 'too_old') && (
+                <span
+                  className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-muted"
+                  data-testid="fng-behind"
+                >
+                  {data.freshness === 'too_old' ? 'Too old' : 'Behind'}
+                </span>
+              )}
             </p>
-            <p className="mt-1 text-sm text-ink-muted">
-              The app no longer reads CNN, so this is the last value it stored.
-              {data.freshness === 'too_old' &&
-                ' It is more than 3 trading days old: strategies read it as unknown.'}
-            </p>
+            {data.freshness === 'too_old' && (
+              <p className="mt-1 text-sm text-ink-muted">
+                It is more than 3 trading days old: strategies read it as unknown.
+              </p>
+            )}
           </div>
         </div>
         <dl className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -188,8 +190,9 @@ export function SentimentView({ data, prefs }: { data: SentimentData; prefs: Dis
         <summary className="cursor-pointer font-medium">Where the values come from</summary>
         <ul className="mt-3 list-disc space-y-1 pl-5 text-ink-muted">
           <li>
-            The app no longer reads CNN, because CNN refuses a request that names the app. The
-            stored days stay for back tests and charts, and no new day is added.
+            The app reads CNN once each trading evening, with one retry the next morning at 8 AM. It
+            reached no new day from Dec 23 to Dec 28, 2026, when the reader was off; those days were
+            filled in from CNN&rsquo;s history afterwards.
           </li>
           <li>
             Each stored day is that day&rsquo;s final score, read at {FNG_PUBLISH_AT} New York. A

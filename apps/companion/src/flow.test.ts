@@ -59,6 +59,7 @@ describe('browser-style headers (N803, ADR 0218)', () => {
   it('nothing that reads another site names a browser', () => {
     expect(having(/Mozilla\/\d|AppleWebKit\/\d|Chrome\/\d|Safari\/\d/)).toEqual([
       'apps/web/playwright.config.ts', // our own pages opened as a phone: it calls no one else
+      'apps/worker/src/sentiment/cnn.ts', // CNN's Fear & Greed: the owner's permission, 2026-12-28 (N936)
     ]);
   });
 
@@ -70,7 +71,7 @@ describe('browser-style headers (N803, ADR 0218)', () => {
     expect(having(/delayed_quotes\/quotes/)).toEqual([]);
   });
 
-  it('nothing reads CNN (N806)', () => {
-    expect(having(/\bcnn\.(io|com)\b/i)).toEqual([]);
+  it('only the Fear & Greed reader reads CNN (N936)', () => {
+    expect(having(/\bcnn\.(io|com)\b/i)).toEqual(['apps/worker/src/sentiment/cnn.ts']);
   });
 });
