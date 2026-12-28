@@ -307,6 +307,8 @@ export const updateAccountRequest = z.object({
     )
     .max(50)
     .optional(),
+  /** N932: stock/ETF runs and options runs may share the account. */
+  mixedTrading: z.boolean().optional(),
 });
 export type UpdateAccountRequest = z.infer<typeof updateAccountRequest>;
 
@@ -344,6 +346,8 @@ export interface AccountDto {
   allocationHeadroomPct: string;
   /** N781: symbols beyond the built-in leveraged ETFs whose strategies need a daily loss limit. */
   lossLimitSymbols: string[];
+  /** N932: stock/ETF runs and options runs may share the account (same stock excepted). */
+  mixedTrading: boolean;
   /** The halt in force: the account's kill switch, or its daily loss limit for today. */
   halt: {
     kind: 'kill_switch' | 'daily_loss' | 'drawdown';

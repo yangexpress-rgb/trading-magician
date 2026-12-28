@@ -8,7 +8,13 @@ import {
 } from '@tm/domain';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { createPlatform, loadPlatformToCheck, recordPlatformCheck } from '../src/brokers';
+import {
+  createPlatform,
+  getAccount,
+  loadPlatformToCheck,
+  recordPlatformCheck,
+  updateAccount,
+} from '../src/brokers';
 import type { Transaction } from '../src/client';
 import { createCredential } from '../src/credentials';
 import { registerInstrument } from '../src/instruments';
@@ -404,7 +410,81 @@ describe('Start gates and account isolation (§§5.4–5.6, A10)', () => {
       'equity_account_has_options_runs',
     );
     expect((refused as Error).message).toBe(
-      "Options paper trades options, so stock and ETF strategies can't run on it. Choose another account.",
+      'Options paper trades options, so stock and ETF strategies can\'t run on it. Choose another account, or turn on "Stocks and options together" for this account in Settings › Accounts.',
+    );
+  });
+});
+
+describe('stocks and options together on one account (N932, ADR 0234)', () => {
+  /** The same definition on another stock. */
+  const on = (def: StrategyDefinition, instrumentId: string): StrategyDefinition =>
+    JSON.parse(JSON.stringify(def).replaceAll(underlying, instrumentId)) as StrategyDefinition;
+  const reasonOf = (e: unknown) =>
+    ((e as StrategyError).details as { reason?: string } | undefined)?.reason;
+  const markOptions = (strategyId: string) =>
+    t.owner.db
+      .update(strategyRuntimes)
+      .set({ tradesOptions: true })
+      .where(eq(strategyRuntimes.strategyId, strategyId));
+
+  it('lets both kinds share it, but never on the same stock, and holds the setting while both run', async () => {
+    optionsOn();
+    const mixed = await paperAccount('Mixed paper', 'acct-mixd-0003');
+    await setLevel(mixed, 3);
+    const other = await asWorker((tx) =>
+      registerInstrument(tx, {
+        assetClass: 'stock',
+        symbol: 'ZMIX',
+        venue: 'NASDAQ',
+        displayName: 'Mixed Test Company',
+        provider: 'alpaca',
+        providerId: 'asset-zmix',
+      }),
+    );
+    const stockRun = await strategy('Mixed stock', definition(mixed));
+    await start(stockRun, mixed);
+
+    // Off (the default): the split of ADR 0123 refuses the options run.
+    const first = await strategy('Mixed options 1', definition(mixed, 'long'));
+    expect(reasonOf(await errorOf(start(first, mixed)))).toBe('options_account_has_equity_runs');
+
+    // Turned on in Settings › Accounts.
+    const before = await as((tx) => getAccount(tx, mixed));
+    const { account } = await as((tx) =>
+      updateAccount(tx, { userId, id: mixed, rowVersion: before.rowVersion, mixedTrading: true }),
+    );
+    expect(account.mixedTrading).toBe(true);
+    expect((await as((tx) => optionsAccountView(tx, mixed))).mixed).toBe(true);
+
+    // Same stock as the running stock strategy: refused with its own words.
+    const sameStock = await errorOf(start(first, mixed));
+    expect(reasonOf(sameStock)).toBe('mixed_shared_stock');
+    expect((sameStock as Error).message).toBe(
+      '"Mixed stock" trades this stock on Mixed paper, and an options strategy must be the only run there trading its stock: stop it or choose another account',
+    );
+
+    // Another stock: it starts beside the stock run.
+    const second = await strategy('Mixed options 2', on(definition(mixed, 'long'), other));
+    await start(second, mixed);
+    await markOptions(second.id);
+
+    // And a stock run on the options run's stock is refused the other way round.
+    const late = await strategy('Mixed stock late', on(definition(mixed), other));
+    const refused = await errorOf(start(late, mixed));
+    expect(reasonOf(refused)).toBe('mixed_shared_stock');
+    expect((refused as Error).message).toBe(
+      'The options strategy "Mixed options 2" trades this stock on Mixed paper, and must be the only run there trading it: choose another account',
+    );
+
+    // While both kinds run, the setting can't be turned off.
+    const now = await as((tx) => getAccount(tx, mixed));
+    const off = await errorOf(
+      as((tx) =>
+        updateAccount(tx, { userId, id: mixed, rowVersion: now.rowVersion, mixedTrading: false }),
+      ),
+    );
+    expect((off as Error).message).toBe(
+      'Mixed paper has both stock/ETF and options strategies running: stop one kind first',
     );
   });
 });
