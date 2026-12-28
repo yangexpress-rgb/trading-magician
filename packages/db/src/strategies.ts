@@ -2255,7 +2255,7 @@ export async function startStrategy(
     });
   }
   // N932 (ADR 0234): on an account taking stocks and options together, an
-  // options run and a stock/ETF run never trade the same stock.
+  // options run never shares its stock with another options run (N933).
   const mixedProblem = await mixedAccountProblem(tx, {
     strategyId: id,
     accountId: account.id,

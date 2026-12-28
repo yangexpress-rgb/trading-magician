@@ -1,6 +1,7 @@
 import {
   BrokerRejectedError,
   BrokerUnavailableError,
+  nyDate,
   type BrokerAdapter,
   type BrokerOrderUpdate,
 } from '@tm/domain';
@@ -90,6 +91,58 @@ export function missingAtBroker(input: {
   if (!input.submittedAt) return true;
   const age = input.now.getTime() - input.submittedAt.getTime();
   return age >= (input.notFound ? MISSING_GRACE_MS.notFound : MISSING_GRACE_MS.noUpdates);
+}
+
+/** An option contract as the pending-settlement rule reads it. */
+export interface ContractFacts {
+  underlyingId: string;
+  right: 'call' | 'put';
+  multiplier: Decimal;
+  /** New York date it expires, YYYY-MM-DD. */
+  expiry: string;
+}
+
+/**
+ * N932 (ADR 0234): position gaps an options run settles on its own next pass,
+ * so they are no mismatch. Any run's pass may reconcile the account, and the
+ * options run that holds a contract may not have had its pass yet:
+ * - an assignment: fewer contracts short at the broker, and the underlying's
+ *   gap exactly what they deliver (100 shares a contract bought for a put,
+ *   sold for a call);
+ * - an expiry: a contract whose date has come, gone from the broker.
+ * Returns the instrument ids whose gaps these explain. A gap they explain
+ * only in part stays a mismatch.
+ */
+export function pendingSettlements(
+  gaps: ReadonlyMap<string, { app: Decimal; broker: Decimal }>,
+  contracts: ReadonlyMap<string, ContractFacts>,
+  today: string,
+): Set<string> {
+  const out = new Set<string>();
+  const delivered = new Map<string, { shares: Decimal; ids: string[] }>();
+  for (const [id, g] of gaps) {
+    const c = contracts.get(id);
+    if (!c) continue;
+    // Short contracts the broker no longer holds: assigned.
+    if (!g.app.lt(0) || !g.broker.gt(g.app) || g.broker.gt(0)) continue;
+    const shares = g.broker.minus(g.app).times(c.multiplier);
+    const d = delivered.get(c.underlyingId) ?? { shares: new Decimal(0), ids: [] };
+    d.shares = d.shares.plus(c.right === 'put' ? shares : shares.negated());
+    d.ids.push(id);
+    delivered.set(c.underlyingId, d);
+  }
+  for (const [underlyingId, d] of delivered) {
+    const u = gaps.get(underlyingId);
+    if (!u || !u.broker.minus(u.app).equals(d.shares)) continue;
+    out.add(underlyingId);
+    for (const id of d.ids) out.add(id);
+  }
+  // Expired and gone, with no shares to account for (out of the money).
+  for (const [id, g] of gaps) {
+    const c = contracts.get(id);
+    if (c && g.broker.isZero() && c.expiry <= today && !gaps.has(c.underlyingId)) out.add(id);
+  }
+  return out;
 }
 
 async function inFlightQuantities(
@@ -213,9 +266,21 @@ export async function reconcileAccount(
         ).map((i) => [i.id, i.symbol]),
   );
   for (const id of ids) if (!isAppInstrument(id)) symbols.set(id, standInSymbol(id));
+  const gaps = new Map<string, { app: Decimal; broker: Decimal }>();
   for (const id of ids) {
     const a = app.get(id) ?? new Decimal(0);
     const b = held.get(id) ?? new Decimal(0);
+    if (!a.equals(b)) gaps.set(id, { app: a, broker: b });
+  }
+  const settling = pendingSettlements(
+    gaps,
+    await contractFacts(tx, [...gaps.keys()].filter(isAppInstrument)),
+    nyDate(input.now),
+  );
+  for (const id of ids) {
+    const a = app.get(id) ?? new Decimal(0);
+    const b = held.get(id) ?? new Decimal(0);
+    if (settling.has(id)) continue;
     if (!a.equals(b) && !explainedByInFlight(b.minus(a), inFlight.get(id))) {
       mismatches.push({
         kind: 'position',
@@ -294,4 +359,29 @@ export async function reconcileAccount(
     pause: affected.map((a) => a.runtimeId),
   });
   return { healed, mismatches, incidentId };
+}
+
+/** The option contracts among these instruments, as `pendingSettlements` reads them. */
+async function contractFacts(tx: Transaction, ids: string[]): Promise<Map<string, ContractFacts>> {
+  if (ids.length === 0) return new Map();
+  const rows = await tx
+    .select({
+      id: instruments.id,
+      underlyingId: instruments.underlyingId,
+      right: instruments.optionRight,
+      multiplier: instruments.multiplier,
+      expiry: instruments.expiry,
+    })
+    .from(instruments)
+    .where(and(inArray(instruments.id, ids), eq(instruments.assetClass, 'option')));
+  const out = new Map<string, ContractFacts>();
+  for (const r of rows)
+    if (r.underlyingId && r.right && r.expiry)
+      out.set(r.id, {
+        underlyingId: r.underlyingId,
+        right: r.right,
+        multiplier: new Decimal(r.multiplier),
+        expiry: String(r.expiry).slice(0, 10),
+      });
+  return out;
 }

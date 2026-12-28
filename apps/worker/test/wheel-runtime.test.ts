@@ -27,6 +27,7 @@ import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import {
   addBlockLeg,
   addDays,
+  createDefinition,
   createMachineDefinition,
   newWheelDefinition,
   removeProcessBlock,
@@ -808,6 +809,124 @@ describe('the Wheel on paper', LIFECYCLE, () => {
       message: 'Alpaca does not accept uncovered short options.',
       details: { reason: 'undefined_risk' },
     });
+  });
+
+  it('shares its stock with a stock run on an account taking stocks and options together, and still settles its assignment (N932)', async () => {
+    clock = Date.parse('2026-11-10T15:31:00Z');
+    await t.owner.db
+      .update(schema.tradingAccounts)
+      .set({ mixedTrading: true })
+      .where(eq(schema.tradingAccounts.id, accountId));
+    const started: string[] = [];
+    try {
+      const price = await ztstaPrice();
+      const atm = Math.round(price.toNumber());
+      // A stock run buying 7 ZTSTA shares and holding them.
+      const stock = createDefinition();
+      const series = {
+        instrumentId: ztsta,
+        field: 'close' as const,
+        interval: '1d' as const,
+        adjustment: 'split_and_dividend' as const,
+        session: 'regular' as const,
+        offset: 0,
+      };
+      stock.entry.condition.children = [
+        {
+          kind: 'comparison',
+          id: 'in',
+          operator: 'gt',
+          left: { kind: 'market', id: 'in-px', ...series },
+          right: { kind: 'constant', id: 'in-k', value: '0' },
+        },
+      ];
+      stock.exit.condition.children = [
+        {
+          kind: 'comparison',
+          id: 'out',
+          operator: 'lt',
+          left: { kind: 'market', id: 'out-px', ...series },
+          right: { kind: 'constant', id: 'out-k', value: '0' },
+        },
+      ];
+      const leg = {
+        instrumentId: ztsta,
+        accountId,
+        quantity: { type: 'units' as const, value: '7', rounding: 'down' as const },
+        orderType: 'market' as const,
+        timeInForce: 'day' as const,
+        timing: { mode: 'immediate' as const },
+      };
+      stock.entry.orders = [{ id: 'buy', legLabel: 'Buy', side: 'buy', ...leg }];
+      stock.exit.orders = [{ id: 'sell', legLabel: 'Sell', side: 'sell', ...leg }];
+      const holder = await start('Stock ZTSTA beside the Wheel', stock, '10000');
+      started.push(holder.id);
+
+      // The Wheel takes the same stock on that account.
+      const putExpiry = addDays(nyDate(now()), 10);
+      listAndQuote(putExpiry, atm, fair(atm), { fillAtMid: true });
+      const s = await start(
+        'Wheel ZTSTA beside a stock run',
+        wheelOn(
+          price,
+          { strikeRule: { type: 'atm' }, expiryRule: { targetDte: 10, minDte: 1 } },
+          { expiryRule: { targetDte: 10, minDte: 1 } },
+        ),
+        capitalFor(price),
+      );
+      started.push(s.id);
+      // A second options run may not join it on that stock.
+      await expect(
+        start(
+          'Wheel ZTSTA second',
+          wheelOn(price, { strikeRule: { type: 'atm' } }),
+          capitalFor(price),
+        ),
+      ).rejects.toMatchObject({ details: { reason: 'wheel_shared_stock' } });
+
+      for (let i = 0; i < 3; i++) {
+        await pass();
+        await fake.tick();
+        clock += 5_000;
+      }
+      await pass();
+      const shares = (await intents(holder.id)).filter((r) => r.state === 'filled');
+      expect(shares.map((r) => r.quantity)).toEqual(['7']);
+      const sold = await entries(s.id);
+      expect(sold.map((r) => r.state)).toEqual(['filled']);
+      const putContract = contractOf(sold[0]!);
+
+      const mismatches = async () =>
+        (
+          await as((tx) =>
+            tx
+              .select({ kind: schema.executionIncidents.kind })
+              .from(schema.executionIncidents)
+              .where(eq(schema.executionIncidents.userId, userId)),
+          )
+        ).filter((i) => i.kind === 'reconciliation_mismatch').length;
+      const before = await mismatches();
+      // Assigned overnight: the broker now holds 107 shares; 100 are the Wheel's.
+      clock = Date.parse('2026-11-12T13:00:00Z');
+      await fake.assignOption(putContract, 'ZTSTA');
+      await pass();
+      const assigned = (await intents(s.id)).filter((r) =>
+        (r.closeReason ?? '').startsWith('Assigned'),
+      );
+      expect(assigned).toHaveLength(2);
+      expect(assigned[1]).toMatchObject({ instrumentId: ztsta, quantity: '100', state: 'filled' });
+      // The stock run's 7 shares stay its own, and nothing went to reconciliation.
+      expect(
+        (await intents(holder.id)).filter((r) => (r.closeReason ?? '').startsWith('Assigned')),
+      ).toEqual([]);
+      expect(await mismatches()).toBe(before);
+    } finally {
+      for (const id of started) await stop(id);
+      await t.owner.db
+        .update(schema.tradingAccounts)
+        .set({ mixedTrading: false })
+        .where(eq(schema.tradingAccounts.id, accountId));
+    }
   });
 
   it('is the only run on its account trading its stock (O276)', async () => {
