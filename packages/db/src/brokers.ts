@@ -5,6 +5,7 @@ import { assertLivePlatformAllowed, PILOT_DEFAULTS, pilotOf } from './live-gate'
 import { evaluateRules } from './alert-rules';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
+import { optionsAccountView } from './options-trading';
 import { assertFeature, assertWithinLimit, hasRoomFor } from './entitlements';
 import { definitionAccounts, type Leg } from './strategy-accounts';
 import { accountFeedChains } from './account-feeds';
@@ -60,6 +61,8 @@ export interface AccountSummary {
   allocationHeadroomPct: string;
   /** N781: symbols beyond the built-in leveraged ETFs whose strategies need a daily loss limit. */
   lossLimitSymbols: string[];
+  /** N932: stock/ETF runs and options runs may share the account (same stock excepted). */
+  mixedTrading: boolean;
   /** The halt in force, if any: its kill switch, or its daily loss limit for today. */
   halt: {
     kind: 'kill_switch' | 'daily_loss' | 'drawdown';
@@ -202,6 +205,7 @@ export async function listPlatforms(tx: Transaction): Promise<PlatformSummary[]>
         maxDrawdownPct: a.maxDrawdownPct,
         allocationHeadroomPct: a.allocationHeadroomPct,
         lossLimitSymbols: a.lossLimitSymbols,
+        mixedTrading: a.mixedTrading,
         halt: haltSummary(a),
         feeds: chains.get(a.id)?.feeds ?? [],
         onFeedFailure: a.feedFailure,
@@ -529,6 +533,8 @@ export interface AccountUpdate {
   maxDrawdownPct?: string | null | undefined;
   allocationHeadroomPct?: string | undefined;
   lossLimitSymbols?: string[] | undefined;
+  /** N932: stock/ETF runs and options runs may share the account. */
+  mixedTrading?: boolean | undefined;
 }
 
 export interface AccountUpdateResult {
@@ -567,6 +573,16 @@ export async function updateAccount(
         accountId: account.id,
       },
     );
+  }
+  // N932: turning "Stocks and options together" off while both kinds run here
+  // would leave the account breaking the split it returns to (ADR 0123).
+  if (input.mixedTrading === false && account.mixedTrading) {
+    const view = await optionsAccountView(tx, account.id);
+    if (view.hasOptionsRuns && view.hasEquityRuns)
+      throw new IntegrationError(
+        'invalid_state',
+        `${account.nickname} has both stock/ETF and options strategies running: stop one kind first`,
+      );
   }
   if (input.active === true && !platform.isActive) {
     throw new IntegrationError('invalid_state', `Turn on ${platform.name} first`);
@@ -609,10 +625,22 @@ export async function updateAccount(
     .set({
       nickname: (input.nickname ?? account.nickname).trim().slice(0, 100) || account.nickname,
       isActive: input.active ?? account.isActive,
+      ...(input.mixedTrading !== undefined ? { mixedTrading: input.mixedTrading } : {}),
       ...(input.makeDefault ? { isDefault: true } : {}),
       rowVersion: account.rowVersion + 1,
     })
     .where(eq(tradingAccounts.id, account.id));
+  if (input.mixedTrading !== undefined && input.mixedTrading !== account.mixedTrading) {
+    await recordAudit(tx, {
+      userId: input.userId,
+      actorType: 'user',
+      action: input.mixedTrading
+        ? 'trading_account.mixed_trading_on'
+        : 'trading_account.mixed_trading_off',
+      resourceType: 'trading_account',
+      resourceId: account.id,
+    });
+  }
   if (input.active !== undefined && input.active !== account.isActive) {
     await recordAudit(tx, {
       userId: input.userId,
