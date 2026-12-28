@@ -151,8 +151,11 @@ export const StoreSettings = z.object({
       dir: z.string().min(1).optional(),
       /** Requests a minute the recorder may send (its own cap, inside the store's budget). */
       requestsPerMinute: z.number().int().min(1).max(1_000).default(200),
-      /** Skip the slots inside the outlook windows (owner's checks, N835). */
-      skipOutlookWindows: z.boolean().default(true),
+      /**
+       * Skip the slots inside the outlook windows (N835). Off: the owner chose to record through
+       * the pre-close window (Dec 28 2026); the recorder sends no request to the store's database.
+       */
+      skipOutlookWindows: z.boolean().default(false),
     })
     .prefault({}),
 });

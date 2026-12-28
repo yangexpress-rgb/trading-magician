@@ -1,4 +1,5 @@
 #!/usr/bin/env -S npx tsx
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -136,7 +137,7 @@ import { scopeInstruments } from './universe';
  *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
  *                                  option contracts (expired too) and daily OPRA bars from Feb 2024
  *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
- *   download-option-minutes --underlyings A,B [--dir D] [--to D] [--band 10] [--days 60] [--until HH:MM]
+ *   download-option-minutes --underlyings A,B [--dir D] [--to D] [--band 10] [--days 60] [--until HH:MM] [--rpm n]
  *                                  1-minute OPRA option bars to files (N927), resumable, no database;
  *                                  stops by itself at 21:30 New York (or --until)
  *   record-quotes [--dir D] [--force] [--trial]
@@ -293,6 +294,33 @@ async function serverFor(
   const started = (await startInstance(e.inst, e.deps)) === 'started';
   if (started && leaveRunning) out("The store's Postgres keeps running; `stop` stops it.");
   return { server, started };
+}
+
+/** The folders of Alpaca's option files outside the database (N927). */
+const optionFileDirs = (settings: StoreSettings) => [
+  settings.optionQuotes.dir ?? join(dirname(defaultDataDir()), 'option-quotes'),
+  join(dirname(defaultDataDir()), 'option-minutes'),
+];
+
+/**
+ * Keeps a folder of vendor files out of Time Machine, as the store's data folder is (macOS; once:
+ * a marker file says it was done), so the vendor's data can be deleted alone, backups included.
+ */
+async function keepOutOfTimeMachine(dir: string, log: (line: string) => void): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  if (process.platform !== 'darwin') return;
+  const marker = join(dir, '.time-machine-excluded');
+  try {
+    await readFile(marker);
+    return;
+  } catch {
+    // Not yet.
+  }
+  await new Promise<void>((done, fail) =>
+    execFile('/usr/bin/tmutil', ['addexclusion', dir], (error) => (error ? fail(error) : done())),
+  );
+  await writeFile(marker, `${new Date().toISOString()}\n`);
+  log(`Time Machine: ${dir} excluded.`);
 }
 
 async function withStore<T>(e: Env, fn: (sql: Sql) => Promise<T>): Promise<T> {
@@ -666,12 +694,16 @@ async function main(argv: string[]): Promise<number> {
       const e = await env();
       const underlyings = list(f.str('underlyings'));
       if (!underlyings?.length) throw new Error('--underlyings A,B is needed');
-      const dir = f.str('dir') ?? join(dirname(defaultDataDir()), 'option-minutes');
+      const dir = f.str('dir') ?? must(optionFileDirs(e.settings)[1]);
+      await keepOutOfTimeMachine(dir, e.log);
       const to = date(f.str('to'), 'to') ?? addDays(nyDate(new Date()), -1);
       const band = Number(f.str('band') ?? 10);
       const days = Number(f.str('days') ?? 60);
       if (!(band > 0 && band <= 50) || !Number.isInteger(days) || days < 0 || days > 400)
         throw new Error('--band is 0 to 50 (percent), --days 0 to 400');
+      const rpm = Number(f.str('rpm') ?? e.settings.optionQuotes.requestsPerMinute);
+      if (!Number.isInteger(rpm) || rpm < 1 || rpm > e.settings.requestsPerMinute)
+        throw new Error(`--rpm is 1 to the store's cap (${e.settings.requestsPerMinute})`);
       // Stops before the nightly update (22:00 New York) unless told another time.
       const until = f.str('until') ?? '21:30';
       const stopIso = zonedWallTimeToIso(`${nyDate(new Date())}T${until}`, NYSE_ZONE);
@@ -681,7 +713,7 @@ async function main(argv: string[]): Promise<number> {
       // Its own cap (the store thread's 200 a minute) and the outlook windows' guard.
       const vendor = createAlpacaVendor({
         credentials,
-        bucket: new TokenBucket(e.settings.optionQuotes.requestsPerMinute, 20),
+        bucket: new TokenBucket(rpm, 20),
         guard: new WindowGuard(realClock, e.log, true),
         clock: realClock,
         log: e.log,
@@ -711,7 +743,8 @@ async function main(argv: string[]): Promise<number> {
           return 0;
         }
       }
-      const dir = f.str('dir') ?? q.dir ?? join(dirname(defaultDataDir()), 'option-quotes');
+      const dir = f.str('dir') ?? q.dir ?? must(optionFileDirs(e.settings)[0]);
+      await keepOutOfTimeMachine(dir, e.log);
       const credentials = await readAlpacaKey();
       // Its own cap and no window guard: a slot inside a window is skipped above, never held.
       const vendor = createAlpacaVendor({
@@ -1293,6 +1326,8 @@ async function main(argv: string[]): Promise<number> {
           vendor,
           live,
           exportDirs: folders,
+          // Recorded option quotes and downloaded option minutes are Alpaca's (N927).
+          ...(vendor === ALPACA_VENDOR ? { vendorDirs: optionFileDirs(e.settings) } : {}),
           logDir: logDir(e.home),
           keepCopy: f.has('keep-copy'),
         },

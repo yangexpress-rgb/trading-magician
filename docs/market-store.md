@@ -436,8 +436,10 @@ Each slot is one file, `<dir>/<New York date>/<HHMM>.json.gz` (default dir
 `~/tm-market-store-data/option-quotes`), written atomically; a slot whose file is there is not taken
 again. The recorder never starts or signs in to the store's Postgres and takes no run lock, so it does not
 hold up the nightly update, back tests or the outlook. It has its own cap (`optionQuotes.requestsPerMinute`,
-default 200) inside the store's budget. With `skipOutlookWindows` (the default) a slot inside an outlook
-window is skipped, not held; the owner decides whether the pre-close window is recorded.
+default 200) inside the store's budget. It records through the pre-close window too (the owner's choice,
+Dec 28 2026); with `skipOutlookWindows: true` a slot inside an outlook window is skipped, not held.
+Both option folders are kept out of Time Machine and are Alpaca's data for the deletion drill: `drill
+--vendor alpaca` lists them and a live deletion empties them.
 
 Install on the Studio from the checkout it runs from:
 
@@ -456,7 +458,7 @@ one expiry a file, to `<dir>/<underlying>/<expiry>/<n>.json.gz` (default dir
 `~/tm-market-store-data/option-minutes`). No database is touched; the files are loaded into the store
 later. A batch whose file is there is not asked again, so a stopped run resumes. It keeps to
 `optionQuotes.requestsPerMinute` (200), waits out the outlook windows and stops by itself at 21:30 New
-York (`--until`), before the nightly update.
+York (`--until`), before the nightly update. `--rpm` sets its pace, up to the store's cap.
 
 ## Checking the adjusted prices (N849)
 
