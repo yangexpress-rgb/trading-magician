@@ -135,3 +135,47 @@ describe('quotes (§§7.1, 8.2) and the back-test fill (§11.1)', () => {
     expect(optionFillPrice('2.00', 'sell').toString()).toBe('1.9');
   });
 });
+
+/** N931: the expiry rule's skip of an expiry with no open interest yet (S00108, Dec 28 2026). */
+describe('skipping an expiry with no open interest', () => {
+  // DTE 30 is new (no open interest anywhere); 13 and 44 have some on a few strikes.
+  const withOi = LIST.map((c) => {
+    const dte = Math.round((Date.parse(c.expiry) - Date.parse(TODAY)) / 86_400_000);
+    return dte === 30 ? c : { ...c, openInterest: c.strike === '100' ? 250 : 0 };
+  });
+  const skipRule = { targetDte: 30, minDte: 7, skipNoOpenInterest: true };
+
+  it('passes over the new expiry for the nearest one with open interest, and names it', () => {
+    const r = pick(spec({ expiryRule: skipRule }), withOi);
+    // 44 is 14 days from the target and 13 is 17: 44.
+    expect(r).toMatchObject({ ok: true, dte: 44, skipped: [addDays(TODAY, 30)] });
+  });
+  it('keeps the plain rule when the setting is off', () => {
+    const r = pick(spec(), withOi);
+    expect(r).toMatchObject({ ok: true, dte: 30 });
+    expect(r.ok && r.skipped).toBeUndefined();
+  });
+  it('counts a missing open interest as none, but skips nothing when no contract has any', () => {
+    expect(pick(spec({ expiryRule: skipRule }))).toMatchObject({ ok: true, dte: 30 });
+  });
+  it('never skips a forced (shared) expiry', () => {
+    const r = resolveContract({
+      spec: spec({ expiryRule: skipRule }),
+      underlying: 'ZZZ',
+      underlyingPrice: '100',
+      decisionDate: TODAY,
+      list: withOi,
+      expiry: addDays(TODAY, 30),
+    });
+    expect(r).toMatchObject({ ok: true, dte: 30 });
+  });
+  it('refuses when only new expiries are left inside the minimum', () => {
+    const onlyNew = withOi.filter(
+      (c) => c.expiry === addDays(TODAY, 30) || c.expiry === addDays(TODAY, 6),
+    );
+    expect(pick(spec({ expiryRule: skipRule }), onlyNew)).toMatchObject({
+      ok: false,
+      code: 'no_expiry',
+    });
+  });
+});

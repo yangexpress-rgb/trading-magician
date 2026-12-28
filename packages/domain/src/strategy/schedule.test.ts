@@ -8,6 +8,7 @@ import {
   scheduledPeriod,
   scheduleLabel,
   scheduleOf,
+  tradingDaysHeld,
 } from './schedule';
 import { SCHEDULE_FREQUENCIES, scheduleFrom, type Schedule } from './schema';
 import { comparison, indicator, market, validDefinition } from './test-fixtures';
@@ -264,5 +265,25 @@ describe('Which bar, bar size and days (N226, N227)', () => {
     expect(scheduleBarMinutes(s('every', '1d', 'weekly'))).toBeUndefined();
     expect(scheduleBarMinutes(s('every', '1h'))).toBe(60);
     expect(scheduleBarMinutes(s('beforeOpen', '5m'))).toBeUndefined();
+  });
+});
+
+describe('tradingDaysHeld (N934)', () => {
+  // 2026-09-10 and 2026-09-11 are a Thursday and a Friday; EDT is UTC-4.
+  const at = (iso: string) => Date.parse(iso);
+  it('counts the entry session from its open, so a same-day check before the close reads 1', () => {
+    const filled = at('2026-09-10T13:30:00Z'); // 09:30 NY
+    expect(tradingDaysHeld(filled, at('2026-09-10T13:35:00Z'))).toBe(1);
+    expect(tradingDaysHeld(filled, at('2026-09-10T19:55:00Z'))).toBe(1); // 15:55
+    expect(tradingDaysHeld(filled, at('2026-09-10T20:00:00Z'))).toBe(1); // the close
+    expect(tradingDaysHeld(filled, at('2026-09-11T19:55:00Z'))).toBe(2);
+  });
+  it('counts only closed sessions before the open', () => {
+    const filled = at('2026-09-10T19:55:00Z');
+    expect(tradingDaysHeld(filled, at('2026-09-11T13:25:00Z'))).toBe(1); // 09:25 next day
+    expect(tradingDaysHeld(filled, at('2026-09-11T13:30:00Z'))).toBe(1); // at the open
+    expect(tradingDaysHeld(filled, at('2026-09-11T13:35:00Z'))).toBe(2);
+    // Saturday counts Friday's session.
+    expect(tradingDaysHeld(filled, at('2026-09-12T15:00:00Z'))).toBe(2);
   });
 });

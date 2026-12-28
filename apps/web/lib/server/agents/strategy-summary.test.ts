@@ -42,7 +42,7 @@ describe('the strategy summary agents read: options processes (N786)', () => {
   it('names each option leg’s right, strike rule and expiry rule', () => {
     const block1 = lines.find((l) => l.startsWith('Block 1'));
     expect(block1).toContain(
-      'put options, strike nearest 0.5 delta, expiry nearest 30 days out (at least 28)',
+      'put options, strike nearest 0.5 delta, expiry nearest 30 days out (at least 28, skipping an expiry with no open interest yet)',
     );
     expect(lines.find((l) => l.startsWith('Block 2'))).toContain('strike 2.00% out of the money');
   });
