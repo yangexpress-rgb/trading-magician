@@ -145,6 +145,12 @@ export interface OptionsAccountView {
   /** Whether a non-stopped run on the account trades options / only equities. */
   hasOptionsRuns: boolean;
   hasEquityRuns: boolean;
+  /**
+   * N932 (ADR 0234): the account's "Stocks and options together" setting. On,
+   * the split below doesn't apply; the same-stock rule takes its place
+   * (`mixedAccountProblem` in the db package).
+   */
+  mixed?: boolean | undefined;
 }
 
 export type OptionsStartRefusal =
@@ -159,7 +165,9 @@ export type OptionsStartRefusal =
  * Why a run may not start on an account under the options rules, or null when
  * it may (A10). `uses` is empty for an equity strategy, which only the
  * isolation rule can stop: an equity run may not start where options runs
- * live. Each reason is one plain sentence naming the rule.
+ * live. Each reason is one plain sentence naming the rule. An account set to
+ * take stocks and options together (N932) skips the split both ways; every
+ * other gate still applies.
  */
 export function optionsStartProblem(input: {
   uses: readonly OptionsUse[];
@@ -168,10 +176,10 @@ export function optionsStartProblem(input: {
 }): { reason: OptionsStartRefusal; message: string } | null {
   const { uses, account } = input;
   if (uses.length === 0) {
-    return account.hasOptionsRuns
+    return account.hasOptionsRuns && !account.mixed
       ? {
           reason: 'equity_account_has_options_runs',
-          message: `${account.nickname} trades options, so stock and ETF strategies can't run on it. Choose another account.`,
+          message: `${account.nickname} trades options, so stock and ETF strategies can't run on it. Choose another account, or turn on "Stocks and options together" for this account in Settings › Accounts.`,
         }
       : null;
   }
@@ -203,10 +211,10 @@ export function optionsStartProblem(input: {
       message: `${account.nickname} ${has}; this strategy needs level ${needed} (${OPTIONS_LEVEL_TEXT[needed]}).`,
     };
   }
-  if (account.hasEquityRuns)
+  if (account.hasEquityRuns && !account.mixed)
     return {
       reason: 'options_account_has_equity_runs',
-      message: `${account.nickname} runs stock and ETF strategies, so options strategies can't run on it. Use an account kept for options.`,
+      message: `${account.nickname} runs stock and ETF strategies, so options strategies can't run on it. Use an account kept for options, or turn on "Stocks and options together" for this account in Settings › Accounts.`,
     };
   return null;
 }

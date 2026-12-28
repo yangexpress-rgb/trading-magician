@@ -1,4 +1,5 @@
 import {
+  CONTEXT_INSTRUMENT_ID,
   contractListVersion,
   coveredStructures,
   hasCombo,
@@ -105,6 +106,7 @@ export async function optionsAccountView(
       mode: tradingAccounts.mode,
       level: tradingAccounts.brokerOptionsLevel,
       provider: brokerConnections.provider,
+      mixed: tradingAccounts.mixedTrading,
     })
     .from(tradingAccounts)
     .innerJoin(brokerConnections, eq(brokerConnections.id, tradingAccounts.brokerConnectionId))
@@ -122,6 +124,7 @@ export async function optionsAccountView(
     optionsLevel: parseOptionsLevel(a.level),
     hasOptionsRuns: runs.some((r) => r.options && r.n > 0),
     hasEquityRuns: runs.some((r) => !r.options && r.n > 0),
+    mixed: a.mixed,
   };
 }
 
@@ -316,4 +319,82 @@ export async function wheelAccountProblem(
       return `The options process "${o.name}" trades this stock on this account, and must be the only run there that does: stop it or choose another account`;
   }
   return undefined;
+}
+
+/**
+ * N932 (ADR 0234): on an account that takes stocks and options together, an
+ * options run and a stock/ETF run may not trade the same stock. Alpaca keeps
+ * one position per symbol per account, and an assignment is read from the
+ * shares the broker holds against the options run's own book, so shares of
+ * that stock must come from the options run alone. A stock run trading a
+ * built-in group (S&P 500 and the like) may buy any member on any day, so it
+ * can't share a mixed account with options runs at all. Returns the refusal,
+ * or undefined. Accounts without the setting keep the split (ADR 0123), which
+ * `optionsStartProblem` checks; this adds nothing there.
+ */
+export async function mixedAccountProblem(
+  tx: Transaction,
+  input: {
+    strategyId: string;
+    accountId: string;
+    definition: StrategyDefinition | MachineDefinition;
+  },
+): Promise<string | undefined> {
+  const [account] = await tx
+    .select({ mixed: tradingAccounts.mixedTrading, nickname: tradingAccounts.nickname })
+    .from(tradingAccounts)
+    .where(eq(tradingAccounts.id, input.accountId));
+  if (!account?.mixed) return undefined;
+  const mineOptions = runTradesOptions(input.definition);
+  const mine = stockSide(input.definition);
+  const others = await tx
+    .select({ definition: strategyVersions.definition, name: strategies.name })
+    .from(strategyRuntimes)
+    .innerJoin(strategyVersions, eq(strategyVersions.id, strategyRuntimes.versionId))
+    .innerJoin(strategies, eq(strategies.id, strategyRuntimes.strategyId))
+    .where(
+      and(
+        eq(strategyRuntimes.accountId, input.accountId),
+        ne(strategyRuntimes.status, 'stopped'),
+        ne(strategyRuntimes.strategyId, input.strategyId),
+      ),
+    );
+  for (const o of others) {
+    let def: StrategyDefinition | MachineDefinition;
+    try {
+      def = parseAnyDefinition(o.definition).definition;
+    } catch {
+      continue;
+    }
+    // Two options runs, or two stock runs, share an account as they always could.
+    if (runTradesOptions(def) === mineOptions) continue;
+    const theirs = stockSide(def);
+    const stockRun = mineOptions ? theirs : mine;
+    if (stockRun.group)
+      return mineOptions
+        ? `"${o.name}" trades a stock group on ${account.nickname}, which may buy any of its members, so an options strategy can't share the account with it: stop it or choose another account`
+        : `The options strategy "${o.name}" runs on ${account.nickname}, and a strategy that trades a stock group may buy its stock, so it can't share the account: choose another account`;
+    if ([...mine.ids].some((id) => theirs.ids.has(id)))
+      return mineOptions
+        ? `"${o.name}" trades this stock on ${account.nickname}, and an options strategy must be the only run there trading its stock: stop it or choose another account`
+        : `The options strategy "${o.name}" trades this stock on ${account.nickname}, and must be the only run there trading it: choose another account`;
+  }
+  return undefined;
+}
+
+const runTradesOptions = (def: StrategyDefinition | MachineDefinition) =>
+  !isMachineDefinition(def) && tradesOptions(def);
+
+/** What a run trades, for the same-stock rule: its legs' assets, a listed group's, or any member of a built-in one. */
+function stockSide(def: StrategyDefinition | MachineDefinition): {
+  ids: Set<string>;
+  group: boolean;
+} {
+  const ids = tradedInstruments(def);
+  // A group's legs name "this stock", not an instrument.
+  ids.delete(CONTEXT_INSTRUMENT_ID);
+  if (isMachineDefinition(def)) return { ids, group: false };
+  const universe = def.trade.kind === 'group' ? def.trade.universe : undefined;
+  if (universe?.type === 'list') for (const id of universe.instrumentIds) ids.add(id);
+  return { ids, group: universe?.type === 'builtin' };
 }

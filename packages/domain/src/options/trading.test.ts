@@ -93,6 +93,19 @@ describe('Start gates (§§5.4–5.6, A10)', () => {
     expect(r({ hasEquityRuns: true })).toBe('options_account_has_equity_runs');
     expect(r({ hasOptionsRuns: true })).toBeNull();
   });
+  it('lets both kinds share an account set to take stocks and options together (N932)', () => {
+    const mixed = account({ mixed: true, hasOptionsRuns: true, hasEquityRuns: true });
+    expect(optionsStartProblem({ uses: [], account: mixed, ...on })).toBeNull();
+    expect(optionsStartProblem({ uses: ['long'], account: mixed, ...on })).toBeNull();
+    // Every other gate still applies there.
+    expect(optionsStartProblem({ uses: ['long'], account: mixed, enabled: false })?.reason).toBe(
+      'options_off',
+    );
+    expect(
+      optionsStartProblem({ uses: ['combo'], account: { ...mixed, optionsLevel: 2 }, ...on })
+        ?.reason,
+    ).toBe('options_level');
+  });
   it('names the level it has and the one needed', () => {
     expect(
       optionsStartProblem({ uses: ['long', 'combo'], account: account({ optionsLevel: 2 }), ...on })

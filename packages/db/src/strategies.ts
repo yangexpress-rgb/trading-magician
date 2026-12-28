@@ -70,7 +70,12 @@ import {
   runUntilInstant,
   runUntilProblem,
 } from '@tm/domain';
-import { optionsAccountView, optionsUses, wheelAccountProblem } from './options-trading';
+import {
+  mixedAccountProblem,
+  optionsAccountView,
+  optionsUses,
+  wheelAccountProblem,
+} from './options-trading';
 import { runHoldings, type RunHoldings } from './run-positions';
 import {
   and,
@@ -2246,6 +2251,19 @@ export async function startStrategy(
   if (wheelProblem) {
     throw new StrategyError('transition_blocked', wheelProblem, {
       reason: 'wheel_shared_stock',
+      details: [],
+    });
+  }
+  // N932 (ADR 0234): on an account taking stocks and options together, an
+  // options run and a stock/ETF run never trade the same stock.
+  const mixedProblem = await mixedAccountProblem(tx, {
+    strategyId: id,
+    accountId: account.id,
+    definition: stored,
+  });
+  if (mixedProblem) {
+    throw new StrategyError('transition_blocked', mixedProblem, {
+      reason: 'mixed_shared_stock',
       details: [],
     });
   }
