@@ -15,6 +15,7 @@ import {
 } from '@tm/domain';
 import { COMPARE_SAMPLE, ROUNDING_CANDIDATES, runCompare } from './compare';
 import {
+  backfillNeedsApp,
   companionHome,
   exportFolders,
   logDir,
@@ -586,7 +587,7 @@ async function main(argv: string[]): Promise<number> {
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean);
       return withStore(e, async (sql) => {
-        const ctx = await runContext(e, sql, !symbols?.length);
+        const ctx = await runContext(e, sql, backfillNeedsApp(symbols));
         const from = date(f.str('from'), 'from');
         const to = date(f.str('to'), 'to');
         const r = await backfillDaily(ctx, {
