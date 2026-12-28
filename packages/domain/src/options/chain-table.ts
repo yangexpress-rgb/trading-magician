@@ -175,3 +175,28 @@ export function expiryLabel(expiry: string): string {
     timeZone: 'UTC',
   });
 }
+
+/**
+ * N930: the plain line above the table when no contract on an expiry has open
+ * interest (every side missing or zero), so an empty-looking chain is not
+ * read as broken data. Null when any contract has open interest, or the
+ * expiry has no contracts. Counts every strike of the expiry, not only the
+ * window shown.
+ */
+export function noOpenInterestNote(expiry: Pick<LiveChainExpiry, 'strikes'>): string | null {
+  const sides = expiry.strikes.flatMap((s) => [s.call, s.put]).filter((x) => x !== null);
+  if (sides.length === 0) return null;
+  if (sides.some((x) => x.openInterest != null && x.openInterest > 0)) return null;
+  const known = sides.filter((x) => x.bid !== undefined || x.ask !== undefined);
+  const quoted = known.filter((x) => usableQuote(x.bid, x.ask)).length;
+  const quotes =
+    known.length === 0
+      ? ''
+      : ` ${quoted} of ${known.length} contracts here have a usable quote right now.`;
+  return (
+    'No strike on this expiry has any open interest yet. That usually means the expiry was listed ' +
+    'in the last session or two: open interest counts contracts still open after a session ' +
+    'closes, so a new expiry shows none, and until it trades many strikes have no bid or ask, ' +
+    `or very wide ones.${quotes}`
+  );
+}

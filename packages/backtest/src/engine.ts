@@ -128,6 +128,7 @@ import {
   optionExitOf,
   optionInstrumentId,
   pickContract,
+  skipNoOpenInterestAssumptions,
   type OptionsBacktestData,
 } from './options';
 import { describeCoverage, optionsCoverage } from './options-coverage';
@@ -3338,6 +3339,7 @@ export function simulate({
     assumptions: [
       ...describeAssumptions(inputs, { auctionOpens: usedAuctionOpens(data.warnings) }),
       ...(optionLegs && optionsData?.openingVwap ? [OPTIONS_OPENING_VWAP_ASSUMPTION] : []),
+      ...(optionLegs ? skipNoOpenInterestAssumptions(def) : []),
       ...shortAssumptions(),
       ...riskAssumptions(),
     ],

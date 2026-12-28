@@ -279,6 +279,7 @@ function useStartLiquidity(
         right: spec.right,
         targetDte: spec.expiryRule.targetDte,
         minDte: spec.expiryRule.minDte,
+        skipNoOpenInterest: spec.expiryRule.skipNoOpenInterest,
         delta: spec.strikeRule.type === 'delta' ? spec.strikeRule.delta : undefined,
         maxSpreadPct: Number(OPTIONS_DEFAULTS.maxSpreadPct),
       });

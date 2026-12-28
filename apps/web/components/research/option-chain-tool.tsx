@@ -9,6 +9,7 @@ import {
   chainStrikeWindow,
   defaultChainStrikeWindow,
   expiryLabel,
+  noOpenInterestNote,
   chainBidAskText,
   chainQuotesText,
   pricedAtText,
@@ -276,6 +277,7 @@ export function OptionChainTool({
                 layout={layout}
                 onLayout={pickLayout}
               />
+              <NoOpenInterestLine expiry={chosen} />
               <ChainTable view={view} expiry={chosen} window={window} side={side} layout={layout} />
               <footer className="flex flex-col gap-1 text-xs text-ink-muted">
                 <p>
@@ -301,6 +303,17 @@ export function OptionChainTool({
         </>
       )}
     </div>
+  );
+}
+
+/** N930: a plain line above the table when no strike on the expiry has open interest. */
+function NoOpenInterestLine({ expiry }: { expiry: LiveChainExpiry }) {
+  const note = useMemo(() => noOpenInterestNote(expiry), [expiry]);
+  if (!note) return null;
+  return (
+    <p data-testid="chain-no-open-interest" className="text-sm text-ink-muted">
+      {note}
+    </p>
   );
 }
 

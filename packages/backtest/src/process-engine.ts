@@ -85,6 +85,7 @@ import {
   optionFillAdjustedText,
   optionInstrumentId,
   pickContract,
+  skipNoOpenInterestAssumptions,
   type OptionFillProblem,
   type OptionsBacktestData,
 } from './options';
@@ -1928,6 +1929,7 @@ export async function simulateProcess(input: ProcessSimulationInput): Promise<Ba
         input.openingVwap ? PROCESS_ASSUMPTIONS_VWAP : PROCESS_ASSUMPTIONS,
       ),
       ...legExitAssumptions(def),
+      ...skipNoOpenInterestAssumptions(def),
       ...ivGateAssumptions(report.ivGate),
       ...minCreditAssumptions(report.minCredit),
       ...(entryWait ? [PROCESS_ENTRY_WAIT_ASSUMPTION] : []),
