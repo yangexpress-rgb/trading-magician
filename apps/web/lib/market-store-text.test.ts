@@ -180,5 +180,18 @@ describe('Market data store words (N816)', () => {
         first: '2026-11-19T14:30:00Z',
       }),
     ).toBe('NVDA · 5-minute bars, split-adjusted: 1 bar, the first on 2026-11-19');
+    // Why, when it is known (N929).
+    expect(
+      differenceText({
+        symbol: 'MO',
+        series: '1d',
+        adjustment: 'all',
+        bars: 2761,
+        first: '2016-01-04T05:00:00Z',
+        cause: { kind: 'readjusted', event: 'dividend', day: '2026-12-28' },
+      }),
+    ).toBe(
+      'MO · daily bars, split and dividend adjusted: 2,761 bars, the first on 2016-01-04. Alpaca re-adjusted it for a dividend on 2026-12-28; the store follows with its next update',
+    );
   });
 });

@@ -310,6 +310,30 @@ describe('Market data store coverage (N816)', () => {
     expect(wrong).toHaveLength(3);
     expect(wrong[2]).toContain('DD (another company’s bars, or none, while an index member)');
     expect(await night({ ...good, members })).toHaveLength(4);
+    // The line follows the pass rule, and a re-adjustment is said in plain words (N929).
+    expect(opened[0]).toContain('or more than 5 bars off in one stock');
+    expect(opened[0]).not.toContain('over 0');
+    expect(opened[0]).toContain('Cause not known yet for 1 stock: SNDK.');
+    const daily = (symbol: string) => ({
+      symbol,
+      series: '1d' as const,
+      adjustment: 'all' as const,
+      bars: 2761,
+      first: '2016-01-04T05:00:00Z',
+      cause: { kind: 'readjusted' as const, event: 'dividend', day: '2026-12-28' },
+    });
+    const routine = await night({
+      ...good,
+      differing: 5522,
+      differences: [daily('MO'), daily('PKG')],
+    });
+    expect(routine).toHaveLength(5);
+    expect(routine[4]).toContain(
+      'Alpaca re-adjusted 2 stocks for a dividend on 2026-12-28; the store follows with its next update: MO, PKG.',
+    );
+    expect(routine[4]).not.toContain('Cause not known');
+    // A repair's own check closes it, before the next night's.
+    expect(await night({ ...good, recheckedAt: '2026-11-20T06:27:00Z' })).toHaveLength(6);
   });
 
   it('tells the admin once when last night’s update has not finished by 6 AM (N892)', async () => {

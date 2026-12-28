@@ -632,6 +632,16 @@ the level that the newest bars are under without an event is set apart before ol
 (`readMoves`): on 2026-12-27 it was not, and SKYD's, GE's and CSR's corrections of earlier years were lost
 for one night.
 
+**When is the owner told? (N929)** The alert follows T1's pass rule: a check that passes (99.99% of bars the
+same, no stock with more than five that are not) sends 0 bars, whatever single bars it logs. When it does not
+pass, the notification says why where that is known: "Alpaca re-adjusted 12 stocks for a dividend on
+2026-12-28; the store follows with its next update". A stock counts as re-adjusted only when its whole
+history is off by the very factor of an event the store holds and has not counted yet, and nothing else of it
+is off; every other stock is named under "Cause not known yet". So a routine dividend never covers a lost
+correction, as SKYD, GE and CSR had on 2026-12-27. `backfill-daily` checks the daily bars again at its end
+and sends the result (`recheckedAt`), so a repair closes the alert at once; `checkedAt` stays the night's,
+because the app takes it as the sign that the nightly update finished (N892).
+
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
 Alpaca's as of a day inside the stay, and companies in an index twice on one day. Alpaca is asked as of

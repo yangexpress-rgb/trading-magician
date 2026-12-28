@@ -104,7 +104,11 @@ export function fiveMinuteCheckText(p: MarketStorePriceCheck): string {
 export function differenceText(d: MarketStorePriceDifference): string {
   const size = d.series === '5m' ? '5-minute bars' : 'daily bars';
   const how = d.adjustment === 'all' ? 'split and dividend adjusted' : 'split-adjusted';
-  return `${d.symbol} · ${size}, ${how}: ${count(d.bars)} ${d.bars === 1 ? 'bar' : 'bars'}, the first on ${d.first.slice(0, 10)}`;
+  return `${d.symbol} · ${size}, ${how}: ${count(d.bars)} ${d.bars === 1 ? 'bar' : 'bars'}, the first on ${d.first.slice(0, 10)}${
+    d.cause
+      ? `. Alpaca re-adjusted it for a ${d.cause.event} on ${d.cause.day}; the store follows with its next update`
+      : ''
+  }`;
 }
 
 /** "PARA, a member 2022-02-17 to 2025-08-06: 869 days with another company's bars or none" (N879) */

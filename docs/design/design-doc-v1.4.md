@@ -1886,6 +1886,7 @@ N228 to N230 were not used (renumbered to N233 to N235).
 | N924                                               | Option contracts belong to the company that had the ticker (Paramount and the present PARA)                                 | §16.10              |
 | N923                                               | Every night the store lists prices of its last 14 days that cannot be true                                                  | §16.10              |
 | N926                                               | The store counts dividends and splits up to Alpaca's own date (UTC)                                                         | §16.10              |
+| N929                                               | The store's price alert follows the pass rule and says the cause when Alpaca re-adjusted a stock                            | §16.10              |
 | N910                                               | Every known spin-off and stock dividend since 2016 returns what its holders made; two reused tickers start with their owner | §16.10              |
 | N911                                               | Patterns › Setup v2: last 14 runs per job, recent changes, store sizes, links                                               | §16.9               |
 | N905                                               | 23 stocks, five of them S&P 500 members then, no longer jump on a day that the price feed adjusts wrongly                   | §16.10              |

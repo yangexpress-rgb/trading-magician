@@ -88,6 +88,8 @@ export interface ReadingInfo {
   lead: string;
   /** A flag reading's sentence when it is set ("the broker is not responding"). */
   whenSet?: string;
+  /** "Over 0" in words, for a count that is 0 until a pass rule of its own fails (N929). */
+  whenAny?: string;
   /** A flag reading's words for a value: set and not set. */
   shown?: [set: string, unset: string];
   /** Where the figure comes from, for the rule's advanced section. */
@@ -180,12 +182,13 @@ export const RULE_READING_TEXT: Record<RuleReading, ReadingInfo> = {
       'Requests refused for the key: of the requests the app made with one Alpaca key in the last minute, the share Alpaca refused as unauthorised (401 or 403). A key regenerated at Alpaca, or deleted there, is refused on every request until the new key is saved in the app.',
   },
   store_bars_differing: {
-    name: 'different from Alpaca’s',
+    name: 'off Alpaca’s by more than the tolerance',
     unit: 'bars',
     source: 'market_store',
-    lead: 'the store’s bars that differ from Alpaca’s are',
+    lead: 'the store’s bars off Alpaca’s by more than the tolerance are',
+    whenAny: 'under 99.99% of bars the same as Alpaca’s, or more than 5 bars off in one stock',
     detail:
-      'Bars different from Alpaca’s: in the nightly check of the Mac Studio’s market store, the adjusted daily and 5-minute bars of the night’s stocks whose price or volume is not exactly Alpaca’s. A stock that differed is checked again every night until it matches.',
+      'Bars off Alpaca’s: in the check of the Mac Studio’s market store, the adjusted bars whose price or volume is off by more than the tolerance (a price by the larger of $0.01 and 0.1%, a volume by 1%). It is 0 while the check passes: at least 99.99% of bars the same and no stock with more than 5 that are not. An index member with another company’s bars always counts. Checked every night, and again after a repair.',
   },
   outlook_own_bars: {
     name: 'without the market store',
@@ -349,6 +352,8 @@ export interface SeedRule {
   key: string;
   name: string;
   description: string;
+  /** Earlier texts of `description`: a stored copy nobody edited shows today's (N929). */
+  formerDescriptions?: readonly string[];
   scope: RuleScope;
   /** What it watches, in words, for the settings list. */
   watches: string;
@@ -501,10 +506,14 @@ export const SEED_RULES: readonly SeedRule[] = [
     key: 'store_bars_differ',
     name: 'Market store prices differ from Alpaca',
     description:
-      'The nightly check found bars on the Mac Studio whose adjusted price or volume is not the one Alpaca gives. Back tests that ran there on those stocks may differ from the same run on Railway. Admin › Market data store lists the stocks.',
+      'The check of the Mac Studio’s prices against Alpaca’s does not pass. The notification says why when the cause is known: after a dividend Alpaca re-adjusts a stock’s whole history, and the store follows with its next update. Back tests on the Studio on those stocks may differ from the same run on Railway until then. Admin › Market data store lists the stocks.',
     scope: 'system',
-    watches: 'Watches the Mac Studio’s market store, after its nightly update (admin only).',
+    watches:
+      'Watches the Mac Studio’s market store, after its nightly update and after a repair (admin only).',
     inventory: 'N849',
+    formerDescriptions: [
+      'The nightly check found bars on the Mac Studio whose adjusted price or volume is not the one Alpaca gives. Back tests that ran there on those stocks may differ from the same run on Railway. Admin › Market data store lists the stocks.',
+    ],
     notificationKind: 'lab_alert',
     adminOnly: true,
     returnNotice: 'The market store’s prices match Alpaca’s again',
@@ -913,6 +922,7 @@ function flagText(c: RuleCondition, info: ReadingInfo): string {
 function conditionText(c: RuleCondition): string {
   const info = RULE_READING_TEXT[c.reading];
   if (info.unit === 'flag') return flagText(c, info);
+  if (info.whenAny && c.op === 'gt' && new Decimal(c.value).isZero()) return info.whenAny;
   return `${info.lead} ${OP_TEXT[c.op]} ${readingValueText(c.reading, c.value)}`;
 }
 
