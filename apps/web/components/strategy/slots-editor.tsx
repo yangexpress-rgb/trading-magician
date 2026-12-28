@@ -1186,9 +1186,9 @@ export function ExitScheduleField({
         {picked?.which === 'beforeClose' && (
           <>
             {' '}
-            Days held counts the day the position opened: after a Before the close entry, the next
-            day&rsquo;s check reads 1, so &ldquo;days held = 1&rdquo; exits at the next day&rsquo;s
-            check.
+            Days held counts the day the position opened, from that day&rsquo;s open: an entry
+            filled at 9:30 reads 1 at 3:55 PM the same day, and an entry filled at 3:55 PM reads 2
+            at the next day&rsquo;s check, so an overnight hold is &ldquo;days held = 2&rdquo;.
           </>
         )}
       </p>

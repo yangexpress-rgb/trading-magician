@@ -128,14 +128,19 @@ const ny = (iso: string) => {
 
 describe('Before the close (N925)', () => {
   it('fills entry and exit at the 15:55 bar open of the decision day, with slippage', () => {
-    const result = run(def('beforeClose'));
+    const result = run(def('beforeClose', 2));
     const fills = result.fills.map((f) => ({ side: f.side, at: ny(f.time), price: f.price }));
     // The 15:55 bar is the session's 78th (index 77): open = base + 77.
     expect(fills.slice(0, 2)).toEqual([
       { side: 'buy', at: '2025-03-03 15:55', price: new Decimal(177).times(1.0005).toString() },
-      // Days held reads 1 at the next day's 15:55 check (it counts the day opened).
+      // Days held reads 2 at the next day's 15:55 check: the entry day and that day (N926).
       { side: 'close', at: '2025-03-04 15:55', price: new Decimal(277).times(0.9995).toString() },
     ]);
+  });
+
+  it("reads days held = 1 only at the entry day's own check, which comes before a 15:55 fill", () => {
+    const result = run(def('beforeClose', 1));
+    expect(result.fills.filter((f) => f.side === 'close')).toEqual([]);
   });
 
   it('never leaves an order for the next open', () => {
