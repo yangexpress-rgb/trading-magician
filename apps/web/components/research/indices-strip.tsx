@@ -50,13 +50,18 @@ function asOf(row: StripRow, prefs: DisplayPreferences): string {
     })}`;
   // N935: after the close, until the publisher's file has the day's close.
   if (row.state === 'estimate_close' && row.at)
-    return `Estimated close from ${row.proxy ?? 'ETF'} · ${formatDateTime(row.at, prefs, {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    })} · official close not published yet`;
+    return `${row.afterHours ? 'After-hours estimate' : 'Estimated close'} from ${row.proxy ?? 'ETF'} · ${formatDateTime(
+      row.at,
+      prefs,
+      {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        ...(row.afterHours ? { second: '2-digit' } : {}),
+      },
+    )} · official close not published yet`;
   if (!row.date) return 'No data yet';
   const day = formatDateTime(
     `${row.date}T12:00:00Z`,
@@ -241,7 +246,7 @@ export function IndicesStrip({
       <p className="mt-3 text-xs text-ink-muted">
         {closesOnly && '* From daily closes. '}
         {live &&
-          'Values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day; after the close, the session’s last estimate until the official close is published. They can differ from the official index by a few points. '}
+          'Values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day; after the close, from the ETF’s after-hours price (to 8 PM), until the official close is published. They can differ from the official index by a few points. '}
         Indices can&rsquo;t be traded. Strategies read their daily closes, never these estimates. No
         volume: no free source publishes index volume. Staging and personal research only.{' '}
         {attribution}

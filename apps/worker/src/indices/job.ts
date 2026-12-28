@@ -8,6 +8,7 @@ import {
   INDEX_ESTIMATE_POLL_MS,
   INDEX_ESTIMATE_PROXIES,
   type IndexEstimateBase,
+  afterHoursEnd,
   lastClosedSession,
   nyDate,
   regularSession,
@@ -25,7 +26,9 @@ import { setupRuns } from '../setup-runs';
  *   downloaded again every 30 minutes while it lacks the last closed session (N935).
  * - Live SPX and NDX estimates from SPY and QQQ (N687, ADR 0190): every 5
  *   seconds in the regular session, the ETFs' latest SIP quote and trade
- *   times each index's close/ETF close ratio. `etfs` unset
+ *   times each index's close/ETF close ratio; after the close, from their
+ *   after-hours prices until 20:00 or until the index's file has the day
+ *   (N935, Yong 2026-12-28). `etfs` unset
  *   (INDEX_ESTIMATES=off, or no app Alpaca key) sends no request.
  * Cboe's delayed quotes are no longer read (N833, ADR 0218). A row stored
  * before keeps its last quote and gap record in the database, unread.
@@ -86,9 +89,10 @@ export async function runIndexPass(o: IndexJobOptions, state: IndexJobState): Pr
   const t = now.getTime();
   const dailyDue = t - state.dailyAt >= DAILY_REFRESH_MS;
   const session = regularSession(today);
-  const estimatesDue =
-    !!o.etfs && !!session && t >= Date.parse(session.open) && t <= Date.parse(session.close);
-  if (!dailyDue && !estimatesDue) return;
+  const inSession = !!session && t >= Date.parse(session.open) && t <= Date.parse(session.close);
+  // After the close, until 20:00 (N935): only while an estimated index's file lacks today.
+  const afterHours = !!session && t > Date.parse(session.close) && t <= afterHoursEnd(today);
+  if (!dailyDue && !(o.etfs && (inSession || afterHours))) return;
 
   const stored = new Map((await loadIndexSnapshots(o.db)).map((r) => [r.symbol, r.snapshot]));
   const errors: string[] = [];
@@ -120,6 +124,10 @@ export async function runIndexPass(o: IndexJobOptions, state: IndexJobState): Pr
     }
     snaps.set(listing.symbol, snap);
   }
+  const officialMissing = [...snaps].some(
+    ([s, snap]) => !!INDEX_ESTIMATE_PROXIES[s] && (snap.daily?.date ?? '') < today,
+  );
+  const estimatesDue = !!o.etfs && (inSession || (afterHours && officialMissing));
   if (estimatesDue && o.etfs)
     await estimatePass(o.etfs, snaps, state, now, today, dailyDue, errors);
   for (const [symbol, snap] of snaps) await saveIndexSnapshot(o.db, symbol, snap, now);

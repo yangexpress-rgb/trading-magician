@@ -22,6 +22,8 @@ const fetch: Fetch = async (url, init) => {
   if (refuse) return new Response('challenge', { status: 403 });
   return fake(url, init);
 };
+// The publishers' files as they stood on the evening of Dec 1: without Dec 2's close.
+const refuseNothingYet = fakeCboeFetch(() => new Date('2026-12-01T22:00:00Z'));
 const logger = { info: () => undefined, warn: () => undefined };
 const cboe = cboeProvider({ fetch });
 const opts = (over: object = {}) => ({
@@ -159,9 +161,19 @@ describe('index strip poll', () => {
     expect(rows.get('SPX')!.estimate?.value).toBeCloseTo(742 * (spx.daily!.close / 740), 6);
     expect(asked).toHaveLength(2);
 
-    // Outside the session nothing is asked.
+    // After the close, while the files lack Dec 2, the after-hours price is read (N935).
     clock = new Date('2026-12-02T21:30:00Z');
-    await runIndexPass(opts({ etfs }), state);
-    expect(asked).toHaveLength(2);
+    spy = 743;
+    await runIndexPass(opts({ etfs, cboe: cboeProvider({ fetch: refuseNothingYet }) }), state);
+    expect(asked).toHaveLength(3);
+    rows = new Map((await loadIndexSnapshots(t.app.db)).map((r) => [r.symbol, r.snapshot]));
+    expect(rows.get('SPX')!.estimate?.value).toBeCloseTo(743 * (spx.daily!.close / 740), 6);
+
+    // Once a file has the day, or after 8 PM, nothing is asked.
+    clock = new Date('2026-12-02T21:31:00Z');
+    await runIndexPass(opts({ etfs }), newIndexJobState());
+    clock = new Date('2026-12-03T01:30:00Z');
+    await runIndexPass(opts({ etfs, cboe: cboeProvider({ fetch: refuseNothingYet }) }), state);
+    expect(asked).toHaveLength(3);
   });
 });

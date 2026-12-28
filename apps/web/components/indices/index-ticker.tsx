@@ -84,7 +84,9 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
   if (row.state === 'live' && row.at)
     return `Estimate from ${row.proxy ?? 'ETF'} · ${clock(row.at, true)}`;
   if (row.state === 'estimate_close' && row.at)
-    return `Est. close · ${formatDateTime(row.at, prefs, { month: 'short', day: 'numeric' })}`;
+    return row.afterHours
+      ? `After hours est. · ${clock(row.at, true)}`
+      : `Est. close · ${formatDateTime(row.at, prefs, { month: 'short', day: 'numeric' })}`;
   if (!row.date) return 'No data yet';
   const day = formatDateTime(
     `${row.date}T12:00:00Z`,

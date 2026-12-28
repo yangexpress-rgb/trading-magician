@@ -1,4 +1,5 @@
-import { addDays, nyDate, regularSession } from './calendar';
+import { zonedWallTimeToIso } from '../time';
+import { addDays, NYSE_ZONE, nyDate, regularSession } from './calendar';
 import { INDEX_LISTINGS, type CboeDay, type IndexListing } from './indices';
 import { fngPublishInstant } from './sentiment';
 
@@ -114,6 +115,8 @@ export interface StripRow {
   proxy: string | null;
   /** An ETF's own price (SPY, QQQ; N700), not an index: `live` = real time from the SIP feed. */
   etf?: boolean;
+  /** `estimate_close` from an after-hours ETF price, read after the session's close (N935). */
+  afterHours?: boolean;
 }
 
 const pctChange = (last: number, prev: number | null) =>
@@ -182,6 +185,9 @@ export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now:
       at: closing.etfAt,
       date: nyDate(new Date(closing.etfAt)),
       proxy: closing.etf,
+      afterHours:
+        Date.parse(closing.etfAt) >
+        Date.parse(regularSession(nyDate(new Date(closing.etfAt)))?.close ?? ''),
     });
     row.dayRangeNote = 'no source for the day’s range';
     if (row.low52 !== null && row.high52 !== null) {
@@ -403,6 +409,18 @@ export function liveEstimate(est: IndexEstimate | null, now: Date): IndexEstimat
 /** How close to the session's close the last estimate must be read to stand in for it (N935). */
 export const INDEX_CLOSING_ESTIMATE_WINDOW_MS = 5 * 60_000;
 
+/**
+ * When SPY and QQQ stop trading after the session (20:00 New York): until then, and until
+ * the index's file has the day's close, the worker keeps estimating every 5 seconds from
+ * their after-hours prices (Yong 2026-12-28, N935).
+ */
+export const INDEX_AFTER_HOURS_END = '20:00';
+
+/** The instant after-hours trading ends on `date` (New York). */
+export function afterHoursEnd(date: string): number {
+  return Date.parse(zonedWallTimeToIso(`${date}T${INDEX_AFTER_HOURS_END}:00`, NYSE_ZONE) ?? '');
+}
+
 /** The date of the latest regular session that has closed at or before `now`. */
 export function lastClosedSession(now: Date): string | undefined {
   const t = now.getTime();
@@ -419,9 +437,11 @@ export function lastClosedSession(now: Date): string | undefined {
  * The estimate the strip shows after a session's close (N935): the last one
  * read in the latest closed session, while the index's file has no close for
  * that day yet (Cboe's and FRED's files have it hours later, FRED's NDX the
- * next morning). Null once the file has the day, or when the estimate is from
- * an earlier session, read more than 5 minutes before that session's close
- * (the worker stopped reading), or built on that day's own close.
+ * next morning). The worker keeps it moving after hours from SPY's and QQQ's
+ * after-hours prices until 20:00 or until the file has the day. Null once the
+ * file has the day, or when the estimate is from an earlier session, read more
+ * than 5 minutes before that session's close (the worker stopped reading), or
+ * built on that day's own close.
  */
 export function closingEstimate(
   est: IndexEstimate | null,
@@ -438,9 +458,10 @@ export function closingEstimate(
   if (today && now.getTime() >= Date.parse(today.open) && now.getTime() < Date.parse(today.close))
     return null;
   const at = Date.parse(est.etfAt);
-  // Read in the session's last minutes: an earlier one is not the day's close.
+  // Read in the session's last minutes or after hours (N935): an earlier one is not the day's close.
   const close = Date.parse(session.close);
-  if (!(at >= close - INDEX_CLOSING_ESTIMATE_WINDOW_MS) || at > close + 60_000) return null;
+  if (!(at >= close - INDEX_CLOSING_ESTIMATE_WINDOW_MS) || at > afterHoursEnd(day) + 60_000)
+    return null;
   if (nyDate(new Date(est.etfAt)) !== day || !(est.ratioDate < day)) return null;
   if (dailyDate !== null && dailyDate >= day) return null;
   return est;

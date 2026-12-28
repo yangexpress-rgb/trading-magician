@@ -239,7 +239,12 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     const expected = 742.1 * (7404.2 / 740);
     for (const when of ['2026-12-02T21:00:30Z', '2026-12-02T23:30:00Z', '2026-12-03T13:00:00Z']) {
       const r = stripRow(spx, snapshot({ estimate: last }), new Date(when));
-      expect(r).toMatchObject({ state: 'estimate_close', proxy: 'SPY', date: '2026-12-02' });
+      expect(r).toMatchObject({
+        state: 'estimate_close',
+        proxy: 'SPY',
+        date: '2026-12-02',
+        afterHours: false,
+      });
       expect(r.last).toBeCloseTo(expected, 6);
       expect(r.changePct).toBeCloseTo((742.1 / 740 - 1) * 100, 6);
       expect(r.at).toBe('2026-12-02T20:59:58.000Z');
@@ -260,6 +265,26 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     ).toBe('unavailable');
     // The VIX has no estimate.
     expect(stripRow(vix, snapshot(), new Date('2026-12-02T21:30:00Z')).state).toBe('close');
+  });
+
+  it('after the close follows the after-hours estimate until 8 PM (N935)', () => {
+    const late = estimateFrom(
+      base,
+      { price: 743, kind: 'trade', time: '2026-12-02T22:12:30Z' },
+      new Date('2026-12-02T22:12:31Z'),
+    );
+    const r = stripRow(spx, snapshot({ estimate: late }), new Date('2026-12-02T22:12:35Z'));
+    expect(r).toMatchObject({ state: 'estimate_close', afterHours: true, date: '2026-12-02' });
+    expect(r.last).toBeCloseTo(743 * (7404.2 / 740), 6);
+    // Read after 8 PM: not an estimate of anything.
+    const night = estimateFrom(
+      base,
+      { price: 743, kind: 'trade', time: '2026-12-03T01:30:00Z' },
+      new Date('2026-12-03T01:30:01Z'),
+    );
+    expect(
+      stripRow(spx, snapshot({ estimate: night }), new Date('2026-12-03T02:00:00Z')).state,
+    ).toBe('close');
   });
 
   it('after an early close takes the estimate read before 1 PM (N935)', () => {
