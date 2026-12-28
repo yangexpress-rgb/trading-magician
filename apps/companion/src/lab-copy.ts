@@ -21,14 +21,14 @@ import type { RunResult } from './python';
  * - A day only lab.bar has is never removed. A stock whose prices differ on more days than T1
  *   allows, other than by a re-adjustment, waits until it is named (`accept`), and nothing is copied
  *   when the other stocks' days together pass T1; a day of a vendor's correction can be named too.
- * - A history that has ended is left to the store: the companion no longer downloads it (N935).
+ * - A history that has ended is left to the store: the companion no longer downloads it (N937).
  * - A company only Pattern Lab's corrected member list names (N904) has all its bars from here: the
  *   Lab holds nothing to compare them with.
  * - Switched off, the bars and what rests on them go back to the kept values.
  */
 
 const BAR = '1d';
-/** Calendar days without a bar, up to the store's last day, after which a history has ended (N935). */
+/** Calendar days without a bar, up to the store's last day, after which a history has ended (N937). */
 const ENDED_DAYS = 10;
 
 export const LAB_COPY_SCHEMA = [
@@ -548,7 +548,7 @@ async function lastCopy(sql: postgres.Sql): Promise<LastCopy | null> {
 }
 
 /**
- * A history that ended before the last copied day is the store's alone (N935): a former member's, cut
+ * A history that ended before the last copied day is the store's alone (N937): a former member's, cut
  * soon after it left. The feed adds nothing to it, and where the store has corrected its prices the
  * feed's no longer fit, so the companion's download would bring the uncorrected history back until
  * the next copy, and rank every day again twice. It counts as read instead. A stock that trades on

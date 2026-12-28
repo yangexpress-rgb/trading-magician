@@ -304,7 +304,7 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
     expect(lines.find((l) => l.startsWith('lab bars from the store'))).toContain('S06 (11)');
   });
 
-  it('leaves a history that has ended to the store, and downloads the others (N935)', async () => {
+  it('leaves a history that has ended to the store, and downloads the others (N937)', async () => {
     const sql = store.sql;
     // S05 left the market in September; its copied prices are not the feed's (a factor of 0.98).
     for (const table of ['bar', 'bar_copy_in'])
