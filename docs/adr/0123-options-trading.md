@@ -426,6 +426,23 @@ against the options account only, with the switch on for them, and four follow-u
   assigned (O258). The account was left flat, the check strategies stopped and the switch turned
   off on 2026-11-30. The first real assignment will be a Wheel short put (O271).
 
+## Amendment N931 (2026-12-28): skip an expiry with no open interest yet
+
+On Dec 28 2026 S00108's rule (nearest 14 days, at least 12) took XLE's Monday 2027-01-11
+expiry, listed that morning: no contract had open interest and most near strikes had no bid,
+while Jan 15 (18 days) was quoted a few cents wide. The expiry rule gains an optional
+`skipNoOpenInterest`. With it on, an expiry on which no contract of the leg's right has open
+interest above zero is passed over and the rule takes the nearest of the rest, still at least
+`minDte` out. Paper reads the day's contract list (missing open interest counts as none; when no
+contract on the list has any, nothing is skipped). A back test reads the bars: open interest
+counts contracts open after a session, so an expiry has none when none of its contracts of that
+right traded on any day before the decision day; it loads the nearest contracts' bars first to
+tell. A shared (forced) expiry is never skipped, an N509 step never lands on a skipped expiry,
+and the order's `expiryStep` names the skipped expiry. Absent is off, so existing definitions
+are unchanged; new option legs and new Wheel/process blocks start with it on. Yong chose this
+over "nearest expiry quoted inside the spread limit", which a back test could not replay
+(no historical option quotes).
+
 ## Consequences
 
 - Stock and ETF strategies run the same code paths with the same numbers.

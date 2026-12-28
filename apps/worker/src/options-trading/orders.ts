@@ -305,6 +305,15 @@ const refusal = (
   ],
 });
 
+/** "Mon Jan 11" for an expiry date. */
+const expiryWords = (e: string) =>
+  new Date(`${e}T12:00:00Z`).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+
 export async function placeOptionLeg(
   ctx: OptionPassContext,
   input: OptionLegInput,
@@ -766,13 +775,7 @@ export async function resolveSpec(
         exclude,
       });
       if (band2.bandWide || (!band2.passed && !band2.chosen)) continue;
-      const words = (e: string) =>
-        new Date(`${e}T12:00:00Z`).toLocaleDateString('en-US', {
-          weekday: 'short',
-          month: 'short',
-          day: 'numeric',
-          timeZone: 'UTC',
-        });
+      const words = expiryWords;
       expiryStep = {
         fromExpiry: from,
         toExpiry: step.expiry,
@@ -790,6 +793,14 @@ export async function resolveSpec(
       bandWide = false;
       break;
     }
+  }
+  // N931: a nearer expiry the rule passed over for having no open interest yet.
+  const skippedExpiry = r.skipped?.[0];
+  if (skippedExpiry !== undefined) {
+    const skipWhy = `${expiryWords(skippedExpiry)} was skipped: no contract on it had open interest yet (a new listing)`;
+    expiryStep = expiryStep
+      ? { ...expiryStep, why: `${skipWhy}. ${expiryStep.why}` }
+      : { fromExpiry: skippedExpiry, toExpiry: r.contract.expiry, why: skipWhy };
   }
   if (liquid) r.contract = liquid.contract;
   const g = greeks?.get(r.contract.symbol);
