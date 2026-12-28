@@ -179,17 +179,24 @@ export function stripRow(listing: IndexListing, snap: IndexSnapshot | null, now:
 
   const closing = closingEstimate(snap?.estimate ?? null, daily?.date ?? null, now);
   if (closing) {
+    const estDay = nyDate(new Date(closing.etfAt));
+    const afterHours = Date.parse(closing.etfAt) > Date.parse(regularSession(estDay)?.close ?? '');
+    // N937 (Yong 2026-12-28: "4pm close every trading session is a reset point"): after hours
+    // the change is from today's 4 PM close, estimated as the ETF's regular close × the ratio.
+    const dayClose = closing.etfDayClose;
+    const base =
+      afterHours && dayClose && dayClose.date === estDay && dayClose.close > 0
+        ? dayClose.close * closing.ratio
+        : closing.prevClose;
     Object.assign(row, {
       state: 'estimate_close',
       last: closing.value,
-      change: closing.value - closing.prevClose,
-      changePct: ((closing.value - closing.prevClose) / closing.prevClose) * 100,
+      change: closing.value - base,
+      changePct: ((closing.value - base) / base) * 100,
       at: closing.etfAt,
-      date: nyDate(new Date(closing.etfAt)),
+      date: estDay,
       proxy: closing.etf,
-      afterHours:
-        Date.parse(closing.etfAt) >
-        Date.parse(regularSession(nyDate(new Date(closing.etfAt)))?.close ?? ''),
+      afterHours,
     });
     row.dayRangeNote = 'no source for the day’s range';
     if (row.low52 !== null && row.high52 !== null) {

@@ -276,6 +276,16 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     const r = stripRow(spx, snapshot({ estimate: late }), new Date('2026-12-02T22:12:35Z'));
     expect(r).toMatchObject({ state: 'estimate_close', afterHours: true, date: '2026-12-02' });
     expect(r.last).toBeCloseTo(743 * (7404.2 / 740), 6);
+    // Without the ETF's regular close: from the previous close.
+    expect(r.changePct).toBeCloseTo((743 / 740 - 1) * 100, 6);
+    // With it, from today's 4 PM close (N937).
+    const reset = stripRow(
+      spx,
+      snapshot({ estimate: { ...late, etfDayClose: { date: '2026-12-02', close: 742.5 } } }),
+      new Date('2026-12-02T22:12:35Z'),
+    );
+    expect(reset.changePct).toBeCloseTo((743 / 742.5 - 1) * 100, 6);
+    expect(reset.change).toBeCloseTo((743 - 742.5) * (7404.2 / 740), 6);
     // Read after 8 PM: not an estimate of anything.
     const night = estimateFrom(
       base,
