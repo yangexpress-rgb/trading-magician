@@ -117,6 +117,8 @@ export interface StripRow {
   etf?: boolean;
   /** `estimate_close` from an after-hours ETF price, read after the session's close (N935). */
   afterHours?: boolean;
+  /** An ETF row's after-hours price, its change measured from that day's regular close (N937). */
+  post?: boolean;
 }
 
 const pctChange = (last: number, prev: number | null) =>
@@ -325,6 +327,8 @@ export interface IndexEstimate {
   value: number;
   /** The ETF's last trade at that read, shown as its own price (N700); absent on older rows. */
   etfTrade?: { price: number; at: string } | null;
+  /** The ETF's regular close on its latest daily bar (N937): after hours its row is measured from it. */
+  etfDayClose?: { date: string; close: number } | null;
   fetchedAt: string;
 }
 
@@ -480,16 +484,29 @@ export const ETF_NAMES: Readonly<Record<string, string>> = {
  * extra request. Last is the last trade (the NBBO midpoint when no trade came
  * back); the change is against the ETF's previous close (the estimate's base
  * divided by its ratio). `live` while the estimate is live; otherwise the last
- * price read in the session, with its time. Null when there is no estimate.
+ * price read, with its time; after hours (`post`) its change is from that
+ * day's regular close, as the watch list's Post (N937). Null when there is no estimate.
  */
 export function etfStripRow(snap: IndexSnapshot | null, now: Date): StripRow | null {
   const est = snap?.estimate ?? null;
   if (!est || !(est.ratio > 0) || !(est.prevClose > 0)) return null;
   const price =
     est.etfTrade && est.etfTrade.price > 0 ? est.etfTrade : { price: est.etfPrice, at: est.etfAt };
-  const prev = est.prevClose / est.ratio;
-  const moved = pctChange(price.price, prev);
   const live = !!liveEstimate(est, now);
+  // N937 (Yong 2026-12-28): after the close the row reads like the watch list's Post, the
+  // after-hours move from that day's regular close.
+  const tradeDay = nyDate(new Date(price.at));
+  const close = regularSession(tradeDay)?.close;
+  const dayClose = est.etfDayClose;
+  const post =
+    !live &&
+    !!close &&
+    Date.parse(price.at) > Date.parse(close) &&
+    !!dayClose &&
+    dayClose.date === tradeDay &&
+    dayClose.close > 0;
+  const prev = post ? (dayClose as { close: number }).close : est.prevClose / est.ratio;
+  const moved = pctChange(price.price, prev);
   return {
     symbol: est.etf,
     name: ETF_NAMES[est.etf] ?? est.etf,
@@ -507,5 +524,6 @@ export function etfStripRow(snap: IndexSnapshot | null, now: Date): StripRow | n
     basis52: null,
     proxy: null,
     etf: true,
+    ...(post ? { post: true } : {}),
   };
 }

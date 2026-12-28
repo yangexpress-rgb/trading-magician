@@ -322,4 +322,21 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     expect(etfStripRow(snapshot({}), at)).toBeNull();
     expect(etfStripRow(null, at)).toBeNull();
   });
+
+  it('after hours measures SPY from its regular close, as the watch list does (N937)', () => {
+    const post = {
+      ...est,
+      etfTrade: { price: 742.2, at: '2026-12-02T22:29:41.000Z' },
+      etfDayClose: { date: '2026-12-02', close: 742.0 },
+    };
+    const r = etfStripRow(snapshot({ estimate: post }), new Date('2026-12-02T22:30:00Z'))!;
+    expect(r).toMatchObject({ state: 'close', post: true, last: 742.2 });
+    expect(r.change).toBeCloseTo(0.2, 6);
+    expect(r.changePct).toBeCloseTo((742.2 / 742 - 1) * 100, 6);
+    // Without that day's bar: the change from the previous close, as before.
+    const old = { ...post, etfDayClose: { date: '2026-12-01', close: 740 } };
+    const o = etfStripRow(snapshot({ estimate: old }), new Date('2026-12-02T22:30:00Z'))!;
+    expect(o.post).toBeUndefined();
+    expect(o.changePct).toBeCloseTo((742.2 / 740 - 1) * 100, 6);
+  });
 });
