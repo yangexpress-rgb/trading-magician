@@ -89,6 +89,12 @@ export async function runDrill(
     live: boolean;
     /** Every export folder the store has used (`exportFolders(settings)`). */
     exportDirs: string[];
+    /**
+     * Folders that hold nothing but this vendor's files outside the database (N927: recorded
+     * option quotes, 1-minute option bars not yet loaded): listed by the drill, emptied by a
+     * live deletion.
+     */
+    vendorDirs?: string[];
     /** The store's log folder, whose `compare-*` reports a live deletion also wipes. */
     logDir?: string | null;
     keepCopy?: boolean;
@@ -140,6 +146,9 @@ export async function runDrill(
     const folders: DrillReport['exportFolders'] = [];
     for (const dir of [...new Set(input.exportDirs)]) {
       folders.push({ dir, files: await exportFilesIn(dir) });
+    }
+    for (const dir of [...new Set(input.vendorDirs ?? [])]) {
+      folders.push({ dir, files: await exportFilesIn(dir, '') });
     }
     const reports = await exportFilesIn(input.logDir ?? null, 'compare-');
     let wiped = false;

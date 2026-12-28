@@ -142,9 +142,42 @@ export interface OptionsVendor {
   ): Promise<{ requests: number }>;
   optionBars(
     symbols: readonly string[],
-    timeframe: '1Day' | '30Min',
+    timeframe: '1Day' | '30Min' | '1Min',
     from: string,
     to: string,
     onPage: (bars: Map<string, VendorOptionBar[]>) => Promise<void>,
   ): Promise<{ requests: number }>;
+}
+
+/** One contract's quote, last trade and greeks as Alpaca's option snapshots endpoint returns them (N927). */
+export interface VendorOptionSnapshot {
+  symbol: string;
+  /** Latest OPRA best bid and offer: prices, sizes, exchanges, time. */
+  quote: {
+    bp: number;
+    bs: number;
+    bx?: string;
+    ap: number;
+    as: number;
+    ax?: string;
+    t: string;
+  } | null;
+  /** Latest OPRA trade. */
+  trade: { p: number; s: number; x?: string; t: string } | null;
+  iv: number | null;
+  greeks: { delta?: number; gamma?: number; theta?: number; vega?: number; rho?: number } | null;
+}
+
+/** Live option quotes (N927): a chain's snapshots and the underlyings' last prices. */
+export interface OptionQuotesVendor {
+  readonly vendor: string;
+  readonly optionsFeed: string;
+  optionSnapshots(
+    underlying: string,
+    query: { strikeGte: number; strikeLte: number; expiryGte: string; expiryLte: string },
+  ): Promise<{ snapshots: VendorOptionSnapshot[]; requests: number }>;
+  /** Each symbol's latest SIP trade price and its time. */
+  latestPrices(
+    symbols: readonly string[],
+  ): Promise<{ prices: Map<string, { p: number; t: string }>; requests: number }>;
 }

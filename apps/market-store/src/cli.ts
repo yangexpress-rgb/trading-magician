@@ -1,11 +1,15 @@
 #!/usr/bin/env -S npx tsx
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { gzipSync } from 'node:zlib';
 import {
   addDays,
+  NYSE_ZONE,
+  nyDate,
+  zonedWallTimeToIso,
   compareBacktestPair,
   pairSideFrom,
   PRICE_SOURCES,
@@ -29,7 +33,9 @@ import { openRunContext, openVendor } from './context';
 import { coverageSummary } from './coverage';
 import {
   assertDbName,
+  closeVersion,
   connect,
+  openVersion,
   currentStoreVersion,
   ensureDatabase,
   migrate,
@@ -43,6 +49,7 @@ import { EXIT_PART_FAILED, LOGGED_COMMANDS, logExit, type ExitLog } from './exit
 import { exportCopy, exportDump, importCopy } from './export';
 import {
   checkInstance,
+  defaultDataDir,
   defaultDeps,
   destroyInstance,
   exclusionState,
@@ -56,7 +63,7 @@ import {
   type Instance,
   type InstanceDeps,
 } from './instance';
-import { hasStorePgPassword, PG_PASSWORD_SERVICE } from './keychain';
+import { hasStorePgPassword, PG_PASSWORD_SERVICE, readAlpacaKey } from './keychain';
 import { makeLog } from './log';
 import {
   backfillDaily,
@@ -95,7 +102,12 @@ import {
   type SeriesResult,
 } from './compare-wide';
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
-import { ALPACA_VENDOR } from './alpaca';
+import { ALPACA_VENDOR, createAlpacaVendor } from './alpaca';
+import { recordQuotesTick } from './option-quotes';
+import { downloadOptionMinutes } from './option-minutes';
+import { loadOptionFiles, type LoadCounts } from './option-load';
+import { realClock, TokenBucket } from './rate-limit';
+import { windowAt, WindowGuard } from './windows';
 import { feedDay } from './factors';
 import { refitEvents } from './ingest';
 import type { IntradaySeries } from './intraday';
@@ -129,6 +141,15 @@ import { scopeInstruments } from './universe';
  *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
  *                                  option contracts (expired too) and daily OPRA bars from Feb 2024
  *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
+ *   download-option-minutes --underlyings A,B [--dir D] [--to D] [--band 10] [--days 60] [--until HH:MM] [--rpm n]
+ *                                  1-minute OPRA option bars to files (N927), resumable, no database;
+ *                                  stops by itself at 21:30 New York (or --until)
+ *   load-option-files [--kind minutes|quotes|both] [--until HH:MM]
+ *                                  the option files (N927) into the store, as the store's only
+ *                                  writer; resumable, stops by itself at 21:30 New York
+ *   record-quotes [--dir D] [--force] [--trial]
+ *                                  one market-hours tick: this slot's option bid/ask snapshot to a
+ *                                  file (N927); no database, run by its own LaunchAgent
  *   mirror-indices                 the indices' daily histories (VIX, SPX, NDX, FNG) from Railway
  *   plan [--to D]                  request counts, run times and sizes of every backfill (no request)
  *   compare-1h [--symbols A,B] [--from D] [--to D]
@@ -280,6 +301,33 @@ async function serverFor(
   const started = (await startInstance(e.inst, e.deps)) === 'started';
   if (started && leaveRunning) out("The store's Postgres keeps running; `stop` stops it.");
   return { server, started };
+}
+
+/** The folders of Alpaca's option files outside the database (N927). */
+const optionFileDirs = (settings: StoreSettings) => [
+  settings.optionQuotes.dir ?? join(dirname(defaultDataDir()), 'option-quotes'),
+  join(dirname(defaultDataDir()), 'option-minutes'),
+];
+
+/**
+ * Keeps a folder of vendor files out of Time Machine, as the store's data folder is (macOS; once:
+ * a marker file says it was done), so the vendor's data can be deleted alone, backups included.
+ */
+async function keepOutOfTimeMachine(dir: string, log: (line: string) => void): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  if (process.platform !== 'darwin') return;
+  const marker = join(dir, '.time-machine-excluded');
+  try {
+    await readFile(marker);
+    return;
+  } catch {
+    // Not yet.
+  }
+  await new Promise<void>((done, fail) =>
+    execFile('/usr/bin/tmutil', ['addexclusion', dir], (error) => (error ? fail(error) : done())),
+  );
+  await writeFile(marker, `${new Date().toISOString()}\n`);
+  log(`Time Machine: ${dir} excluded.`);
 }
 
 async function withStore<T>(e: Env, fn: (sql: Sql) => Promise<T>): Promise<T> {
@@ -648,6 +696,123 @@ async function main(argv: string[]): Promise<number> {
         out(`Store version ${r.version} done.`);
         return 0;
       });
+    }
+    case 'download-option-minutes': {
+      const e = await env();
+      const underlyings = list(f.str('underlyings'));
+      if (!underlyings?.length) throw new Error('--underlyings A,B is needed');
+      const dir = f.str('dir') ?? must(optionFileDirs(e.settings)[1]);
+      await keepOutOfTimeMachine(dir, e.log);
+      const to = date(f.str('to'), 'to') ?? addDays(nyDate(new Date()), -1);
+      const band = Number(f.str('band') ?? 10);
+      const days = Number(f.str('days') ?? 60);
+      if (!(band > 0 && band <= 50) || !Number.isInteger(days) || days < 0 || days > 400)
+        throw new Error('--band is 0 to 50 (percent), --days 0 to 400');
+      const rpm = Number(f.str('rpm') ?? e.settings.optionQuotes.requestsPerMinute);
+      if (!Number.isInteger(rpm) || rpm < 1 || rpm > e.settings.requestsPerMinute)
+        throw new Error(`--rpm is 1 to the store's cap (${e.settings.requestsPerMinute})`);
+      // Stops before the nightly update (22:00 New York) unless told another time.
+      const until = f.str('until') ?? '21:30';
+      const stopIso = zonedWallTimeToIso(`${nyDate(new Date())}T${until}`, NYSE_ZONE);
+      let stopAt = stopIso ? Date.parse(stopIso) : undefined;
+      if (stopAt !== undefined && stopAt <= Date.now()) stopAt += 24 * 3_600_000;
+      const credentials = await readAlpacaKey();
+      // Its own cap (the store thread's 200 a minute) and the outlook windows' guard.
+      const vendor = createAlpacaVendor({
+        credentials,
+        bucket: new TokenBucket(rpm, 20),
+        guard: new WindowGuard(realClock, e.log, true),
+        clock: realClock,
+        log: e.log,
+      });
+      const r = await downloadOptionMinutes(
+        vendor,
+        underlyings,
+        { dir, to, scope: { strikeBandPct: band, maxDays: days }, ...(stopAt ? { stopAt } : {}) },
+        (line) => {
+          e.log(line);
+          out(line);
+        },
+      );
+      out(
+        `Option minutes: ${r.batches} batches, ${r.bars} bars, ${r.requests} requests (${r.skipped} batches already there).`,
+      );
+      return 0;
+    }
+    case 'load-option-files': {
+      const e = await env();
+      const kind = f.str('kind') ?? 'both';
+      if (!['minutes', 'quotes', 'both'].includes(kind))
+        throw new Error('--kind is minutes, quotes or both');
+      const until = f.str('until') ?? '21:30';
+      const stopIso = zonedWallTimeToIso(`${nyDate(new Date())}T${until}`, NYSE_ZONE);
+      let stopAt = stopIso ? Date.parse(stopIso) : undefined;
+      if (stopAt !== undefined && stopAt <= Date.now()) stopAt += 24 * 3_600_000;
+      const [quotesDir, minutesDir] = optionFileDirs(e.settings);
+      return withStore(e, (sql) =>
+        withRunLock(sql, async () => {
+          const version = await openVersion(sql, 'backfill', { dataset: 'option-files', kind });
+          const detail: Record<string, LoadCounts> = {};
+          try {
+            const say = (line: string) => {
+              e.log(line);
+              out(line);
+            };
+            const opts = stopAt !== undefined ? { stopAt } : {};
+            if (kind !== 'quotes')
+              detail.option_1m = await loadOptionFiles(
+                sql,
+                'option_1m',
+                must(minutesDir),
+                version,
+                opts,
+                say,
+              );
+            if (kind !== 'minutes')
+              detail.option_quote = await loadOptionFiles(
+                sql,
+                'option_quote',
+                must(quotesDir),
+                version,
+                opts,
+                say,
+              );
+            await closeVersion(sql, version, 'done', detail);
+          } catch (err) {
+            await closeVersion(sql, version, 'failed', { error: String(err) }).catch(() => {});
+            throw err;
+          }
+          out(`Store version ${version} done.`);
+          return 0;
+        }),
+      );
+    }
+    case 'record-quotes': {
+      const e = await env();
+      const q = e.settings.optionQuotes;
+      const now = Date.now();
+      if (q.skipOutlookWindows && !f.has('force')) {
+        const w = windowAt(now);
+        if (w) {
+          e.log(`Option quotes: slot skipped (outlook window ${w.name}).`);
+          return 0;
+        }
+      }
+      const dir = f.str('dir') ?? q.dir ?? must(optionFileDirs(e.settings)[0]);
+      await keepOutOfTimeMachine(dir, e.log);
+      const credentials = await readAlpacaKey();
+      // Its own cap and no window guard: a slot inside a window is skipped above, never held.
+      const vendor = createAlpacaVendor({
+        credentials,
+        bucket: new TokenBucket(q.requestsPerMinute, Math.min(50, q.requestsPerMinute)),
+        guard: new WindowGuard(realClock, e.log, false),
+        clock: realClock,
+        log: e.log,
+      });
+      const r = await recordQuotesTick(vendor, q, dir, Date.now, e.log, f.has('trial'));
+      if (r.status === 'taken')
+        out(`Option quotes: ${r.contracts} contracts, ${r.requests} requests, ${r.file}.`);
+      return r.failed.length ? EXIT_PART_FAILED : 0;
     }
     case 'mirror-chains': {
       const e = await env();
@@ -1216,6 +1381,8 @@ async function main(argv: string[]): Promise<number> {
           vendor,
           live,
           exportDirs: folders,
+          // Recorded option quotes and downloaded option minutes are Alpaca's (N927).
+          ...(vendor === ALPACA_VENDOR ? { vendorDirs: optionFileDirs(e.settings) } : {}),
           logDir: logDir(e.home),
           keepCopy: f.has('keep-copy'),
         },
@@ -1308,7 +1475,7 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       out(
-        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
+        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, download-option-minutes, load-option-files, record-quotes, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
       );
       return command ? 1 : 0;
   }

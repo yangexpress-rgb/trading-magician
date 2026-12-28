@@ -12,11 +12,11 @@ import {
   type StrategyDefinition,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import type { InstrumentRef, LoadedData } from './data';
+import type { BarSource, InstrumentRef, LoadedData } from './data';
 import { simulate, type SimulationInput } from './engine';
 import type { BacktestInputs } from './inputs';
 import { optionDailyBars, OPTIONS_OPENING_VWAP_WARNING, type OptionsBacktestData } from './options';
-import { simulateProcess } from './process-engine';
+import { processSeriesExpr, simulateProcess } from './process-engine';
 import type { BacktestResult } from './results';
 
 /**
@@ -50,6 +50,99 @@ export interface OptionsHistory {
     from: string,
     to: string,
   ): Promise<Map<string, Map<string, number>>>;
+  /**
+   * N927: each contract's 1-minute OPRA trade bars over New York days [from, to], in time order
+   * (the Studio's store only; contracts outside the downloaded band have none).
+   */
+  minuteBars?(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, OptionMinuteBar[]>>;
+  /** N927: recorded quotes every 5 minutes (from Dec 28 2026), by contract, in slot order. */
+  quotes?(
+    symbols: readonly string[],
+    from: string,
+    to: string,
+  ): Promise<Map<string, OptionSlotQuote[]>>;
+}
+
+/**
+ * N928: the underlying's 5-minute bars over the run, split-adjusted only as its
+ * daily series is, so a decision at the schedule time reads its price then.
+ * None when the source can't serve them (the run then decides after the close).
+ */
+async function underlyingFives(
+  input: {
+    definition: StrategyDefinition;
+    instruments: ReadonlyMap<string, InstrumentRef>;
+    inputs: BacktestInputs;
+  },
+  source: BarSource,
+  beforeLoad?: () => Promise<void>,
+): Promise<Bar[] | undefined> {
+  const id = processSeriesExpr(input.definition)?.instrumentId;
+  const ref = id ? input.instruments.get(id) : undefined;
+  if (!id || !ref) return undefined;
+  await beforeLoad?.();
+  try {
+    const series = await source.getBars({
+      instrumentId: id,
+      symbol: ref.symbol,
+      assetClass: ref.assetClass,
+      interval: '5m',
+      from: input.inputs.from,
+      to: input.inputs.to,
+      adjustment: 'split_only',
+      session: 'regular',
+    });
+    return series.bars;
+  } catch {
+    return undefined;
+  }
+}
+
+/** N928: 1-minute option bars start here (Alpaca OPRA). */
+export const OPTION_MINUTES_FROM = '2024-01-18';
+
+/**
+ * N928: intraday is the default (Yong 2026-12-28), with entries at the
+ * strategy's own time; false would make daily the default again.
+ */
+export const INTRADAY_BY_DEFAULT = true;
+
+/**
+ * N928 (Yong 2026-12-28): an options process runs intraday when the history has
+ * 1-minute bars (the Studio's store) and the run starts on or after they do,
+ * unless the run asks for daily.
+ */
+export function intradayOn(
+  history: Pick<OptionsHistory, 'minuteBars'>,
+  inputs: { from: string },
+  asked: boolean | undefined,
+): boolean {
+  if (!asked && !INTRADAY_BY_DEFAULT) return false;
+  if (asked === false || !history.minuteBars) return false;
+  return inputs.from >= OPTION_MINUTES_FROM;
+}
+
+/** One 1-minute option trade bar (N927). `t` is the bar's start (ISO). */
+export interface OptionMinuteBar {
+  t: string;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+  vw: number | null;
+}
+
+/** One recorded quote (N927) at a 5-minute slot (ISO). */
+export interface OptionSlotQuote {
+  slot: string;
+  bid: number | null;
+  ask: number | null;
+  quoteAt: string | null;
 }
 
 /** Daily bars for `symbols`, opening at the first 30 minutes' VWAP when the history has it (N664). */
@@ -265,11 +358,44 @@ export async function simulateProcessWithOptions(
   /** Runs before each fetch, so a long run can keep its lease (ADR 0132). */
   beforeLoad?: () => Promise<void>,
   /** The fill slippage; the server's setting unless the work package carries it (N814). */
-  settings: { fillSlippagePct: string } = optionsSettings(),
+  settings: { fillSlippagePct: string; intraday?: boolean } = optionsSettings(),
+  /** N928: the run's bar source, for the underlying's 5-minute bars on an intraday run. */
+  barSource?: BarSource,
 ): Promise<BacktestResult> {
   const bars = new Map<string, Bar[]>();
   const fetch = skippingUnrequestable(history);
+  const minuteBars = history.minuteBars?.bind(history);
+  const intraday = intradayOn(
+    history,
+    input.inputs,
+    input.inputs.optionsTiming ? input.inputs.optionsTiming === 'intraday' : settings.intraday,
+  );
+  const minutes = new Map<string, OptionMinuteBar[]>();
+  const underlying =
+    intraday && minuteBars && barSource
+      ? await underlyingFives(input, barSource, beforeLoad)
+      : undefined;
   const result = await simulateProcess({
+    ...(intraday && minuteBars
+      ? {
+          intraday: {
+            minutes,
+            loadMinutes: async (symbols: readonly string[], from: string, to: string) => {
+              await beforeLoad?.();
+              // A store without the 1-minute table (before migration 7) runs daily, with the warning.
+              const got = await minuteBars(symbols, from, to).catch(
+                () => new Map<string, OptionMinuteBar[]>(),
+              );
+              for (const s of symbols) {
+                const list = got.get(s) ?? [];
+                const had = minutes.get(s);
+                minutes.set(s, had ? [...had, ...list] : list);
+              }
+            },
+            ...(underlying?.length ? { underlying } : {}),
+          },
+        }
+      : {}),
     ...input,
     contracts,
     bars,

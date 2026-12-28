@@ -422,6 +422,54 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
   make missing partitions first). A drill copy of a store holding 1-minute bars is as large as the
   store: check free space first (`plan` gives the size).
 
+## Recorded option quotes (N927)
+
+Alpaca serves no past option bid/ask: its option endpoints give bars and trades back to February 2024,
+and quotes only as the latest. So the store records them while the market is open. Every 5 minutes from
+the open through the close (79 slots on a full day, 43 on a half day), `record-quotes` asks Alpaca's
+option snapshots endpoint (OPRA) for each underlying in `optionQuotes.underlyings` (default SPY, QQQ,
+IWM, XLF, XLE, ANT): every contract with a strike within `strikeBandPct` (default 10%) of the underlying's
+last SIP trade and an expiry from today to `maxDays` (default 60) days ahead. Each contract keeps its
+best bid and offer (prices, sizes, exchanges, time), its last trade, implied volatility and greeks.
+
+Each slot is one file, `<dir>/<New York date>/<HHMM>.json.gz` (default dir
+`~/tm-market-store-data/option-quotes`), written atomically; a slot whose file is there is not taken
+again. The recorder never starts or signs in to the store's Postgres and takes no run lock, so it does not
+hold up the nightly update, back tests or the outlook. It has its own cap (`optionQuotes.requestsPerMinute`,
+default 200) inside the store's budget. It records through the pre-close window too (the owner's choice,
+Dec 28 2026); with `skipOutlookWindows: true` a slot inside an outlook window is skipped, not held.
+Both option folders are kept out of Time Machine and are Alpaca's data for the deletion drill: `drill
+--vendor alpaca` lists them and a live deletion empties them.
+
+Install on the Studio from the checkout it runs from:
+
+    TM_AGENT=option-quotes apps/market-store/launchd/install.sh            (loads it)
+    TM_AGENT=option-quotes apps/market-store/launchd/install.sh --remove   (the way back)
+
+`record-quotes --force` takes the current slot by hand, also inside a window; `--trial` takes one
+snapshot at any time into `<dir>/trial/`. A failing underlying is
+written into the slot's file with its error and the others go on (exit 2).
+
+**1-minute option bars to files (N927).** Alpaca's 1-minute OPRA bars start on 2024-01-18.
+`download-option-minutes --underlyings SPY,QQQ` lists each underlying's contracts (expired and active)
+and its raw daily closes, keeps the contracts whose strike was within `--band` percent (default 10) of a
+day's close within `--days` (default 60) of their expiry, and writes their 1-minute bars, 100 contracts of
+one expiry a file, to `<dir>/<underlying>/<expiry>/<n>.json.gz` (default dir
+`~/tm-market-store-data/option-minutes`). No database is touched; the files are loaded into the store
+later. A batch whose file is there is not asked again, so a stopped run resumes. It keeps to
+`optionQuotes.requestsPerMinute` (200), waits out the outlook windows and stops by itself at 21:30 New
+York (`--until`), before the nightly update. `--rpm` sets its pace, up to the store's cap.
+
+**Into the store (N927, migration 7).** `load-option-files` loads both folders as the store's only
+writer (the run lock), one store version of kind `backfill` (`dataset: option-files`): the minute files
+into `store.option_bar_1m_raw` (by month of the bar), the quote files into `store.option_quote_raw` (one
+row per contract and slot: bid, ask, sizes, exchanges, the quote's time, last trade, IV, greeks and the
+underlying's price; contracts with neither a quote nor a trade are left out). Each file is one batch,
+its rows carry the file's fetch time, and it goes in through COPY in one transaction with its line in
+`store.option_file_load`, so a load stopped half way leaves nothing of that file and the next run goes on.
+A contract the store has not listed is added from its OCC symbol. Trial snapshots are not loaded. It
+stops by itself at 21:30 New York (`--until`); `--kind minutes|quotes` loads one folder.
+
 ## Checking the adjusted prices (N849)
 
 Alpaca's rounding rule (N843) was measured, not published, so it is checked against Alpaca, bar by
@@ -875,3 +923,13 @@ The check afterwards, on two copies of the companion's database (before and afte
 ```sh
 python -m lab.compare_bars --old DSN --new DSN --run-id RUN --new-run-id COPY --search --out result.json
 ```
+
+## Intraday options back tests (N928)
+
+Yong chose on 2026-12-28: an options process back test on the Studio runs **intraday** when the store has 1-minute option bars for the run (from 2024-01-18; migration 7 loaded), and daily otherwise. A run can ask for daily with the input `optionsTiming: 'daily'`.
+
+- Each scheduled decision is made at the schedule's own time, as a paper run's Entry check time (the first 30-minute bar: 10:00 New York), on the underlying's 5-minute price then. Contracts are chosen and sized on the previous close (no look-ahead). Its orders fill at each contract's next 1-minute trade within 30 minutes, at its volume-weighted price plus or minus the options slippage; a sold set only when every leg trades. Nothing within 30 minutes: the order lapses and the block decides again at its next scheduled time. A run's first day, or a day without the underlying's 5-minute bars, decides after the close as on a daily run (counted in the warnings).
+- Every 5 minutes from 09:35 to 15:55, each held block's exits (profit target, stop, days before expiry) read each contract's last finished 1-minute trade price. A fired exit closes at the next 1-minute trade within 30 minutes; a set only when every leg trades in that window. No trade: checked again at the next check, and at the close as on a daily run (filled at the next morning's first-30-minute VWAP).
+- Delta exits, the pin check and rolls stay on the daily timing.
+- A contract with no 1-minute bars (outside the downloaded band or names) keeps daily checks; the run's warnings count them.
+- Recorded quotes (from 2026-12-28) are not used for fills yet.
