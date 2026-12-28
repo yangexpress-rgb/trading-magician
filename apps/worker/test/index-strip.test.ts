@@ -79,6 +79,27 @@ describe('index strip poll', () => {
     expect((await getScanState(t.app.db, 'index_quotes'))?.status).toBe('failed');
   });
 
+  it('downloads the files again every 30 minutes while they lack the last closed session (N935)', async () => {
+    const state = newIndexJobState();
+    // One provider for every pass, as the worker has: it keeps a file 6 hours.
+    const shared = cboeProvider({ fetch });
+    const pass = () => runIndexPass(opts({ cboe: shared }), state);
+    clock = new Date('2026-12-02T19:00:00Z'); // 14:00 New York: Dec 1 is the last close
+    await pass();
+    const spxDate = async () =>
+      (await loadIndexSnapshots(t.app.db)).find((r) => r.symbol === 'SPX')!.snapshot.daily?.date;
+    expect(await spxDate()).toBe('2026-12-01');
+    calls.length = 0;
+    clock = new Date('2026-12-02T21:31:00Z'); // 16:31: Dec 2 has closed, the copy is 2.5 h old
+    await pass();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(await spxDate()).toBe('2026-12-02');
+    calls.length = 0;
+    clock = new Date('2026-12-02T22:05:00Z'); // the day is in: the 6-hour copy serves again
+    await pass();
+    expect(calls).toHaveLength(0);
+  });
+
   it('estimates SPX and NDX live from SPY and QQQ every pass', async () => {
     clock = new Date('2026-12-02T20:00:40Z'); // 15:00:40 New York
     const asked: string[][] = [];

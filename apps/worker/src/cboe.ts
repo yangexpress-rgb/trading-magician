@@ -68,7 +68,11 @@ export interface IndexDailyHistory {
 }
 
 export type CboeProvider = MarketDataProvider & {
-  dailyHistory(symbol: string, now: Date): Promise<IndexDailyHistory>;
+  /**
+   * `maxAgeMs` overrides how old a downloaded copy may be: the strip asks for a fresh one
+   * while the copy lacks the latest closed session (N935).
+   */
+  dailyHistory(symbol: string, now: Date, maxAgeMs?: number): Promise<IndexDailyHistory>;
   /**
    * The whole history for the Studio's store (N834). A copy already downloaded is used only
    * while it is minutes old: the evening's value appears hours after the last download.
@@ -221,8 +225,8 @@ export function cboeProvider(options: CboeProviderOptions = {}): CboeProvider {
       }
       return out;
     },
-    async dailyHistory(symbol, now) {
-      const h = await history(symbol, now.getTime());
+    async dailyHistory(symbol, now, maxAgeMs) {
+      const h = await history(symbol, now.getTime(), Math.min(refreshMs, maxAgeMs ?? refreshMs));
       return { days: h.days, source: h.source, closeOnly: h.closeOnly };
     },
     async fullHistory(symbol, now) {

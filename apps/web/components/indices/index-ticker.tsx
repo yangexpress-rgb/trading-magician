@@ -52,7 +52,8 @@ export function useIndexRows(): StripRow[] | null {
 const level = (row: StripRow, locale: string) => {
   if (row.last === null) return '—';
   const digits = row.symbol === 'F&G' ? 0 : 2;
-  return `${row.state === 'live' && !row.etf ? '≈ ' : ''}${row.last.toLocaleString(locale, {
+  const estimated = row.state === 'live' || row.state === 'estimate_close';
+  return `${estimated && !row.etf ? '≈ ' : ''}${row.last.toLocaleString(locale, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   })}`;
@@ -82,6 +83,8 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
       : `Last · ${formatDateTime(row.at, prefs, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
   if (row.state === 'live' && row.at)
     return `Estimate from ${row.proxy ?? 'ETF'} · ${clock(row.at, true)}`;
+  if (row.state === 'estimate_close' && row.at)
+    return `Est. close · ${formatDateTime(row.at, prefs, { month: 'short', day: 'numeric' })}`;
   if (!row.date) return 'No data yet';
   const day = formatDateTime(
     `${row.date}T12:00:00Z`,
