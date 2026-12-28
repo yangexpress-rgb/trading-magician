@@ -1020,6 +1020,11 @@ export const tradingAccounts = pgTable(
      */
     maxDrawdownPct: numeric('max_drawdown_pct'),
     allocationHeadroomPct: numeric('allocation_headroom_pct').notNull().default('100'),
+    /**
+     * N932 (ADR 0234): stock/ETF runs and options runs may share this account.
+     * Off by default, which keeps the account split of ADR 0123.
+     */
+    mixedTrading: boolean('mixed_trading').notNull().default(false),
     lossLimitSymbols: text('loss_limit_symbols')
       .array()
       .notNull()
