@@ -329,7 +329,7 @@ export function scheduledPeriod(
 
 /**
  * Trading days a position has been held at bar time `t`, counting the day it
- * opened (N926). A session counts from its open: a check during the session
+ * opened (N934). A session counts from its open: a check during the session
  * (before the close included) counts that day, a check before the open
  * counts up to the last closed session. So a position filled at 09:30 reads
  * 1 at 15:55 the same day, and one filled at 15:55 reads 2 at 15:55 the next.

@@ -268,7 +268,7 @@ describe('Which bar, bar size and days (N226, N227)', () => {
   });
 });
 
-describe('tradingDaysHeld (N926)', () => {
+describe('tradingDaysHeld (N934)', () => {
   // 2026-09-10 and 2026-09-11 are a Thursday and a Friday; EDT is UTC-4.
   const at = (iso: string) => Date.parse(iso);
   it('counts the entry session from its open, so a same-day check before the close reads 1', () => {

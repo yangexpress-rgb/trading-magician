@@ -18,7 +18,7 @@ S00502-ED checks on the "Last 5-minute bar" and all of its back-test fills were 
 2. The fill model doesn't change. Back tests fill at the next bar's open in the same session with the run's slippage. Paper sends the order when the check fires. Both fill before the close.
 3. "Last" is unchanged, but it is named for what it does: "Last 5-minute bar (after the close)", and the builder says its orders fill at the next open.
 4. Refused, with plain messages: on 1-day bars; with options legs or options rules (options back test on daily bars, so a set would fill its legs at different times); in an options process. State machines and options processes keep their engines.
-5. Days held counts the day the position opened. After a Before-the-close entry, the next day's check reads 2 since N926 (it read 1 before), so an overnight hold is "days held = 2". The builder says so under Check Exit.
+5. Days held counts the day the position opened. After a Before-the-close entry, the next day's check reads 2 since N934 (it read 1 before), so an overnight hold is "days held = 2". The builder says so under Check Exit.
 
 ## Not yet
 

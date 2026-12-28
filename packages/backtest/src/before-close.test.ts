@@ -133,7 +133,7 @@ describe('Before the close (N925)', () => {
     // The 15:55 bar is the session's 78th (index 77): open = base + 77.
     expect(fills.slice(0, 2)).toEqual([
       { side: 'buy', at: '2025-03-03 15:55', price: new Decimal(177).times(1.0005).toString() },
-      // Days held reads 2 at the next day's 15:55 check: the entry day and that day (N926).
+      // Days held reads 2 at the next day's 15:55 check: the entry day and that day (N934).
       { side: 'close', at: '2025-03-04 15:55', price: new Decimal(277).times(0.9995).toString() },
     ]);
   });
