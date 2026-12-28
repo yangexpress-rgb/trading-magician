@@ -448,6 +448,16 @@ Install on the Studio from the checkout it runs from:
 snapshot at any time into `<dir>/trial/`. A failing underlying is
 written into the slot's file with its error and the others go on (exit 2).
 
+**1-minute option bars to files (N927).** Alpaca's 1-minute OPRA bars start on 2024-01-18.
+`download-option-minutes --underlyings SPY,QQQ` lists each underlying's contracts (expired and active)
+and its raw daily closes, keeps the contracts whose strike was within `--band` percent (default 10) of a
+day's close within `--days` (default 60) of their expiry, and writes their 1-minute bars, 100 contracts of
+one expiry a file, to `<dir>/<underlying>/<expiry>/<n>.json.gz` (default dir
+`~/tm-market-store-data/option-minutes`). No database is touched; the files are loaded into the store
+later. A batch whose file is there is not asked again, so a stopped run resumes. It keeps to
+`optionQuotes.requestsPerMinute` (200), waits out the outlook windows and stops by itself at 21:30 New
+York (`--until`), before the nightly update.
+
 ## Checking the adjusted prices (N849)
 
 Alpaca's rounding rule (N843) was measured, not published, so it is checked against Alpaca, bar by

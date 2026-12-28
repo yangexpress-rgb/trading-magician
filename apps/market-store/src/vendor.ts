@@ -142,7 +142,7 @@ export interface OptionsVendor {
   ): Promise<{ requests: number }>;
   optionBars(
     symbols: readonly string[],
-    timeframe: '1Day' | '30Min',
+    timeframe: '1Day' | '30Min' | '1Min',
     from: string,
     to: string,
     onPage: (bars: Map<string, VendorOptionBar[]>) => Promise<void>,

@@ -6,6 +6,9 @@ import { createInterface } from 'node:readline/promises';
 import { gzipSync } from 'node:zlib';
 import {
   addDays,
+  NYSE_ZONE,
+  nyDate,
+  zonedWallTimeToIso,
   compareBacktestPair,
   pairSideFrom,
   PRICE_SOURCES,
@@ -97,6 +100,7 @@ import {
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
 import { ALPACA_VENDOR, createAlpacaVendor } from './alpaca';
 import { recordQuotesTick } from './option-quotes';
+import { downloadOptionMinutes } from './option-minutes';
 import { realClock, TokenBucket } from './rate-limit';
 import { windowAt, WindowGuard } from './windows';
 import { feedDay } from './factors';
@@ -132,6 +136,9 @@ import { scopeInstruments } from './universe';
  *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
  *                                  option contracts (expired too) and daily OPRA bars from Feb 2024
  *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
+ *   download-option-minutes --underlyings A,B [--dir D] [--to D] [--band 10] [--days 60] [--until HH:MM]
+ *                                  1-minute OPRA option bars to files (N927), resumable, no database;
+ *                                  stops by itself at 21:30 New York (or --until)
  *   record-quotes [--dir D] [--force] [--trial]
  *                                  one market-hours tick: this slot's option bid/ask snapshot to a
  *                                  file (N927); no database, run by its own LaunchAgent
@@ -654,6 +661,44 @@ async function main(argv: string[]): Promise<number> {
         out(`Store version ${r.version} done.`);
         return 0;
       });
+    }
+    case 'download-option-minutes': {
+      const e = await env();
+      const underlyings = list(f.str('underlyings'));
+      if (!underlyings?.length) throw new Error('--underlyings A,B is needed');
+      const dir = f.str('dir') ?? join(dirname(defaultDataDir()), 'option-minutes');
+      const to = date(f.str('to'), 'to') ?? addDays(nyDate(new Date()), -1);
+      const band = Number(f.str('band') ?? 10);
+      const days = Number(f.str('days') ?? 60);
+      if (!(band > 0 && band <= 50) || !Number.isInteger(days) || days < 0 || days > 400)
+        throw new Error('--band is 0 to 50 (percent), --days 0 to 400');
+      // Stops before the nightly update (22:00 New York) unless told another time.
+      const until = f.str('until') ?? '21:30';
+      const stopIso = zonedWallTimeToIso(`${nyDate(new Date())}T${until}`, NYSE_ZONE);
+      let stopAt = stopIso ? Date.parse(stopIso) : undefined;
+      if (stopAt !== undefined && stopAt <= Date.now()) stopAt += 24 * 3_600_000;
+      const credentials = await readAlpacaKey();
+      // Its own cap (the store thread's 200 a minute) and the outlook windows' guard.
+      const vendor = createAlpacaVendor({
+        credentials,
+        bucket: new TokenBucket(e.settings.optionQuotes.requestsPerMinute, 20),
+        guard: new WindowGuard(realClock, e.log, true),
+        clock: realClock,
+        log: e.log,
+      });
+      const r = await downloadOptionMinutes(
+        vendor,
+        underlyings,
+        { dir, to, scope: { strikeBandPct: band, maxDays: days }, ...(stopAt ? { stopAt } : {}) },
+        (line) => {
+          e.log(line);
+          out(line);
+        },
+      );
+      out(
+        `Option minutes: ${r.batches} batches, ${r.bars} bars, ${r.requests} requests (${r.skipped} batches already there).`,
+      );
+      return 0;
     }
     case 'record-quotes': {
       const e = await env();
@@ -1340,7 +1385,7 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       out(
-        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, record-quotes, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
+        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, download-option-minutes, record-quotes, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
       );
       return command ? 1 : 0;
   }
