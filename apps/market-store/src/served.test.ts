@@ -319,6 +319,30 @@ describe('factors as Alpaca applied them (N852)', () => {
     expect(Number(rows[1]!.dividendFactor)).toBeLessThan(1);
   });
 
+  it('keeps what it read before when the newest bars are under a dividend still to come (N926)', () => {
+    // SKYD's warrants of 2026-10-14 on 2026-12-27: listed, without a price, read off the bars; then
+    // Alpaca took a dividend off a day before the store counted it, and the reading was lost.
+    const m = market(61, [{ day: B, rest: () => new Decimal('0.7385') }]);
+    const spin = act('spin_off', B, { oldRate: '1', newRate: '1' });
+    const next = dividend('2024-07-01', '0.2');
+    const held = read(m, [spin, next]).rows;
+    expect(held).toMatchObject([
+      { exDate: B, status: 'vendor_adjusted' },
+      { exDate: '2024-07-01', status: 'pending' },
+    ]);
+    const all = (d: ServedDay) =>
+      d.raw.map((x) =>
+        alpacaPrice(x, new Decimal(1), new Decimal(d.day < B ? '0.7385' : 1).times('0.9967')),
+      );
+    const early = { ...m, days: m.days.map((d) => ({ ...d, all: all(d) })) };
+    const rest = (r: FactorRow) => Number(r.dividendFactor) * Number(r.spinoffFactor);
+    const kept = read(early, [spin, next], held).rows;
+    expect(kept.map((r) => r.status)).toEqual(['vendor_adjusted', 'pending']);
+    expect(rest(kept[0]!)).toBeCloseTo(0.7385, 4);
+    // And found anew, without what was read before.
+    expect(rest(read(early, [spin, next]).rows[0]!)).toBeCloseTo(0.7385, 4);
+  });
+
   describe('events after the last bar of a stock that has ended (N859)', () => {
     const ENDED = '2024-12-25';
     const split = (day: string, oldRate: string, newRate: string) =>
