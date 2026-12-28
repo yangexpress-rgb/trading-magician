@@ -2,6 +2,7 @@ import { addDays, isIndicatorOnlyClass, nyDate, tradingDays, type BarRequest } f
 import { lastFinalDay, lastTradingDayOnOrBefore, refreshCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
 import { heldIndices, indicesBehind, pullIndexHistories } from './index-history';
+import { feedDay } from './factors';
 import { recomputeFactors } from './ingest';
 import { ingestIntraday } from './intraday';
 import { fetchOptions, lackingOptions, type OptionNeed } from './options-store';
@@ -167,6 +168,7 @@ async function fetchNow(
   let need = await lacking(sql, requests, options);
   if (nothing(need)) return null;
   const today = nyDate(ctx.now());
+  const actionsTo = feedDay(ctx.now());
   const to = lastFinalDay(ctx.now());
   const problems: string[] = [];
   const version = await openVersion(
@@ -233,7 +235,7 @@ async function fetchNow(
       await part(`Whole daily history of ${symbols}`, async () => {
         const source = { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed };
         await readWholeHistory(ctx, need.daily, { today, to }, version);
-        await recomputeFactors(sql, { ...source, asOf: today, instrumentIds }, ctx.log);
+        await recomputeFactors(sql, { ...source, asOf: actionsTo, instrumentIds }, ctx.log);
         await refreshCoverage(sql, {
           ...source,
           scopeFrom: ctx.scopeFrom,
@@ -256,7 +258,7 @@ async function fetchNow(
         const source = { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed };
         const { readThrough } = behind;
         await readRecentDays(ctx, behind.instruments, { readThrough, today, to }, version);
-        await recomputeFactors(sql, { ...source, asOf: today, instrumentIds }, ctx.log);
+        await recomputeFactors(sql, { ...source, asOf: actionsTo, instrumentIds }, ctx.log);
         await refreshCoverage(sql, {
           ...source,
           scopeFrom: ctx.scopeFrom,

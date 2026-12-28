@@ -42,6 +42,17 @@ const COMPANIES: Company[] = [
   },
   { ticker: 'NEW', from: '2016-01-04', to: '2021-10-01', price: 99, dividends: [] },
   { ticker: 'SPY', from: '2016-01-04', to: '2024-12-31', price: 400 },
+  {
+    ticker: 'TWO',
+    from: '2016-01-04',
+    to: '2024-12-31',
+    price: 50,
+    // 6% paid once and taken off twice, and an ordinary payment later.
+    dividends: [
+      ['2020-03-02', 0.94 * 0.94],
+      ['2022-03-01', 0.99],
+    ],
+  },
 ];
 const SOURCES: PriceSource[] = [
   {
@@ -339,5 +350,65 @@ describe('each company under its own symbol (N880)', () => {
     expect(asked).toHaveLength(0);
     await data('/v2/stocks/snapshots', { symbols: 'AAA.2017,SPY' });
     expect(asked[0]).toMatchObject({ symbols: 'SPY' });
+  });
+
+  it('takes a stray print off a daily bar in every adjustment, and off nothing else (N921)', async () => {
+    const bars = (f: number) => [
+      { t: '2024-06-07T04:00:00Z', o: 100 * f, h: 180 * f, l: 99 * f, c: 101 * f, v: 5 },
+      { t: '2024-06-10T04:00:00Z', o: 100 * f, h: 180 * f, l: 60 * f, c: 101 * f, v: 5 },
+    ];
+    const ask: DataCall = async <T>(_: string, q: Record<string, unknown> = {}) =>
+      ({
+        bars: { XYZ: bars(q.adjustment === 'all' ? 0.5 : 1), QQQ: bars(1) },
+        next_page_token: 'more',
+      }) as T;
+    const strays = (symbol: string) =>
+      symbol === 'XYZ'
+        ? new Map([['2024-06-10', [['XYZ', '2024-06-10', 'high', 1.757813] as const]]])
+        : undefined;
+    const data = sourcedData(ask, () => undefined, { strays, doubled: () => undefined });
+    const get = (query: Record<string, string>) =>
+      data<{ bars: Record<string, { h: number; l: number }[]>; next_page_token: string }>(
+        '/v2/stocks/bars',
+        { symbols: 'XYZ,QQQ', timeframe: '1Day', ...query },
+      );
+    const raw = await get({ adjustment: 'raw' });
+    expect(raw.bars.XYZ!.map((b) => [b.h, b.l])).toEqual([
+      [180, 99],
+      [102.4, 60],
+    ]);
+    expect(raw.bars.QQQ![1]!.h).toBe(180);
+    expect(raw.next_page_token).toBe('more');
+    expect((await get({ adjustment: 'all' })).bars.XYZ![1]!.h).toBe(51.2);
+    // Minute bars leave the print out themselves, and a ticker asked for as of a day is as it is.
+    expect((await get({ timeframe: '1Min' })).bars.XYZ![1]!.h).toBe(180);
+    expect((await get({ asof: '2024-06-10' })).bars.XYZ![1]!.h).toBe(180);
+  });
+
+  it('takes a dividend off once where the feed takes it off twice (N922)', async () => {
+    const { ask, asked } = fake();
+    const doubled = (symbol: string, part: number) =>
+      symbol === 'TWO' ? [['TWO', '2020-03-02', part] as const] : undefined;
+    const get = (part: number) =>
+      sourcedData(ask, sourceOf, { strays: () => undefined, doubled: (x) => doubled(x, part) });
+    const range = ['2019-06-03', '2023-06-01'] as const;
+    const raw = (await get(0.06)<Bars>('/v2/stocks/bars', daily('TWO,SPY', 'raw', ...range))).bars;
+    expect(asked).toHaveLength(1);
+    const all = (await get(0.06)<Bars>('/v2/stocks/bars', daily('TWO,SPY', 'all', ...range))).bars;
+    const want = (b: { t: string; c: number }) => {
+      const day = b.t.slice(0, 10);
+      return day < '2020-03-02' ? 0.94 * 0.99 : day < '2022-03-01' ? 0.99 : 1;
+    };
+    for (const [i, b] of raw.TWO!.entries())
+      expect(all.TWO![i]!.c, b.t).toBe(want(b) === 1 ? b.c : asAlpacaRounds(b.c * want(b)));
+    expect(all.SPY).toEqual(raw.SPY);
+    // Prices that do not take the payment off twice are the feed's own, as after its correction.
+    const other = (await get(0.12)<Bars>('/v2/stocks/bars', daily('TWO', 'all', ...range))).bars;
+    const plain = (await ask<Bars>('/v2/stocks/bars', daily('TWO', 'all', ...range))).bars;
+    expect(other.TWO).toEqual(plain.TWO);
+    // Days after the payment need nothing but the request itself.
+    asked.length = 0;
+    await get(0.06)('/v2/stocks/bars', daily('TWO', 'all', '2021-01-04', '2023-06-01'));
+    expect(asked).toHaveLength(1);
   });
 });

@@ -247,6 +247,8 @@ export function readMoves(
   // 2. The open factors, the newest first, each from every bar before it up to the next open one.
   const factors = new Map(events.map((k) => [k.exDate, k.factor]));
   let cum = start;
+  // What the newest bars are under that no event says (N926): a dividend of tomorrow already taken off.
+  let level = start;
   let e = 0;
   const pass = (day: string, skip: string | null) => {
     while (e < events.length && (events[e] as KnownMove).exDate > day) {
@@ -285,16 +287,16 @@ export function readMoves(
     }
     if (a.exDate) {
       if (a.known || !factor.eq(1)) factors.set(a.exDate, factor);
-    }
+    } else level = start * factor.toNumber();
     // The events between this one and the next open one were counted while reading; count again.
     e = resume;
     cum = newer * factor.toNumber();
   }
 
   const read = [...factors].map(([exDate, f]) => ({ exDate, factor: f.toNumber() }));
-  const again = score(days, read, start);
-  if (again.reproduced <= first.reproduced) return out;
-  out.after = again.reproduced;
+  // Judged under that level, or every bar would be off by it and the older moves be lost with it.
+  if (score(days, read, level).reproduced <= score(days, scored, level).reproduced) return out;
+  out.after = score(days, read, start).reproduced;
   const was = new Map(events.map((k) => [k.exDate, k.factor]));
   for (const [exDate, f] of factors) if (!was.get(exDate)?.eq(f)) out.moves.set(exDate, f);
   return out;

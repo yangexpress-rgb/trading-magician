@@ -7,7 +7,6 @@ import { gzipSync } from 'node:zlib';
 import {
   addDays,
   compareBacktestPair,
-  nyDate,
   pairSideFrom,
   PRICE_SOURCES,
   priceGate,
@@ -96,6 +95,7 @@ import {
 } from './compare-wide';
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
 import { ALPACA_VENDOR } from './alpaca';
+import { feedDay } from './factors';
 import { refitEvents } from './ingest';
 import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
@@ -103,6 +103,7 @@ import { findGaps, type TickerGap } from './ticker-gaps';
 import { checkTickers, splitReusedTickers, type CheckedTicker } from './tickers';
 import { indexDays, indexDaysClean, indexDaysCsv, indexDaysText, MEMBERS_FROM } from './index-days';
 import { applySources } from './joined';
+import { falsePrices, falsePricesCsv, falsePricesText } from './false-prices';
 import { jumps, jumpsCsv, jumpsText } from './jumps';
 import { minuteDays, minuteDaysCsv, minuteDaysText } from './minute-days';
 import { copyMembers, sourceBars, tickerBars } from './sources';
@@ -182,6 +183,10 @@ import { scopeInstruments } from './universe';
  *   compare --jumps [--symbols A,B] [--from D] [--to D]
  *                                  one-day jumps in the adjusted daily bars that no holder had, each
  *                                  with its reason (N903); asks Alpaca nothing, reads only
+ *   compare --false-prices [--symbols A,B] [--from D] [--to D]
+ *                                  prices the feed itself has wrong: closes, highs and lows against the
+ *                                  minutes and auctions, dividends taken off twice, jumps from the
+ *                                  adjusting (N923); asks Alpaca nothing, reads only; also every night
  *   compare --companies --export DIR [--from D]
  *                                  the own bars of the former members (N877), asked as of their
  *                                  last day, daily and by the minute, in files; stores nothing
@@ -321,7 +326,7 @@ async function compareWide(
   const now = new Date();
   const instruments = await scopeInstruments(sql);
   const factors = refit
-    ? await refitEvents(sql, { vendor: ALPACA_VENDOR, asOf: nyDate(now) })
+    ? await refitEvents(sql, { vendor: ALPACA_VENDOR, asOf: feedDay(now) })
     : undefined;
   if (factors) out(`Factors worked out anew for ${factors.size} instruments; none is stored.`);
   const run = async () =>
@@ -330,7 +335,7 @@ async function compareWide(
       offline ? null : await vendorFor(e, true),
       instruments,
       {
-        asOf: nyDate(now),
+        asOf: feedDay(now),
         to: lastFinalDay(now),
         minuteFrom: e.settings.minuteFrom,
         ...(factors ? { factors } : {}),
@@ -406,7 +411,7 @@ async function compareExplain(
   },
 ): Promise<number> {
   const now = new Date();
-  const asOf = nyDate(now);
+  const asOf = feedDay(now);
   const scope = await scopeInstruments(sql);
   const unknown = input.symbols?.filter((s) => !scope.some((i) => i.symbol === s)) ?? [];
   if (unknown.length) throw new Error(`Not in the store: ${unknown.join(', ')}`);
@@ -1009,6 +1014,19 @@ async function main(argv: string[]): Promise<number> {
           out(`Every stock: ${file}`);
           return 0;
         });
+      if (f.has('false-prices'))
+        return withStore(e, async (sql) => {
+          const now = new Date();
+          const from = date(f.str('from'), 'from') ?? MEMBERS_FROM;
+          const to = date(f.str('to'), 'to') ?? lastFinalDay(now);
+          const found = await falsePrices(sql, { from, to, symbols: list(f.str('symbols')) });
+          for (const l of falsePricesText(found, { from, to })) out(l);
+          const stamp = now.toISOString().replace(/[:.]/g, '');
+          const file = join(logDir(e.home), `false-prices-${stamp}.csv`);
+          await writeFile(file, falsePricesCsv(found), { mode: 0o600 });
+          out(`Every one: ${file}`);
+          return 0;
+        });
       if (f.has('jumps'))
         return withStore(e, async (sql) => {
           const now = new Date();
@@ -1050,7 +1068,7 @@ async function main(argv: string[]): Promise<number> {
             symbols,
             from: date(f.str('from'), 'from') ?? '2019-01-02',
             to: date(f.str('to'), 'to') ?? lastFinalDay(now),
-            asOf: nyDate(now),
+            asOf: feedDay(now),
             rounding: {
               priceDecimals: e.settings.priceDecimals,
               roundVolume: e.settings.roundVolume,

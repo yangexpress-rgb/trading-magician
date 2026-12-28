@@ -147,8 +147,8 @@ export interface OptionsAccountView {
   hasEquityRuns: boolean;
   /**
    * N932 (ADR 0234): the account's "Stocks and options together" setting. On,
-   * the split below doesn't apply; the same-stock rule takes its place
-   * (`mixedAccountProblem` in the db package).
+   * the split below doesn't apply; one options run a stock takes its place
+   * (`mixedAccountProblem` in the db package, N933).
    */
   mixed?: boolean | undefined;
 }

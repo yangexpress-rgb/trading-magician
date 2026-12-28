@@ -291,6 +291,14 @@ export async function wheelAccountProblem(
   },
 ): Promise<string | undefined> {
   const mine = tradedInstruments(input.definition);
+  // N933 (ADR 0234): on an account taking stocks and options together,
+  // assignments are counted against every run's shares, so stock/ETF runs may
+  // share an options process's stock; another options run still may not.
+  const [account] = await tx
+    .select({ mixed: tradingAccounts.mixedTrading })
+    .from(tradingAccounts)
+    .where(eq(tradingAccounts.id, input.accountId));
+  const mixed = account?.mixed === true;
   const others = await tx
     .select({ definition: strategyVersions.definition, name: strategies.name })
     .from(strategyRuntimes)
@@ -310,6 +318,7 @@ export async function wheelAccountProblem(
     } catch {
       continue;
     }
+    if (mixed && !(runTradesOptions(def) && runTradesOptions(input.definition))) continue;
     const theirs = tradedInstruments(def);
     const shared = [...mine].some((id) => theirs.has(id));
     if (!shared) continue;
@@ -322,14 +331,14 @@ export async function wheelAccountProblem(
 }
 
 /**
- * N932 (ADR 0234): on an account that takes stocks and options together, an
- * options run and a stock/ETF run may not trade the same stock. Alpaca keeps
- * one position per symbol per account, and an assignment is read from the
- * shares the broker holds against the options run's own book, so shares of
- * that stock must come from the options run alone. A stock run trading a
- * built-in group (S&P 500 and the like) may buy any member on any day, so it
- * can't share a mixed account with options runs at all. Returns the refusal,
- * or undefined. Accounts without the setting keep the split (ADR 0123), which
+ * N933 (ADR 0234): on an account that takes stocks and options together, two
+ * options runs may not trade the same stock. Stock/ETF runs may share any
+ * stock with an options run there: assignments and call-aways are read from
+ * the shares the broker holds beyond every run's book on the account
+ * (`settleAssignedOptions`), which tells the options run's shares apart only
+ * while one options run trades that stock. (An options process is held to
+ * the same by `wheelAccountProblem`.) Returns the refusal, or undefined.
+ * Accounts without the setting keep the split (ADR 0123), which
  * `optionsStartProblem` checks; this adds nothing there.
  */
 export async function mixedAccountProblem(
@@ -344,8 +353,7 @@ export async function mixedAccountProblem(
     .select({ mixed: tradingAccounts.mixedTrading, nickname: tradingAccounts.nickname })
     .from(tradingAccounts)
     .where(eq(tradingAccounts.id, input.accountId));
-  if (!account?.mixed) return undefined;
-  const mineOptions = runTradesOptions(input.definition);
+  if (!account?.mixed || !runTradesOptions(input.definition)) return undefined;
   const mine = stockSide(input.definition);
   const others = await tx
     .select({ definition: strategyVersions.definition, name: strategies.name })
@@ -366,18 +374,10 @@ export async function mixedAccountProblem(
     } catch {
       continue;
     }
-    // Two options runs, or two stock runs, share an account as they always could.
-    if (runTradesOptions(def) === mineOptions) continue;
+    if (!runTradesOptions(def)) continue;
     const theirs = stockSide(def);
-    const stockRun = mineOptions ? theirs : mine;
-    if (stockRun.group)
-      return mineOptions
-        ? `"${o.name}" trades a stock group on ${account.nickname}, which may buy any of its members, so an options strategy can't share the account with it: stop it or choose another account`
-        : `The options strategy "${o.name}" runs on ${account.nickname}, and a strategy that trades a stock group may buy its stock, so it can't share the account: choose another account`;
-    if ([...mine.ids].some((id) => theirs.ids.has(id)))
-      return mineOptions
-        ? `"${o.name}" trades this stock on ${account.nickname}, and an options strategy must be the only run there trading its stock: stop it or choose another account`
-        : `The options strategy "${o.name}" trades this stock on ${account.nickname}, and must be the only run there trading it: choose another account`;
+    if ([...mine].some((id) => theirs.has(id)))
+      return `The options strategy "${o.name}" trades this stock on ${account.nickname}, and only one options strategy may trade a stock on an account that takes stocks and options together: stop it or choose another account`;
   }
   return undefined;
 }
@@ -385,16 +385,10 @@ export async function mixedAccountProblem(
 const runTradesOptions = (def: StrategyDefinition | MachineDefinition) =>
   !isMachineDefinition(def) && tradesOptions(def);
 
-/** What a run trades, for the same-stock rule: its legs' assets, a listed group's, or any member of a built-in one. */
-function stockSide(def: StrategyDefinition | MachineDefinition): {
-  ids: Set<string>;
-  group: boolean;
-} {
+/** The stocks an options run trades, for the one-options-run-per-stock rule. */
+function stockSide(def: StrategyDefinition | MachineDefinition): Set<string> {
   const ids = tradedInstruments(def);
   // A group's legs name "this stock", not an instrument.
   ids.delete(CONTEXT_INSTRUMENT_ID);
-  if (isMachineDefinition(def)) return { ids, group: false };
-  const universe = def.trade.kind === 'group' ? def.trade.universe : undefined;
-  if (universe?.type === 'list') for (const id of universe.instrumentIds) ids.add(id);
-  return { ids, group: universe?.type === 'builtin' };
+  return ids;
 }

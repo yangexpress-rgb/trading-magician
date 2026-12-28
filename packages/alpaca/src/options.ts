@@ -1,4 +1,11 @@
-import { isRequestableOptionSymbol, nyDate, type OptionRight } from '@tm/domain';
+import {
+  addDays,
+  isFormerCompany,
+  isRequestableOptionSymbol,
+  nyDate,
+  PRICE_SOURCES,
+  type OptionRight,
+} from '@tm/domain';
 import type { AlpacaClient } from './client';
 import { withAlpacaRetries } from './market-data';
 
@@ -59,13 +66,42 @@ export interface OptionContractRef {
 const MAX_PAGES = 200;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** The former companies whose ticker another company has now, by that ticker. */
+const formerOf = PRICE_SOURCES.flatMap((s) => {
+  const ticker = s.segments.at(-1)?.ticker;
+  return isFormerCompany(s.symbol) && ticker && s.last
+    ? [{ symbol: s.symbol, ticker, last: s.last }]
+    : [];
+});
+
+/**
+ * Alpaca lists contracts by ticker, so PARA's of 2024 are Paramount's, beside the stock price of the
+ * company that has the ticker now. A former company's contracts end with its last day, and the
+ * present one's begin after it (N924). Null when the days asked for hold none of the company's.
+ */
+export function ownContracts(query: ContractQuery): ContractQuery | null {
+  const former = formerOf.find((f) => f.symbol === query.underlying);
+  const before = formerOf.filter((f) => f.ticker === query.underlying);
+  let { underlying, expirationGte, expirationLte } = query;
+  if (former) {
+    underlying = former.ticker;
+    if (expirationLte > former.last) expirationLte = former.last;
+  }
+  for (const { last } of before) if (expirationGte <= last) expirationGte = addDays(last, 1);
+  return expirationGte > expirationLte
+    ? null
+    : { ...query, underlying, expirationGte, expirationLte };
+}
+
 /** Active and expired contracts of an underlying between two expiries. */
 export async function fetchOptionContracts(
   client: AlpacaClient,
-  query: ContractQuery,
+  asked: ContractQuery,
   options: { sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<OptionContractRef[]> {
   const out: OptionContractRef[] = [];
+  const query = ownContracts(asked);
+  if (!query) return out;
   for (const status of ['inactive', 'active'] as const) {
     let token: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {

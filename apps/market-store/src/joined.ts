@@ -1,6 +1,7 @@
 import { addDays, nyDate, PRICE_SOURCES, type PriceSource } from '@tm/domain';
 import { lastFinalDay, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeBatch, closeVersion, openBatch, openVersion, type Sql } from './db';
+import { feedDay } from './factors';
 import { recomputeFactors } from './ingest';
 import { ingestIntradayUnit, planUnits, pool, SERIES, type IntradaySeries } from './intraday';
 import {
@@ -236,7 +237,11 @@ export async function applySources(ctx: RunContext, symbols?: readonly string[])
       );
       await readWholeHistory(ctx, instruments, { today, to }, version);
       const source = { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed };
-      const { keptFormer } = await recomputeFactors(sql, { ...source, asOf: today }, ctx.log);
+      const { keptFormer } = await recomputeFactors(
+        sql,
+        { ...source, asOf: feedDay(ctx.now()) },
+        ctx.log,
+      );
       const minutes = await minutesOf(
         ctx,
         wanted.flatMap((s) => {

@@ -1062,7 +1062,10 @@ function checkLegSet(b: BlockWithLeg, at: (string | number)[], add: ValidationAd
       b.block.id,
     );
   const rules = new Set(
-    b.legs.map((l) => `${l.option?.expiryRule.targetDte}|${l.option?.expiryRule.minDte}`),
+    b.legs.map(
+      (l) =>
+        `${l.option?.expiryRule.targetDte}|${l.option?.expiryRule.minDte}|${!!l.option?.expiryRule.skipNoOpenInterest}`,
+    ),
   );
   if (rules.size > 1)
     add(

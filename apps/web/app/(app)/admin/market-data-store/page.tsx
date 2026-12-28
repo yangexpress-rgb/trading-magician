@@ -13,6 +13,8 @@ import {
   gapsText,
   isBehind,
   knownDifferenceTexts,
+  falsePricesCheckText,
+  falsePriceText,
   membersCheckText,
   memberStayText,
   knownText,
@@ -122,7 +124,8 @@ export default async function MarketDataStorePage() {
             on every daily bar, and on 5-minute bars for the next stocks in turn, with every stock
             that split in the last week and any that differed the last time. Alpaca is also asked
             which company had each index member&apos;s ticker, and its bars are compared. You are
-            notified when something differs.
+            notified when more differs than the tolerance allows: under 99.99% of bars the same, or
+            more than five bars off in one stock.
           </p>
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[12rem_1fr]">
             <dt className="text-ink-muted">Result</dt>
@@ -137,6 +140,8 @@ export default async function MarketDataStorePage() {
                       : 'All the same'}
               </Badge>{' '}
               checked {when(prices.checkedAt)}
+              {prices.recheckedAt &&
+                `, daily bars again after a repair ${when(prices.recheckedAt)}`}
               {prices.failed && <span className="block text-ink-muted">{prices.failed}</span>}
             </dd>
             <dt className="text-ink-muted">Daily bars</dt>
@@ -147,6 +152,21 @@ export default async function MarketDataStorePage() {
               <>
                 <dt className="text-ink-muted">Index members</dt>
                 <dd className="text-content">{membersCheckText(prices.members)}</dd>
+              </>
+            )}
+            {prices.falsePrices && (
+              <>
+                <dt className="text-ink-muted">Wrong at Alpaca</dt>
+                <dd className="text-content">
+                  {falsePricesCheckText(prices.falsePrices)}
+                  {prices.falsePrices.found.length > 0 && (
+                    <ul>
+                      {prices.falsePrices.found.map((p) => (
+                        <li key={`${p.symbol}-${p.day}-${p.kind}`}>{falsePriceText(p)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
               </>
             )}
           </dl>

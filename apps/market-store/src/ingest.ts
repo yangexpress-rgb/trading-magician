@@ -1,3 +1,4 @@
+import { strayPrintsOf, type StraySide } from '@tm/alpaca';
 import { addDays, nyDate } from '@tm/domain';
 import type { Adjustment, VendorBar } from './adjust';
 import { madeWorse, type MadeWorse } from './compare-wide';
@@ -561,8 +562,8 @@ export interface RecomputeResult {
 
 /** An instrument's daily bars with both of Alpaca's adjusted versions, for days that have all three. */
 async function servedDays(sql: Sql, id: number): Promise<ServedDay[]> {
-  return sql<ServedDay[]>`
-    SELECT b.day::text AS day, ARRAY[b.o, b.h, b.l, b.c]::float8[] AS raw,
+  const rows = await sql<(ServedDay & { symbol: string })[]>`
+    SELECT b.day::text AS day, b.symbol, ARRAY[b.o, b.h, b.l, b.c]::float8[] AS raw,
            ARRAY[s.o, s.h, s.l, s.c]::float8[] AS split,
            ARRAY[a.o, a.h, a.l, a.c]::float8[] AS "all", ARRAY[b.v, s.v]::float8[] AS volume
       FROM store.bar_1d_raw b
@@ -571,6 +572,23 @@ async function servedDays(sql: Sql, id: number): Promise<ServedDay[]> {
       JOIN store.bar_1d_adj a
         ON a.instrument_id = b.instrument_id AND a.day = b.day AND a.adjustment = 'all'
      WHERE b.instrument_id = ${id} ORDER BY b.day`;
+  return rows.map(({ symbol, ...d }) => withoutStrayFigures(d, symbol));
+}
+
+/** Where each side stands among a day's open, high, low and close. */
+const SIDE_AT: Record<StraySide, number> = { high: 1, low: 2, close: 3 };
+
+/**
+ * A price brought back from a stray print (N921) is worked out in each adjustment by itself, so the
+ * two can be a cent off the day's factor. The open stands in for it where factors are read.
+ */
+function withoutStrayFigures(d: ServedDay, symbol: string): ServedDay {
+  const wrong = strayPrintsOf(symbol)?.get(d.day);
+  if (!wrong) return d;
+  const at = wrong.map(([, , side]) => SIDE_AT[side]);
+  const open = (four: readonly number[]) =>
+    four.map((x, i) => (at.includes(i) ? (four[0] as number) : x));
+  return { ...d, raw: open(d.raw), split: open(d.split), all: open(d.all) };
 }
 
 /**
