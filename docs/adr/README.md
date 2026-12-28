@@ -233,3 +233,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0230](0230-hourly-discovery.md)                                    | Discovery runs on hourly bars: the app's hourly back-test bars, new tables only, period 1h (N912–N914)                                |
 | [0231](0231-five-minute-discovery.md)                               | Discovery runs on 5-minute bars: the hourly build at another bar size, 5-minute runs one at a time (N915)                             |
 | [0232](0232-one-minute-discovery.md)                                | Discovery runs on 1-minute bars, on each year's 100 most traded members (N916)                                                        |
+| [0233](0233-before-the-close.md)                                    | A "Before the close" check time: checked one bar before the close, filled in the session (N925)                                       |

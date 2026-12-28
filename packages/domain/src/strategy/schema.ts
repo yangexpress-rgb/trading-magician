@@ -569,13 +569,22 @@ export type ScheduleTime = (typeof SCHEDULE_TIMES)[number];
  * and ranking; `exit.schedule` gates Exit (ADR 0073).
  *
  * - which: every bar of that size, the 1st or 2nd of the session, the last
- *   (ending at the close), or before the open.
+ *   (ending at the close, so checked after the close), before the open, or
+ *   before the close (at the end of the bar that ends one bar before the
+ *   close, so orders fill in the session; N925).
  * - bar: 1-minute, 5-minute, 30-minute, hourly or daily. Every 1-day bar is
  *   once a day after the close.
  * - days: every trading day, or the last trading day of each week, month,
  *   quarter or year.
  */
-export const SCHEDULE_WHICH = ['every', 'first', 'second', 'last', 'beforeOpen'] as const;
+export const SCHEDULE_WHICH = [
+  'every',
+  'first',
+  'second',
+  'last',
+  'beforeOpen',
+  'beforeClose',
+] as const;
 export type ScheduleWhich = (typeof SCHEDULE_WHICH)[number];
 export const SCHEDULE_BARS = ['1m', '5m', '30m', '1h', '1d'] as const;
 export type ScheduleBar = (typeof SCHEDULE_BARS)[number];
