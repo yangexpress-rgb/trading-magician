@@ -5,7 +5,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }) }));
 import { PlatformFeeds } from '../integrations/platform-feeds';
 import { SentimentView, type SentimentData } from './sentiment-view';
 
-/** Fear & Greed is no longer read from CNN: the last stored value shows with its date (N806). */
+/** Fear & Greed read from CNN again (N936): Behind and Too old only when the stored day lags. */
 const prefs = { timeZone: 'America/New_York', locale: 'en-US' };
 
 const data = (over: Partial<SentimentData> = {}): SentimentData => ({
@@ -49,32 +49,39 @@ const text = (html: string) =>
 const page = (over: Partial<SentimentData> = {}) =>
   text(renderToStaticMarkup(<SentimentView data={data(over)} prefs={prefs} />));
 
-describe('Fear & Greed is not updating (N806)', () => {
-  it('shows the last value with its date and says so', () => {
+describe('Fear & Greed freshness (N936)', () => {
+  it('shows the value with its date, and Behind when a day is missing', () => {
     const t = page();
-    expect(t).toMatch(/As of Dec 22, 2026.* Not updating/);
-    expect(t).toMatch(/F&G is not updating: last reading [^.]*Dec 22, 2026/);
-    expect(t).not.toContain('Behind');
+    expect(t).toMatch(/As of Dec 22, 2026.* Behind/);
+    expect(t).toMatch(/F&G is behind: last reading [^.]*Dec 22, 2026/);
+    expect(t).not.toContain('Not updating');
     expect(t).not.toContain('It is more than 3 trading days old');
   });
 
+  it('says nothing about freshness when the latest day is stored', () => {
+    const t = page({ freshness: 'current' });
+    expect(t).not.toContain('Behind');
+    expect(t).not.toContain('F&G is behind');
+  });
+
   it('adds that strategies read it as unknown once it is too old', () => {
-    expect(page({ freshness: 'too_old' })).toContain(
-      'It is more than 3 trading days old: strategies read it as unknown.',
-    );
+    const t = page({ freshness: 'too_old' });
+    expect(t).toContain('Too old');
+    expect(t).toContain('It is more than 3 trading days old: strategies read it as unknown.');
   });
 
-  it('promises no later value when none is stored', () => {
+  it('says when the first value comes when none is stored', () => {
     const t = page({ reading: null, history: [], freshness: 'none' });
-    expect(t).toContain('Not updating: the app no longer reads CNN');
+    expect(t).toContain('No values are stored yet');
   });
 
-  it('is listed as not updating under Data feeds', () => {
-    const t = text(
+  const feeds = (lastError: string | null) =>
+    text(
       renderToStaticMarkup(
         <PlatformFeeds
           fng={{
             lastOkAt: '2026-12-22T23:00:00.000Z',
+            lastError,
             first: '2021-12-22',
             last: '2026-12-22',
             days: 1250,
@@ -83,7 +90,12 @@ describe('Fear & Greed is not updating (N806)', () => {
         />,
       ),
     );
-    expect(t).toContain('Not updating');
-    expect(t).toContain('2021-12-22 to 2026-12-22');
+
+  it('is listed as working under Data feeds, or with its last error', () => {
+    expect(feeds(null)).toContain('Working');
+    expect(feeds(null)).toContain('2021-12-22 to 2026-12-22');
+    const failed = feeds('CNN refused the request as a bot (418)');
+    expect(failed).toContain('Last read failed');
+    expect(failed).toContain('(418)');
   });
 });

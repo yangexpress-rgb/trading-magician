@@ -26,6 +26,7 @@ export default async function DataFeedsPage() {
         prefs={prefs}
         fng={{
           lastOkAt: (fng.poll?.lastOkAt ?? fng.backfill?.lastOkAt)?.toISOString() ?? null,
+          lastError: fng.poll?.status === 'failed' ? (fng.poll.lastError ?? 'unknown error') : null,
           first: fng.cover.first,
           last: fng.cover.last,
           days: fng.cover.days,

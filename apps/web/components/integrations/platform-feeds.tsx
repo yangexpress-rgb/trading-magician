@@ -3,6 +3,8 @@ import { Card } from '@tm/ui';
 
 export interface PlatformFeedHealth {
   lastOkAt: string | null;
+  /** The last poll's error when it failed (N936). */
+  lastError?: string | null;
   first: string | null;
   last: string | null;
   days: number;
@@ -32,15 +34,19 @@ export function PlatformFeeds({
         <div>
           <p className="font-medium">CNN Fear &amp; Greed Index (daily)</p>
           <p className="text-sm text-ink-muted">
-            Index FNG for conditions and Research › Sentiment. The app no longer reads CNN, so no
-            new day is added.
+            Index FNG for conditions and Research › Sentiment, read from CNN each trading evening at
+            6 PM New York, with one retry at 8 AM.
             {fng.first && fng.last ? ` Stored ${fng.days} days, ${fng.first} to ${fng.last}.` : ''}
           </p>
         </div>
         <div className="text-right text-sm">
-          <p className="font-medium text-ink-muted" data-testid="fng-feed-health">
-            Not updating
+          <p
+            className={fng.lastError ? 'font-medium text-warn' : 'font-medium text-ink-muted'}
+            data-testid="fng-feed-health"
+          >
+            {fng.lastError ? 'Last read failed' : 'Working'}
           </p>
+          {fng.lastError && <p className="text-ink-muted">{fng.lastError}</p>}
           <p className="text-ink-muted">Last good read: {when(fng.lastOkAt)}</p>
         </div>
       </div>

@@ -89,3 +89,24 @@ The owner chose to turn Cboe's delayed quotes off, on 2026-12-24.
    `index_quotes` request with the reason, and the host goes on with what it already did when the
    quotes were missing: the publishers' files, then the member rebuild for SPX and NDX. The evening
    snapshot has stopped, and a late VIX close is left out of the 09:10 run (ADR 0222, N832).
+
+## Amendment 2026-12-28 (N936)
+
+The owner chose, on 2026-12-28, to read CNN's Fear & Greed again with browser-style headers, on a
+decision card in the thread "Fix stale Sentiment tab numbers": "Read CNN again (permit headers)".
+
+| Reader                                                  | Used for                                              | Permission                                                      |
+| ------------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------- |
+| CNN's Fear & Greed (`apps/worker/src/sentiment/cnn.ts`) | The stored daily series, the Sentiment tab, index FNG | The owner, 2026-12-28. Staging and own research only (ADR 0140) |
+
+1. **The reader is back** with the address and the headers in one file, `cnn.ts`, the only source
+   file besides the Playwright configuration that may name a browser or CNN's site. The test that
+   lists the readers names it.
+2. **`FNG_POLL=off`** stops the reader; it is on by default. `FNG_FAKE=true` still runs the job on
+   the stand-in for tests.
+3. **The missing days** (2026-12-23 onward) come in with the first evening poll, which stores every
+   final day CNN lists that is not stored yet, with the time it was read as its known-at time.
+   Stored days are never rewritten.
+4. **The Sentiment page and Settings › Data feeds** say Behind or Too old again by the stored
+   series' age, and the feed's health shows the last read's error, as before 2026-12-22.
+5. Cboe's delayed quotes stay off: this permission is for CNN alone.
