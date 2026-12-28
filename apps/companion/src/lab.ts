@@ -61,6 +61,7 @@ import {
 import {
   copyCheck,
   LAB_COPY_SCHEMA,
+  leaveEndedToStore,
   runCopy,
   undoneDays,
   type CopyMarks,
@@ -1870,6 +1871,7 @@ export async function runLabPass(
   const all = await targets(sql);
   const copying: LabCopySettings | null = options.copy ? await options.copy.settings() : null;
   const keep = copying?.on ?? false;
+  if (keep) await leaveEndedToStore(sql, expected);
   const fetched = await fetchBars(sql, bars, all, expected, now, options, keep);
   // New first downloads are judged in the same pass.
   if (fetched.fetched) await vetListings(sql, LAB_LAKE_GROUPS, LAB_FROM, expected, marketIds, BAR);

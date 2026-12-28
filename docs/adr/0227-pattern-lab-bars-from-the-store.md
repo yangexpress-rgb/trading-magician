@@ -35,6 +35,15 @@ after a dividend. Two copies of the same prices drift apart, and only one of the
 7. **The check after the switch** is `python -m lab.compare_bars` on two copies of the database, on the
    T3 line for a change of bars (`docs/tolerances.md`, amendment of 2026-12-26).
 
+## Amendment, 2026-12-28 (N937)
+
+Decision 2 no longer holds for a history that has ended. The companion read every instrument's last ten
+days again after each close, former members' too. For ADS, DD and QRTEA, whose prices the store had
+corrected (N905, N910), the feed's figures no longer fitted, so the companion downloaded the uncorrected
+history whole and ranked every day again, until the next copy put it right: every trading day. While the
+copy is on, a history that ended more than ten days before the last copied day is now the store's alone
+and counts as read. Switched off, the companion downloads it as before.
+
 ## Consequences
 
 - The copy waits while an outlook run is near, like back tests do, so a run never reads a half-changed

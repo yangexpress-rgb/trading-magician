@@ -855,6 +855,8 @@ needed for a change.
   2021-10-25, on which the vendor corrected many stocks. The status check `bars_from_store` lists both.
 - **Still downloaded by the companion:** the day's bars after the close, the 20:15 second read, the
   whole history after a dividend, and first downloads.
+- **No longer downloaded (N937):** a history that ended more than ten days before the last copied day,
+  such as a former member's. Only the store has its corrected prices, and the feed adds no day to it.
 
 **The member list (N904, ADR 0229).** With the copy on, Pattern Lab can read the corrected index list:
 

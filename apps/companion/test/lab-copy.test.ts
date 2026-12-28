@@ -303,4 +303,31 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
     expect((await pass(NOW, (l) => lines.push(l))).copiedVersion).toBe(39);
     expect(lines.find((l) => l.startsWith('lab bars from the store'))).toContain('S06 (11)');
   });
+
+  it('leaves a history that has ended to the store, and downloads the others (N937)', async () => {
+    const sql = store.sql;
+    // S05 left the market in September; its copied prices are not the feed's (a factor of 0.98).
+    for (const table of ['bar', 'bar_copy_in'])
+      await sql`delete from lab.${sql(table)} where instrument_id = ${id('S05')}::uuid and day > '2026-09-30'`;
+    await sql`update lab.bar_state set last_day = '2026-09-30' where instrument_id = ${id('S05')}::uuid`;
+    const closes = `lab.bar b join lab.bar_copy_in c using (instrument_id, day)
+      where instrument_id = '${id('S05')}' and b.close = c.close`;
+    const same = await count(closes);
+    expect(same).toBeGreaterThan(1_000);
+    downloads = [];
+    await pass(new Date('2026-12-18T02:00:00Z'));
+    expect(new Set(downloads)).toEqual(
+      new Set(['S01', 'S02', 'S03', 'S04', 'S06', 'SPY', 'QQQ', 'VIX']),
+    );
+    expect(await count(closes)).toBe(same);
+    expect(
+      await count(`lab.bar_state where instrument_id = '${id('S05')}' and tried_for = '2026-12-17'
+        and settled_for = '2026-12-17' and status = 'ok'`),
+    ).toBe(1);
+    // With the copy off it is the companion's own again.
+    settings = { on: false, accept: [] };
+    downloads = [];
+    await pass(new Date('2026-12-19T02:00:00Z'));
+    expect(downloads).toContain('S05');
+  });
 });
