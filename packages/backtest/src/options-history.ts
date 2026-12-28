@@ -71,6 +71,12 @@ export interface OptionsHistory {
 export const OPTION_MINUTES_FROM = '2024-01-18';
 
 /**
+ * N928: intraday becomes the default once entries decide at the strategy's own
+ * time too (Yong 2026-12-28: until then daily stays the default).
+ */
+export const INTRADAY_BY_DEFAULT = false;
+
+/**
  * N928 (Yong 2026-12-28): an options process runs intraday when the history has
  * 1-minute bars (the Studio's store) and the run starts on or after they do,
  * unless the run asks for daily.
@@ -80,6 +86,7 @@ export function intradayOn(
   inputs: { from: string },
   asked: boolean | undefined,
 ): boolean {
+  if (!asked && !INTRADAY_BY_DEFAULT) return false;
   if (asked === false || !history.minuteBars) return false;
   return inputs.from >= OPTION_MINUTES_FROM;
 }
