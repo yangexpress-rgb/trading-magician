@@ -59,6 +59,12 @@ export interface ResolveInput {
    * floor on the same expiry is used instead; none listed is a refusal.
    */
   strikeFloor?: Decimal.Value | undefined;
+  /**
+   * N931: whether a contract had open interest at decision time, for the
+   * expiry rule's skipNoOpenInterest; undefined counts as none. Defaults to the
+   * list's own open interest (paper).
+   */
+  openOn?: ((c: ContractListEntry) => boolean | undefined) | undefined;
 }
 
 export type ResolveRefusal = 'no_price' | 'no_expiry' | 'no_strike' | 'no_list' | 'no_greeks';
@@ -71,6 +77,8 @@ export type ResolveResult =
       target: string;
       /** The rule's own strike, when the cost floor raised it (N404). */
       ruleStrike?: string | undefined;
+      /** N931: nearer expiries passed over for having no open interest yet. */
+      skipped?: string[] | undefined;
     }
   | { ok: false; code: ResolveRefusal; message: string };
 
@@ -130,7 +138,20 @@ function resolveByRule(input: ResolveInput): ResolveResult {
     );
   // §6.1.4 and §6.4: standard contracts of this right, listed by the decision date.
   const usable = usableContracts(input.list, spec.right, decisionDate);
-  const chosen = chooseExpiry(spec, usable, decisionDate, input.expiry);
+  // A forced expiry (a combo's or set's shared one) is never skipped: its first leg chose it.
+  const skip =
+    input.expiry === undefined
+      ? expiriesWithoutOpenInterest(spec, usable, input.openOn ?? listOpenInterest)
+      : new Set<string>();
+  const chosen = chooseExpiry(
+    spec,
+    usable.filter((c) => !skip.has(c.expiry)),
+    decisionDate,
+    input.expiry,
+  );
+  // The expiry the plain rule would have taken, when the skip passed it over.
+  const plain = skip.size > 0 ? chooseExpiry(spec, usable, decisionDate)?.expiry : undefined;
+  const skipped = plain !== undefined && skip.has(plain) ? [plain] : undefined;
   if (!chosen)
     return refuse('no_expiry', `No ${what} ${near} ${days} was available for ${input.underlying}`);
   const strikes = usable.filter((c) => c.expiry === chosen.expiry);
@@ -151,7 +172,13 @@ function resolveByRule(input: ResolveInput): ResolveResult {
         'no_greeks',
         `No ${what} ${near} ${days} was picked because no Greeks were available for ${input.underlying}`,
       );
-    return { ok: true, contract: best.c, dte: chosen.dte, target: String(rule.delta) };
+    return {
+      ok: true,
+      contract: best.c,
+      dte: chosen.dte,
+      target: String(rule.delta),
+      ...(skipped ? { skipped } : {}),
+    };
   }
   // §6.1.2 and §6.1.3.
   const k = strikeTarget(spec, price);
@@ -165,7 +192,13 @@ function resolveByRule(input: ResolveInput): ResolveResult {
   const contract = strikes[0];
   if (!contract)
     return refuse('no_strike', `No ${what} ${near} ${days} was available for ${input.underlying}`);
-  return { ok: true, contract, dte: chosen.dte, target: k.toDecimalPlaces(4).toString() };
+  return {
+    ok: true,
+    contract,
+    dte: chosen.dte,
+    target: k.toDecimalPlaces(4).toString(),
+    ...(skipped ? { skipped } : {}),
+  };
 }
 
 /**
@@ -185,12 +218,51 @@ export function chooseExpiry(
     .map((e) => ({ expiry: e, dte: daysBetween(decisionDate, e) }))
     .filter((e) => e.dte >= minDte);
   if (forced !== undefined) return expiries.find((e) => e.expiry === forced);
+  return chooseExpiryOrder(spec, usable, decisionDate)[0];
+}
+
+/**
+ * §6.1.1's candidates in the rule's order of preference: at least `minDte`
+ * days out and never the decision date, nearest `targetDte` first (tie: the
+ * later expiry). The first is chooseExpiry's pick.
+ */
+export function chooseExpiryOrder(
+  spec: Pick<OptionLeg, 'expiryRule'>,
+  usable: readonly ContractListEntry[],
+  decisionDate: string,
+): { expiry: string; dte: number }[] {
+  const minDte = Math.max(1, spec.expiryRule.minDte);
   const target = spec.expiryRule.targetDte;
-  expiries.sort((a, b) => {
-    const d = Math.abs(a.dte - target) - Math.abs(b.dte - target);
-    return d !== 0 ? d : b.dte - a.dte; // tie: the later expiry
-  });
-  return expiries[0];
+  return [...new Set(usable.map((c) => c.expiry))]
+    .map((e) => ({ expiry: e, dte: daysBetween(decisionDate, e) }))
+    .filter((e) => e.dte >= minDte)
+    .sort((a, b) => {
+      const d = Math.abs(a.dte - target) - Math.abs(b.dte - target);
+      return d !== 0 ? d : b.dte - a.dte; // tie: the later expiry
+    });
+}
+
+/** N931: paper's reading: the contract list's own open interest, missing counted as none. */
+export const listOpenInterest = (c: ContractListEntry) => (c.openInterest ?? 0) > 0;
+
+/**
+ * N931: the expiries the rule's skipNoOpenInterest passes over: those on which
+ * no usable contract has open interest at decision time. Empty when the rule
+ * doesn't skip, and when no contract on any expiry has open interest (the list
+ * carried none, so there is nothing to tell a new expiry by).
+ */
+export function expiriesWithoutOpenInterest(
+  spec: Pick<OptionLeg, 'expiryRule'>,
+  usable: readonly ContractListEntry[],
+  openOn: (c: ContractListEntry) => boolean | undefined = listOpenInterest,
+): Set<string> {
+  const out = new Set<string>();
+  if (!spec.expiryRule.skipNoOpenInterest) return out;
+  const open = new Set<string>();
+  for (const c of usable) if (openOn(c) === true) open.add(c.expiry);
+  if (open.size === 0) return out;
+  for (const c of usable) if (!open.has(c.expiry)) out.add(c.expiry);
+  return out;
 }
 
 /** N509: at most this many later expiries are tried when the target one is structurally wide. */
@@ -213,8 +285,11 @@ export function steppedExpiries(
   const minDte = Math.max(1, spec.expiryRule.minDte);
   const cap = spec.expiryRule.targetDte + EXPIRY_STEP_CAP_DAYS;
   const target = spec.expiryRule.targetDte;
-  return [...new Set(usableContracts(list, spec.right, decisionDate).map((c) => c.expiry))]
-    .filter((e) => e > from)
+  const usable = usableContracts(list, spec.right, decisionDate);
+  // N931: a step never lands on an expiry the rule skips.
+  const skip = expiriesWithoutOpenInterest(spec, usable);
+  return [...new Set(usable.map((c) => c.expiry))]
+    .filter((e) => e > from && !skip.has(e))
     .map((e) => ({
       expiry: e,
       dte: daysBetween(decisionDate, e),
