@@ -37,7 +37,7 @@ function legWords(o: PlannedOrder, symbol: SymbolLookup, currency: string): stri
         : r.pct >= 0
           ? `strike ${shownPct(r.pct)}% out of the money`
           : `strike ${shownPct(-Number(r.pct))}% in the money`;
-  return `${base} · ${o.option.right} options, ${strike}, expiry nearest ${o.option.expiryRule.targetDte} days out (at least ${o.option.expiryRule.minDte})`;
+  return `${base} · ${o.option.right} options, ${strike}, expiry nearest ${o.option.expiryRule.targetDte} days out (at least ${o.option.expiryRule.minDte}${o.option.expiryRule.skipNoOpenInterest ? ', skipping an expiry with no open interest yet' : ''})`;
 }
 
 /**

@@ -185,13 +185,19 @@ export function comboStructureProblem(
   if (
     legs.some((o) => {
       const r = spec(o)?.expiryRule;
-      return !r || !first || r.targetDte !== first.targetDte || r.minDte !== first.minDte;
+      return (
+        !r ||
+        !first ||
+        r.targetDte !== first.targetDte ||
+        r.minDte !== first.minDte ||
+        !!r.skipNoOpenInterest !== !!first.skipNoOpenInterest
+      );
     })
   )
     return {
       code: 'options_combo_expiry',
       message:
-        'The options legs of a combo share one expiry: give them the same days to expiry and minimum',
+        'The options legs of a combo share one expiry: give them the same days to expiry, minimum and skip of expiries with no open interest',
     };
   if (legs.some((o) => o.quantity.type !== 'units' || !/^\d+$/.test(o.quantity.value)))
     return {
