@@ -1,0 +1,1 @@
+ALTER TABLE "trading_account" ADD COLUMN "mixed_trading" boolean DEFAULT false NOT NULL;
