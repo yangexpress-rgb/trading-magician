@@ -68,6 +68,14 @@ describe('running a work package on the Studio (N817)', () => {
     ).rejects.toThrow(/does not export openBarStore/);
   });
 
+  it("keeps the store module's 1-minute reader (N916)", async () => {
+    const store = await (await loadBarStore(FAKE_STORE))();
+    expect(store.minutes).toBeTypeOf('function');
+    expect(await store.minutes!('SPY', '2024-01-02', '2024-01-03')).toEqual([
+      { t: '2024-01-02T14:30:00Z', o: 7, h: 7, l: 7, c: 7, v: 1 },
+    ]);
+  });
+
   it('has the store fetch what it lacks before the version and the bars are read (N834)', async () => {
     const spec = {
       instrumentId: 'i1',
