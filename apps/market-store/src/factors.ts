@@ -75,6 +75,14 @@ export interface RawClose {
  * `vendor_adjusted`: derived from the vendor's adjusted series, not from a price (N838). `ok`:
  * worked out from the action and raw prices.
  */
+/**
+ * The day Alpaca counts corporate actions up to at a moment (N926): the date in UTC. From 7 or 8 pm
+ * New York its adjusted bars already have the next day's dividends and splits taken off, so the
+ * night before an ex-date the factors must too, or every bar of the stock differs from Alpaca's.
+ * Trading days, tickers and expiries stay on New York's date.
+ */
+export const feedDay = (now: Date): string => now.toISOString().slice(0, 10);
+
 export type FactorStatus = 'ok' | 'vendor_adjusted' | 'unpriced' | 'pending';
 
 /** What Alpaca's adjusted bars say about one ex-date, where it is not what the arithmetic says. */

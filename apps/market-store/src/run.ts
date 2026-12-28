@@ -30,6 +30,7 @@ import {
 } from './compare-wide';
 import { lastFinalDay, nyHHMM, refreshCoverage, refreshIntradayCoverage } from './coverage';
 import { closeVersion, openVersion, type Sql } from './db';
+import { feedDay } from './factors';
 import {
   adoptFormerTickers,
   ingestAuctions,
@@ -165,6 +166,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
     const from = input.from ?? ctx.scopeFrom;
     const to = input.to ?? lastFinalDay(ctx.now());
     const today = nyDate(ctx.now());
+    const actionsTo = feedDay(ctx.now());
     const version = await openVersion(
       ctx.sql,
       'backfill',
@@ -212,7 +214,7 @@ export async function backfillDaily(ctx: RunContext, input: BackfillInput = {}) 
       );
       const factors = await recomputeFactors(
         ctx.sql,
-        { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: today },
+        { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: actionsTo },
         ctx.log,
       );
       const check = await checkEveryStock(ctx);
@@ -273,7 +275,7 @@ export const everyStockStops = (c: Pick<EveryStockCheck, 'open' | 'passed'> | nu
  * ticker split and after a backfill, before their version ends.
  */
 export async function checkEveryStock(ctx: RunContext): Promise<EveryStockCheck> {
-  const r = await checkDaily(ctx.sql, await scopeInstruments(ctx.sql), nyDate(ctx.now()));
+  const r = await checkDaily(ctx.sql, await scopeInstruments(ctx.sql), feedDay(ctx.now()));
   const open = [...openBars(r)].map(([symbol, bars]) => ({ symbol, bars }));
   const gate = gateOf([r]);
   const within = withinBars(r.mismatches);
@@ -496,6 +498,7 @@ function activityReports(ctx: RunContext, what: string) {
 export async function updateNightly(ctx: RunContext) {
   return withRunLock(ctx.sql, async () => {
     const today = nyDate(ctx.now());
+    const actionsTo = feedDay(ctx.now());
     const to = lastFinalDay(ctx.now());
     const version = await openVersion(ctx.sql, 'update', { to }, ctx.commit);
     ctx.log(`Nightly update through ${to}, store version ${version}.`);
@@ -571,7 +574,7 @@ export async function updateNightly(ctx: RunContext) {
       // Every instrument, every night: a pending ex-date that has arrived changes the set too.
       const factors = await recomputeFactors(
         ctx.sql,
-        { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: today },
+        { version, vendor: ctx.vendor.vendor, feed: ctx.vendor.feed, asOf: actionsTo },
         ctx.log,
       );
       for (const k of factors.keptFormer) errors.push(keptText(k));
@@ -584,7 +587,7 @@ export async function updateNightly(ctx: RunContext) {
         );
       const extras = await nightlyExtras(ctx, version, { today, to });
       errors.push(...extras.errors);
-      const prices = await nightlyPrices(ctx, { today, to });
+      const prices = await nightlyPrices(ctx, { actionsTo, to });
       if (prices.check.failed) errors.push(`price check: ${prices.check.failed}`);
       if (prices.check.members?.failed)
         errors.push(`index members: ${prices.check.members.failed}`);
@@ -917,7 +920,7 @@ const NO_BARS: MarketStorePriceCount = { stocks: 0, bars: 0, reproduced: 0, adju
  */
 async function nightlyPrices(
   ctx: RunContext,
-  days: { today: string; to: string },
+  days: { actionsTo: string; to: string },
 ): Promise<StoredPriceCheck> {
   const previous = await lastPriceCheck(ctx.sql);
   try {
@@ -926,7 +929,7 @@ async function nightlyPrices(
       ctx.intraday && (await minuteBackfillStarted(ctx.sql, series)) ? ctx.intraday : null;
     const r = await nightlyPriceCheck(ctx.sql, vendor, await scopeInstruments(ctx.sql), {
       now: ctx.now(),
-      asOf: days.today,
+      asOf: days.actionsTo,
       to: days.to,
       ...(ctx.minuteFrom ? { minuteFrom: ctx.minuteFrom } : {}),
       read: ctx.read ?? { rounding: { priceDecimals: null, roundVolume: true } },

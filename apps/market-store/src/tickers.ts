@@ -1,8 +1,9 @@
-import { addDays, nyDate } from '@tm/domain';
+import { addDays } from '@tm/domain';
 import type { TransactionSql } from 'postgres';
 import type { MadeWorse } from './compare-wide';
 import { lastFinalDay, refreshCoverage } from './coverage';
 import { closeBatch, closeVersion, openBatch, openVersion, type Sql } from './db';
+import { feedDay } from './factors';
 import { recomputeFactors } from './ingest';
 import { nyDayStart, SERIES } from './intraday';
 import {
@@ -291,7 +292,7 @@ export async function splitReusedTickers(ctx: RunContext, symbols?: readonly str
       const instrumentIds = [...new Set(splits.map((s) => s.holder))];
       const { keptFormer } = await recomputeFactors(
         sql,
-        { ...source, asOf: nyDate(ctx.now()), instrumentIds },
+        { ...source, asOf: feedDay(ctx.now()), instrumentIds },
         ctx.log,
       );
       const everyStock = await checkEveryStock(ctx);

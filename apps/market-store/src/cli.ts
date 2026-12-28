@@ -7,7 +7,6 @@ import { gzipSync } from 'node:zlib';
 import {
   addDays,
   compareBacktestPair,
-  nyDate,
   pairSideFrom,
   PRICE_SOURCES,
   priceGate,
@@ -96,6 +95,7 @@ import {
 } from './compare-wide';
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
 import { ALPACA_VENDOR } from './alpaca';
+import { feedDay } from './factors';
 import { refitEvents } from './ingest';
 import type { IntradaySeries } from './intraday';
 import { planText, storePlan } from './plan';
@@ -326,7 +326,7 @@ async function compareWide(
   const now = new Date();
   const instruments = await scopeInstruments(sql);
   const factors = refit
-    ? await refitEvents(sql, { vendor: ALPACA_VENDOR, asOf: nyDate(now) })
+    ? await refitEvents(sql, { vendor: ALPACA_VENDOR, asOf: feedDay(now) })
     : undefined;
   if (factors) out(`Factors worked out anew for ${factors.size} instruments; none is stored.`);
   const run = async () =>
@@ -335,7 +335,7 @@ async function compareWide(
       offline ? null : await vendorFor(e, true),
       instruments,
       {
-        asOf: nyDate(now),
+        asOf: feedDay(now),
         to: lastFinalDay(now),
         minuteFrom: e.settings.minuteFrom,
         ...(factors ? { factors } : {}),
@@ -411,7 +411,7 @@ async function compareExplain(
   },
 ): Promise<number> {
   const now = new Date();
-  const asOf = nyDate(now);
+  const asOf = feedDay(now);
   const scope = await scopeInstruments(sql);
   const unknown = input.symbols?.filter((s) => !scope.some((i) => i.symbol === s)) ?? [];
   if (unknown.length) throw new Error(`Not in the store: ${unknown.join(', ')}`);
@@ -1068,7 +1068,7 @@ async function main(argv: string[]): Promise<number> {
             symbols,
             from: date(f.str('from'), 'from') ?? '2019-01-02',
             to: date(f.str('to'), 'to') ?? lastFinalDay(now),
-            asOf: nyDate(now),
+            asOf: feedDay(now),
             rounding: {
               priceDecimals: e.settings.priceDecimals,
               roundVolume: e.settings.roundVolume,

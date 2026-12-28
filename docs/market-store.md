@@ -574,6 +574,13 @@ how many times off it is, a dividend into `DOUBLED_DIVIDENDS` (N922) with the pa
 close before. After a deploy of the app and an update of the store's code,
 `backfill-daily --symbols` reads the stocks named again.
 
+**Which day are dividends and splits counted to? (N926)** Alpaca takes a dividend or split off its adjusted
+bars once the date in UTC reaches the ex-date, which is 7 pm New York on the evening before (8 pm in summer).
+The store counts to the same date (`feedDay`): the nightly update of 10 pm already has the next day's
+ex-dates, and its price check agrees with Alpaca's bars. Trading days, tickers and option expiries stay on
+New York's date. An ex-date that has come since the last update waits for the next one, minutes included, so
+a stock's daily and minute bars always stand on one basis.
+
 **Is every index member-day complete? (N880)** `compare --index-days` counts, for the S&P 500 and the
 Nasdaq-100 on every trading day since 2016-01-04: member-days without a bar, member-days whose bar is not
 Alpaca's as of a day inside the stay, and companies in an index twice on one day. Alpaca is asked as of
