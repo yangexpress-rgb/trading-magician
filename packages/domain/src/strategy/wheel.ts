@@ -542,3 +542,23 @@ export function wheelCapitalWarning(input: {
       : `${input.units} assignments of ${input.symbol} (one per unit) need`;
   return `${units} about ${money(all)} of cash; this run starts with ${money(input.startingCapital)}, so puts are sold only as far as the cash covers`;
 }
+
+/**
+ * N928: when on `day` a schedule's decision falls, as `wheelDecisionDue` reads
+ * it for paper runs (ms; undefined on a day with no session).
+ */
+export function wheelDecisionTime(schedule: Schedule | undefined, day: string): number | undefined {
+  const s = normalSchedule(schedule ?? WHEEL_DEFAULTS.schedule);
+  const session = regularSession(day);
+  if (!session) return undefined;
+  const open = Date.parse(session.open);
+  const close = Date.parse(session.close);
+  const bar = Math.min(SCHEDULE_BAR_MINUTES[s.bar], 60) * 60_000;
+  return s.which === 'second'
+    ? open + 2 * bar
+    : s.which === 'first'
+      ? open + bar
+      : s.which === 'last'
+        ? close - bar
+        : open;
+}

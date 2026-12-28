@@ -12,11 +12,11 @@ import {
   type StrategyDefinition,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import type { InstrumentRef, LoadedData } from './data';
+import type { BarSource, InstrumentRef, LoadedData } from './data';
 import { simulate, type SimulationInput } from './engine';
 import type { BacktestInputs } from './inputs';
 import { optionDailyBars, OPTIONS_OPENING_VWAP_WARNING, type OptionsBacktestData } from './options';
-import { simulateProcess } from './process-engine';
+import { processSeriesExpr, simulateProcess } from './process-engine';
 import type { BacktestResult } from './results';
 
 /**
@@ -67,14 +67,49 @@ export interface OptionsHistory {
   ): Promise<Map<string, OptionSlotQuote[]>>;
 }
 
+/**
+ * N928: the underlying's 5-minute bars over the run, split-adjusted only as its
+ * daily series is, so a decision at the schedule time reads its price then.
+ * None when the source can't serve them (the run then decides after the close).
+ */
+async function underlyingFives(
+  input: {
+    definition: StrategyDefinition;
+    instruments: ReadonlyMap<string, InstrumentRef>;
+    inputs: BacktestInputs;
+  },
+  source: BarSource,
+  beforeLoad?: () => Promise<void>,
+): Promise<Bar[] | undefined> {
+  const id = processSeriesExpr(input.definition)?.instrumentId;
+  const ref = id ? input.instruments.get(id) : undefined;
+  if (!id || !ref) return undefined;
+  await beforeLoad?.();
+  try {
+    const series = await source.getBars({
+      instrumentId: id,
+      symbol: ref.symbol,
+      assetClass: ref.assetClass,
+      interval: '5m',
+      from: input.inputs.from,
+      to: input.inputs.to,
+      adjustment: 'split_only',
+      session: 'regular',
+    });
+    return series.bars;
+  } catch {
+    return undefined;
+  }
+}
+
 /** N928: 1-minute option bars start here (Alpaca OPRA). */
 export const OPTION_MINUTES_FROM = '2024-01-18';
 
 /**
- * N928: intraday becomes the default once entries decide at the strategy's own
- * time too (Yong 2026-12-28: until then daily stays the default).
+ * N928: intraday is the default (Yong 2026-12-28), with entries at the
+ * strategy's own time; false would make daily the default again.
  */
-export const INTRADAY_BY_DEFAULT = false;
+export const INTRADAY_BY_DEFAULT = true;
 
 /**
  * N928 (Yong 2026-12-28): an options process runs intraday when the history has
@@ -324,6 +359,8 @@ export async function simulateProcessWithOptions(
   beforeLoad?: () => Promise<void>,
   /** The fill slippage; the server's setting unless the work package carries it (N814). */
   settings: { fillSlippagePct: string; intraday?: boolean } = optionsSettings(),
+  /** N928: the run's bar source, for the underlying's 5-minute bars on an intraday run. */
+  barSource?: BarSource,
 ): Promise<BacktestResult> {
   const bars = new Map<string, Bar[]>();
   const fetch = skippingUnrequestable(history);
@@ -334,6 +371,10 @@ export async function simulateProcessWithOptions(
     input.inputs.optionsTiming ? input.inputs.optionsTiming === 'intraday' : settings.intraday,
   );
   const minutes = new Map<string, OptionMinuteBar[]>();
+  const underlying =
+    intraday && minuteBars && barSource
+      ? await underlyingFives(input, barSource, beforeLoad)
+      : undefined;
   const result = await simulateProcess({
     ...(intraday && minuteBars
       ? {
@@ -351,6 +392,7 @@ export async function simulateProcessWithOptions(
                 minutes.set(s, had ? [...had, ...list] : list);
               }
             },
+            ...(underlying?.length ? { underlying } : {}),
           },
         }
       : {}),

@@ -238,6 +238,7 @@ export async function runWorkPackage(
           options.history,
           hooks.beforeOptionsLoad?.(),
           options.settings,
+          sources.bars,
         )
       : await simulateWithOptions(simulation, options.contracts, options.history, options.settings)
     : simulate(simulation);

@@ -916,8 +916,8 @@ python -m lab.compare_bars --old DSN --new DSN --run-id RUN --new-run-id COPY --
 
 Yong chose on 2026-12-28: an options process back test on the Studio runs **intraday** when the store has 1-minute option bars for the run (from 2024-01-18; migration 7 loaded), and daily otherwise. A run can ask for daily with the input `optionsTiming: 'daily'`.
 
-- Every 5 minutes from 09:35 to 15:55 New York, each held block's exits (profit target, stop, days before expiry) read each contract's last finished 1-minute trade price.
-- A fired exit closes at the next 1-minute bar with a trade within 30 minutes, at its volume-weighted price plus or minus the options slippage. A set closes only when every leg trades in that window. No trade: the exit is checked again at the next check, and at the close as on a daily run.
-- Entries, delta exits and the pin check stay on the daily timing (decided at the close, filled at the next open's first-30-minute VWAP).
+- Each scheduled decision is made at the schedule's own time, as a paper run's Entry check time (the first 30-minute bar: 10:00 New York), on the underlying's 5-minute price then. Contracts are chosen and sized on the previous close (no look-ahead). Its orders fill at each contract's next 1-minute trade within 30 minutes, at its volume-weighted price plus or minus the options slippage; a sold set only when every leg trades. Nothing within 30 minutes: the order lapses and the block decides again at its next scheduled time. A run's first day, or a day without the underlying's 5-minute bars, decides after the close as on a daily run (counted in the warnings).
+- Every 5 minutes from 09:35 to 15:55, each held block's exits (profit target, stop, days before expiry) read each contract's last finished 1-minute trade price. A fired exit closes at the next 1-minute trade within 30 minutes; a set only when every leg trades in that window. No trade: checked again at the next check, and at the close as on a daily run (filled at the next morning's first-30-minute VWAP).
+- Delta exits, the pin check and rolls stay on the daily timing.
 - A contract with no 1-minute bars (outside the downloaded band or names) keeps daily checks; the run's warnings count them.
 - Recorded quotes (from 2026-12-28) are not used for fills yet.

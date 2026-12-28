@@ -148,6 +148,7 @@ async function run(
   to: string,
   patch: Partial<ReturnType<typeof inputs>> = {},
   allMinutes?: Record<string, OptionMinuteBar[]>,
+  underlying5m?: Bar[],
 ) {
   const bars = new Map<string, Bar[]>();
   const loads: string[][] = [];
@@ -160,6 +161,7 @@ async function run(
             loadMinutes: async (symbols: readonly string[]) => {
               for (const s of symbols) minutes.set(s, allMinutes[s] ?? []);
             },
+            ...(underlying5m ? { underlying: underlying5m } : {}),
           },
         }
       : {}),
@@ -2018,5 +2020,133 @@ describe('intraday exits on 1-minute bars (N928)', () => {
   it('gives the daily result when no 1-minute bars are passed', async () => {
     const { report } = await run(straddle(), underlying(20, price), [C, P, C2, P2], all, day(19));
     expect(report.sales[0]?.closedOn).toBe(day(11));
+  });
+});
+
+describe('decisions at the schedule time on intraday runs (N928)', () => {
+  const price = (i: number) => (i < 10 ? 100 : 115);
+  const C = contract(E1, 'call', 100);
+  const P = contract(E1, 'put', 100);
+  const C2 = contract(E2, 'call', 115);
+  const P2 = contract(E2, 'put', 115);
+  const all = {
+    [C.symbol]: contractBars(0, 24, (i) => (i < 10 ? 3 : 15)),
+    [P.symbol]: contractBars(0, 24, (i) => (i < 10 ? 3 : 0.5)),
+    [C2.symbol]: contractBars(0, 44, () => 4),
+    [P2.symbol]: contractBars(0, 44, () => 4),
+  };
+  /** 1-minute bars on day `d` at `p` from `fromMinute` after the open (traded only from `tradedFrom`). */
+  const minutes = (d: number, p: number, fromMinute = 0, tradedFrom = 0): OptionMinuteBar[] => {
+    const open = Date.parse(regularSession(day(d))!.open);
+    return Array.from({ length: 390 - fromMinute }, (_, j) => {
+      const k = j + fromMinute;
+      return {
+        t: new Date(open + k * 60_000).toISOString(),
+        o: p,
+        h: p,
+        l: p,
+        c: p,
+        v: k >= tradedFrom ? 5 : 0,
+        vw: p,
+      };
+    });
+  };
+  /** DEMO-A's 5-minute bars, days 0 to 19, at `price(i)`. */
+  const fives: Bar[] = Array.from({ length: 20 }, (_, i) => {
+    const open = Date.parse(regularSession(day(i))!.open);
+    return Array.from({ length: 78 }, (_, k) => {
+      const x = new Decimal(price(i));
+      return {
+        start: new Date(open + k * 300_000).toISOString(),
+        end: new Date(open + (k + 1) * 300_000).toISOString(),
+        open: x,
+        high: x,
+        low: x,
+        close: x,
+        volume: x,
+      };
+    });
+  }).flat();
+  const straddle = () =>
+    oneBlock(
+      [
+        leg('call', 'Buy call', 'buy', {
+          ...spec('call', { type: 'atm' }),
+          expiryRule: { targetDte: 30, minDte: 20 },
+        }),
+        leg('put', 'Buy put', 'buy', {
+          ...spec('put', { type: 'atm' }),
+          expiryRule: { targetDte: 30, minDte: 20 },
+        }),
+      ],
+      { exits: [{ kind: 'optionTarget', id: 't', pct: '50' }] },
+    );
+  const at = (d: number, hhmm: string) => {
+    const open = Date.parse(regularSession(day(d))!.open);
+    const [h, m] = hhmm.split(':').map(Number) as [number, number];
+    return new Date(open + ((h - 9) * 60 + m - 30) * 60_000).toISOString();
+  };
+  const day10 = (before: number, after: number) => [
+    ...minutes(10, before, 0).slice(0, 30),
+    ...minutes(10, after, 30),
+  ];
+
+  it('decides at 10:00 the day after the exit and fills at the 10:00 trades', async () => {
+    const { result, report } = await run(
+      straddle(),
+      underlying(20, price),
+      [C, P, C2, P2],
+      all,
+      day(19),
+      {},
+      {
+        [C.symbol]: day10(3, 15),
+        [P.symbol]: day10(3, 0.5),
+        [C2.symbol]: minutes(11, 4.2),
+        [P2.symbol]: minutes(11, 4.1),
+      },
+      fives,
+    );
+    // The target fires at 10:05 on day 10; day 11's 10:00 decision picks May's 115 strikes
+    // on day 10's chain and the 115 price at 10:00, and they fill at 10:00's trades.
+    expect(report.sales.slice(0, 2).map((s) => s.closedOn)).toEqual([day(10), day(10)]);
+    expect(report.sales.slice(2, 4).map((s) => [s.symbol, s.openedOn, s.openPrice])).toEqual([
+      [C2.symbol, day(11), '4.2'],
+      [P2.symbol, day(11), '4.1'],
+    ]);
+    const entries = result.fills.filter((f) => f.phase === 'entry').slice(2, 4);
+    expect(entries.map((f) => f.time)).toEqual([at(11, '10:00'), at(11, '10:00')]);
+    expect(result.assumptions.some((a) => a.includes('schedule’s own time'))).toBe(true);
+    expect(
+      result.assumptions.some((a) => a.startsWith('Options process: each scheduled day')),
+    ).toBe(false);
+  });
+
+  it('lapses an order with no trade within 30 minutes and decides again the next day', async () => {
+    const { result, report } = await run(
+      straddle(),
+      underlying(20, price),
+      [C, P, C2, P2],
+      all,
+      day(19),
+      {},
+      {
+        [C.symbol]: day10(3, 15),
+        [P.symbol]: day10(3, 0.5),
+        // Day 11: the put first trades at 10:45, after the 30 minutes; day 12 trades at 10:00.
+        [C2.symbol]: [...minutes(11, 4.2), ...minutes(12, 4.3)],
+        [P2.symbol]: [...minutes(11, 4.1, 0, 75), ...minutes(12, 4.4)],
+      },
+      fives,
+    );
+    // A bought set's legs fill on their own (only a sold set fills as one order, O292):
+    // the call fills on day 11; the put lapses and is topped up at day 12's 10:00.
+    expect(report.sales.slice(2, 4).map((s) => [s.openedOn, s.openPrice])).toEqual([
+      [day(11), '4.2'],
+      [day(12), '4.4'],
+    ]);
+    expect(result.warnings.find((w) => w.code === 'process_order_lapsed')?.message).toMatch(
+      /no trade within 30 minutes/,
+    );
   });
 });
