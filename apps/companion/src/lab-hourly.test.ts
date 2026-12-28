@@ -15,6 +15,8 @@ import {
   intradayTable,
   months,
   minuteSlot,
+  fillMinutes,
+  fillMinutesToClose,
   minutesIn,
   ONE_MINUTE_BARS,
 } from './lab-hourly';
@@ -189,5 +191,44 @@ describe('1-minute bars (N916)', () => {
       ONE_MINUTE_BARS,
     );
     expect(rows.map((r) => r.slot)).toEqual([0]);
+  });
+});
+
+describe('missing minutes (N916)', () => {
+  const row = (slot: number, close: number) => ({
+    ts: new Date(Date.parse('2024-06-10T13:30:00Z') + slot * 60_000).toISOString(),
+    day: '2024-06-10',
+    slot,
+    open: close,
+    high: close + 1,
+    low: close - 1,
+    close,
+    volume: 100,
+    closeRaw: close / 2,
+    volumeRaw: 50,
+  });
+
+  it('carries the close over minutes with no trade, inside the day only', () => {
+    const out = fillMinutes([row(2, 10), row(5, 12)]);
+    expect(out.map((r) => r.slot)).toEqual([2, 3, 4, 5]);
+    expect(out[1]).toEqual({
+      ...row(3, 10),
+      high: 10,
+      low: 10,
+      volume: 0,
+      volumeRaw: 0,
+    });
+    expect(out[3]).toEqual(row(5, 12));
+  });
+
+  it('does not fill across days, nor before the first trade', () => {
+    const next = { ...row(0, 20), day: '2024-06-11', ts: '2024-06-11T13:30:00.000Z' };
+    expect(fillMinutes([row(388, 10), next]).map((r) => r.slot)).toEqual([388, 0]);
+  });
+
+  it('carries the last trade to the close', () => {
+    const out = fillMinutesToClose([row(386, 10)], () => 390);
+    expect(out.map((r) => r.slot)).toEqual([386, 387, 388, 389]);
+    expect(out[3]).toMatchObject({ ts: '2024-06-10T19:59:00.000Z', close: 10, volume: 0 });
   });
 });

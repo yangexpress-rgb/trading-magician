@@ -88,6 +88,7 @@ export async function loadBarStore(path: string): Promise<OpenBarStore> {
       bars: store.bars,
       ...(store.ensure ? { ensure: store.ensure.bind(store) } : {}),
       ...(store.optionsHistory ? { optionsHistory: store.optionsHistory.bind(store) } : {}),
+      ...(store.minutes ? { minutes: store.minutes.bind(store) } : {}),
       // A store that numbers its versions gives a number; it is recorded as text.
       version: async () => {
         const v = (await store.version()) as {
