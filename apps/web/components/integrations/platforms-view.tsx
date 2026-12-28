@@ -1088,9 +1088,8 @@ function LimitsDialog({
             </label>
             <p id="account-mixed-trading-hint" className="text-xs text-ink-muted">
               Stock and ETF strategies and options strategies may run on this account at the same
-              time. An options strategy must still be the only run here trading its stock, and a
-              strategy that trades a stock group can&apos;t share the account with options
-              strategies. Off keeps the account for one kind.
+              time, on the same stock too. Only one options strategy may trade a given stock here.
+              Off keeps the account for one kind.
             </p>
           </div>
         </div>

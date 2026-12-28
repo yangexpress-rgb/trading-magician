@@ -416,9 +416,6 @@ describe('Start gates and account isolation (§§5.4–5.6, A10)', () => {
 });
 
 describe('stocks and options together on one account (N932, ADR 0234)', () => {
-  /** The same definition on another stock. */
-  const on = (def: StrategyDefinition, instrumentId: string): StrategyDefinition =>
-    JSON.parse(JSON.stringify(def).replaceAll(underlying, instrumentId)) as StrategyDefinition;
   const reasonOf = (e: unknown) =>
     ((e as StrategyError).details as { reason?: string } | undefined)?.reason;
   const markOptions = (strategyId: string) =>
@@ -427,20 +424,10 @@ describe('stocks and options together on one account (N932, ADR 0234)', () => {
       .set({ tradesOptions: true })
       .where(eq(strategyRuntimes.strategyId, strategyId));
 
-  it('lets both kinds share it, but never on the same stock, and holds the setting while both run', async () => {
+  it('lets both kinds share it, a stock included, with one options run a stock, and holds the setting while both run', async () => {
     optionsOn();
     const mixed = await paperAccount('Mixed paper', 'acct-mixd-0003');
     await setLevel(mixed, 3);
-    const other = await asWorker((tx) =>
-      registerInstrument(tx, {
-        assetClass: 'stock',
-        symbol: 'ZMIX',
-        venue: 'NASDAQ',
-        displayName: 'Mixed Test Company',
-        provider: 'alpaca',
-        providerId: 'asset-zmix',
-      }),
-    );
     const stockRun = await strategy('Mixed stock', definition(mixed));
     await start(stockRun, mixed);
 
@@ -456,26 +443,21 @@ describe('stocks and options together on one account (N932, ADR 0234)', () => {
     expect(account.mixedTrading).toBe(true);
     expect((await as((tx) => optionsAccountView(tx, mixed))).mixed).toBe(true);
 
-    // Same stock as the running stock strategy: refused with its own words.
-    const sameStock = await errorOf(start(first, mixed));
-    expect(reasonOf(sameStock)).toBe('mixed_shared_stock');
-    expect((sameStock as Error).message).toBe(
-      '"Mixed stock" trades this stock on Mixed paper, and an options strategy must be the only run there trading its stock: stop it or choose another account',
-    );
+    // The same stock as the running stock strategy: it starts beside it.
+    await start(first, mixed);
+    await markOptions(first.id);
 
-    // Another stock: it starts beside the stock run.
-    const second = await strategy('Mixed options 2', on(definition(mixed, 'long'), other));
-    await start(second, mixed);
-    await markOptions(second.id);
+    // A stock run on that stock may join too.
+    const late = await strategy('Mixed stock late', definition(mixed));
+    await start(late, mixed);
 
-    // And a stock run on the options run's stock is refused the other way round.
-    const late = await strategy('Mixed stock late', on(definition(mixed), other));
-    const refused = await errorOf(start(late, mixed));
+    // A second options run on that stock is refused, in its own words.
+    const second = await strategy('Mixed options 2', definition(mixed, 'long'));
+    const refused = await errorOf(start(second, mixed));
     expect(reasonOf(refused)).toBe('mixed_shared_stock');
     expect((refused as Error).message).toBe(
-      'The options strategy "Mixed options 2" trades this stock on Mixed paper, and must be the only run there trading it: choose another account',
+      'The options strategy "Mixed options 1" trades this stock on Mixed paper, and only one options strategy may trade a stock on an account that takes stocks and options together: stop it or choose another account',
     );
-
     // While both kinds run, the setting can't be turned off.
     const now = await as((tx) => getAccount(tx, mixed));
     const off = await errorOf(

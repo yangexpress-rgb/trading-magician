@@ -1,6 +1,7 @@
 import {
   appDelta,
   chooseExpiry,
+  chooseExpiryOrder,
   OPTIONS_BACKTEST_LABEL,
   optionFillPrice,
   optionExitReason,
@@ -84,6 +85,21 @@ export type OptionPick =
       message: string;
     };
 
+/** N931: the Assumptions line when any options leg skips expiries with no open interest yet. */
+export const SKIP_NO_OPEN_INTEREST_ASSUMPTION =
+  'An expiry none of whose contracts of the leg’s right traded on any day before the decision day counts as having no open interest yet and is skipped, as the leg’s expiry rule asks';
+
+export function skipNoOpenInterestAssumptions(def: {
+  entry: { orders: readonly PlannedOrder[] };
+}): string[] {
+  return def.entry.orders.some((o) => o.option?.expiryRule.skipNoOpenInterest)
+    ? [SKIP_NO_OPEN_INTEREST_ASSUMPTION]
+    : [];
+}
+
+/** N931: contracts asked for at a time when telling whether an expiry has traded yet. */
+const SKIP_CHECK_BATCH = 10;
+
 /**
  * The contract an Entry leg buys on `decisionDate` (§6.1), as it was known
  * then: a contract whose bars are loaded counts as listed from its first bar,
@@ -101,7 +117,48 @@ export function pickContract(
 ): OptionPick {
   const spec = order.option;
   if (!spec) return { ok: false, code: 'option_contract', message: 'Not an options leg' };
-  const all = data.contracts.get(order.instrumentId) ?? [];
+  const listed = data.contracts.get(order.instrumentId) ?? [];
+  // N931: the rule's skip of expiries with no open interest yet, read point in
+  // time from the bars: open interest counts contracts open after a session,
+  // so an expiry has none on the decision day when none of its contracts of
+  // this right traded on any earlier day. Unknown contracts are loaded first.
+  let all = listed;
+  if (spec.expiryRule.skipNoOpenInterest && expiry === undefined) {
+    const usable = usableContracts(listed, spec.right, decisionDate);
+    const tradedBefore = (c: ContractListEntry) => {
+      const bars = data.bars.get(c.symbol);
+      if (!bars) return undefined;
+      const first = bars[0]?.start.slice(0, 10);
+      return first !== undefined && first < decisionDate;
+    };
+    // Ask for the bars that settle the nearest still-open question first.
+    const order1 = chooseExpiryOrder(spec, usable, decisionDate).map((e) => e.expiry);
+    const skip = new Set<string>();
+    for (const e of order1) {
+      const on = usable.filter((c) => c.expiry === e);
+      if (on.some((c) => tradedBefore(c) === true)) break;
+      const unknown = on.filter((c) => tradedBefore(c) === undefined);
+      if (unknown.length > 0) {
+        const near = [...unknown].sort((a, b) =>
+          new Decimal(a.strike)
+            .minus(underlying.price)
+            .abs()
+            .cmp(new Decimal(b.strike).minus(underlying.price).abs()),
+        );
+        const [first, ...more] = near.slice(0, SKIP_CHECK_BATCH).map((c) => c.symbol);
+        if (first)
+          return {
+            ok: false,
+            code: 'option_bars_needed',
+            symbol: first,
+            more,
+            message: `Bars for ${near.length} contracts on ${e} are not loaded`,
+          };
+      }
+      skip.add(e);
+    }
+    if (skip.size > 0) all = listed.filter((c) => !skip.has(c.expiry));
+  }
   // Phase O2, the delta rule: each candidate's delta from its own close on or
   // before the decision date (the app's Black-Scholes delta; a back test has
   // no broker Greeks). Candidates whose bars aren't loaded are asked for first.
@@ -140,7 +197,8 @@ export function pickContract(
   for (let round = 0; round < 50; round++) {
     const list = all.filter((c) => !excluded.has(c.symbol));
     const r = resolveContract({
-      spec,
+      // N931: the skip is already applied above, from the bars.
+      spec: { ...spec, expiryRule: { ...spec.expiryRule, skipNoOpenInterest: false } },
       underlying: underlying.symbol,
       underlyingPrice: underlying.price,
       decisionDate,

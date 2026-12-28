@@ -34,19 +34,22 @@ import type { ValidationAdd } from './validate';
 const ZERO = new Decimal(0);
 const MULTIPLIER = OPTIONS_DEFAULTS.standardMultiplier;
 
-/** The S00072-ED put and S00074-ED call settings (brief §4), and the cost floor ON (§9.1). */
+/**
+ * The S00072-ED put and S00074-ED call settings (brief §4), and the cost floor ON (§9.1).
+ * New blocks skip an expiry with no open interest yet (N931).
+ */
 export const WHEEL_DEFAULTS = {
   units: 1,
   costFloor: true,
   put: {
     right: 'put',
     strikeRule: { type: 'delta', delta: 0.5 },
-    expiryRule: { targetDte: 30, minDte: 28 },
+    expiryRule: { targetDte: 30, minDte: 28, skipNoOpenInterest: true },
   } satisfies OptionLeg,
   call: {
     right: 'call',
     strikeRule: { type: 'moneynessPct', pct: 2 },
-    expiryRule: { targetDte: 30, minDte: 28 },
+    expiryRule: { targetDte: 30, minDte: 28, skipNoOpenInterest: true },
   } satisfies OptionLeg,
   /** G2: once a trading day, after the first 30-minute bar of the session. */
   schedule: { which: 'first', bar: '30m', days: 'daily' } satisfies Schedule,

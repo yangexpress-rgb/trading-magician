@@ -306,12 +306,18 @@ export function chainLiquidityWarning(input: {
   /** The rule's delta target (0.3 for 30 delta), when it picks by delta. */
   delta?: number | undefined;
   maxSpreadPct: number;
+  /** N931: the rule skips an expiry with no open interest yet, so the check does too. */
+  skipNoOpenInterest?: boolean | undefined;
 }): string | undefined {
   const { view } = input;
   const minDte = Math.max(1, input.minDte);
+  const hasOi = (e: LiveChainExpiry) =>
+    e.strikes.some((s) => ((input.right === 'call' ? s.call : s.put)?.openInterest ?? 0) > 0);
+  // As the resolver: with no open interest anywhere, nothing tells a new expiry apart.
+  const skipping = !!input.skipNoOpenInterest && view.expiries.some(hasOi);
   const expiry = view.expiries
     .map((e) => ({ e, dte: daysBetween(view.asOfDate, e.expiry) }))
-    .filter((x) => x.dte >= minDte)
+    .filter((x) => x.dte >= minDte && (!skipping || hasOi(x.e)))
     .sort(
       (a, b) =>
         Math.abs(a.dte - input.targetDte) - Math.abs(b.dte - input.targetDte) || a.dte - b.dte,

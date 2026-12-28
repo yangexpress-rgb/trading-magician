@@ -9,9 +9,9 @@ import { isTradingDay, nyDate, regularSession, tradingDaysBetween } from './cale
  * it as the daily bars of the indicator-only index FNG, and the Research ›
  * Sentiment tab shows it.
  *
- * The app no longer reads CNN (N806, ADR 0218): CNN answers 418 to a request
- * that names the app. The stored days stay; the evening job runs only against
- * the tests' stand-in.
+ * CNN answers 418 to a request that names the app, so the reader sends
+ * browser-style headers by the owner's permission of 2026-12-28 (N936, ADR
+ * 0218); it was off from 2026-12-22 (N806) to then.
  *
  * What the step-0 spike found on 2026-12-01 (brief v0.2 corrections):
  * - every history point but the last is dated midnight UTC of its trading day,

@@ -37,7 +37,7 @@ const signed = (v: number | null, locale: string, suffix = '') =>
       })}${suffix}`;
 
 const shown = (row: StripRow, locale: string) =>
-  `${row.state === 'live' ? '≈ ' : ''}${level(row.last, locale)}`;
+  `${row.state === 'live' || row.state === 'estimate_close' ? '≈ ' : ''}${level(row.last, locale)}`;
 
 const tone = (v: number | null) => (v === null || v === 0 ? '' : v > 0 ? 'text-ok' : 'text-danger');
 
@@ -48,6 +48,20 @@ function asOf(row: StripRow, prefs: DisplayPreferences): string {
       minute: '2-digit',
       second: '2-digit',
     })}`;
+  // N935: after the close, until the publisher's file has the day's close.
+  if (row.state === 'estimate_close' && row.at)
+    return `${row.afterHours ? 'After-hours estimate' : 'Estimated close'} from ${row.proxy ?? 'ETF'} · ${formatDateTime(
+      row.at,
+      prefs,
+      {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        ...(row.afterHours ? { second: '2-digit' } : {}),
+      },
+    )} · official close not published yet`;
   if (!row.date) return 'No data yet';
   const day = formatDateTime(
     `${row.date}T12:00:00Z`,
@@ -157,7 +171,7 @@ export function IndicesStrip({
   const fresh = useIndexRows();
   const bySymbol = new Map((fresh ?? []).map((r) => [r.symbol, r]));
   const rows = drawn.map((r) => bySymbol.get(r.symbol) ?? r);
-  const live = rows.some((r) => r.state === 'live');
+  const live = rows.some((r) => r.state === 'live' || r.state === 'estimate_close');
   const closesOnly = rows.some((r) => r.basis52 === 'closes');
   return (
     <Card>
@@ -232,7 +246,7 @@ export function IndicesStrip({
       <p className="mt-3 text-xs text-ink-muted">
         {closesOnly && '* From daily closes. '}
         {live &&
-          'Live values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day. They can differ from the official index by a few points. '}
+          'Values marked ≈ are estimates: the ETF’s real-time price (SIP) times the index’s last close over the ETF’s close that day; after the close, from the ETF’s after-hours price (to 8 PM), until the official close is published. They can differ from the official index by a few points. '}
         Indices can&rsquo;t be traded. Strategies read their daily closes, never these estimates. No
         volume: no free source publishes index volume. Staging and personal research only.{' '}
         {attribution}

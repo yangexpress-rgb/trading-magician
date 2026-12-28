@@ -1,8 +1,8 @@
 # ADR 0234: Stocks and options together on one account
 
-- **Status:** accepted (2026-12-28; the owner chose "Build it now" on the thread "Allow stocks and options on one account", 12:24 New York)
+- **Status:** accepted (2026-12-28; the owner chose "Build it now" on the thread "Allow stocks and options on one account", 12:24 New York); amended the same day (N933, below) at the owner's "let's do it" for same-stock sharing, 12:53 New York
 - **Date:** 2026-12-28
-- **Design refs:** N932; design doc v1.4, options trading, "Switches and accounts". Amends ADR 0123's account split (N357); keeps ADR 0169's options-process rule.
+- **Design refs:** N932, N933; design doc v1.4, options trading, "Switches and accounts". Amends ADR 0123's account split (N357); keeps ADR 0169's options-process rule.
 
 ## Context
 
@@ -28,3 +28,14 @@ Item 3 is already met by the allocation budget (N781): each run's initial capita
 
 - The assignment, expiry and reconciliation code is unchanged, because shares of an options run's stock come only from options runs.
 - To run a SPY Wheel beside SPY stock strategies, they still need separate accounts. Lifting that would need assignment and share ownership counted across the account's runs.
+
+## Amendment (N933, 2026-12-28): the same stock may be shared
+
+The owner asked for a stock/ETF run and an options run (a Wheel included) to trade the same stock on one mixed account, so that S00387 (SPY Wheel) and S00503 (SPY stock test) can run together on ••••IFOF.
+
+1. **Assignments and call-aways count every run's shares.** `settleAssignedOptions` now compares the broker's holding of the contract and of its stock with what _all_ runs on the account hold by the app's fills (`accountPositions`), not only the options run's own book. Shares beyond every run's book that match the contracts gone (100 a contract, bought for a put, sold for a call) are the options run's. A stock run's shares stay its own.
+2. **Reconciliation waits for a settlement the options run hasn't made yet** (`pendingSettlements` in `packages/db/src/reconcile.ts`). Any run's pass may reconcile the account, sometimes before the options run's own pass. Short contracts gone from the broker, with the stock's gap exactly what they deliver, are no mismatch. Neither is a contract gone on or after its expiry date when there are no shares to account for. A gap these explain only in part is still a mismatch. This applies to every account.
+3. **One options run per stock on a mixed account.** Two options runs on the same stock could both be assigned on one night, and the shares couldn't be told apart, so `mixedAccountProblem` refuses the second. On a mixed account, `wheelAccountProblem` (ADR 0169) now counts only other options runs, so stock runs and state machines may share a Wheel's stock.
+4. Decision 3 above (stock runs never share an options run's stock, and built-in group runs never share a mixed account with options runs) is withdrawn.
+
+Unchanged: each run sells only shares it holds by its own book. Alpaca holds the shares behind a covered call, so a stock run's sell that would dig into them is refused by the broker. Buying power is still bounded per run by the allocation budget (N781).

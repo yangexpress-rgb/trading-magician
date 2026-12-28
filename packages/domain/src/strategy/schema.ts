@@ -447,6 +447,14 @@ export const optionLegSchema = z.object({
   expiryRule: z.object({
     targetDte: z.number().int().min(1).max(730),
     minDte: z.number().int().min(0).max(730),
+    /**
+     * N931: pass over an expiry on which no contract of the leg's right has
+     * open interest yet (usually one listed in the last session or two). On
+     * paper read from the day's contract list; in a back test, no contract of
+     * that right traded on any day before the decision day. Absent is off, so
+     * older definitions parse and hash unchanged.
+     */
+    skipNoOpenInterest: z.boolean().optional(),
   }),
 });
 export type OptionLeg = z.infer<typeof optionLegSchema>;
