@@ -175,5 +175,21 @@ describe('index strip poll', () => {
     clock = new Date('2026-12-03T01:30:00Z');
     await runIndexPass(opts({ etfs, cboe: cboeProvider({ fetch: refuseNothingYet }) }), state);
     expect(asked).toHaveLength(3);
+
+    // From 4:00 the next morning, the pre-market trade is kept apart from the estimate (N942).
+    clock = new Date('2026-12-03T14:09:20Z'); // 9:09 New York
+    spy = 744;
+    const before = rows.get('SPX')!.estimate;
+    await runIndexPass(opts({ etfs, cboe: cboeProvider({ fetch: refuseNothingYet }) }), state);
+    expect(asked).toHaveLength(4);
+    rows = new Map((await loadIndexSnapshots(t.app.db)).map((r) => [r.symbol, r.snapshot]));
+    expect(rows.get('SPX')!.estimate).toEqual(before);
+    expect(rows.get('SPX')!.preMarket).toMatchObject({
+      etf: 'SPY',
+      price: 744,
+      at: clock.toISOString(),
+    });
+    expect(rows.get('NDX')!.preMarket).toMatchObject({ etf: 'QQQ', price: 600 });
+    expect(rows.get('VIX')!.preMarket ?? null).toBeNull();
   });
 });

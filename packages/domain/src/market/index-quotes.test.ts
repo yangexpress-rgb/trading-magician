@@ -7,6 +7,7 @@ import {
   estimateFrom,
   etfPrice,
   fngStripRow,
+  inPreMarket,
   stripListings,
   stripRow,
   type IndexSnapshot,
@@ -348,5 +349,64 @@ describe('live estimates from SPY and QQQ (N687, ADR 0190)', () => {
     const o = etfStripRow(snapshot({ estimate: old }), new Date('2026-12-02T22:30:00Z'))!;
     expect(o.post).toBeUndefined();
     expect(o.changePct).toBeCloseTo((742.2 / 740 - 1) * 100, 6);
+  });
+
+  it('before the open shows the pre-market trade, from the last regular close (N942)', () => {
+    const post = {
+      ...est,
+      etfTrade: { price: 742.2, at: '2026-12-03T00:59:41.000Z' },
+      etfDayClose: { date: '2026-12-02', close: 742.0 },
+    };
+    const preMarket = {
+      etf: 'SPY',
+      price: 744.1,
+      at: '2026-12-03T14:09:10.000Z',
+      prevClose: 742.0,
+      fetchedAt: '2026-12-03T14:09:12.000Z',
+    };
+    const morning = new Date('2026-12-03T14:09:20Z'); // 9:09 New York
+    // Without a pre-market read: last night's 7:59 PM price, as before.
+    expect(etfStripRow(snapshot({ estimate: post }), morning)).toMatchObject({
+      post: true,
+      last: 742.2,
+    });
+    const r = etfStripRow(snapshot({ estimate: post, preMarket }), morning)!;
+    expect(r).toMatchObject({ symbol: 'SPY', state: 'close', pre: true, last: 744.1 });
+    expect(r.post).toBeUndefined();
+    expect(r.change).toBeCloseTo(2.1, 6);
+    expect(r.changePct).toBeCloseTo((744.1 / 742 - 1) * 100, 6);
+    // No close for the last session: the price without a change.
+    const bare = etfStripRow(
+      snapshot({ estimate: post, preMarket: { ...preMarket, prevClose: null } }),
+      morning,
+    )!;
+    expect(bare).toMatchObject({ pre: true, change: null, changePct: null });
+    // A newer price from the estimate wins (the session has started).
+    const live = {
+      ...est,
+      etfTrade: { price: 745, at: '2026-12-03T14:31:00.000Z' },
+      fetchedAt: '2026-12-03T14:31:01.000Z',
+      etfAt: '2026-12-03T14:31:00.000Z',
+    };
+    const open = etfStripRow(
+      snapshot({ estimate: live, preMarket }),
+      new Date('2026-12-03T14:31:05Z'),
+    )!;
+    expect(open.pre).toBeUndefined();
+    expect(open.last).toBe(745);
+    // Yesterday morning's read is not shown today.
+    expect(
+      etfStripRow(snapshot({ estimate: post, preMarket }), new Date('2026-12-04T09:30:00Z'))!.pre,
+    ).toBeUndefined();
+    // Only the pre-market read: still a row.
+    expect(etfStripRow(snapshot({ preMarket }), morning)).toMatchObject({ pre: true });
+  });
+
+  it('knows the pre-market: 4:00 to the open on a trading day (N942)', () => {
+    expect(inPreMarket(new Date('2026-12-03T08:59:59Z'))).toBe(false);
+    expect(inPreMarket(new Date('2026-12-03T09:00:00Z'))).toBe(true);
+    expect(inPreMarket(new Date('2026-12-03T14:29:59Z'))).toBe(true);
+    expect(inPreMarket(new Date('2026-12-03T14:30:00Z'))).toBe(false);
+    expect(inPreMarket(new Date('2026-12-05T14:00:00Z'))).toBe(false); // Saturday
   });
 });

@@ -9,6 +9,7 @@ import {
   INDEX_ESTIMATE_PROXIES,
   type IndexEstimateBase,
   afterHoursEnd,
+  inPreMarket,
   lastClosedSession,
   nyDate,
   regularSession,
@@ -94,7 +95,9 @@ export async function runIndexPass(o: IndexJobOptions, state: IndexJobState): Pr
   const inSession = !!session && t >= Date.parse(session.open) && t <= Date.parse(session.close);
   // After the close, until 20:00 (N935): only while an estimated index's file lacks today.
   const afterHours = !!session && t > Date.parse(session.close) && t <= afterHoursEnd(today);
-  if (!dailyDue && !(o.etfs && (inSession || afterHours))) return;
+  // From 4:00 to the open (N942): the ETFs' pre-market trades for their own rows.
+  const preMarket = inPreMarket(now);
+  if (!dailyDue && !(o.etfs && (inSession || afterHours || preMarket))) return;
 
   const stored = new Map((await loadIndexSnapshots(o.db)).map((r) => [r.symbol, r.snapshot]));
   const errors: string[] = [];
@@ -132,6 +135,7 @@ export async function runIndexPass(o: IndexJobOptions, state: IndexJobState): Pr
   const estimatesDue = !!o.etfs && (inSession || (afterHours && officialMissing));
   if (estimatesDue && o.etfs)
     await estimatePass(o.etfs, snaps, state, now, today, dailyDue, errors);
+  if (preMarket && o.etfs) await preMarketPass(o.etfs, snaps, now, closedDay, errors);
   for (const [symbol, snap] of snaps) await saveIndexSnapshot(o.db, symbol, snap, now);
   if (dailyDue) state.dailyAt = t;
   await setScanState(o.db, 'index_quotes', {
@@ -203,6 +207,48 @@ async function estimatePass(
     const msg = shortError(e);
     for (const [s] of pairs) (snaps.get(s) as IndexSnapshot).estimateError = msg;
     errors.push(`estimates: ${msg}`);
+  }
+}
+
+/**
+ * Before the open (N942, Yong 2026-12-29): SPY's and QQQ's latest pre-market trade, kept
+ * on the index's row apart from its estimate (the official index is not calculated before
+ * the open, and the evening's after-hours estimate still stands in until its close
+ * arrives). The change is from the last regular close: Alpaca's daily bar when it is that
+ * session's, else the one the evening's estimate stored.
+ */
+async function preMarketPass(
+  etfs: EtfPrices,
+  snaps: Map<string, IndexSnapshot>,
+  now: Date,
+  closedDay: string | undefined,
+  errors: string[],
+): Promise<void> {
+  const pairs = [...snaps.keys()]
+    .filter((s) => INDEX_ESTIMATE_PROXIES[s])
+    .map((s) => [s, INDEX_ESTIMATE_PROXIES[s] as string] as const);
+  if (pairs.length === 0) return;
+  try {
+    const prices = await etfs.latest(pairs.map(([, e]) => e));
+    for (const [s, etf] of pairs) {
+      const snap = snaps.get(s) as IndexSnapshot;
+      const read = prices.get(etf);
+      const price = read ? etfPrice(read.trade, read.quote) : null;
+      if (!price) continue;
+      const closes = [read?.dayClose, snap.estimate?.etfDayClose];
+      const close = closes.find((c) => !!c && c.date === closedDay && c.close > 0);
+      snap.preMarket = {
+        etf,
+        price: read?.trade && read.trade.price > 0 ? read.trade.price : price.price,
+        at: new Date(
+          read?.trade && read.trade.price > 0 ? read.trade.time : price.time,
+        ).toISOString(),
+        prevClose: close ? close.close : null,
+        fetchedAt: now.toISOString(),
+      };
+    }
+  } catch (e) {
+    errors.push(`pre-market: ${shortError(e)}`);
   }
 }
 
