@@ -1,7 +1,13 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { addDays, isRequestableOptionSymbol, nyDate } from '@tm/domain';
+import {
+  addDays,
+  isRequestableOptionSymbol,
+  lastClosedDay,
+  nextTradingDay,
+  nyDate,
+} from '@tm/domain';
 import type { MarketDataVendor, OptionsVendor, VendorOptionBar } from './vendor';
 
 /**
@@ -103,6 +109,8 @@ export interface MinuteDownloadResult {
   skipped: number;
   requests: number;
   bars: number;
+  /** True when the run stopped at `stopAt` before every batch was there. */
+  stopped: boolean;
 }
 
 /**
@@ -113,7 +121,14 @@ export interface MinuteDownloadResult {
 export async function downloadOptionMinutes(
   vendor: MarketDataVendor & OptionsVendor,
   underlyings: readonly string[],
-  input: { dir: string; to: string; scope: MinuteScope; stopAt?: number },
+  input: {
+    dir: string;
+    /** N940: only days from this one (a nightly update); absent = from Alpaca's first. */
+    from?: string;
+    to: string;
+    scope: MinuteScope;
+    stopAt?: number;
+  },
   log: (line: string) => void = () => {},
   now: () => number = Date.now,
 ): Promise<MinuteDownloadResult> {
@@ -124,6 +139,7 @@ export async function downloadOptionMinutes(
     skipped: 0,
     requests: 0,
     bars: 0,
+    stopped: false,
   };
   for (const underlying of underlyings) {
     const plan = await planFor(vendor, underlying, input, total);
@@ -132,6 +148,7 @@ export async function downloadOptionMinutes(
     for (const b of plan) {
       if (input.stopAt !== undefined && now() >= input.stopAt) {
         log('Stopping at the set time; run again to resume.');
+        total.stopped = true;
         return total;
       }
       total.contracts += b.symbols.length;
@@ -176,17 +193,20 @@ export async function downloadOptionMinutes(
 async function planFor(
   vendor: MarketDataVendor & OptionsVendor,
   underlying: string,
-  input: { dir: string; to: string; scope: MinuteScope },
+  input: { dir: string; from?: string; to: string; scope: MinuteScope },
   total: MinuteDownloadResult,
 ): Promise<MinuteBatch[]> {
+  const from = input.from ?? OPTION_MINUTES_FROM;
   const path = join(input.dir, underlying, 'plan.json');
   try {
     const saved = JSON.parse(await readFile(path, 'utf8')) as {
+      from?: string;
       to: string;
       scope: MinuteScope;
       batches: MinuteBatch[];
     };
     if (
+      (saved.from ?? OPTION_MINUTES_FROM) === from &&
       saved.to === input.to &&
       saved.scope.strikeBandPct === input.scope.strikeBandPct &&
       saved.scope.maxDays === input.scope.maxDays
@@ -195,7 +215,7 @@ async function planFor(
   } catch {
     // No plan yet.
   }
-  const daily = await vendor.dailyBars([underlying], OPTION_MINUTES_FROM, input.to, 'raw');
+  const daily = await vendor.dailyBars([underlying], from, input.to, 'raw');
   total.requests += daily.requests;
   const closes = (daily.data.get(underlying) ?? [])
     .map((b) => ({ day: nyDate(new Date(Date.parse(b.t) + 12 * 3_600_000)), c: b.c }))
@@ -206,7 +226,7 @@ async function planFor(
       underlying,
       {
         status,
-        expirationGte: OPTION_MINUTES_FROM,
+        expirationGte: from,
         expirationLte: addDays(input.to, input.scope.maxDays),
       },
       async (page) => {
@@ -222,7 +242,7 @@ async function planFor(
     to: b.to > input.to ? input.to : b.to,
   }));
   await mkdir(join(input.dir, underlying), { recursive: true });
-  await writeFile(path, JSON.stringify({ to: input.to, scope: input.scope, batches }));
+  await writeFile(path, JSON.stringify({ from, to: input.to, scope: input.scope, batches }));
   return batches;
 }
 
@@ -233,4 +253,107 @@ async function exists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * N940 (Yong 2026-12-29, "Yes" to loading option prices every night): the days a nightly update
+ * downloads after the last ones held, `lastTo`, through the last session closed an hour before
+ * `now` (so its bars have settled). Undefined when there is no new session.
+ */
+export function nextMinuteRange(
+  lastTo: string,
+  now: number,
+): { from: string; to: string } | undefined {
+  const from = nextTradingDay(lastTo);
+  const to = lastClosedDay(now - 3_600_000);
+  return from <= to ? { from, to } : undefined;
+}
+
+/** Where nightly updates go: `<dir>/updates/<from>_<to>/`, and the last day downloaded. */
+export const updatesDir = (dir: string) => join(dir, 'updates');
+const lastFile = (dir: string) => join(updatesDir(dir), 'last.json');
+/** A range begun and not finished: the next run finishes it before taking newer days. */
+const pendingFile = (dir: string) => join(updatesDir(dir), 'pending.json');
+
+/**
+ * The underlyings of the full download (their `plan.json`), its scope, and the last day held:
+ * the last nightly update's, else the full download's.
+ */
+export async function minuteHoldings(
+  dir: string,
+): Promise<{ underlyings: string[]; scope: MinuteScope; lastTo: string } | undefined> {
+  const underlyings: string[] = [];
+  let scope: MinuteScope | undefined;
+  let lastTo: string | undefined;
+  for (const d of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    if (!d.isDirectory() || d.name === 'updates' || d.name === 'trial') continue;
+    try {
+      const plan = JSON.parse(await readFile(join(dir, d.name, 'plan.json'), 'utf8')) as {
+        to: string;
+        scope: MinuteScope;
+      };
+      underlyings.push(d.name);
+      scope ??= plan.scope;
+      if (!lastTo || plan.to < lastTo) lastTo = plan.to;
+    } catch {
+      // Not an underlying's folder.
+    }
+  }
+  if (!scope || !lastTo) return undefined;
+  try {
+    const last = JSON.parse(await readFile(lastFile(dir), 'utf8')) as { to: string };
+    if (last.to > lastTo) lastTo = last.to;
+  } catch {
+    // No nightly update yet.
+  }
+  return { underlyings: underlyings.sort(), scope, lastTo };
+}
+
+/**
+ * N940: one night's download of new 1-minute option bars for the full download's underlyings and
+ * scope, into `<dir>/updates/<from>_<to>/`. A run stopped at `stopAt` is finished by the next one
+ * (same range and folder, its files skipped; `pending.json`) before any newer day; the last day is
+ * recorded only once every batch is there.
+ */
+export async function downloadNewOptionMinutes(
+  vendor: MarketDataVendor & OptionsVendor,
+  dir: string,
+  input: { now: number; stopAt?: number },
+  log: (line: string) => void = () => {},
+): Promise<(MinuteDownloadResult & { from: string; to: string }) | undefined> {
+  const held = await minuteHoldings(dir);
+  if (!held) {
+    log('Option minutes: no full download to extend.');
+    return undefined;
+  }
+  // A stopped run's range is finished first, in the same folder (its whole batch files are
+  // skipped), so no two folders ever hold the same bars: the minute table's key is (contract, ts)
+  // and the load copies whole files.
+  const pending = await readFile(pendingFile(dir), 'utf8')
+    .then((t) => JSON.parse(t) as { from: string; to: string })
+    .catch(() => undefined);
+  const range = pending ?? nextMinuteRange(held.lastTo, input.now);
+  if (!range) {
+    log(`Option minutes: nothing new after ${held.lastTo}.`);
+    return undefined;
+  }
+  if (pending) log(`Option minutes: finishing ${range.from} to ${range.to} first.`);
+  await mkdir(updatesDir(dir), { recursive: true });
+  await writeFile(pendingFile(dir), JSON.stringify(range));
+  const r = await downloadOptionMinutes(
+    vendor,
+    held.underlyings,
+    {
+      dir: join(updatesDir(dir), `${range.from}_${range.to}`),
+      ...range,
+      scope: held.scope,
+      ...(input.stopAt !== undefined ? { stopAt: input.stopAt } : {}),
+    },
+    log,
+  );
+  if (!r.stopped) {
+    await writeFile(lastFile(dir), JSON.stringify({ to: range.to }));
+    await rm(pendingFile(dir), { force: true });
+  }
+  return { ...r, ...range };
 }

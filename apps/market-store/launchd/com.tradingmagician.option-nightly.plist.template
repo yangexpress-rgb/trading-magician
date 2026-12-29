@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The market store's nightly option load (N940). install.sh (TM_AGENT=option-nightly)
+  fills in the @@…@@ fields. At 17:15 on weekdays, `nightly-options` downloads the
+  new 1-minute option bars after the last day held and loads them and the day's
+  recorded quotes into the store under its run lock, stopping by 20:45 New York
+  (before the 21:00 outlook window and the 22:00 update). Logs go to the store's
+  own folder.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.tradingmagician.option-nightly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@@NODE@@</string>
+    <string>@@CHECKOUT@@/apps/market-store/node_modules/tsx/dist/cli.mjs</string>
+    <string>@@CHECKOUT@@/apps/market-store/src/cli.ts</string>
+    <string>nightly-options</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@@CHECKOUT@@/apps/market-store</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@@NODE_DIR@@:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>15</integer></dict>
+  </array>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Standard</string>
+  <key>StandardOutPath</key>
+  <string>@@LOG_DIR@@/option-nightly.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>@@LOG_DIR@@/option-nightly.err.log</string>
+</dict>
+</plist>

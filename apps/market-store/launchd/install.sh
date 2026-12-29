@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the market store's nightly LaunchAgent for this macOS user (ADR 0223), or with
-# TM_AGENT=option-quotes the option quote recorder (N927; ticks every 5 minutes, files only).
+# TM_AGENT=option-quotes the option quote recorder (N927; ticks every 5 minutes, files only), or
+# with TM_AGENT=option-nightly the nightly option load (N940; 17:15 New York on weekdays).
 # Run by the owner on the Mac Studio from the store's own checkout, after
 # `init`, `migrate`, the Keychain items and `check-key`:
 #
@@ -15,7 +16,7 @@ set -euo pipefail
 
 label="com.tradingmagician.${TM_AGENT:-market-store}"
 case "$label" in
-  com.tradingmagician.market-store | com.tradingmagician.option-quotes) ;;
+  com.tradingmagician.market-store | com.tradingmagician.option-quotes | com.tradingmagician.option-nightly) ;;
   *) echo "Unknown agent $label." >&2; exit 1 ;;
 esac
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -69,6 +70,8 @@ launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$agent"
 if [ "$label" = "com.tradingmagician.option-quotes" ]; then
   echo "Installed $label: it records option quotes every 5 minutes while the market is open."
+elif [ "$label" = "com.tradingmagician.option-nightly" ]; then
+  echo "Installed $label: at 17:15 on weekdays it loads the day's new option bars and quotes into the store."
 else
   echo "Installed $label: it ticks every 30 minutes and updates once a night from 22:00 New York."
 fi

@@ -933,3 +933,12 @@ Yong chose on 2026-12-28: an options process back test on the Studio runs **intr
 - Delta exits, the pin check and rolls stay on the daily timing.
 - A contract with no 1-minute bars (outside the downloaded band or names) keeps daily checks; the run's warnings count them.
 - Recorded quotes (from 2026-12-28) are not used for fills yet.
+
+## Nightly option load (N940)
+
+Yong said yes on 2026-12-29 to loading both option feeds every night. The LaunchAgent `com.tradingmagician.option-nightly` (`TM_AGENT=option-nightly launchd/install.sh`; `--remove` takes it away) runs `nightly-options` at 17:15 on weekdays:
+
+1. New 1-minute option bars: the sessions after the last day held (the full download's `plan.json`, then `option-minutes/updates/last.json`) through the last session closed an hour before, for the full download's underlyings and scope (strikes within 10%, expiries within 60 days), into `option-minutes/updates/<from>_<to>/`. Requests go through the options cap (200 a minute) and the outlook windows' guard. A run stopped at 20:45 is finished by the next one in the same folder (`updates/pending.json`) before any newer day, so no two folders hold the same bars; the last day is recorded only once every batch is there.
+2. `load-option-files --kind both` for what is not yet loaded: those files and the day's recorded quote files, one store version under the run lock, stopping by 20:45.
+
+It runs only from 16:51 to 20:45 New York the same day: a start outside that (launchd starts a missed job when the Mac wakes) does nothing, so it never holds the run lock through the 22:00 update or the morning run. With no new files it opens no store version. `--force` runs it by hand at another time (past the stop time without a stop). The 09:10 and 15:50 outlook runs tolerate a running option-files load only once the companion holds PR 908.
