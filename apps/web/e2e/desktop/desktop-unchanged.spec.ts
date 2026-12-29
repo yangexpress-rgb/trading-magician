@@ -247,10 +247,8 @@ test('main pages look as they did before the phone work, at 1280 px', async ({ p
       ],
     };
     await expect.soft(page, `${p.name} at 1280 px`).toHaveScreenshot(`${p.name}.png`, shot);
-    if (process.env.TM_PRINT_SCREENSHOTS === '1') {
+    if (process.env.TM_PRINT_SCREENSHOTS === '1')
       printScreenshot(p.name, await page.screenshot(shot));
-      printScreenshot(`${p.name}-roles`, Buffer.from(await roleTree(page)));
-    }
     expect.soft(await roleTree(page), `${p.name} role tree`).toMatchSnapshot(`${p.name}.roles.txt`);
   }
 });
