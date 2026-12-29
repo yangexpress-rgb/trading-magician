@@ -92,8 +92,20 @@ export function intradaySchema(bar: Pick<IntradayBar, 'period'>): string[] {
      built_at timestamptz NOT NULL DEFAULT now(),
      PRIMARY KEY (instrument_id, year)
    )`,
+    // The print of the year's daily bars the stock-year was scaled by (nightly refresh, N938).
+    `ALTER TABLE ${t('bar_state')} ADD COLUMN IF NOT EXISTS factors text`,
   ];
 }
+
+/**
+ * A print of one stock-year's daily bars in lab.bar (N938): any change to a day's close, volume
+ * or their as-traded values (a correction, a dividend re-adjustment, a new day) changes it, so
+ * the nightly refresh lays out again just the stock-years whose daily bars moved. Read in SQL
+ * the same way when a stock-year is built and when the refresh compares.
+ */
+export const DAILY_PRINT = `md5(string_agg(
+  day::text || ':' || close::text || ':' || coalesce(close_raw::text, '') || ':' ||
+  volume::text || ':' || coalesce(volume_raw::text, ''), ',' order by day))`;
 
 /** The hourly tables (N912). */
 export const LAB_HOURLY_SCHEMA = intradaySchema({ period: '1h' });
@@ -406,6 +418,8 @@ export interface HourlyBuildOptions {
   concurrency?: number;
   /** Lay out again what a state row already says is built. */
   again?: boolean;
+  /** Only these stock-years (`instrument id:year`), built or not: the nightly refresh (N938). */
+  only?: ReadonlySet<string>;
   /** The bar size (default hourly). */
   bar?: IntradayBar;
   log?: (line: string) => void;
@@ -448,7 +462,7 @@ export async function buildHourly(
   const version = await store.version();
   const storeVersion = version?.version ?? null;
   const done = new Set(
-    options.again
+    options.again || options.only
       ? []
       : (
           await sql<{ k: string }[]>`
@@ -462,6 +476,7 @@ export async function buildHourly(
     const chosen = bar.period === '1m' ? await minuteUniverse(sql, year) : null;
     for (const t of all) {
       if (done.has(`${t.id}:${year}`)) continue;
+      if (options.only && !options.only.has(`${t.id}:${year}`)) continue;
       if (!chosen) jobs.push({ t, year });
       else if (chosen.has(t.id)) {
         const from = chosen.get(t.id) as string;
@@ -587,13 +602,18 @@ async function buildOne(
       }));
       await tx`insert into ${tx.unsafe(intradayTable(bar, 'bar'))} ${tx(part)}`;
     }
+    const [print] = await tx<{ p: string | null }[]>`
+      select ${tx.unsafe(DAILY_PRINT)} as p from lab.bar
+       where instrument_id = ${t.id}::uuid and bar_size = '1d'
+         and day between ${`${year}-01-01`}::date and ${`${year}-12-31`}::date`;
     await tx`
       insert into ${tx.unsafe(intradayTable(bar, 'bar_state'))}
-        (instrument_id, year, store_version, days, bars, note)
-      values (${t.id}::uuid, ${year}, ${storeVersion}, ${days}, ${rows.length}, null)
+        (instrument_id, year, store_version, days, bars, note, factors)
+      values (${t.id}::uuid, ${year}, ${storeVersion}, ${days}, ${rows.length}, null,
+              ${print?.p ?? null})
       on conflict (instrument_id, year) do update
          set store_version = excluded.store_version, days = excluded.days,
-             bars = excluded.bars, note = null, built_at = now()`;
+             bars = excluded.bars, note = null, factors = excluded.factors, built_at = now()`;
   });
   return rows.length;
 }
@@ -751,7 +771,16 @@ export async function loadHourly(
   sql: postgres.Sql,
   id: string,
   bar: Pick<IntradayBar, 'period'> = HOURLY_BARS,
+  /** From this day, with `lookback` bars before it (the nightly refresh, N938); default all. */
+  since?: { day: string; lookback: number },
 ): Promise<HourlySeries> {
+  const B = sql.unsafe(intradayTable(bar, 'bar'));
+  const from = since
+    ? sql`and ts >= coalesce((
+        select min(ts) from (
+          select ts from ${B} where instrument_id = ${id}::uuid and day < ${since.day}::date
+           order by ts desc limit ${since.lookback}) as back), ${since.day}::date::timestamptz)`
+    : sql``;
   const rows = await sql<
     {
       ts: string;
@@ -768,7 +797,7 @@ export async function loadHourly(
   >`
     select ${sql.unsafe(TS_TEXT)} as ts, day::text as day, slot, open, high, low, close, volume,
            close_raw, volume_raw
-      from ${sql.unsafe(intradayTable(bar, 'bar'))} where instrument_id = ${id}::uuid order by ts`;
+      from ${B} where instrument_id = ${id}::uuid ${from} order by ts`;
   const f = (pick: (r: (typeof rows)[number]) => number) => Float64Array.from(rows, pick);
   return {
     ts: rows.map((r) => r.ts),
@@ -841,12 +870,35 @@ export interface HourlyDerivedResult {
  * day's members and the market context. Whole tables, stock by stock and year by year; the old
  * rows of a stock are replaced in one transaction.
  */
+/**
+ * Bars read before a refreshed day. The longest window is 252 bars, but Wilder's smoothing in
+ * the RSI remembers every bar before it: after 1,500 bars what is left of them is far below what
+ * a float32 row keeps, so the refreshed rows equal a full rebuild's.
+ */
+export const FEATURE_LOOKBACK = 1_500;
+
+/** The earliest of the days, null if any is null (all days), `none` when there are none (pure). */
+export function earliestDay(days: readonly (string | null)[], none: string): string | null {
+  if (days.length === 0) return none;
+  let out = none;
+  for (const d of days) {
+    if (d === null) return null;
+    if (d < out) out = d;
+  }
+  return out;
+}
+
 export async function buildHourlyDerived(
   sql: postgres.Sql,
   options: {
     symbols?: readonly string[];
     bar?: IntradayBar;
     log?: (line: string) => void;
+    /**
+     * The nightly refresh (N938): only these stocks, each from its day (null: all its days),
+     * then the ranks and the market context from the earliest of those days on.
+     */
+    since?: ReadonlyMap<string, string | null>;
   } = {},
 ): Promise<HourlyDerivedResult> {
   const log = options.log ?? (() => undefined);
@@ -861,7 +913,14 @@ export async function buildHourlyDerived(
         select distinct instrument_id::text as id from ${T('bar_state')} where bars > 0`
     ).map((r) => r.id),
   );
-  const stocks = all.filter((t) => held.has(t.id) && (!wanted || wanted.has(t.symbol)));
+  const since = options.since ?? null;
+  const stocks = all.filter(
+    (t) => held.has(t.id) && (!wanted || wanted.has(t.symbol)) && (!since || since.has(t.id)),
+  );
+  // The first day whose ranks and market context change: null for all of them, NOTHING when
+  // a refresh changed no stock.
+  const NOTHING = '9999-12-31';
+  const firstDay: string | null = since ? earliestDay([...since.values()], NOTHING) : null;
   const dailyOwn = labColumns().filter((c) => c.kind === 'own').length;
   const result: HourlyDerivedResult = {
     instruments: 0,
@@ -871,8 +930,17 @@ export async function buildHourlyDerived(
   };
 
   for (const t of stocks) {
-    const s = await loadHourly(sql, t.id, bar);
+    const day = since?.get(t.id) ?? null;
+    const s = await loadHourly(
+      sql,
+      t.id,
+      bar,
+      day ? { day, lookback: FEATURE_LOOKBACK } : undefined,
+    );
     if (s.ts.length === 0) continue;
+    // Rows before the day are only the look-back: written already.
+    let start = 0;
+    if (day) while (start < s.days.length && (s.days[start] as string) < day) start++;
     const daily = await sql<{ day: string; v: (number | null)[] }[]>`
       select day::text as day, v from lab.feature
        where instrument_id = ${t.id}::uuid and bar_size = '1d' and version = ${LAB_LIBRARY_VERSION}
@@ -882,8 +950,9 @@ export async function buildHourlyDerived(
       v: daily.map((d) => d.v.slice(0, dailyOwn)),
     });
     await sql.begin(async (tx) => {
-      await tx`delete from ${tx.unsafe(intradayTable(bar, 'feature'))} where instrument_id = ${t.id}::uuid and version = ${LAB_LIBRARY_VERSION}`;
-      for (let i = 0; i < s.ts.length; i += 2_000) {
+      await tx`delete from ${tx.unsafe(intradayTable(bar, 'feature'))} where instrument_id = ${t.id}::uuid and version = ${LAB_LIBRARY_VERSION}
+                 ${day ? tx`and day >= ${day}::date` : tx``}`;
+      for (let i = start; i < s.ts.length; i += 2_000) {
         const end = Math.min(s.ts.length, i + 2_000);
         const ts: string[] = [];
         const days: string[] = [];
@@ -901,11 +970,11 @@ export async function buildHourlyDerived(
       }
     });
     result.instruments++;
-    result.featureRows += s.ts.length;
+    result.featureRows += s.ts.length - start;
     if (result.instruments % 50 === 0)
       log(`lab ${bar.words} features: ${result.instruments} of ${stocks.length} stocks`);
   }
-  if (wanted) return result;
+  if (wanted || firstDay === NOTHING) return result;
 
   // Ranks over each hour's members, a year at a time.
   const ownKeys = columns.filter((c) => c.kind === 'own').map((c) => c.key);
@@ -921,12 +990,21 @@ export async function buildHourlyDerived(
   }
   const memberOn = (id: string, d: string) =>
     (spans.get(id) ?? []).some((x) => x.from <= d && (x.to === null || d < x.to));
-  await sql`delete from ${T('feature_rank')} where version = ${LAB_LIBRARY_VERSION}`;
   const [range] = await sql<{ a: string | null; b: string | null }[]>`
     select min(day)::text as a, max(day)::text as b
       from ${T('feature')} where version = ${LAB_LIBRARY_VERSION}`;
-  // A month at a time: a year of 5-minute rows would not fit in memory.
-  for (const [from, to] of months(range?.a ?? null, range?.b ?? null)) {
+  // A month at a time: a year of 5-minute rows would not fit in memory. A refresh ranks again
+  // only the months from its first changed day on.
+  const rankMonths = months(range?.a ?? null, range?.b ?? null).filter(
+    ([, to]) => firstDay === null || to >= firstDay,
+  );
+  const rankFrom = rankMonths[0]?.[0] ?? null;
+  if (firstDay === null)
+    await sql`delete from ${T('feature_rank')} where version = ${LAB_LIBRARY_VERSION}`;
+  else if (rankFrom)
+    await sql`delete from ${T('feature_rank')} where version = ${LAB_LIBRARY_VERSION}
+                and ts >= ${rankFrom}::date::timestamptz`;
+  for (const [from, to] of rankMonths) {
     const rows = await sql<{ id: string; ts: string; day: string; v: Uint8Array }[]>`
       select instrument_id::text as id, ${sql.unsafe(TS_TEXT)} as ts, day::text as day, v
         from ${T('feature')}
@@ -992,8 +1070,13 @@ export async function buildHourlyDerived(
         : new Float64Array(spyHours.ts.length).fill(NaN),
     );
   }
-  await sql`delete from ${T('market')} where version = ${LAB_LIBRARY_VERSION}`;
-  for (let i = 0; i < spyHours.ts.length; i += 5_000) {
+  await sql`delete from ${T('market')} where version = ${LAB_LIBRARY_VERSION}
+              ${firstDay ? sql`and ts >= ${firstDay}::date::timestamptz` : sql``}`;
+  let marketStart = 0;
+  if (firstDay)
+    while (marketStart < spyHours.days.length && (spyHours.days[marketStart] as string) < firstDay)
+      marketStart++;
+  for (let i = marketStart; i < spyHours.ts.length; i += 5_000) {
     const end = Math.min(spyHours.ts.length, i + 5_000);
     const ts = spyHours.ts.slice(i, end);
     const vs = ts.map((_, k) => packRow(marketCols.map((c) => c[i + k] as number)));
@@ -1002,6 +1085,6 @@ export async function buildHourlyDerived(
       select ${LAB_LIBRARY_VERSION}, ts, v from unnest(
         ${ts as string[]}::text[]::timestamptz[], ${vs}::text[]::bytea[]) as x(ts, v)`;
   }
-  result.marketHours = spyHours.ts.length;
+  result.marketHours = spyHours.ts.length - marketStart;
   return result;
 }

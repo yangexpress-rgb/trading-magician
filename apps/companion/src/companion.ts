@@ -32,6 +32,12 @@ import {
 } from './backtest-runner';
 import { forkExecutor } from './backtest-child';
 import { barStoreModule, loadBarStore } from './backtest-store';
+import { claimBlocked } from './backtest-windows';
+import { INTRADAY_BARS } from './lab-hourly';
+import { intradayRefresher } from './lab-intraday-refresh';
+
+/** How often the nightly intraday refresh looks whether it is owed (N938). */
+const INTRADAY_REFRESH_EVERY_MS = 15 * 60_000;
 import { companionCommit } from './commit';
 import type { SetupReport } from '@tm/domain';
 import { buildSetupReport, resultLine, setupJobId, setupTracker } from './setup-report';
@@ -81,6 +87,8 @@ export function companionJobs(
   labCopy?: LabCopyJob,
   /** N909: Patterns › Setup's report, sent with each hello; tests leave it out. */
   setupReport?: () => Promise<SetupReport>,
+  /** N938: the nightly refresh of the hourly, 5-minute and 1-minute tables; tests leave it out. */
+  intradayRefresh?: () => Promise<Record<string, unknown>>,
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -233,6 +241,17 @@ export function companionJobs(
         }
       },
     },
+    ...(intradayRefresh
+      ? [
+          {
+            // N938: after each night's copy of the daily bars, the intraday tables catch up,
+            // in the background.
+            name: 'lab-intraday',
+            everyMs: INTRADAY_REFRESH_EVERY_MS,
+            run: intradayRefresh,
+          },
+        ]
+      : []),
     {
       // Pattern Lab discovery runs (N744, ADR 0208): ask for queued runs, start one in
       // the background, hand on cancels. The run itself never holds up the other jobs.
@@ -554,6 +573,13 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                   backtestSlots: backtests ? backtestSlots(options.config.backtestSlots) : null,
                   backupDir,
                 }),
+          openStore && labCopy
+            ? intradayRefresher(store.sql, INTRADAY_BARS, {
+                openStore,
+                blocked: claimBlocked,
+                log: options.log,
+              })
+            : undefined,
         ),
         options.signal,
         { ...options.hooks, log: options.log, ...trackedHooks(store.sql) },

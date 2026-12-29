@@ -1,0 +1,25 @@
+# ADR 0235: The hourly, 5-minute and 1-minute discovery tables catch up each night
+
+- **Status:** accepted (2026-12-28; the owner asked at 20:20 New York: "can you make the daily pick up job to cover all these bars as well?")
+- **Date:** 2026-12-28
+- **Design refs:** N938; design doc §16.9. Builds on ADR 0230, ADR 0231 and ADR 0232.
+
+## Context
+
+Pattern Lab's daily bars catch up after each night's store update: the companion copies the store's daily bars into lab.bar and works out the daily features. The hourly, 5-minute and 1-minute tables were built in one go from the command line, so they stopped at the day they were built. Their bars are scaled by lab.bar's daily factors, so a corrected close or a dividend that re-adjusts a stock's history also leaves them behind.
+
+## Decision
+
+1. **A companion job, `lab-intraday`.** Every 15 minutes it looks whether a bar size is owed a refresh: a copy into lab.bar (lab.bar_copy) newer than its last finished refresh, once the daily features are in for the newest daily bar. It starts only between 22:00 and 05:00 New York and never near an outlook window, and it runs in the background, one bar size after another (1h, 5m, 1m), so the hello and discovery runs never wait on it. `tm-companion lab-hourly refresh [--bar …]` does the same by hand.
+2. **Which stock-years are laid out again.** This year's, every night, so the new session comes in and a new member gets its year. An older stock-year only when the print of its daily bars changed since it was built: each stock-year's state row now keeps an md5 of its year's daily closes and volumes (as adjusted and as traded). A stock-year built before prints were kept takes the current print as its own, unless a copy replaced one of its daily bars after it was built (lab.bar_prior), in which case it is laid out again.
+3. **Features from the first day that can have changed.** Per stock: from the first day of its earliest changed year, or from the last day already written for this year's new session. The stock's bars are read from 1,500 bars before that day, enough for the longest window (252 bars) and for Wilder's smoothing in the RSI to be gone below float32, so the rows equal a full rebuild's (a test checks it). Then the ranks, a month at a time, and the market context, from the earliest such day on.
+4. **Cut off by a restart.** The stocks still owed features are kept in lab.intraday_refresh and done by the next pass; the copy counts as done only once they are written.
+
+## Costs
+
+Most nights: this year's stock-years (about 3 minutes hourly, 12 minutes 5-minute, 6 minutes 1-minute) and the features and ranks of the newest days. A night with dividends lays out every year of those few stocks again and ranks every month again, about an hour more for 5-minute bars.
+
+## Not yet
+
+- A stock that would enter or leave a year's 100 most traded after a correction keeps its 1-minute year as chosen.
+- Labels are worked out by each run, so nothing changes there.

@@ -2032,9 +2032,9 @@ async function labBarsMembers(args: string[], home: string): Promise<number> {
  */
 async function labHourly(args: string[], home: string): Promise<number> {
   const what = args[0] ?? '';
-  if (what !== 'build' && what !== 'status' && what !== 'features') {
+  if (what !== 'build' && what !== 'status' && what !== 'features' && what !== 'refresh') {
     err(
-      'Usage: tm-companion lab-hourly build [--bar 1h|5m|1m] [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly features [--bar 1h|5m|1m] [--symbols A,B]\n       tm-companion lab-hourly status [--bar 1h|5m|1m]',
+      'Usage: tm-companion lab-hourly build [--bar 1h|5m|1m] [--from YEAR] [--to YEAR] [--symbols A,B] [--concurrency N] [--again]\n       tm-companion lab-hourly features [--bar 1h|5m|1m] [--symbols A,B]\n       tm-companion lab-hourly refresh [--bar 1h|5m|1m] [--concurrency N]   (all three when no --bar)\n       tm-companion lab-hourly status [--bar 1h|5m|1m]',
     );
     return 2;
   }
@@ -2084,6 +2084,24 @@ async function labHourly(args: string[], home: string): Promise<number> {
     }
     const bars = await (await loadBarStore(path))();
     try {
+      if (what === 'refresh') {
+        // N938: what the companion does each night, by hand.
+        const { refreshIntraday } = await import('./lab-intraday-refresh');
+        const concurrency = flag(args, 'concurrency');
+        const periods: readonly ('1h' | '5m' | '1m')[] = flag(args, 'bar')
+          ? [barName]
+          : ['1h', '5m', '1m'];
+        let failed = 0;
+        for (const p of periods) {
+          const result = await refreshIntraday(store.sql, bars, INTRADAY_BARS[p], {
+            ...(concurrency ? { concurrency: Number(concurrency) } : {}),
+            log: out,
+          });
+          failed += result.current.failed.length + (result.older?.failed.length ?? 0);
+          out(JSON.stringify(result));
+        }
+        return failed > 0 ? 1 : 0;
+      }
       const from = flag(args, 'from');
       const to = flag(args, 'to');
       const symbols = flag(args, 'symbols');
