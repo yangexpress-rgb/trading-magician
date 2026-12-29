@@ -92,8 +92,9 @@ describe('back tests on the Mac Studio (N817)', () => {
     const h = harness();
     for (const at of [
       ny('2026-12-22', '08:25'),
-      ny('2026-12-22', '16:00'),
-      ny('2026-12-24', '12:30'),
+      ny('2026-12-22', '15:50'),
+      ny('2026-12-22', '16:30'),
+      ny('2026-12-24', '12:50'),
     ]) {
       h.setNow(at);
       expect(await h.runner.pass()).toMatchObject({ waiting: expect.any(String) });
@@ -102,6 +103,42 @@ describe('back tests on the Mac Studio (N817)', () => {
     // A half day's 15:30 is clear, and so is every evening.
     h.setNow(ny('2026-12-24', '15:30'));
     expect(await h.runner.pass()).toEqual({ claimed: ['run-1'], running: ['run-1'] });
+  });
+
+  it('asks for short back tests only near the afternoon runs (N947)', async () => {
+    const h = harness({ slots: 1 }, 1);
+    h.setNow(ny('2026-12-22', '16:10'));
+    expect(await h.runner.pass()).toEqual({
+      claimed: ['run-1'],
+      running: ['run-1'],
+      shortOnly: true,
+    });
+    expect(h.cloud.ask).toHaveBeenCalledWith('backtest_claim', {
+      commit: '41fcca70deadbeef',
+      store: { version: '12', dataThrough: '2026-12-21' },
+      shortOnly: true,
+    });
+    h.run.resolve({ ok: false, message: 'x' });
+    await h.runner.settle();
+    // After 16:51 a claim asks for any run again.
+    h.setNow(ny('2026-12-22', '16:51'));
+    await h.runner.pass();
+    expect(h.cloud.ask).toHaveBeenLastCalledWith('backtest_claim', {
+      commit: '41fcca70deadbeef',
+      store: { version: '12', dataThrough: '2026-12-21' },
+    });
+  });
+
+  it('hands back a run asked for any size whose answer came inside the short-only stretch (N947)', async () => {
+    const h = harness();
+    h.cloud.ask.mockImplementationOnce(async () => {
+      h.setNow(ny('2026-12-22', '15:00'));
+      return { run: { runId: 'late', leaseSeconds: 300, package: '{}' }, skipped: [] };
+    });
+    h.setNow(ny('2026-12-22', '14:59'));
+    expect(await h.runner.pass()).toMatchObject({ handedBack: 'late' });
+    expect(h.client.backtestRelease).toHaveBeenCalledWith('late', 'outlook_window');
+    expect(h.execute).not.toHaveBeenCalled();
   });
 
   it('asks with its commit and store version, and starts the next run when one ends', async () => {
@@ -198,7 +235,7 @@ describe('back tests on the Mac Studio (N817)', () => {
       const h = side(2, 5);
       h.setNow(ny('2026-12-22', '14:30'));
       await h.runner.pass();
-      h.setNow(ny('2026-12-22', '15:20'));
+      h.setNow(ny('2026-12-22', '15:45'));
       await h.runner.tick();
       expect(h.signals.map((s) => s.aborted)).toEqual([true, true]);
       expect(h.client.backtestRelease.mock.calls).toEqual([
@@ -292,15 +329,16 @@ describe('back tests on the Mac Studio (N817)', () => {
 
   it('stops a run when a window opens and hands it back to the queue', async () => {
     const h = harness();
-    h.setNow(ny('2026-12-22', '15:00'));
-    // 15:00 is within 20 minutes of the 15:20 window: nothing is claimed.
+    h.setNow(ny('2026-12-22', '15:40'));
+    // 15:40 is within 5 minutes of the 15:45 quiet window: nothing is claimed (N947).
     expect(await h.runner.pass()).toMatchObject({ waiting: expect.any(String) });
     h.setNow(ny('2026-12-22', '14:30'));
     await h.runner.pass();
-    h.setNow(ny('2026-12-22', '15:19'));
+    // A run started before 15:00 goes on through the short-only stretch.
+    h.setNow(ny('2026-12-22', '15:44'));
     await h.runner.tick();
     expect(h.client.backtestRelease).not.toHaveBeenCalled();
-    h.setNow(ny('2026-12-22', '15:20'));
+    h.setNow(ny('2026-12-22', '15:45'));
     await h.runner.tick();
     expect(h.signals[0]?.aborted).toBe(true);
     expect(h.client.backtestRelease).toHaveBeenCalledWith('run-1', 'outlook_window');

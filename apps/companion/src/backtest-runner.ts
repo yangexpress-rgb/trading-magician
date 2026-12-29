@@ -3,7 +3,7 @@ import { cpus, totalmem } from 'node:os';
 import { CompanionApiError, type CompanionClient } from './api';
 import type { BacktestExecutor, StudioProgress } from './backtest-exec';
 import type { OpenBarStore } from './backtest-store';
-import { claimBlocked, windowAt } from './backtest-windows';
+import { backtestClaimGate, backtestQuietAt } from './backtest-windows';
 import type { CloudData } from './cloud-data';
 
 /**
@@ -15,10 +15,10 @@ import type { CloudData } from './cloud-data';
  *
  * Several back tests run side by side, each in its own process, as many as the computer carries
  * (`backtestSlots`, N868); when one ends the next is claimed at once. They are claimed one after
- * the other, so two never ask for the same run. Never in or near the index outlook's windows
- * (backtest-windows.ts): none is claimed from 20 minutes before a window to its end, and those
- * still running when a window opens are stopped and handed back to the queue, to run again
- * after it.
+ * the other, so two never ask for the same run. Never in or near the index outlook's runs
+ * (backtest-windows.ts, N947): none is claimed just before or inside a quiet window, those still
+ * running when one opens are stopped and handed back to the queue, to run again after it, and
+ * near the afternoon runs only short back tests are claimed.
  */
 
 export const BACKTEST_JOB = 'backtests';
@@ -136,8 +136,8 @@ export class StudioBacktests {
   private async fill(): Promise<Record<string, unknown>> {
     if (this.closing || this.runs.size >= this.slots) return this.runningDetail();
     if (!this.options.openStore) return { skipped: 'no market store is set up on this computer' };
-    const blocked = claimBlocked(this.now());
-    if (blocked) return { waiting: blocked, ...this.lastDetail() };
+    const gate = backtestClaimGate(this.now());
+    if (gate.blocked) return { waiting: gate.blocked, ...this.lastDetail() };
     const store = await this.options.openStore();
     let version;
     try {
@@ -152,8 +152,12 @@ export class StudioBacktests {
       claimed,
       ...this.runningDetail(),
       ...(skippedRuns > 0 ? { skippedRuns } : {}),
+      ...(gate.shortOnly ? { shortOnly: true } : {}),
     });
-    while (!this.closing && this.runs.size < this.slots && !claimBlocked(this.now())) {
+    for (;;) {
+      if (this.closing || this.runs.size >= this.slots) break;
+      const asked = backtestClaimGate(this.now());
+      if (asked.blocked) break;
       let answer: BacktestClaimAnswer;
       try {
         const engine = this.options.engineCommit();
@@ -163,6 +167,8 @@ export class StudioBacktests {
             ? { runnerCommit: this.options.commit }
             : {}),
           store: version,
+          // N947: near the afternoon outlook runs, only short back tests.
+          ...(asked.shortOnly ? { shortOnly: true } : {}),
         });
       } catch (error) {
         // Only the research producer's companion is answered (O217).
@@ -174,8 +180,14 @@ export class StudioBacktests {
       if (!answer.run) break;
       const { runId } = answer.run;
       // The answer can take a while (the worker builds the package); a window may be near now,
-      // or the companion may be stopping.
-      const late = claimBlocked(this.now());
+      // a run asked for without `shortOnly` may now fall in the short-only stretch, or the
+      // companion may be stopping.
+      const now = backtestClaimGate(this.now());
+      const late =
+        now.blocked ??
+        (now.shortOnly && !asked.shortOnly
+          ? 'only short back tests near the outlook runs'
+          : undefined);
       if (late || this.closing) {
         await this.options.client.backtestRelease(runId, late ? 'outlook_window' : 'stopping');
         return { ...detail(), handedBack: runId, ...(late ? { waiting: late } : {}) };
@@ -197,7 +209,7 @@ export class StudioBacktests {
    */
   private async beat(run: Current): Promise<void> {
     if (run.stopped) return;
-    const open = windowAt(this.now());
+    const open = backtestQuietAt(this.now());
     if (open) {
       this.log(`back test ${run.runId}: the ${open.name} window opens, handing it back`);
       await this.stop(run, 'window');

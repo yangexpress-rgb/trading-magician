@@ -1458,6 +1458,11 @@ export const backtestRuns = pgTable(
      * claims a run pinned to the Studio; the Studio claims it even while the setting is Railway.
      * Null for every other run.
      */
+    /**
+     * N947: handed back by a short-only Studio claim (near the afternoon outlook runs) as too
+     * long; such claims pass it over, any other claim takes it.
+     */
+    studioLong: boolean('studio_long').notNull().default(false),
     pinnedRunner: text('pinned_runner'),
     /**
      * N817 (ADR 0223, decision 5): the Studio's market-store version and its data-through

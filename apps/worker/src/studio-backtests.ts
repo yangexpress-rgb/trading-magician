@@ -3,6 +3,7 @@ import {
   claimStudioBacktestRun,
   failRun,
   finishCanceled,
+  isShortRun,
   loadRunWork,
   recordRunner,
   recordStudioStore,
@@ -10,6 +11,7 @@ import {
   renewLease,
   STUDIO_OPTIONS,
   STUDIO_LEASE_SECONDS,
+  STUDIO_MAX_ATTEMPTS,
   STUDIO_RUNNER_NAME,
   studioWorkerId,
   withTenant,
@@ -51,7 +53,11 @@ export async function claimForStudio(
   const worker = studioWorkerId(connectionId);
   const skipped: BacktestClaimAnswer['skipped'] = [];
   for (let look = 0; look < MAX_LOOKS; look++) {
-    const claim = await claimStudioBacktestRun(deps.db, connectionId);
+    const claim = await claimStudioBacktestRun(deps.db, connectionId, {
+      leaseSeconds: STUDIO_LEASE_SECONDS,
+      maxAttempts: STUDIO_MAX_ATTEMPTS,
+      shortOnly: request.shortOnly ?? false,
+    });
     if (!claim) return { run: null, skipped };
     const { runId, userId } = claim;
     const inTenant = <T>(fn: Parameters<typeof withTenant<T>>[2]) =>
@@ -66,16 +72,20 @@ export async function claimForStudio(
       // While options runs are Railway's (`STUDIO_OPTIONS` false), the Studio takes one only when it
       // is pinned there (N846); one that reaches it otherwise goes back to the queue marked for
       // Railway's worker (N836).
-      if (
-        !STUDIO_OPTIONS &&
-        work.pinnedRunner !== 'studio' &&
-        needsOptionsHistory({
-          definition: work.definition,
-          ...(work.machine ? { machine: work.machine } : {}),
-        })
-      ) {
+      const options = needsOptionsHistory({
+        definition: work.definition,
+        ...(work.machine ? { machine: work.machine } : {}),
+      });
+      if (!STUDIO_OPTIONS && work.pinnedRunner !== 'studio' && options) {
         await inTenant((tx) => releaseRun(tx, runId, worker, { optionsLegs: true }));
         skipped.push({ runId, outcome: 'options_wait' });
+        continue;
+      }
+      // N947: near the afternoon outlook runs the Studio takes short back tests only; a longer
+      // one goes back to the queue marked, for its next claim without `shortOnly`.
+      if (request.shortOnly && !isShortRun({ ...work, options })) {
+        await inTenant((tx) => releaseRun(tx, runId, worker, { long: true }));
+        skipped.push({ runId, outcome: 'long_wait' });
         continue;
       }
       await inTenant(async (tx) => {
