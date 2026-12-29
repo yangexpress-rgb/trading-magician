@@ -178,11 +178,13 @@ export async function checkAlpacaData(client: AlpacaClient): Promise<AlpacaCheck
  * low and volume are not the 9:30 to 10:00 session's.
  */
 const TIMEFRAMES: Partial<Record<BarInterval, string>> = {
+  // 1-minute bars (N945, ADR 0238): for rules that read them, on paper, live and in back tests.
+  '1m': '1Min',
   '5m': '5Min',
   '1h': '30Min',
   '1d': '1Day',
 };
-const STEP_MS = 5 * 60_000;
+const STEP_MS: Partial<Record<BarInterval, number>> = { '1m': 60_000, '5m': 5 * 60_000 };
 const ADJUSTMENTS: Record<PriceAdjustment, string> = {
   none: 'raw',
   split_only: 'split',
@@ -335,7 +337,7 @@ export function createAlpacaHistory(
   };
   return {
     id: 'alpaca-iex',
-    intervals: ['5m', '1h', '1d'],
+    intervals: ['1m', '5m', '1h', '1d'],
     getBars,
     /**
      * Up to BATCH_SYMBOLS symbols a request (ADR 0087): a stock group's newest
@@ -422,7 +424,7 @@ interface Auctions {
 function requestProblem(req: BarRequest): Error | undefined {
   if (!TIMEFRAMES[req.interval])
     return new UnsupportedBarRequestError(
-      `Alpaca bars here are daily, hourly or 5-minute, not ${req.interval}`,
+      `Alpaca bars here are daily, hourly, 5-minute or 1-minute, not ${req.interval}`,
     );
   if (req.from > req.to)
     return new UnsupportedBarRequestError('The start date is after the end date');
@@ -492,7 +494,7 @@ function toSeries(
       // A bar that starts before the open holds trades from before it: never the session's.
       if (start < open || start >= close) continue;
       // Hourly: the clock hour this half hour is in, within the session (N847).
-      const step = req.interval === '1h' ? HOUR : STEP_MS;
+      const step = req.interval === '1h' ? HOUR : (STEP_MS[req.interval] ?? 5 * 60_000);
       const bucket = Math.floor(start / step) * step;
       from = Math.max(bucket, open);
       to = Math.min(bucket + step, close);

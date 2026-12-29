@@ -325,6 +325,35 @@ describe('run inputs the strategy sets (ADR 0082)', () => {
     expect(error.details).toMatchObject([{ path: ['lookback'] }]);
   });
 
+  it('runs 1-minute rules on 1-minute bars; a group tests at most 10 members (N945)', async () => {
+    const def = readyDefinition();
+    const minute = JSON.parse(
+      JSON.stringify(def).replaceAll('"interval":"1d"', '"interval":"1m"'),
+    ) as StrategyDefinition;
+    const fitted = await asA((tx) =>
+      fitInputs(tx, minute, { ...inputs, from: '2025-01-02', to: '2025-03-31' }),
+    );
+    expect(fitted.interval).toBe('1m');
+    const group: StrategyDefinition = {
+      ...minute,
+      trade: { kind: 'group', universe: { type: 'builtin', id: 'sp500' } },
+    };
+    const whole = await expectStrategyError(
+      asA((tx) => fitInputs(tx, group, { ...inputs, from: '2025-01-02', to: '2025-03-31' })),
+      'invalid_definition',
+    );
+    expect(whole.details).toMatchObject([{ path: ['symbols'] }]);
+    const few = await asA((tx) =>
+      fitInputs(tx, group, {
+        ...inputs,
+        from: '2025-01-02',
+        to: '2025-03-31',
+        symbols: ['AAPL', 'MSFT'],
+      }),
+    );
+    expect(few).toMatchObject({ interval: '1m', symbols: ['AAPL', 'MSFT'] });
+  });
+
   it('keeps only members of the group, and only for a group (N235)', async () => {
     const def = readyDefinition();
     await expectStrategyError(

@@ -176,6 +176,15 @@ const OPENING_SIDES: readonly OrderSide[] = ['buy', 'sell_short'];
 
 export type { Add as ValidationAdd };
 
+/** Bar sizes rules may pick but no feed loads (N945). */
+const UNLOADED_BARS: ReadonlySet<string> = new Set(['15m', '30m', '4h', '1w']);
+const INTERVAL_WORDS: Record<string, string> = {
+  '15m': '15-minute',
+  '30m': '30-minute',
+  '4h': '4-hour',
+  '1w': 'weekly',
+};
+
 export function validateStrategy(
   def: StrategyDefinition,
   ctx: ValidationContext,
@@ -1125,6 +1134,21 @@ function checkExpr(
           'missing_feed',
           `No active data feed covers ${instrument.symbol} ${dataType}`,
           [...p, 'instrumentId'],
+          e.id,
+        );
+      }
+      // N945: bar sizes no feed loads. Alpaca answers 1- and 5-minute, hourly and daily bars,
+      // so a rule on 15- or 30-minute, 4-hour or weekly bars fails when a back test or a run loads it.
+      if (
+        !index &&
+        (e.kind === 'market' || e.kind === 'indicator') &&
+        UNLOADED_BARS.has(e.interval)
+      ) {
+        add(
+          'warning',
+          'bars_unavailable',
+          `${instrument.symbol} ${INTERVAL_WORDS[e.interval]} bars: no data feed here serves them (1-minute, 5-minute, hourly and daily bars only), so back tests and runs can't read this. Choose one of those`,
+          [...p, 'interval'],
           e.id,
         );
       }

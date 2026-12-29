@@ -621,6 +621,19 @@ describe('indicator-only instruments (v1.2 item 5)', () => {
     expect(r.errors).toContain('instrument_not_tradable');
   });
 
+  it('warns when a rule reads bars no feed serves, and not for 1- or 5-minute bars (N945)', () => {
+    const reading = (interval: '1m' | '5m' | '15m' | '30m' | '4h' | '1w') =>
+      check((d) => {
+        d.entry.condition.children = [
+          comparison('c', market('px', { instrumentId: STOCK_A, interval }), 'gt', constant('1')),
+        ];
+      });
+    for (const i of ['15m', '30m', '4h', '1w'] as const)
+      expect(reading(i).warnings).toContain('bars_unavailable');
+    for (const i of ['1m', '5m'] as const)
+      expect(reading(i).warnings).not.toContain('bars_unavailable');
+  });
+
   it('asks for daily bars and the close, as CBOE has nothing else', () => {
     const hourly = check((d) => {
       d.entry.condition.children = [

@@ -157,11 +157,13 @@ import {
 } from './results';
 
 const BACKTEST_INTERVAL_MINUTES: Record<BacktestInterval, number> = {
+  '1m': 1,
   '5m': 5,
   '1h': 60,
   '1d': 1440,
 };
 const BAR_SIZE_TEXT: Record<BacktestInterval, string> = {
+  '1m': '1-minute',
   '5m': '5-minute',
   '1h': 'hourly',
   '1d': 'daily',

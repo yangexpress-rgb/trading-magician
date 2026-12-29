@@ -1348,7 +1348,7 @@ export class FakeAlpaca {
 
   private async barsFor(
     symbol: string,
-    timeframe: '1Day' | '30Min' | '5Min',
+    timeframe: '1Day' | '30Min' | '5Min' | '1Min',
     start: string,
     end: string,
     adjustment: string,
@@ -1360,7 +1360,8 @@ export class FakeAlpaca {
       instrumentId: symbol,
       symbol: demo,
       assetClass: 'stock',
-      interval: timeframe === '1Day' ? '1d' : timeframe === '5Min' ? '5m' : '1h',
+      interval:
+        timeframe === '1Day' ? '1d' : timeframe === '5Min' || timeframe === '1Min' ? '5m' : '1h',
       from: start,
       to: end,
       adjustment:
@@ -1371,6 +1372,35 @@ export class FakeAlpaca {
             : 'none',
       session: 'regular',
     });
+    if (timeframe === '1Min') {
+      // N945: each demo 5-minute bar as five minutes that join back to it (open, high at the
+      // 2nd, low at the 4th, close; volume split evenly).
+      return series.bars.flatMap((b) => {
+        const [o, h, l, c] = [b.open, b.high, b.low, b.close].map((d) => d.toNumber()) as [
+          number,
+          number,
+          number,
+          number,
+        ];
+        const start = Date.parse(b.start);
+        const v = Math.floor(b.volume.toNumber() / 5);
+        const at = (k: number) => o + ((c - o) * k) / 5;
+        return [0, 1, 2, 3, 4].map((k) => {
+          const mo = at(k);
+          const mc = at(k + 1);
+          return {
+            t: new Date(start + k * 60_000).toISOString(),
+            o: mo,
+            h: k === 1 ? h : Math.max(mo, mc),
+            l: k === 3 ? l : Math.min(mo, mc),
+            c: k === 4 ? c : mc,
+            v: k === 4 ? b.volume.toNumber() - 4 * v : v,
+            n: 20,
+            vw: mc,
+          };
+        });
+      });
+    }
     if (timeframe === '30Min') {
       // The demo's hours in halves that join to the same hour; the first one is 9:30 to 10:00.
       return series.bars.flatMap((b) => {
@@ -1413,7 +1443,12 @@ export class FakeAlpaca {
 
   private async bars(q: URLSearchParams): Promise<Response> {
     const timeframe = q.get('timeframe');
-    if (timeframe !== '1Day' && timeframe !== '30Min' && timeframe !== '5Min') {
+    if (
+      timeframe !== '1Day' &&
+      timeframe !== '30Min' &&
+      timeframe !== '5Min' &&
+      timeframe !== '1Min'
+    ) {
       return json(422, { code: 42210000, message: 'invalid timeframe' });
     }
     const start = (q.get('start') ?? '').slice(0, 10);

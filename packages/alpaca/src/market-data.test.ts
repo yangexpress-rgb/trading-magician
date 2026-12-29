@@ -257,7 +257,7 @@ describe('Alpaca throttling (v1.2 review: the S&P 500 back test)', () => {
 });
 
 describe('Alpaca bars for many symbols (ADR 0087)', () => {
-  const req = (symbol: string, interval: '1d' | '5m' | '1m' = '1d') => ({
+  const req = (symbol: string, interval: '1d' | '5m' | '1m' | '15m' = '1d') => ({
     instrumentId: symbol,
     symbol,
     assetClass: 'stock',
@@ -275,7 +275,7 @@ describe('Alpaca bars for many symbols (ADR 0087)', () => {
     const one = await history.getBars(req('ZTSTA'));
     const two = await history.getBars(req('ZTSTB'));
     const before = fake.requests.length;
-    const many = await history.getBarsMany!([req('ZTSTA'), req('ZTSTB'), req('ZTSTA', '1m')]);
+    const many = await history.getBarsMany!([req('ZTSTA'), req('ZTSTB'), req('ZTSTA', '15m')]);
     expect(fake.requests.length - before).toBe(1);
     expect(fake.requests.at(-1)?.url).toContain('symbols=ZTSTA%2CZTSTB');
     expect(many[0]).toEqual(one);
@@ -290,6 +290,33 @@ describe('Alpaca bars for many symbols (ADR 0087)', () => {
     const history = createAlpacaHistory(client, { now: () => now.t });
     const [a] = await history.getBarsMany!([req('ZTSTA', '5m'), req('ZTSTB', '5m')]);
     expect(a).toEqual(await history.getBars(req('ZTSTA', '5m')));
+  });
+});
+
+describe('Alpaca 1-minute bars (N945)', () => {
+  const req = (symbol: string, interval: '5m' | '1m') => ({
+    instrumentId: symbol,
+    symbol,
+    assetClass: 'stock',
+    interval,
+    from: '2026-09-28',
+    to: '2026-10-02',
+    adjustment: 'split_and_dividend' as const,
+    session: 'regular' as const,
+  });
+  it('loads 1-minute bars that join back to the 5-minute ones', async () => {
+    const now = { t: new Date('2026-10-05T00:00:00Z') };
+    const { client } = setup(now);
+    const history = createAlpacaHistory(client, { now: () => now.t });
+    expect(history.intervals).toContain('1m');
+    const one = await history.getBars(req('ZTSTA', '1m'));
+    const five = await history.getBars(req('ZTSTA', '5m'));
+    expect(one.bars.length).toBe(five.bars.length * 5);
+    const first = one.bars.slice(0, 5);
+    expect(Date.parse(first[0]!.end) - Date.parse(first[0]!.start)).toBe(60_000);
+    expect(first[0]!.open.toString()).toBe(five.bars[0]!.open.toString());
+    expect(first[4]!.close.toString()).toBe(five.bars[0]!.close.toString());
+    expect(first[4]!.end).toBe(five.bars[0]!.end);
   });
 });
 
