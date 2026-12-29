@@ -385,6 +385,14 @@ export const SETUP_JOBS: readonly SetupJob[] = [
     { kind: 'companion', job: 'lab-runs' },
   ),
   studio(
+    'studio.intraday-refresh',
+    'pattern_lab',
+    'Nightly catch-up of hourly, 5-minute and 1-minute discovery bars',
+    "After each night's copy of the daily bars, adds the new session to the hourly, 5-minute and 1-minute tables, lays out again the older years whose daily prices changed, and works their features out again (N938). Starts between 22:00 and 05:00 New York, clear of the outlook windows.",
+    { kind: 'every', minutes: 15 },
+    { kind: 'companion', job: 'lab-intraday' },
+  ),
+  studio(
     'studio.ml-snapshots',
     'pattern_lab',
     'ML snapshots and labels',
