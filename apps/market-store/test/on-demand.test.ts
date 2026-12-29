@@ -344,6 +344,18 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     expect(calls.filter((c) => c.startsWith('1Min'))).toEqual([]);
   });
 
+  it('fetches the minutes of a 1-minute run it does not hold (N946)', async () => {
+    const one = request('KO', { interval: '1m', from: '2024-05-06', to: '2024-05-08' });
+    await expect(read(one)).rejects.toThrow(/KO/);
+    calls = [];
+    expect(await ensure([one])).toBeNull();
+    expect(calls).toEqual(['1Min KO']);
+    await expect(read(one)).resolves.toBeDefined();
+    calls = [];
+    expect(await ensure([one])).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
   it('reads the days a run needs past the last update, and never runs short (N836)', async () => {
     // The store as an update two sessions ago left it: KO and VIX end on June 12.
     const cut = async () => {
