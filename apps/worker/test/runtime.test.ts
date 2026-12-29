@@ -79,6 +79,7 @@ let delayOnly: string | undefined;
 let quoteError: Error | undefined;
 /** Test hook (N328): how many quote asks reached the feed. */
 let feedAsks = 0;
+let cancelNextSubmit = false;
 let brokerDown = false;
 let brokerThrottled = false;
 /** Test hook: DEMO-A daily closes replaced by the date the bar ended, for the N225 stop checks. */
@@ -156,7 +157,15 @@ const options = (workerId: string): RuntimeWorkerOptions => ({
     ...broker,
     id: broker.id,
     capabilities: broker.capabilities,
-    submitOrder: (r) => broker.submitOrder(r),
+    submitOrder: async (r) => {
+      const ack = await broker.submitOrder(r);
+      // N944: as if the close cut the order off: canceled before any fill.
+      if (cancelNextSubmit) {
+        cancelNextSubmit = false;
+        await broker.cancelOrder(r.accountId, ack.brokerOrderId);
+      }
+      return ack;
+    },
     cancelOrder: (a, o) => broker.cancelOrder(a, o),
     orderUpdates: (a, o) => broker.orderUpdates(a, o),
     positions: (a) => broker.positions(a),
@@ -2473,7 +2482,7 @@ describe('paper runtime: intraday pack (N255, N256)', () => {
     return def;
   }
 
-  it('flattens what is held in the session’s last five minutes, with reason "Session end"', async () => {
+  it('flattens what is held in the session’s last minute (from 3:59 PM), with reason "Session end" (N944)', async () => {
     clock = Date.parse('2026-11-02T15:31:00Z'); // Monday 10:31 New York (EST)
     const def = single();
     def.execution.flattenAtSessionEnd = true;
@@ -2482,10 +2491,10 @@ describe('paper runtime: intraday pack (N255, N256)', () => {
     clock += 5_000;
     await pass(); // filled
     expect((await cycles(runtimeId))[0]!.status).toBe('open');
-    clock = Date.parse('2026-11-02T20:50:00Z'); // 15:50: not yet
+    clock = Date.parse('2026-11-02T20:56:00Z'); // 15:56: not yet (it was 15:55 before N944)
     await pass();
     expect((await orders(runtimeId)).filter((x) => x.phase === 'flatten')).toHaveLength(0);
-    clock = Date.parse('2026-11-02T20:56:00Z'); // 15:56: the session's final passes
+    clock = Date.parse('2026-11-02T20:59:00Z'); // 15:59: the session's last minute
     await pass();
     const flatten = (await orders(runtimeId)).filter((x) => x.phase === 'flatten');
     expect(flatten).toHaveLength(1);
@@ -2503,6 +2512,37 @@ describe('paper runtime: intraday pack (N255, N256)', () => {
     const [c] = await cycles(runtimeId);
     expect((c!.state as { exitReason?: string }).exitReason).toBe('session_end');
     expect(c!.status).toBe('closed');
+    await stopAll();
+  });
+
+  it('sells at the next open what a 3:59 PM close left unfilled, and says so (N944)', async () => {
+    clock = Date.parse('2026-11-02T15:31:00Z'); // Monday 10:31 New York (EST)
+    const def = single();
+    def.execution.flattenAtSessionEnd = true;
+    const { runtimeId } = await startPaper('Flatten missed', def);
+    await pass();
+    clock += 5_000;
+    await pass(); // filled
+    clock = Date.parse('2026-11-02T20:59:00Z'); // 15:59
+    cancelNextSubmit = true;
+    await pass();
+    clock += 5_000;
+    await pass();
+    const first = (await orders(runtimeId)).filter((x) => x.phase === 'flatten');
+    expect(first).toHaveLength(1);
+    // After the close: nothing more that day.
+    clock = Date.parse('2026-11-02T21:10:00Z');
+    await pass();
+    expect((await orders(runtimeId)).filter((x) => x.phase === 'flatten')).toHaveLength(1);
+    // Tuesday 9:31: the rest is sold, and the incident log says why.
+    clock = Date.parse('2026-11-03T14:31:00Z');
+    await pass();
+    const flatten = (await orders(runtimeId)).filter((x) => x.phase === 'flatten');
+    expect(flatten).toHaveLength(2);
+    expect(flatten[1]!.closeReason).toMatch(/did not fill in full before the close/);
+    clock += 5_000;
+    await pass();
+    expect((await cycles(runtimeId))[0]!.status).toBe('closed');
     await stopAll();
   });
 

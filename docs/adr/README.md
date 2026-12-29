@@ -237,3 +237,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0234](0234-stocks-and-options-together.md)                         | Stocks and options together on one account, per-account setting (N932); same stock shared, one options run a stock (N933)             |
 | [0235](0235-nightly-intraday-refresh.md)                            | The hourly, 5-minute and 1-minute discovery tables catch up each night after the daily copy (N938)                                    |
 | [0236](0236-check-time-window.md)                                   | An optional time window on Check Entry and Check Exit: checks only when their bar ends inside it, never at or after the close (N943)  |
+| [0237](0237-flatten-in-the-last-minute.md)                          | Paper flattens at session end from 3:59 PM; what the close leaves unfilled sells at the next open (N944)                              |

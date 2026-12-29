@@ -9,6 +9,8 @@ export type SafetyCloseTrigger =
   | { kind: 'strategy_trailing_stop'; detail?: string | undefined }
   /** Flatten at session end is on (N256). */
   | { kind: 'session_end' }
+  /** N944: the session-end close went unfilled at the close; the rest sells at the next open. */
+  | { kind: 'session_end_missed' }
   /** A multi-leg order's leg did not fill and the plan closes filled legs (§6.7). */
   | { kind: 'leg_failed' }
   /** An option the cycle holds expires today: closed from 15:00 New York time (options brief §8.3). */
@@ -25,6 +27,7 @@ export type SafetyCloseTrigger =
 export const SAFETY_CLOSE_LABELS: Record<SafetyCloseTrigger['kind'], string> = {
   strategy_trailing_stop: 'Trailing stop (whole strategy)',
   session_end: 'Flatten at session end',
+  session_end_missed: 'Flatten at session end, after the close cut it off',
   leg_failed: 'A leg of the order did not fill',
   closed_before_expiry: 'Closed before expiry',
   expired_worthless: 'Expired worthless',
@@ -43,7 +46,9 @@ export function safetyCloseReason(t: SafetyCloseTrigger): string {
           'the strategy fell further below its best since entry than its Trailing stop (%) allows, so every position was closed.')
       );
     case 'session_end':
-      return `${SAFETY_CLOSE_LABELS.session_end}: the strategy is set to close everything it holds in the last minutes of the regular session.`;
+      return `${SAFETY_CLOSE_LABELS.session_end}: the strategy is set to close everything it holds in the last minute of the regular session (from 3:59 PM ET).`;
+    case 'session_end_missed':
+      return `${SAFETY_CLOSE_LABELS.session_end}: the market order sent at 3:59 PM ET did not fill in full before the close, so the position was held overnight and what is left is sold at the next session's open.`;
     case 'leg_failed':
       return `${SAFETY_CLOSE_LABELS.leg_failed}: another leg of this multi-leg order did not fill, and the strategy is set to cancel the rest and close filled legs.`;
     case 'closed_before_expiry':
