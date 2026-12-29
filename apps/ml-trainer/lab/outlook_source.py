@@ -36,7 +36,7 @@ COLUMNS = ("day", "open", "close", "close_raw")
 STATEMENT_TIMEOUT_S = 60
 CONNECT_TIMEOUT_S = 10
 #: What the store may be fetching without touching a daily bar, a factor or a ticker.
-NOT_DAILY = ("intraday", "options", "option_chains", "index_history")
+NOT_DAILY = ("intraday", "options", "option_chains", "option-files", "index_history")
 
 
 @dataclass(frozen=True)

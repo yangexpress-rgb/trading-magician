@@ -112,10 +112,12 @@ def test_a_store_being_written_a_missing_bar_and_a_stopped_store_send_the_run_to
     night(store_url)
     night(store_url, status="running", dataset="intraday")
     assert src.choose(conn, PRIOR).source == "market_store"  # minute bars touch no daily one
+    night(store_url, status="running", dataset="option-files")
+    assert src.choose(conn, PRIOR).source == "market_store"  # `load-option-files` neither
     night(store_url, status="running", dataset="on-demand")
-    assert "is being written (version 4, on-demand)" in src.choose(conn, PRIOR).meta["reason"]
+    assert "is being written (version 5, on-demand)" in src.choose(conn, PRIOR).meta["reason"]
     with psycopg.connect(store_url, autocommit=True) as c:
-        c.execute("update store.store_version set started_at = now() - interval '13 hours' where version = 4")
+        c.execute("update store.store_version set started_at = now() - interval '13 hours' where version = 5")
         assert src.choose(conn, PRIOR).source == "market_store"  # a run that was killed
         for table in ("bar_1d_adj", "bar_1d_raw"):
             c.execute(f"delete from store.{table} where day = %s and symbol = 'AAA'", (PRIOR,))
