@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import {
@@ -272,6 +272,8 @@ export function nextMinuteRange(
 /** Where nightly updates go: `<dir>/updates/<from>_<to>/`, and the last day downloaded. */
 export const updatesDir = (dir: string) => join(dir, 'updates');
 const lastFile = (dir: string) => join(updatesDir(dir), 'last.json');
+/** A range begun and not finished: the next run finishes it before taking newer days. */
+const pendingFile = (dir: string) => join(updatesDir(dir), 'pending.json');
 
 /**
  * The underlyings of the full download (their `plan.json`), its scope, and the last day held:
@@ -309,8 +311,9 @@ export async function minuteHoldings(
 
 /**
  * N940: one night's download of new 1-minute option bars for the full download's underlyings and
- * scope, into `<dir>/updates/<from>_<to>/`. A run stopped at `stopAt` is resumed by the next one
- * (same range, its files skipped); the last day is recorded only once every batch is there.
+ * scope, into `<dir>/updates/<from>_<to>/`. A run stopped at `stopAt` is finished by the next one
+ * (same range and folder, its files skipped; `pending.json`) before any newer day; the last day is
+ * recorded only once every batch is there.
  */
 export async function downloadNewOptionMinutes(
   vendor: MarketDataVendor & OptionsVendor,
@@ -323,11 +326,20 @@ export async function downloadNewOptionMinutes(
     log('Option minutes: no full download to extend.');
     return undefined;
   }
-  const range = nextMinuteRange(held.lastTo, input.now);
+  // A stopped run's range is finished first, in the same folder (its whole batch files are
+  // skipped), so no two folders ever hold the same bars: the minute table's key is (contract, ts)
+  // and the load copies whole files.
+  const pending = await readFile(pendingFile(dir), 'utf8')
+    .then((t) => JSON.parse(t) as { from: string; to: string })
+    .catch(() => undefined);
+  const range = pending ?? nextMinuteRange(held.lastTo, input.now);
   if (!range) {
     log(`Option minutes: nothing new after ${held.lastTo}.`);
     return undefined;
   }
+  if (pending) log(`Option minutes: finishing ${range.from} to ${range.to} first.`);
+  await mkdir(updatesDir(dir), { recursive: true });
+  await writeFile(pendingFile(dir), JSON.stringify(range));
   const r = await downloadOptionMinutes(
     vendor,
     held.underlyings,
@@ -340,8 +352,8 @@ export async function downloadNewOptionMinutes(
     log,
   );
   if (!r.stopped) {
-    await mkdir(updatesDir(dir), { recursive: true });
     await writeFile(lastFile(dir), JSON.stringify({ to: range.to }));
+    await rm(pendingFile(dir), { force: true });
   }
   return { ...r, ...range };
 }

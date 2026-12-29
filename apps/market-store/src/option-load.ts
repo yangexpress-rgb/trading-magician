@@ -49,6 +49,16 @@ async function loaded(sql: Sql, kind: OptionFileKind): Promise<Set<string>> {
   return new Set(rows.map((r) => r.path));
 }
 
+/** How many option files under `dir` are not loaded yet (N940: no store version for none). */
+export async function unloadedOptionFiles(
+  sql: Sql,
+  kind: OptionFileKind,
+  dir: string,
+): Promise<number> {
+  const done = await loaded(sql, kind);
+  return (await optionFiles(dir)).filter((f) => !done.has(f)).length;
+}
+
 /** Contract ids by symbol, adding the ones the store lacks (from their OCC symbols). */
 async function contractIds(
   sql: Sql,

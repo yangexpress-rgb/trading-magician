@@ -186,14 +186,27 @@ describe('nightly option minutes (N940)', () => {
     expect(await downloadNewOptionMinutes(vendor, dir, { now })).toBeUndefined();
   });
 
-  it('leaves the last day alone when stopped, so the next night resumes the same range', async () => {
+  it('finishes a stopped range in the same folder the next night before any newer day', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'minutes-'));
     await downloadOptionMinutes(fake(), ['SPY'], { dir, to: '2026-02-02', scope: SCOPE });
     const r = await downloadNewOptionMinutes(fake(), dir, {
-      now: Date.parse('2026-03-20T22:15:00Z'),
+      now: Date.parse('2026-03-02T22:15:00Z'),
       stopAt: 0,
     });
-    expect(r?.stopped).toBe(true);
+    expect(r).toMatchObject({ from: '2026-02-03', to: '2026-03-02', stopped: true });
     expect((await minuteHoldings(dir))?.lastTo).toBe('2026-02-02');
+    // A night later: the same range and folder, not 2026-02-03_2026-03-03.
+    const next = await downloadNewOptionMinutes(fake(), dir, {
+      now: Date.parse('2026-03-03T22:15:00Z'),
+    });
+    expect(next).toMatchObject({ from: '2026-02-03', to: '2026-03-02', stopped: false });
+    expect((await readdir(join(dir, 'updates'))).sort()).toEqual([
+      '2026-02-03_2026-03-02',
+      'last.json',
+    ]);
+    const after = await downloadNewOptionMinutes(fake(), dir, {
+      now: Date.parse('2026-03-03T22:15:00Z'),
+    });
+    expect(after).toMatchObject({ from: '2026-03-03', to: '2026-03-03' });
   });
 });

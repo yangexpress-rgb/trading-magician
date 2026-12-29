@@ -105,7 +105,7 @@ import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from 
 import { ALPACA_VENDOR, createAlpacaVendor } from './alpaca';
 import { recordQuotesTick } from './option-quotes';
 import { downloadNewOptionMinutes, downloadOptionMinutes } from './option-minutes';
-import { loadOptionFiles, type LoadCounts } from './option-load';
+import { loadOptionFiles, unloadedOptionFiles, type LoadCounts } from './option-load';
 import { realClock, TokenBucket } from './rate-limit';
 import { windowAt, WindowGuard } from './windows';
 import { feedDay } from './factors';
@@ -348,6 +348,14 @@ async function loadOptionFilesNow(
   const [quotesDir, minutesDir] = optionFileDirs(e.settings);
   return withStore(e, (sql) =>
     withRunLock(sql, async () => {
+      const waiting =
+        (kind !== 'quotes' ? await unloadedOptionFiles(sql, 'option_1m', must(minutesDir)) : 0) +
+        (kind !== 'minutes' ? await unloadedOptionFiles(sql, 'option_quote', must(quotesDir)) : 0);
+      if (waiting === 0) {
+        e.log('Option files: nothing new to load; no store version opened.');
+        out('Nothing new to load.');
+        return 0;
+      }
       const version = await openVersion(sql, 'backfill', { dataset: 'option-files', kind });
       const detail: Record<string, LoadCounts> = {};
       try {
@@ -817,7 +825,20 @@ async function main(argv: string[]): Promise<number> {
         out(`Not run in the outlook window ${w.name}.`);
         return 0;
       }
-      const stopAt = stopTime(f.str('until') ?? '20:45');
+      // Only between the end of the 15:20-16:51 window and the stop time, today: launchd starts a
+      // missed job when the Mac wakes, and a late start must not hold the run lock through the
+      // 22:00 update or the morning run (store thread's review of PR 910).
+      const until = f.str('until') ?? '20:45';
+      const today = nyDate(new Date(now));
+      const stopIso = must(zonedWallTimeToIso(`${today}T${until}`, NYSE_ZONE));
+      const opensAt = Date.parse(must(zonedWallTimeToIso(`${today}T16:51`, NYSE_ZONE)));
+      // By hand with --force past the stop time: no stop (never tomorrow evening's).
+      const stopAt = now < Date.parse(stopIso) ? Date.parse(stopIso) : undefined;
+      if ((now < opensAt || stopAt === undefined) && !f.has('force')) {
+        e.log(`Nightly options: runs only from 16:51 to ${until} New York; not run.`);
+        out(`Runs only from 16:51 to ${until} New York; not run.`);
+        return 0;
+      }
       const say = (line: string) => {
         e.log(line);
         out(line);
