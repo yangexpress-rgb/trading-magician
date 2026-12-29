@@ -165,6 +165,7 @@
     - text
     - combobox [disabled]:
     - paragraph:
+    - paragraph:
     - heading [level=3]
     - region:
       - text

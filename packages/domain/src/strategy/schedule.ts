@@ -1,4 +1,12 @@
-import { addDays, isTradingDay, nextTradingDay, nyDate, regularSession } from '../market/calendar';
+import {
+  addDays,
+  isTradingDay,
+  nextTradingDay,
+  NYSE_ZONE,
+  nyDate,
+  regularSession,
+} from '../market/calendar';
+import { zonedWallTimeToIso } from '../time';
 import type { BarInterval } from './catalog';
 import {
   SCHEDULE_FREQUENCIES,
@@ -11,6 +19,7 @@ import {
   type ScheduleFrequency,
   type ScheduleTime,
   type ScheduleWhich,
+  type ScheduleWindow,
   type StrategyDefinition,
 } from './schema';
 import { definitionExpressions } from './selection';
@@ -97,6 +106,46 @@ export function normalSchedule(s: Schedule): Schedule {
  * "Before the open, last trading day of each week".
  */
 export function scheduleLabel(schedule: Schedule): string {
+  const base = scheduleBaseLabel(schedule);
+  return schedule.window ? `${base}, ${windowLabel(schedule.window)}` : base;
+}
+
+/** "15:50" as "3:50 PM". */
+export function windowClock(hhmm: string): string {
+  const [h = 0, m = 0] = hhmm.split(':').map(Number);
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return `${hh}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/**
+ * A time window in words (N943): "only between 3:50 PM and 4:00 PM ET every
+ * session", "only at 9:40 AM ET on 2027-01-15", "only between 9:30 AM and
+ * 10:30 AM ET until 2027-01-31".
+ */
+export function windowLabel(w: ScheduleWindow): string {
+  const times =
+    w.from === w.to
+      ? `only at ${windowClock(w.from)} ET`
+      : `only between ${windowClock(w.from)} and ${windowClock(w.to)} ET`;
+  const { firstDate: a, lastDate: b } = w;
+  const days =
+    a && b
+      ? a === b
+        ? `on ${a}`
+        : `from ${a} to ${b}`
+      : a
+        ? `from ${a} on`
+        : b
+          ? `until ${b}`
+          : 'every session';
+  return `${times} ${days}`;
+}
+
+/** What carries over between windows (N943), said wherever a window is shown. */
+export const WINDOW_CARRY_NOTE =
+  'Fire-when counts (confirmations, cooldowns, once per cycle) carry over from one window to the next, as they do overnight';
+
+function scheduleBaseLabel(schedule: Schedule): string {
   const s = normalSchedule(schedule);
   const days = SCHEDULE_DAYS_LABELS[s.days];
   if (s.which === 'beforeOpen') return `Before the open, ${days}`;
@@ -255,6 +304,53 @@ export function lastClosedDay(t: number): string {
 /** The trading day a bar ending at `barTime` belongs to: a bar ending at midnight is the day before's. */
 const barDay = (barTime: number) => nyDate(new Date(barTime - 1));
 
+const windowBoundCache = new Map<string, number>();
+/** A New York wall-clock time on a day as epoch ms (DST-aware). */
+function nyInstant(day: string, hhmm: string): number {
+  const k = `${day}T${hhmm}`;
+  let v = windowBoundCache.get(k);
+  if (v === undefined) {
+    v = Date.parse(zonedWallTimeToIso(k, NYSE_ZONE) ?? '');
+    if (windowBoundCache.size > 50_000) windowBoundCache.clear();
+    windowBoundCache.set(k, v);
+  }
+  return v;
+}
+
+/**
+ * Whether a check slot (the end of the bar checked, epoch ms) of trading day
+ * `day` is inside a time window (N943, ADR 0236): inside the regular session
+ * (after its open, before its close: a check at or after the close never
+ * passes a window, as its orders would fill at the next open), on a day from
+ * `firstDate` to `lastDate`, and from `from` to `to` on that day's New York
+ * clock, both included. No window: always.
+ */
+export function windowAdmits(
+  window: ScheduleWindow | undefined,
+  slot: number,
+  day: string,
+): boolean {
+  if (!window) return true;
+  const session = regularSession(day);
+  if (!session) return false;
+  if (slot <= Date.parse(session.open) || slot >= Date.parse(session.close)) return false;
+  if (window.firstDate && day < window.firstDate) return false;
+  if (window.lastDate && day > window.lastDate) return false;
+  return slot >= nyInstant(day, window.from) && slot <= nyInstant(day, window.to);
+}
+
+/** Whether a schedule kind can hold a window (N943): intraday Every, 1st, 2nd and Before the close. */
+export function windowFits(schedule: Schedule): boolean {
+  const s = normalSchedule(schedule);
+  return (
+    intraday(s) &&
+    (s.which === 'every' ||
+      s.which === 'first' ||
+      s.which === 'second' ||
+      s.which === 'beforeClose')
+  );
+}
+
 export interface ScheduleOptions {
   /**
    * Before the open: check at the prior session's close instead of `bar`
@@ -281,6 +377,9 @@ export interface ScheduleOptions {
  * - Before the close (N925): on each scheduled day, at the first check whose
  *   newest bar ends at least one bar before the close, while the session is
  *   still open, so orders it places fill in that session. Never after the close.
+ * - A time window (N943): Every checks only bar ends inside it; 1st, 2nd and
+ *   Before the close check only on days whose set slot is inside it. Never at
+ *   or after the close. Other kinds with a window never check.
  */
 export function scheduledPeriod(
   schedule: Schedule,
@@ -291,6 +390,9 @@ export function scheduledPeriod(
 ): string | undefined {
   const s = normalSchedule(schedule);
   const minutes = SCHEDULE_BAR_MINUTES[s.bar];
+  // N943: a window only fits checks in the session; on any other kind it never fires
+  // (validation refuses the pair, so a run never meets it).
+  if (s.window && !windowFits(s)) return undefined;
   let key: string;
   if (s.which === 'beforeOpen') {
     // The session about to open, or open now: the day after the last close.
@@ -304,6 +406,7 @@ export function scheduledPeriod(
     key = `P${periodKey(s.days, day)}`;
   } else if (s.which === 'every' && intraday(s)) {
     if (s.days !== 'daily' && !isPeriodEnd(s.days, barDay(barTime))) return undefined;
+    if (!windowAdmits(s.window, barTime, barDay(barTime))) return undefined;
     key = `B${minutes}:${Math.floor(barTime / (minutes * 60_000))}`;
   } else if (s.which === 'beforeClose' && intraday(s)) {
     const day = barDay(barTime);
@@ -311,6 +414,8 @@ export function scheduledPeriod(
     if (!session || !isPeriodEnd(s.days, day)) return undefined;
     const close = Date.parse(session.close);
     if (barTime < close - minutes * 60_000 || t >= close || barTime >= close) return undefined;
+    // N943: tested at its set time (one bar before the close), not when the check runs.
+    if (!windowAdmits(s.window, close - minutes * 60_000, day)) return undefined;
     key = `C${periodKey(s.days, day)}`;
   } else if ((s.which === 'first' || s.which === 'second') && intraday(s)) {
     const day = barDay(barTime);
@@ -318,6 +423,9 @@ export function scheduledPeriod(
     if (!session || !isPeriodEnd(s.days, day)) return undefined;
     const after = (s.which === 'second' ? 2 : 1) * minutes * 60_000;
     if (barTime < Date.parse(session.open) + after) return undefined;
+    // N943: tested at its set time (one or two bars after the open), so a late
+    // check never slides into a window the slot itself is outside of.
+    if (!windowAdmits(s.window, Date.parse(session.open) + after, day)) return undefined;
     key = `O${periodKey(s.days, day)}`;
   } else {
     const day = lastClosedDay(t);

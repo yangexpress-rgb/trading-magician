@@ -126,6 +126,7 @@ import {
   type FundingPick,
   groupStandingsView,
   scheduledPeriod,
+  SCHEDULE_BAR_MINUTES,
   scheduleOf,
   normalSchedule,
   exitScheduleOf,
@@ -1849,6 +1850,12 @@ async function planPass(tx: Transaction, ctx: PassContext) {
     if ((s.which === 'first' || s.which === 'second') && s.bar !== '1d') {
       if (dt <= 0 || (intraday && !newBar)) return undefined;
       return scheduledPeriod(s, at, last, intraday ? dt : at);
+    }
+    // N943: a windowed Every check on rules that read no intraday bars goes by
+    // the clock, as back tests step on that bar size: the newest bar end by `at`.
+    if (s.window && s.which === 'every' && s.bar !== '1d' && !intraday) {
+      const m = SCHEDULE_BAR_MINUTES[s.bar] * 60_000;
+      return scheduledPeriod(s, at, last, Math.floor(at / m) * m);
     }
     return newBar ? scheduledPeriod(s, at, last, dt) : undefined;
   };

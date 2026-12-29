@@ -22,6 +22,9 @@ import {
   type StrategyDefinition,
   shownPct,
   pctNumber,
+  scheduleLabel,
+  scheduleOf,
+  WINDOW_CARRY_NOTE,
 } from '@tm/domain';
 
 /** N786: a leg in words, with its option's right, strike rule and expiry rule. */
@@ -121,6 +124,13 @@ export function strategySummary(
   }
   phase('Entry', def.entry);
   phase('Exit', def.exit);
+  // N943: when each part is checked, with any time window, in words.
+  lines.push(`Check Entry: ${scheduleLabel(scheduleOf(def))}.`);
+  if (!def.process)
+    lines.push(
+      `Check Exit: ${def.exit.schedule ? scheduleLabel(def.exit.schedule) : 'every bar the run steps on'}.`,
+    );
+  if (def.entry.schedule?.window || def.exit.schedule?.window) lines.push(`${WINDOW_CARRY_NOTE}.`);
   if (def.exit.orders.length === 0 && def.exit.mirrorEntry)
     lines.push('Exit legs close what the Entry legs opened.');
   for (const g of def.groups ?? []) {
