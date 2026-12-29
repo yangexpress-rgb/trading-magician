@@ -235,3 +235,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0232](0232-one-minute-discovery.md)                                | Discovery runs on 1-minute bars, on each year's 100 most traded members (N916)                                                        |
 | [0233](0233-before-the-close.md)                                    | A "Before the close" check time: checked one bar before the close, filled in the session (N925)                                       |
 | [0234](0234-stocks-and-options-together.md)                         | Stocks and options together on one account, per-account setting (N932); same stock shared, one options run a stock (N933)             |
+| [0235](0235-nightly-intraday-refresh.md)                            | The hourly, 5-minute and 1-minute discovery tables catch up each night after the daily copy (N938)                                    |
