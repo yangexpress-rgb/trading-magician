@@ -12,6 +12,8 @@ import {
   INTRADAY_BY_DEFAULT,
   intradayOn,
   OPTION_MINUTES_FROM,
+  OPTIONS_INTRADAY_MINUTES_FAILED_CODE,
+  OPTIONS_INTRADAY_NO_UNDERLYING_CODE,
   simulateProcessWithOptions,
   type OptionsHistory,
 } from './options-history';
@@ -120,7 +122,11 @@ describe('an intraday options process through simulateProcessWithOptions (N928)'
       warnings: [],
     }),
   };
-  const run = (optionsTiming?: 'daily' | 'intraday') =>
+  const run = (
+    optionsTiming?: 'daily' | 'intraday',
+    source: BarSource = fives,
+    hist: OptionsHistory = history,
+  ) =>
     simulateProcessWithOptions(
       {
         definition: def(),
@@ -133,10 +139,10 @@ describe('an intraday options process through simulateProcessWithOptions (N928)'
         data,
       },
       new Map([[A, list]]),
-      history,
+      hist,
       undefined,
       { fillSlippagePct: '0' },
-      fives,
+      source,
     );
 
   it('sells the next put at 10:00 on the 1-minute trade by default', async () => {
@@ -148,6 +154,28 @@ describe('an intraday options process through simulateProcessWithOptions (N928)'
     expect([next?.symbol, next?.openedOn, next?.openPrice]).toEqual([MAY, '2024-04-08', '6']);
     expect(result.fills.find((f) => f.symbol === MAY)?.time).toBe('2024-04-08T14:00:00.000Z');
     expect(result.assumptions.some((a) => a.includes('schedule’s own time'))).toBe(true);
+  });
+
+  it('says so when the underlying’s 5-minute bars or the 1-minute bars cannot be read (N941)', async () => {
+    const ok = await run();
+    expect(ok.warnings.some((w) => w.code === OPTIONS_INTRADAY_NO_UNDERLYING_CODE)).toBe(false);
+    const notHeld: BarSource = {
+      getBars: async () => {
+        throw new Error('Not held by the market store: 1-minute bars for DEMO-A 2024-04');
+      },
+    };
+    const result = await run(undefined, notHeld);
+    expect(result.warnings.map((w) => w.code)).toContain(OPTIONS_INTRADAY_NO_UNDERLYING_CODE);
+    const noTable = await run(undefined, fives, {
+      ...history,
+      minuteBars: async () => {
+        throw new Error('no option_bar_1m_raw table');
+      },
+    });
+    expect(noTable.warnings.map((w) => w.code)).toContain(OPTIONS_INTRADAY_MINUTES_FAILED_CODE);
+    expect(
+      result.warnings.find((w) => w.code === OPTIONS_INTRADAY_NO_UNDERLYING_CODE)?.message,
+    ).toContain('1-minute bars for DEMO-A 2024-04');
   });
 
   it('keeps the daily timing when the run asks for daily', async () => {
