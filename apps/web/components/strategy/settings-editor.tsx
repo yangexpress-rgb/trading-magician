@@ -309,8 +309,9 @@ export function ExecutionAndRisk({
           <p id="exec-flatten-help" className="mt-1 text-xs text-ink-muted">
             On: at the last bar of each regular session (13:00 on early-close days), after Exit
             when, anything still held is closed at that bar&rsquo;s close with exit reason
-            &ldquo;Session end&rdquo;, even with no Exit when at all. Paper trading closes in the
-            last five minutes before the close. Needs intraday bars.
+            &ldquo;Session end&rdquo;, even with no Exit when at all. Paper trading sends market
+            orders from 3:59 PM (12:59 PM on early-close days); anything the close leaves unfilled
+            is sold at the next open, and the incident log says so. Needs intraday bars.
           </p>
         </div>
 

@@ -104,6 +104,7 @@ import {
   type CollarRelease,
   holdsForOpenCollar,
   regularSessionOpenAt,
+  isTerminalOrderState,
   nyClock,
   NO_PRICE_WAIT_MS,
   sendsExtendedHours,
@@ -378,8 +379,16 @@ function standingMemoFor(runtimeId: string): Map<string, number | null> {
   }
   return memo;
 }
-/** How long before the close the paper runtime flattens at session end (N256, O156). */
-export const SESSION_END_LEAD_MS = 5 * 60_000;
+/**
+ * How long before the close the paper runtime flattens at session end (N256,
+ * O156): from 3:59 PM ET (12:59 PM on early-close days) since N944, so the
+ * market order goes out in the session's last minute. Back tests close at the
+ * last bar's close.
+ */
+export const SESSION_END_LEAD_MS = 60_000;
+
+/** N944: tries of a stock close at session end, the 3:59 PM one included. */
+const FLATTEN_TRIES = 3;
 
 /**
  * Safety defaults (§8.5, §8.6; ADR 0014), on the runtime's clock. They are
@@ -2810,6 +2819,32 @@ async function planPass(tx: Transaction, ctx: PassContext) {
       }
     }
 
+    // N944: Flatten at session end that the close cut off (its market order sent
+    // at 3:59 PM went unfilled or part filled): what is still held is sold once
+    // the next session is open, and the incident log says so.
+    if (
+      !plan.flatten &&
+      plan.cycle.flattened &&
+      plan.cycle.exitReason === 'session_end' &&
+      regularSessionOpenAt(t) &&
+      !(sessionToday && t >= Date.parse(sessionToday.close) - SESSION_END_LEAD_MS)
+    ) {
+      const reason = safetyCloseReason({ kind: 'session_end_missed' });
+      for (const [instrumentId, q] of c.positions) {
+        if (q.isZero()) continue;
+        const flattens = c.legs.filter(
+          (l) => l.phase === 'flatten' && l.instrumentId === instrumentId,
+        );
+        // Only after a close that ended, never while one is working or before the first.
+        if (flattens.length === 0 || flattens.some((l) => !isTerminalOrderState(l.state))) continue;
+        // The close's own session is over: this is the next one's open or later.
+        const last = Math.max(...flattens.map((l) => l.placedAt));
+        if (nyDate(new Date(last)) === nyDate(now)) continue;
+        const symbol = await placeFlatten(tx, ctx, c, instrumentId, q, quoteFor, reason);
+        if (symbol) safetyCloses.set(reason, [...(safetyCloses.get(reason) ?? []), symbol]);
+      }
+    }
+
     // Phase O3: a covered call's shares, once its call has been bought back.
     const shareClose = work.state.options?.shareCloses?.[c.id];
     if (shareClose) {
@@ -3746,12 +3781,20 @@ async function placeFlatten(
     : work.accounts[0];
   if (!accountId) return undefined;
   const legId = `flatten-${instrumentId}`;
+  // N944: a close that ended unfilled (a 3:59 PM order the close cut off) is
+  // followed by a new try; while one is working the same key comes back.
+  const attempt =
+    c.legs.filter(
+      (l) =>
+        l.phase === 'flatten' && l.instrumentId === instrumentId && isTerminalOrderState(l.state),
+    ).length + 1;
+  if (attempt > FLATTEN_TRIES) return undefined;
   const key = idempotencyKey({
     runtimeId: work.id,
     cycleId: c.id,
     phase: 'flatten',
     legId,
-    attempt: 1,
+    attempt,
   });
   const direction = quantity.gt(0) ? 'sell' : 'buy';
   const side = quantity.gt(0) ? 'sell' : 'buy_to_cover';
@@ -3775,7 +3818,7 @@ async function placeFlatten(
     cycleId: c.id,
     phase: 'flatten' as PhaseName,
     plannedOrderId: undefined,
-    attempt: 1,
+    attempt,
     legLabel: `Close ${quote.symbol}`,
     triggerEventId: undefined,
     scheduledActionId: undefined,
