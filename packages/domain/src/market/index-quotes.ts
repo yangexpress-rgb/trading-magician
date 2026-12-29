@@ -47,6 +47,23 @@ export interface IndexSnapshot {
   /** The live estimate from the index's ETF (N687, ADR 0190); absent on older rows. */
   estimate?: IndexEstimate | null;
   estimateError?: string | null;
+  /**
+   * The ETF's latest pre-market trade (N942): read from 4:00 New York to the open on a
+   * trading day, kept apart from `estimate` so the evening's after-hours estimate stays
+   * for the index row until its official close arrives. Absent on older rows.
+   */
+  preMarket?: EtfPreMarket | null;
+}
+
+/** An ETF's pre-market price (N942), its change measured from the last regular close. */
+export interface EtfPreMarket {
+  etf: string;
+  price: number;
+  /** When the trade was struck (UTC ISO). */
+  at: string;
+  /** The last regular session's 4 PM close; null when Alpaca's daily bar is not that day's. */
+  prevClose: number | null;
+  fetchedAt: string;
 }
 
 /** The daily figures from an index's history (oldest first). */
@@ -119,6 +136,8 @@ export interface StripRow {
   afterHours?: boolean;
   /** An ETF row's after-hours price, its change measured from that day's regular close (N937). */
   post?: boolean;
+  /** An ETF row's pre-market price, its change measured from the last regular close (N942). */
+  pre?: boolean;
 }
 
 const pctChange = (last: number, prev: number | null) =>
@@ -432,6 +451,21 @@ export function afterHoursEnd(date: string): number {
   return Date.parse(zonedWallTimeToIso(`${date}T${INDEX_AFTER_HOURS_END}:00`, NYSE_ZONE) ?? '');
 }
 
+/** When pre-market trading starts on a trading day (New York), as the watch list (N942). */
+export const INDEX_PRE_MARKET_START = '04:00';
+
+/** Whether `now` is in a trading day's pre-market: from 4:00 New York to the open (N942). */
+export function inPreMarket(now: Date): boolean {
+  const today = nyDate(now);
+  const session = regularSession(today);
+  if (!session) return false;
+  const start = Date.parse(
+    zonedWallTimeToIso(`${today}T${INDEX_PRE_MARKET_START}:00`, NYSE_ZONE) ?? '',
+  );
+  const t = now.getTime();
+  return t >= start && t < Date.parse(session.open);
+}
+
 /** The date of the latest regular session that has closed at or before `now`. */
 export function lastClosedSession(now: Date): string | undefined {
   const t = now.getTime();
@@ -495,11 +529,26 @@ export const ETF_NAMES: Readonly<Record<string, string>> = {
  * day's regular close, as the watch list's Post (N937). Null when there is no estimate.
  */
 export function etfStripRow(snap: IndexSnapshot | null, now: Date): StripRow | null {
-  const est = snap?.estimate ?? null;
-  if (!est || !(est.ratio > 0) || !(est.prevClose > 0)) return null;
-  const price =
-    est.etfTrade && est.etfTrade.price > 0 ? est.etfTrade : { price: est.etfPrice, at: est.etfAt };
-  const live = !!liveEstimate(est, now);
+  const raw = snap?.estimate ?? null;
+  const est = raw && raw.ratio > 0 && raw.prevClose > 0 ? raw : null;
+  const price = est
+    ? est.etfTrade && est.etfTrade.price > 0
+      ? est.etfTrade
+      : { price: est.etfPrice, at: est.etfAt }
+    : null;
+  const live = !!est && !!liveEstimate(est, now);
+  // N942 (Yong 2026-12-29: rows stuck at 7:59 PM the next morning): from 4:00 the worker
+  // reads the ETF's pre-market trades; the newest of those and the estimate's price wins.
+  const pre = snap?.preMarket ?? null;
+  if (
+    pre &&
+    pre.price > 0 &&
+    !live &&
+    (!price || Date.parse(pre.at) > Date.parse(price.at)) &&
+    nyDate(new Date(pre.at)) === nyDate(now)
+  )
+    return preMarketRow(pre);
+  if (!est || !price) return null;
   // N937 (Yong 2026-12-28): after the close the row reads like the watch list's Post, the
   // after-hours move from that day's regular close.
   const tradeDay = nyDate(new Date(price.at));
@@ -532,5 +581,29 @@ export function etfStripRow(snap: IndexSnapshot | null, now: Date): StripRow | n
     proxy: null,
     etf: true,
     ...(post ? { post: true } : {}),
+  };
+}
+
+/** An ETF row from its pre-market trade (N942): "Pre", change from the last regular close. */
+function preMarketRow(pre: EtfPreMarket): StripRow {
+  const moved = pctChange(pre.price, pre.prevClose);
+  return {
+    symbol: pre.etf,
+    name: ETF_NAMES[pre.etf] ?? pre.etf,
+    state: 'close',
+    last: pre.price,
+    change: moved?.change ?? null,
+    changePct: moved?.changePct ?? null,
+    at: pre.at,
+    date: nyDate(new Date(pre.at)),
+    dayLow: null,
+    dayHigh: null,
+    dayRangeNote: null,
+    low52: null,
+    high52: null,
+    basis52: null,
+    proxy: null,
+    etf: true,
+    pre: true,
   };
 }

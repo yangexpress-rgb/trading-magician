@@ -82,7 +82,9 @@ export function tickerAsOf(row: StripRow, prefs: DisplayPreferences): string {
       ? `Real time · ${clock(row.at, true)}`
       : row.post
         ? `Post · ${clock(row.at, true)}`
-        : `Last · ${formatDateTime(row.at, prefs, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+        : row.pre
+          ? `Pre · ${clock(row.at, true)}`
+          : `Last · ${formatDateTime(row.at, prefs, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
   if (row.state === 'live' && row.at)
     return `Estimate from ${row.proxy ?? 'ETF'} · ${clock(row.at, true)}`;
   if (row.state === 'estimate_close' && row.at)
