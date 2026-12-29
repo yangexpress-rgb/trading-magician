@@ -12,7 +12,7 @@ Pattern Lab's daily bars catch up after each night's store update: the companion
 
 1. **A companion job, `lab-intraday`.** Every 15 minutes it looks whether a bar size is owed a refresh: a copy into lab.bar (lab.bar_copy) newer than its last finished refresh, once the daily features are in for the newest daily bar. It starts only between 22:00 and 05:00 New York and never near an outlook window, and it runs in the background, one bar size after another (1h, 5m, 1m), so the hello and discovery runs never wait on it. `tm-companion lab-hourly refresh [--bar …]` does the same by hand.
 2. **Which stock-years are laid out again.** This year's, every night, so the new session comes in and a new member gets its year. An older stock-year only when the print of its daily bars changed since it was built: each stock-year's state row now keeps an md5 of its year's daily closes and volumes (as adjusted and as traded). A stock-year built before prints were kept takes the current print as its own, unless a copy replaced one of its daily bars after it was built (lab.bar_prior), in which case it is laid out again.
-3. **Features from the first day that can have changed.** Per stock: from the first day of its earliest changed year, or from the last day already written for this year's new session. The stock's bars are read from 1,500 bars before that day, enough for the longest window (252 bars) and for Wilder's smoothing in the RSI to be gone below float32, so the rows equal a full rebuild's (a test checks it). Then the ranks, a month at a time, and the market context, from the earliest such day on.
+3. **Features from the first day that can have changed.** Per stock: from the first day of its earliest changed year, or from the last day already written for this year's new session. The stock's whole history is read, and only the rows from that day on are written again, so they are the very bytes a full rebuild writes. Then the ranks, a month at a time, and the market context, from the earliest such day on.
 4. **Cut off by a restart.** The stocks still owed features are kept in lab.intraday_refresh and done by the next pass; the copy counts as done only once they are written.
 
 ## Costs
@@ -23,3 +23,7 @@ Most nights: this year's stock-years (about 3 minutes hourly, 12 minutes 5-minut
 
 - A stock that would enter or leave a year's 100 most traded after a correction keeps its 1-minute year as chosen.
 - Labels are worked out by each run, so nothing changes there.
+
+## Amendment 2026-12-29: the whole history is read
+
+The first version read only 1,500 bars before the refreshed day. The Studio's test on the live hourly tables (store version 49) found 16 of 918 stocks whose refreshed features differed from a full rebuild: the 16 whose older years were laid out again. Running sums and Wilder's smoothing started from a later bar round differently in the last bit, and over a year of rows some float32 values came out one step apart. A refresh now reads each stock's whole history and writes only the rows from its day on.

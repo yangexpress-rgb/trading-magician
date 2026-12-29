@@ -771,16 +771,8 @@ export async function loadHourly(
   sql: postgres.Sql,
   id: string,
   bar: Pick<IntradayBar, 'period'> = HOURLY_BARS,
-  /** From this day, with `lookback` bars before it (the nightly refresh, N938); default all. */
-  since?: { day: string; lookback: number },
 ): Promise<HourlySeries> {
   const B = sql.unsafe(intradayTable(bar, 'bar'));
-  const from = since
-    ? sql`and ts >= coalesce((
-        select min(ts) from (
-          select ts from ${B} where instrument_id = ${id}::uuid and day < ${since.day}::date
-           order by ts desc limit ${since.lookback}) as back), ${since.day}::date::timestamptz)`
-    : sql``;
   const rows = await sql<
     {
       ts: string;
@@ -797,7 +789,7 @@ export async function loadHourly(
   >`
     select ${sql.unsafe(TS_TEXT)} as ts, day::text as day, slot, open, high, low, close, volume,
            close_raw, volume_raw
-      from ${B} where instrument_id = ${id}::uuid ${from} order by ts`;
+      from ${B} where instrument_id = ${id}::uuid order by ts`;
   const f = (pick: (r: (typeof rows)[number]) => number) => Float64Array.from(rows, pick);
   return {
     ts: rows.map((r) => r.ts),
@@ -870,13 +862,6 @@ export interface HourlyDerivedResult {
  * day's members and the market context. Whole tables, stock by stock and year by year; the old
  * rows of a stock are replaced in one transaction.
  */
-/**
- * Bars read before a refreshed day. The longest window is 252 bars, but Wilder's smoothing in
- * the RSI remembers every bar before it: after 1,500 bars what is left of them is far below what
- * a float32 row keeps, so the refreshed rows equal a full rebuild's.
- */
-export const FEATURE_LOOKBACK = 1_500;
-
 /** The earliest of the days, null if any is null (all days), `none` when there are none (pure). */
 export function earliestDay(days: readonly (string | null)[], none: string): string | null {
   if (days.length === 0) return none;
@@ -931,14 +916,11 @@ export async function buildHourlyDerived(
 
   for (const t of stocks) {
     const day = since?.get(t.id) ?? null;
-    const s = await loadHourly(
-      sql,
-      t.id,
-      bar,
-      day ? { day, lookback: FEATURE_LOOKBACK } : undefined,
-    );
+    // The whole history is read even for a refresh: running sums and Wilder's smoothing, started
+    // from a later bar, round differently in the last bit, and a refreshed row must be the very
+    // bytes a full rebuild writes. Only the rows from the day on are written again.
+    const s = await loadHourly(sql, t.id, bar);
     if (s.ts.length === 0) continue;
-    // Rows before the day are only the look-back: written already.
     let start = 0;
     if (day) while (start < s.days.length && (s.days[start] as string) < day) start++;
     const daily = await sql<{ day: string; v: (number | null)[] }[]>`
