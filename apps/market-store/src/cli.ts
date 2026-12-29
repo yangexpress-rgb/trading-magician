@@ -104,7 +104,7 @@ import {
 import { daysCsv, explainDaily, explainDays, explainedCsv, explainedText } from './explain';
 import { ALPACA_VENDOR, createAlpacaVendor } from './alpaca';
 import { recordQuotesTick } from './option-quotes';
-import { downloadOptionMinutes } from './option-minutes';
+import { downloadNewOptionMinutes, downloadOptionMinutes } from './option-minutes';
 import { loadOptionFiles, type LoadCounts } from './option-load';
 import { realClock, TokenBucket } from './rate-limit';
 import { windowAt, WindowGuard } from './windows';
@@ -145,6 +145,7 @@ import { scopeInstruments } from './universe';
  *                                  1-minute OPRA option bars to files (N927), resumable, no database;
  *                                  stops by itself at 21:30 New York (or --until)
  *   load-option-files [--kind minutes|quotes|both] [--until HH:MM]
+ *   nightly-options [--until HH:MM] [--force]   (N940: new 1-minute option bars + the day's quotes)
  *                                  the option files (N927) into the store, as the store's only
  *                                  writer; resumable, stops by itself at 21:30 New York
  *   record-quotes [--dir D] [--force] [--trial]
@@ -328,6 +329,60 @@ async function keepOutOfTimeMachine(dir: string, log: (line: string) => void): P
   );
   await writeFile(marker, `${new Date().toISOString()}\n`);
   log(`Time Machine: ${dir} excluded.`);
+}
+
+/** Today's (or, once past, tomorrow's) HH:MM New York as epoch ms. */
+function stopTime(hhmm: string): number | undefined {
+  const iso = zonedWallTimeToIso(`${nyDate(new Date())}T${hhmm}`, NYSE_ZONE);
+  let at = iso ? Date.parse(iso) : undefined;
+  if (at !== undefined && at <= Date.now()) at += 24 * 3_600_000;
+  return at;
+}
+
+/** The option files not yet loaded into the store, as one store version under the run lock (N927). */
+async function loadOptionFilesNow(
+  e: Env,
+  kind: 'minutes' | 'quotes' | 'both',
+  stopAt: number | undefined,
+): Promise<number> {
+  const [quotesDir, minutesDir] = optionFileDirs(e.settings);
+  return withStore(e, (sql) =>
+    withRunLock(sql, async () => {
+      const version = await openVersion(sql, 'backfill', { dataset: 'option-files', kind });
+      const detail: Record<string, LoadCounts> = {};
+      try {
+        const say = (line: string) => {
+          e.log(line);
+          out(line);
+        };
+        const opts = stopAt !== undefined ? { stopAt } : {};
+        if (kind !== 'quotes')
+          detail.option_1m = await loadOptionFiles(
+            sql,
+            'option_1m',
+            must(minutesDir),
+            version,
+            opts,
+            say,
+          );
+        if (kind !== 'minutes')
+          detail.option_quote = await loadOptionFiles(
+            sql,
+            'option_quote',
+            must(quotesDir),
+            version,
+            opts,
+            say,
+          );
+        await closeVersion(sql, version, 'done', detail);
+      } catch (err) {
+        await closeVersion(sql, version, 'failed', { error: String(err) }).catch(() => {});
+        throw err;
+      }
+      out(`Store version ${version} done.`);
+      return 0;
+    }),
+  );
 }
 
 async function withStore<T>(e: Env, fn: (sql: Sql) => Promise<T>): Promise<T> {
@@ -744,48 +799,49 @@ async function main(argv: string[]): Promise<number> {
       const kind = f.str('kind') ?? 'both';
       if (!['minutes', 'quotes', 'both'].includes(kind))
         throw new Error('--kind is minutes, quotes or both');
-      const until = f.str('until') ?? '21:30';
-      const stopIso = zonedWallTimeToIso(`${nyDate(new Date())}T${until}`, NYSE_ZONE);
-      let stopAt = stopIso ? Date.parse(stopIso) : undefined;
-      if (stopAt !== undefined && stopAt <= Date.now()) stopAt += 24 * 3_600_000;
-      const [quotesDir, minutesDir] = optionFileDirs(e.settings);
-      return withStore(e, (sql) =>
-        withRunLock(sql, async () => {
-          const version = await openVersion(sql, 'backfill', { dataset: 'option-files', kind });
-          const detail: Record<string, LoadCounts> = {};
-          try {
-            const say = (line: string) => {
-              e.log(line);
-              out(line);
-            };
-            const opts = stopAt !== undefined ? { stopAt } : {};
-            if (kind !== 'quotes')
-              detail.option_1m = await loadOptionFiles(
-                sql,
-                'option_1m',
-                must(minutesDir),
-                version,
-                opts,
-                say,
-              );
-            if (kind !== 'minutes')
-              detail.option_quote = await loadOptionFiles(
-                sql,
-                'option_quote',
-                must(quotesDir),
-                version,
-                opts,
-                say,
-              );
-            await closeVersion(sql, version, 'done', detail);
-          } catch (err) {
-            await closeVersion(sql, version, 'failed', { error: String(err) }).catch(() => {});
-            throw err;
-          }
-          out(`Store version ${version} done.`);
-          return 0;
-        }),
+      return loadOptionFilesNow(
+        e,
+        kind as 'minutes' | 'quotes' | 'both',
+        stopTime(f.str('until') ?? '21:30'),
       );
+    }
+    case 'nightly-options': {
+      // N940 (Yong 2026-12-29): the day's new 1-minute option bars and recorded quotes into the
+      // store, after the close (17:15 New York on weekdays by its LaunchAgent), outside the outlook
+      // windows, stopping by 20:45 so the 21:00 window and the 22:00 update meet a settled store.
+      const e = await env();
+      const now = Date.now();
+      const w = windowAt(now);
+      if (w && !f.has('force')) {
+        e.log(`Nightly options: not run in the outlook window ${w.name}.`);
+        out(`Not run in the outlook window ${w.name}.`);
+        return 0;
+      }
+      const stopAt = stopTime(f.str('until') ?? '20:45');
+      const say = (line: string) => {
+        e.log(line);
+        out(line);
+      };
+      const minutesDir = must(optionFileDirs(e.settings)[1]);
+      const credentials = await readAlpacaKey();
+      const vendor = createAlpacaVendor({
+        credentials,
+        bucket: new TokenBucket(e.settings.optionQuotes.requestsPerMinute, 20),
+        guard: new WindowGuard(realClock, e.log, true),
+        clock: realClock,
+        log: e.log,
+      });
+      const r = await downloadNewOptionMinutes(
+        vendor,
+        minutesDir,
+        { now, ...(stopAt !== undefined ? { stopAt } : {}) },
+        say,
+      );
+      if (r)
+        say(
+          `Option minutes ${r.from} to ${r.to}: ${r.batches} batches, ${r.bars} bars, ${r.requests} requests${r.stopped ? ' (stopped; the next run resumes)' : ''}.`,
+        );
+      return loadOptionFilesNow(e, 'both', stopAt);
     }
     case 'record-quotes': {
       const e = await env();
@@ -1475,7 +1531,7 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       out(
-        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, download-option-minutes, load-option-files, record-quotes, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
+        'Commands: init, start, stop, status, migrate, check-key, backfill-daily, backfill-minute, backfill-options, download-option-minutes, load-option-files, nightly-options, record-quotes, mirror-chains, plan, update, nightly, coverage, compare, compare-1h, compare-5m, drill, export, import-copy',
       );
       return command ? 1 : 0;
   }

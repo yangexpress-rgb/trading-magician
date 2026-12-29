@@ -933,3 +933,12 @@ Yong chose on 2026-12-28: an options process back test on the Studio runs **intr
 - Delta exits, the pin check and rolls stay on the daily timing.
 - A contract with no 1-minute bars (outside the downloaded band or names) keeps daily checks; the run's warnings count them.
 - Recorded quotes (from 2026-12-28) are not used for fills yet.
+
+## Nightly option load (N940)
+
+Yong said yes on 2026-12-29 to loading both option feeds every night. The LaunchAgent `com.tradingmagician.option-nightly` (`TM_AGENT=option-nightly launchd/install.sh`; `--remove` takes it away) runs `nightly-options` at 17:15 on weekdays:
+
+1. New 1-minute option bars: the sessions after the last day held (the full download's `plan.json`, then `option-minutes/updates/last.json`) through the last session closed an hour before, for the full download's underlyings and scope (strikes within 10%, expiries within 60 days), into `option-minutes/updates/<from>_<to>/`. Requests go through the options cap (200 a minute) and the outlook windows' guard. A run stopped at 20:45 is resumed by the next one; the last day is recorded only once every batch is there.
+2. `load-option-files --kind both` for what is not yet loaded: those files and the day's recorded quote files, one store version under the run lock, stopping by 20:45.
+
+It does nothing in an outlook window, and nothing when there is no new session (holidays). Run it by hand with `nightly-options [--until HH:MM]`.
