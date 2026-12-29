@@ -1,5 +1,10 @@
 import { ALPACA_FIRST_DAY } from '@tm/backtest';
-import { LAB_HOST_OFFLINE_AFTER_MS, type BarInterval } from '@tm/domain';
+import {
+  groupMemberCount,
+  LAB_HOST_OFFLINE_AFTER_MS,
+  type BarInterval,
+  type StrategyDefinition,
+} from '@tm/domain';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { recordAudit } from './audit';
@@ -184,17 +189,45 @@ export async function setBacktestRunsOn(
     });
 }
 
-/** The ML host's claim (N817): a run and its tenant, or null when none is for the Studio. */
+/**
+ * N947: the most stocks a back test may read to count as short. A run of one stock takes 2 to 6
+ * seconds on the Studio, 1-minute bars over six months included (S00507, Dec 29 2026).
+ */
+export const SHORT_RUN_MAX_INSTRUMENTS = 10;
+
+/**
+ * Whether a back test is short enough to run near the afternoon outlook runs (N947): at most
+ * 10 stocks, counting a group's members (or the members a run picked), and no option legs.
+ */
+export function isShortRun(work: {
+  definition: StrategyDefinition;
+  inputs: { symbols?: readonly string[] | undefined };
+  instruments: { size: number };
+  options: boolean;
+}): boolean {
+  if (work.options) return false;
+  if (work.instruments.size > SHORT_RUN_MAX_INSTRUMENTS) return false;
+  if (work.definition.trade.kind !== 'group') return true;
+  const members = work.inputs.symbols
+    ? new Set(work.inputs.symbols).size
+    : groupMemberCount(work.definition);
+  return members <= SHORT_RUN_MAX_INSTRUMENTS;
+}
+
+/**
+ * The ML host's claim (N817): a run and its tenant, or null when none is for the Studio. With
+ * `shortOnly` (N947) runs already handed back as too long (`studio_long`) are passed over.
+ */
 export async function claimStudioBacktestRun(
   db: Database,
   connectionId: string,
-  options: { leaseSeconds: number; maxAttempts: number } = {
+  options: { leaseSeconds: number; maxAttempts: number; shortOnly?: boolean } = {
     leaseSeconds: STUDIO_LEASE_SECONDS,
     maxAttempts: STUDIO_MAX_ATTEMPTS,
   },
 ): Promise<{ runId: string; userId: string } | null> {
   const rows = await db.execute<{ claimed_id: string; claimed_user: string }>(
-    sql`select * from claim_studio_backtest_run(${connectionId}::uuid, ${options.leaseSeconds}, ${options.maxAttempts})`,
+    sql`select * from claim_studio_backtest_run(${connectionId}::uuid, ${options.leaseSeconds}, ${options.maxAttempts}, ${options.shortOnly ?? false})`,
   );
   const row = rows[0];
   return row ? { runId: row.claimed_id, userId: row.claimed_user } : null;
@@ -266,7 +299,7 @@ export async function releaseRun(
   tx: Transaction,
   runId: string,
   worker: string,
-  options: { optionsLegs?: boolean; toRailway?: { note: string } } = {},
+  options: { optionsLegs?: boolean; toRailway?: { note: string }; long?: boolean } = {},
 ): Promise<boolean> {
   const rows = await tx
     .update(backtestRuns)
@@ -289,6 +322,8 @@ export async function releaseRun(
         ? { railwayOnly: true, pinnedRunner: null }
         : {}),
       ...(options.toRailway ? { runNote: options.toRailway.note.slice(0, 500) } : {}),
+      // N947: too long for a short-only claim; the next claim without it takes it.
+      ...(options.long ? { studioLong: true } : {}),
     })
     .where(held(runId, worker))
     .returning({ id: backtestRuns.id });

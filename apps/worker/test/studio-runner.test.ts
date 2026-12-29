@@ -506,3 +506,74 @@ describe('a Studio claim names the engine and the runner commits (N820)', () => 
     await setRunsOn('railway');
   }, 60_000);
 });
+
+describe('near the afternoon outlook runs the Studio takes short back tests only (N947)', () => {
+  const store = { version: '5', dataThrough: '2026-10-01' };
+  const ask = (request: Record<string, unknown>) => {
+    const client = new CompanionClient({ apiBase: APP, token: studioToken, fetch: fakeWeb });
+    const cloud = new CloudData(client, {
+      pollMs: 1,
+      sleep: async () => void (await workerPass()),
+    });
+    return {
+      client,
+      answer: cloud.ask<{
+        run: { runId: string } | null;
+        skipped: { runId: string; outcome: string }[];
+      }>('backtest_claim', request),
+    };
+  };
+  const sp500 = (): StrategyDefinition => {
+    const CONTEXT = '00000000-0000-0000-0000-000000000000';
+    const def = JSON.parse(
+      JSON.stringify(crossover()).replaceAll(demoA, CONTEXT),
+    ) as StrategyDefinition;
+    def.trade = {
+      kind: 'group',
+      universe: { type: 'builtin', id: 'sp500' },
+      ranking: {
+        metric: 'return',
+        params: { lookbackMonths: '1', skipMonths: '0' },
+        direction: 'desc',
+        count: { type: 'fixed', value: 2 },
+      },
+      splitTotal: true,
+    };
+    return def;
+  };
+  const long = async (id: string) =>
+    (
+      await t.ownerSql<{ studio_long: boolean }[]>`
+      select studio_long from backtest_run where id = ${id}`
+    )[0]?.studio_long;
+
+  it('passes over a group run, marks it, and gives it to the next claim without shortOnly', async () => {
+    await t.ownerSql`delete from backtest_run`;
+    await setRunsOn('studio');
+    // The group run is queued first, so a plain claim would take it first.
+    const group = await (await queue(sp500(), { from: '2023-01-03', to: '2023-03-31' }))();
+    const single = await (await queue(crossover(), { from: '2023-01-03', to: '2023-03-31' }))();
+
+    const short = ask({ commit: COMMIT, store, shortOnly: true });
+    const first = await short.answer;
+    expect(first.run?.runId).toBe(single.id);
+    expect(first.skipped).toEqual([{ runId: group.id, outcome: 'long_wait' }]);
+    expect(await long(group.id)).toBe(true);
+    const [back] = await t.ownerSql<{ status: string; attempts: number }[]>`
+      select status, attempts from backtest_run where id = ${group.id}`;
+    expect(back).toEqual({ status: 'queued', attempts: 0 });
+    await short.client.backtestRelease(single.id, 'outlook_window');
+
+    // Short only again: the marked run is passed over without being taken.
+    const again = await ask({ commit: COMMIT, store, shortOnly: true }).answer;
+    expect(again.run?.runId).toBe(single.id);
+    expect(again.skipped).toEqual([]);
+    await t.ownerSql`update backtest_run set status = 'canceled', finished_at = now(), lease_owner = null, lease_expires_at = null where id = ${single.id}`;
+
+    // A claim without shortOnly (after 16:51) takes the group run.
+    const after = await ask({ commit: COMMIT, store }).answer;
+    const taken = after.run?.runId ?? after.skipped.find((s) => s.runId === group.id)?.runId;
+    expect(taken).toBe(group.id);
+    await setRunsOn('railway');
+  }, 60_000);
+});

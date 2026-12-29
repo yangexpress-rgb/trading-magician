@@ -293,6 +293,11 @@ export const FETCH_REQUESTS = {
       .nullable()
       .optional(),
     store: z.object({ version: z.string().min(1).max(64), dataThrough: day.nullable() }),
+    /**
+     * N947: near the afternoon outlook runs the Studio asks only for short back tests; the
+     * worker hands longer ones back marked, and skips them until a claim without it.
+     */
+    shortOnly: z.boolean().optional(),
   }),
 } as const;
 
@@ -416,11 +421,12 @@ export interface FetchAnswers {
 /**
  * N817: a back test for the Mac Studio, or none. `package` is the run's work package as
  * `encodeWorkPackage` (@tm/backtest) writes it. `skipped` lists runs the worker ended or
- * handed back while looking (a data problem before the bars, or options legs).
+ * handed back while looking (a data problem before the bars, options legs, or N947 a run too
+ * long for a short-only claim).
  */
 export interface BacktestClaimAnswer {
   run: { runId: string; leaseSeconds: number; package: string } | null;
-  skipped: { runId: string; outcome: 'failed' | 'options_wait' }[];
+  skipped: { runId: string; outcome: 'failed' | 'options_wait' | 'long_wait' }[];
 }
 
 /**

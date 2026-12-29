@@ -1450,6 +1450,13 @@
       "when": 1798478782100,
       "tag": "0207_mixed_trading",
       "breakpoints": true
+    },
+    {
+      "idx": 207,
+      "version": "7",
+      "when": 1798576523551,
+      "tag": "0208_backtest_studio_long",
+      "breakpoints": true
     }
   ]
 }
