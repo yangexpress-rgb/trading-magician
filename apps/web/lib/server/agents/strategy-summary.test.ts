@@ -69,3 +69,27 @@ describe('the strategy summary agents read: P2-8 (N787)', () => {
     );
   });
 });
+
+describe('the strategy summary agents read: Check Entry and Check Exit (N943)', () => {
+  it('states both checks, with a time window in words and what carries over', () => {
+    const def = createDefinition();
+    def.entry.schedule = {
+      which: 'every',
+      bar: '5m',
+      days: 'daily',
+      window: { from: '15:50', to: '16:00' },
+    };
+    const lines = strategySummary(def, () => undefined);
+    expect(lines).toContain(
+      'Check Entry: Every 5-minute bar, every trading day, only between 3:50 PM and 4:00 PM ET every session.',
+    );
+    expect(lines).toContain('Check Exit: every bar the run steps on.');
+    expect(lines.some((l) => l.startsWith('Fire-when counts'))).toBe(true);
+  });
+  it('states the checks without a window, and no carry line', () => {
+    const def = createDefinition();
+    const lines = strategySummary(def, () => undefined);
+    expect(lines.some((l) => l.startsWith('Check Entry: '))).toBe(true);
+    expect(lines.some((l) => l.startsWith('Fire-when counts'))).toBe(false);
+  });
+});

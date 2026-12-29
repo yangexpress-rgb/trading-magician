@@ -17,8 +17,10 @@ import {
   type OrderSide,
   type PhaseName,
   type PlannedOrder,
+  type Schedule,
   type StrategyDefinition,
 } from './schema';
+import { addDays, isTradingDay, nyDate } from '../market/calendar';
 import { extendedHoursEligible } from './extended-hours';
 import { groupDefinition } from './groups';
 import { checkTiming } from './timing';
@@ -32,7 +34,14 @@ import {
 } from './validate-options';
 import { checkProcess } from './process';
 import { checkWheel, wheelSkips } from './wheel';
-import { finestBarMinutes, isCalendarSchedule, rulesReadIntraday } from './schedule';
+import {
+  finestBarMinutes,
+  isCalendarSchedule,
+  rulesReadIntraday,
+  SCHEDULE_BAR_LABELS,
+  SCHEDULE_BAR_MINUTES,
+  windowFits,
+} from './schedule';
 import {
   collectInstrumentUses,
   exprDepth,
@@ -229,6 +238,7 @@ export function validateStrategy(
   checkExpectedMoveExits(def, add);
   checkTrailingStops(def, add);
   checkBeforeClose(def, add);
+  checkWindows(def, ctx.now, add);
   checkBacktest(ctx, add);
 
   // An options process, the Wheel among them (N403, ADR 0126, ADR 0127): the rules-form checks that don't apply are set
@@ -297,6 +307,123 @@ function checkBeforeClose(def: StrategyDefinition, add: Add) {
     else if (hasOptionLegs(def) || hasOptionRules(def))
       add('error', 'before_close_options', BEFORE_CLOSE_OPTIONS_MESSAGE, [phase, 'schedule']);
   }
+}
+
+/**
+ * Time windows on Check Entry / Check Exit (N943, ADR 0236). A window gates
+ * checks in the regular session, so it is refused where a check is not one:
+ * Last, any 1-day bar, Before the open; and where the scheduler is another
+ * (an options process) or options fill on daily bars (options legs or rules).
+ * An Exit window needs a Check Exit to sit on. Windows that can never fire
+ * are warnings.
+ */
+const STOP_FIELDS =
+  /"field":"(gain_pct|pnl|off_peak_pct|atrs_below_entry|expected_moves_1d|expected_moves_5d|days_held|minutes_held)"/;
+
+function checkWindows(def: StrategyDefinition, now: Date, add: Add) {
+  for (const phase of ['entry', 'exit'] as const) {
+    const s = def[phase].schedule;
+    const w = s?.window;
+    if (!s || !w) continue;
+    const label = phase === 'entry' ? 'Check Entry' : 'Check Exit';
+    const path = [phase, 'schedule', 'window'];
+    if (def.process)
+      add(
+        'error',
+        'window_process',
+        'An options process decides once a day on its own clock: a time window is for rules strategies',
+        path,
+      );
+    else if (hasOptionLegs(def) || hasOptionRules(def))
+      add(
+        'error',
+        'window_options',
+        'A time window works for stock and ETF legs only: options back test on daily bars, so the window could not be kept there',
+        path,
+      );
+    if (!windowFits(s))
+      add(
+        'error',
+        'window_check_kind',
+        `${label}: a time window needs a check inside the session: Every, 1st, 2nd or Before the close on bars under a day (Last, 1-day bars and Before the open are checked outside the session)`,
+        path,
+      );
+    if (w.from > w.to)
+      add(
+        'error',
+        'window_from_after_to',
+        `${label}: the window starts (${w.from}) after it ends (${w.to}); windows do not run overnight`,
+        path,
+      );
+    if (w.firstDate && w.lastDate && w.firstDate > w.lastDate)
+      add(
+        'error',
+        'window_dates_reversed',
+        `${label}: the window's first date (${w.firstDate}) is after its last date (${w.lastDate})`,
+        path,
+      );
+    else if (w.firstDate || w.lastDate) {
+      const from = w.firstDate ?? w.lastDate ?? '';
+      const to = w.lastDate ?? addDays(from, 366);
+      let tradingDay = false;
+      for (let d = from; d <= to && !tradingDay; d = addDays(d, 1)) tradingDay = isTradingDay(d);
+      if (!tradingDay)
+        add(
+          'warning',
+          'window_no_trading_day',
+          `${label}: no trading session falls in the window's dates`,
+          path,
+        );
+      else if (w.lastDate && w.lastDate < nyDate(now))
+        add(
+          'warning',
+          'window_passed',
+          `${label}: this window has passed; the strategy never checks again`,
+          path,
+        );
+    }
+    if (w.from <= w.to && (w.to <= '09:30' || w.from >= '16:00'))
+      add(
+        'warning',
+        'window_outside_session',
+        `${label}: the window lies outside the regular session (9:30 AM to 4:00 PM ET), so no check falls in it`,
+        path,
+      );
+    else if (w.from <= w.to && windowFits(s) && !windowHasSlot(s, w.from, w.to))
+      add(
+        'warning',
+        'window_no_bar_end',
+        `${label}: no ${SCHEDULE_BAR_LABELS[s.bar]} check falls between ${w.from} and ${w.to}, so it never fires`,
+        path,
+      );
+    if (
+      phase === 'exit' &&
+      (def.exit.rules?.length || STOP_FIELDS.test(JSON.stringify(def.exit.condition)))
+    )
+      add(
+        'warning',
+        'exit_window_stops',
+        'Check Exit has a time window: stops in Exit when and exit rules are only checked inside it. Flatten at session end and the strategy trailing stop still work all day',
+        path,
+      );
+  }
+}
+
+/** Whether a schedule has a check slot between two HH:MM times on a regular full session. */
+function windowHasSlot(s: Schedule, from: string, to: string): boolean {
+  const m = SCHEDULE_BAR_MINUTES[s.bar];
+  const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+  const open = 9 * 60 + 30;
+  const close = 16 * 60;
+  const slots =
+    s.which === 'first'
+      ? [open + m]
+      : s.which === 'second'
+        ? [open + 2 * m]
+        : s.which === 'beforeClose'
+          ? [close - m]
+          : Array.from({ length: Math.floor((close - open) / m) }, (_, i) => open + (i + 1) * m);
+  return slots.some((t) => t < close && t >= mins(from) && t <= mins(to));
 }
 
 function checkUniqueIds(def: StrategyDefinition, add: Add) {

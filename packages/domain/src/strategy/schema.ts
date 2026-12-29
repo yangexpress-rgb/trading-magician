@@ -599,10 +599,30 @@ export type ScheduleBar = (typeof SCHEDULE_BARS)[number];
 export const SCHEDULE_DAYS = ['daily', 'weekly', 'monthEnd', 'quarterEnd', 'yearEnd'] as const;
 export type ScheduleDays = (typeof SCHEDULE_DAYS)[number];
 
+/**
+ * An optional time window on a check (N943, ADR 0236): the check runs only
+ * when its bar ends between `from` and `to` (both included, New York wall
+ * clock, every trading session), on days from `firstDate` to `lastDate` when
+ * set (both included). Never at or after a session's close. Absent: no
+ * window, the check behaves as it always has.
+ */
+export interface ScheduleWindow {
+  /** HH:MM, America/New_York. */
+  from: string;
+  /** HH:MM, America/New_York; at least `from`. */
+  to: string;
+  /** YYYY-MM-DD: the first session the window applies on. */
+  firstDate?: string | undefined;
+  /** YYYY-MM-DD: the last session the window applies on. */
+  lastDate?: string | undefined;
+}
+
 export interface Schedule {
   which: ScheduleWhich;
   bar: ScheduleBar;
   days: ScheduleDays;
+  /** N943: only check inside this time window. */
+  window?: ScheduleWindow | undefined;
 }
 
 /** A schedule saved before N227 (`{ frequency, at }`) in the three choices; same checks. */
@@ -622,10 +642,24 @@ export function scheduleFrom(frequency: ScheduleFrequency, at?: ScheduleTime): S
   }
 }
 
+const windowTime = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Use a time as HH:MM, for example 15:50' });
+const windowDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'Use a date as YYYY-MM-DD' });
+
+/** N943 (ADR 0236): a check's optional time window. */
+export const scheduleWindowSchema = z.object({
+  from: windowTime,
+  to: windowTime,
+  firstDate: windowDate.optional(),
+  lastDate: windowDate.optional(),
+});
+
 const newScheduleSchema = z.object({
   which: z.enum(SCHEDULE_WHICH),
   bar: z.enum(SCHEDULE_BARS),
   days: z.enum(SCHEDULE_DAYS),
+  window: scheduleWindowSchema.optional(),
 });
 const legacyScheduleSchema = z.object({
   frequency: z.enum(SCHEDULE_FREQUENCIES),

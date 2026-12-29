@@ -21,6 +21,8 @@ import {
   isCalendarSchedule,
   scheduleLabel,
   defaultSchedule,
+  windowFits,
+  WINDOW_CARRY_NOTE,
   hasLeftGroupRule,
   stopCloseWord,
   isScheduled,
@@ -1015,6 +1017,95 @@ function ScheduleNote({ schedule }: { schedule: Schedule }) {
   return null;
 }
 
+/**
+ * N943 (ADR 0236): an optional time window on a check: from and to times (New
+ * York, both included, every session) and optional first and last dates.
+ * Offered on intraday Every, 1st, 2nd and Before the close; a window already
+ * saved on another kind stays shown so its validation error can be fixed.
+ */
+function WindowFields({
+  prefix,
+  phase,
+  schedule,
+  onPick,
+}: {
+  prefix: string;
+  phase: 'Entry' | 'Exit';
+  schedule: Schedule;
+  onPick: (schedule: Schedule) => void;
+}) {
+  const { editable } = useEditor();
+  const w = schedule.window;
+  if (!w && !windowFits(schedule)) return null;
+  const { window: _w, ...bare } = schedule;
+  void _w;
+  const set = (patch: Partial<NonNullable<Schedule['window']>>) => {
+    const next = { ...(w ?? { from: '09:30', to: '16:00' }), ...patch };
+    if (!next.firstDate) delete next.firstDate;
+    if (!next.lastDate) delete next.lastDate;
+    onPick({ ...bare, window: next });
+  };
+  return (
+    <div className="mt-2">
+      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
+        <input
+          type="checkbox"
+          id={`${prefix}-window`}
+          checked={!!w}
+          disabled={!editable}
+          onChange={(e) => (e.target.checked ? set({}) : onPick(bare))}
+        />
+        Only check {phase} in a time window
+      </label>
+      {w && (
+        <div className="mt-1 flex flex-wrap items-end gap-2">
+          <MiniInput
+            id={`${prefix}-window-from`}
+            label="From (ET)"
+            type="time"
+            value={w.from}
+            disabled={!editable}
+            onChange={(e) => e.target.value && set({ from: e.target.value.slice(0, 5) })}
+          />
+          <MiniInput
+            id={`${prefix}-window-to`}
+            label="To (ET)"
+            type="time"
+            value={w.to}
+            disabled={!editable}
+            onChange={(e) => e.target.value && set({ to: e.target.value.slice(0, 5) })}
+          />
+          <MiniInput
+            id={`${prefix}-window-first`}
+            label="First date (blank: every session)"
+            type="date"
+            value={w.firstDate ?? ''}
+            disabled={!editable}
+            onChange={(e) => set({ firstDate: e.target.value || undefined })}
+          />
+          <MiniInput
+            id={`${prefix}-window-last`}
+            label="Last date (blank: no end)"
+            type="date"
+            value={w.lastDate ?? ''}
+            disabled={!editable}
+            onChange={(e) => set({ lastDate: e.target.value || undefined })}
+          />
+        </div>
+      )}
+      {w && (
+        <p className="mt-1 text-xs text-ink-muted">
+          A check runs only when its bar ends inside the window, both times included, and never at
+          or after the close (4:00 PM, or 1:00 PM on early-close days); 1st, 2nd and Before the
+          close are judged at their set times. {WINDOW_CARRY_NOTE}.
+          {phase === 'Exit' &&
+            ' Stops in Exit when and exit rules are only checked inside the window; Flatten at session end and the strategy trailing stop still work all day.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The three Check Entry / Check Exit boxes (N227): which bar, its size, and the days. */
 function ScheduleBoxes({
   prefix,
@@ -1129,6 +1220,16 @@ export function ScheduleField({
           schedule && onChange({ ...definition, entry: { ...definition.entry, schedule } })
         }
       />
+      {!definition.process && (
+        <WindowFields
+          prefix="schedule"
+          phase="Entry"
+          schedule={value}
+          onPick={(schedule) =>
+            onChange({ ...definition, entry: { ...definition.entry, schedule } })
+          }
+        />
+      )}
       <p id="schedule-help" className="mt-1 text-xs text-ink-muted">
         Checks: {scheduleLabel(value)}.{' '}
         {picked === undefined && 'Matches the bars your conditions read until you pick one. '}
@@ -1169,6 +1270,18 @@ export function ExitScheduleField({
           onChange({ ...definition, exit: schedule ? { ...exit, schedule } : exit });
         }}
       />
+      {picked ? (
+        <WindowFields
+          prefix="exit-schedule"
+          phase="Exit"
+          schedule={picked}
+          onPick={(schedule) => onChange({ ...definition, exit: { ...definition.exit, schedule } })}
+        />
+      ) : (
+        <p className="mt-1 text-xs text-ink-muted">
+          To check Exit only in a time window, pick a Check Exit first.
+        </p>
+      )}
       <p id="exit-schedule-help" className="mt-1 text-xs text-ink-muted">
         {picked === undefined
           ? 'Until you pick one, Exit is checked on every bar a back test or paper run steps on, as before. '
