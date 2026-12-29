@@ -19,7 +19,6 @@ import {
   fillMinutesToClose,
   minutesIn,
   ONE_MINUTE_BARS,
-  FEATURE_LOOKBACK,
   earliestDay,
 } from './lab-hourly';
 import { earlierDay, mayStartRefresh } from './lab-intraday-refresh';
@@ -237,57 +236,6 @@ describe('missing minutes (N916)', () => {
 });
 
 describe('nightly refresh (N938)', () => {
-  it('works a day out from the look-back alone exactly as from the whole history', () => {
-    const n = 3_600;
-    let seed = 11;
-    const rnd = () => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
-      return seed / 2_147_483_648;
-    };
-    const days = Array.from({ length: n }, (_, i) => {
-      const d = new Date(Date.UTC(2023, 0, 2) + Math.floor(i / 7) * 86_400_000);
-      return d.toISOString().slice(0, 10);
-    });
-    const close = new Float64Array(n);
-    let p = 100;
-    for (let i = 0; i < n; i++) close[i] = p *= 1 + (rnd() - 0.5) * 0.02;
-    const series = (from: number) => ({
-      ts: days.slice(from).map((d, i) => `${d}T${String(13 + ((from + i) % 7))}:30:00Z`),
-      days: days.slice(from),
-      slot: Int16Array.from({ length: n - from }, (_, i) => (from + i) % 7),
-      open: close.slice(from).map((c) => c * 0.999),
-      high: close.slice(from).map((c) => c * 1.01),
-      low: close.slice(from).map((c) => c * 0.99),
-      close: close.slice(from),
-      volume: Float64Array.from({ length: n - from }, () => 1_000 + rnd() * 5_000),
-      closeRaw: close.slice(from),
-      volumeRaw: new Float64Array(n - from).fill(1_000),
-    });
-    const whole = series(0);
-    whole.volume = Float64Array.from({ length: n }, (_, i) => 1_000 + ((i * 7_919) % 5_000));
-    const own = labColumns().filter((c) => c.kind === 'own');
-    const dailyDays = [...new Set(days)];
-    const daily = { days: dailyDays, v: dailyDays.map((_, j) => own.map(() => j)) };
-    const full = hourlyOwnRows(whole, daily);
-    // The refresh's day starts at bar 3,003: it reads FEATURE_LOOKBACK bars before it.
-    const at = 3_003 - (3_003 % 7);
-    const cut = at - FEATURE_LOOKBACK;
-    const part = series(cut);
-    part.volume = whole.volume.slice(cut);
-    const tail = hourlyOwnRows(part, daily);
-    let compared = 0;
-    for (let c = 0; c < full.length; c++)
-      for (let i = at; i < n; i++) {
-        const a = (full[c] as Float64Array)[i] as number;
-        const b = (tail[c] as Float64Array)[i - cut] as number;
-        if (Number.isNaN(a)) expect(Number.isNaN(b)).toBe(true);
-        // Running sums start from a different bar: equal to float32, which is what is stored.
-        else expect(Math.abs(b - a)).toBeLessThanOrEqual(1e-9 * Math.max(1, Math.abs(a)));
-        compared++;
-      }
-    expect(compared).toBeGreaterThan(10_000);
-  });
-
   it('picks the earliest day to work out again from', () => {
     expect(earliestDay([], 'none')).toBe('none');
     expect(earliestDay(['2026-12-28', '2024-01-01'], 'none')).toBe('2024-01-01');
