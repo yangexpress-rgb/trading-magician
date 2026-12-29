@@ -264,7 +264,8 @@ export async function lackingBars(
   const final = lastFinalDay(at);
   const behind = await behindDaily(sql, requests, known, unread, final);
   for (const r of requests) {
-    if (r.interval !== '5m' && r.interval !== '1h') continue;
+    // 1-minute runs (N945, N946) read the stored minutes as they are.
+    if (r.interval !== '1m' && r.interval !== '5m' && r.interval !== '1h') continue;
     const series: IntradaySeries =
       r.interval === '5m' && options.fiveMinute === 'stored' ? 'bar_5m' : 'bar_1m';
     // The app's Alpaca code asks two days past the end, to be sure of the last session.

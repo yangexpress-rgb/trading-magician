@@ -331,6 +331,8 @@ pnpm --filter @tm/market-store cli drill
   `2024-06-10T13:30:00Z` form. Adjusted 1-minute and 5-minute bars are computed like daily ones:
   raw × the current factors of the bar's New York day, rounded as Alpaca rounds where an event
   changes the price (N843).
+- **1-minute bars for back tests** (N945, N946) are the stored minutes as they are, adjusted as
+  above. A run on minutes the store does not hold fetches them first, like 5-minute and hourly runs.
 - **5-minute bars for back tests** are built from the 1-minute bars as Alpaca builds its own:
   buckets on the clock (:00, :05 …), every minute that traded (extended hours too, nothing special
   on half days: the session filter is the app's), open of the first minute, high and low over all,

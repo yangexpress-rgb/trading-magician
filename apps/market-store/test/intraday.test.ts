@@ -639,8 +639,8 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     expect(hours.pages).toBeGreaterThan(1);
   });
 
-  it.each(['5m', '1h'] as const)(
-    'serves %s bars built from 1-minute bars exactly as the app reads Alpaca’s',
+  it.each(['1m', '5m', '1h'] as const)(
+    'serves %s bars from the stored 1-minute bars exactly as the app reads Alpaca’s',
     async (interval) => {
       fiveMode = 'exact';
       const railway = createAlpacaHistory(railwayAlpaca, { now: () => NOW, openingAuctions: true });
