@@ -41,7 +41,7 @@ describe('5-minute back tests (N178)', () => {
 
 describe('the run interval that matches the rules (N179)', () => {
   it.each([
-    ['1m', '5m'],
+    ['1m', '1m'],
     ['5m', '5m'],
     ['15m', '5m'],
     ['30m', '5m'],
@@ -70,7 +70,7 @@ describe('the run interval that matches the rules (N179)', () => {
   it('runs at least as finely as a picked Entry bar cadence (N184)', () => {
     const daily = readingAt('1d');
     expect(matchingBacktestInterval(onSchedule(daily, 'bar5m')).interval).toBe('5m');
-    expect(matchingBacktestInterval(onSchedule(daily, 'bar1m')).interval).toBe('5m');
+    expect(matchingBacktestInterval(onSchedule(daily, 'bar1m')).interval).toBe('1m');
     expect(matchingBacktestInterval(onSchedule(daily, 'bar1h')).interval).toBe('1h');
     expect(matchingBacktestInterval(onSchedule(readingAt('5m'), 'daily')).interval).toBe('5m');
   });
@@ -81,7 +81,7 @@ describe('the run interval that matches the rules (N179)', () => {
       ...daily,
       entry: { ...daily.entry, schedule: scheduleFrom('monthEnd', time) },
     });
-    expect(matchingBacktestInterval(at('open1m')).interval).toBe('5m');
+    expect(matchingBacktestInterval(at('open1m')).interval).toBe('1m');
     expect(matchingBacktestInterval(at('open5m')).interval).toBe('5m');
     expect(matchingBacktestInterval(at('open1h')).interval).toBe('1h');
     expect(matchingBacktestInterval(onSchedule(daily, 'monthEnd')).interval).toBe('1d');
@@ -102,6 +102,21 @@ describe('the run interval that matches the rules (N179)', () => {
       },
     };
     expect(matchingBacktestInterval(fiveMinutes).interval).toBe('1d');
+  });
+
+  it('runs 1-minute checks on 1-minute bars, but keeps a group checked every minute on 5-minute bars unless it reads 1-minute bars (N945)', () => {
+    const daily = readingAt('1d');
+    const group = (def: StrategyDefinition): StrategyDefinition => ({
+      ...def,
+      trade: {
+        kind: 'group',
+        universe: { type: 'builtin', id: 'sp500' },
+      } as StrategyDefinition['trade'],
+    });
+    expect(matchingBacktestInterval(onSchedule(daily, 'bar1m')).interval).toBe('1m');
+    expect(matchingBacktestInterval(group(onSchedule(daily, 'bar1m'))).interval).toBe('5m');
+    expect(matchingBacktestInterval(group(readingAt('1m'))).interval).toBe('1m');
+    expect(MAX_RANGE_DAYS['1m']).toBe(366);
   });
 
   it('says when the run steps more coarsely than the rules', () => {

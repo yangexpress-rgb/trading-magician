@@ -6,7 +6,7 @@ import { z } from 'zod';
  * §20 #5 and #6 on 2026-10-04; every one is editable on each run.
  */
 
-export const BACKTEST_INTERVALS = ['1d', '1h', '5m'] as const;
+export const BACKTEST_INTERVALS = ['1d', '1h', '5m', '1m'] as const;
 export type BacktestInterval = (typeof BACKTEST_INTERVALS)[number];
 
 /**
@@ -22,6 +22,8 @@ export const MAX_RANGE_DAYS: Record<BacktestInterval, number> = {
   '1d': 11 * 366,
   '1h': 3 * 366,
   '5m': 184,
+  // 1-minute runs (N945): one year, from the Studio's stored minutes or Alpaca's 1Min bars.
+  '1m': 366,
 };
 
 /** Longest range each run interval allows, in words (N708). */
@@ -29,6 +31,7 @@ export const RANGE_LIMIT_WORDS: Record<BacktestInterval, string> = {
   '1d': '11 years',
   '1h': '3 years',
   '5m': '6 months',
+  '1m': '1 year',
 };
 
 /** The longest look-back a new run opens with (N234): up to a year, a month for 5-minute bars. */
@@ -36,6 +39,7 @@ export const DEFAULT_LOOKBACK_MAX: Record<BacktestInterval, BacktestLookback> = 
   '1d': '1y',
   '1h': '1y',
   '5m': '1m',
+  '1m': '1m',
 };
 
 /** How each run interval is named in text: "Daily bars", "a daily back test". */
@@ -43,6 +47,7 @@ export const BACKTEST_INTERVAL_NAMES: Record<BacktestInterval, string> = {
   '1d': 'Daily',
   '1h': 'Hourly',
   '5m': '5-minute',
+  '1m': '1-minute',
 };
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');

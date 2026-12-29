@@ -550,6 +550,9 @@ export function fitMachineInputs(inputs: BacktestInputs): BacktestInputs {
   return { ...inputs, interval: '1d' };
 }
 
+/** Members a 1-minute back test of a group may test at once (N945). */
+export const ONE_MINUTE_GROUP_MAX = 10;
+
 export async function fitInputs(
   tx: Transaction,
   definition: StrategyDefinition,
@@ -565,6 +568,16 @@ export async function fitInputs(
     );
   }
   const { symbols, ...rest } = inputs;
+  // 1-minute runs (N945, ADR 0238) hold 390 bars a stock a day: a group tests a few members.
+  if (
+    interval === '1m' &&
+    definition.trade.kind === 'group' &&
+    (symbols === undefined || new Set(symbols).size > ONE_MINUTE_GROUP_MAX)
+  )
+    throw inputsError(
+      'symbols',
+      `This strategy reads 1-minute bars, so a back test of its group can test at most ${ONE_MINUTE_GROUP_MAX} members: pick them under Symbols`,
+    );
   if (!symbols) return { ...rest, interval };
   const trade = definition.trade;
   if (trade.kind !== 'group') {

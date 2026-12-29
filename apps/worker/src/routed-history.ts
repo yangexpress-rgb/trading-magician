@@ -137,7 +137,7 @@ export function createRoutedHistory(options: {
         return undefined;
       }
     },
-    intervals: ['5m', '1h', '1d'],
+    intervals: ['1m', '5m', '1h', '1d'],
     /**
      * The primary feed answers; when it cannot (it is unreachable, over its
      * limit, or lacks the interval, like a daily-only custom feed asked for
@@ -267,7 +267,7 @@ export function createMemberHistory(
     ));
   return {
     id: 'routed',
-    intervals: ['5m', '1h', '1d'],
+    intervals: ['1m', '5m', '1h', '1d'],
     async getBars(request) {
       return (await resolve()).getBars(request);
     },

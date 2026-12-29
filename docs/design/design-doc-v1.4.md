@@ -117,7 +117,7 @@ Rules for later revisions:
 - Trading futures, forex or crypto; futures roll automation; options strategy visualisation.
 - Live (real-money) options (brief v0.5 D2; O303). Undefined-risk sold option sets can be built and back tested but never started, because Alpaca accepts no uncovered short options (N560).
 - Quantitative Research: custom formulas, saved screens, sending assets from Research into Strategy Lab, option contracts and futures as screener rows.
-- 1-minute bars (O135), point-in-time index membership (O6), per-user ML model series (O151).
+- Point-in-time index membership (O6), per-user ML model series (O151).
 - Email or push notifications (§20.3); OAuth for broker connections (§15.3).
 - Mobile-native applications.
 
@@ -427,7 +427,7 @@ Entry and Exit each have a schedule (`entry.schedule`, `exit.schedule`), edited 
 - Every bar of a size can be limited to calendar days (for example every hourly bar on month-end days).
 - Back tests check at the first run bar ending at least that long after the open and warn when the run steps on coarser bars; paper runs check when that bar is in, or by the clock when the rules read only daily bars (N226).
 - Picking 1st, 2nd or Last from "every bar the run steps on" or on daily bars sets the bar size to 5 minutes in one step. "Last" only times when Exit when is checked; it closes nothing by itself (N257; flatten is §8.6).
-- **No 1-minute feed exists yet**, so 1-minute checks run on 5-minute bars, with a back-test warning (O135).
+- **1-minute bars (N945, ADR 0238).** Rules may read 1-minute bars, on paper, live and in back tests. A back test steps on 1-minute bars when a rule reads them or a check runs on 1-minute bars (a group checked every minute without 1-minute reads stays on 5-minute steps, with the note). A 1-minute run covers at most a year and tests at most 10 members of a group. 15- and 30-minute, 4-hour and weekly bars have no feed: the builder warns (`bars_unavailable`).
 - Saved schedules (`frequency`, `at`, the N184 bar cadences) read as the same checks through `scheduleFrom`; nothing is rewritten.
 - **Absent Check Exit** means every bar the run steps on, which reproduces every saved strategy's results. A new group gets Check Exit = Check Entry, or once a day when Check Entry is a week, month, quarter or year end (O145).
 - Exit when is checked only when Check Exit is due; positions, fills and the stops' best closes keep updating on every bar. Back tests warn when Check Exit is finer than the bars (`exit_schedule_finer_than_bars`) or is a calendar period (`exit_schedule_calendar`).
@@ -1208,7 +1208,7 @@ Since 2026-12-05 the Alpaca account that owns the app's keys is on Algo Trader P
 - **Browser-style headers (N803, N806, N833, N936, ADR 0218).** One reader names a browser: CNN's Fear & Greed, read again since 2026-12-28 by the owner's permission (staging and own research only; `FNG_POLL=off` stops it). Cboe's delayed index quotes are no longer read. A new exception needs the owner's permission for that source and that use, recorded with its date in ADR 0218.
 - **Streaming.** Since N660 (ADR 0179, §16.5) live prices for a paid key come from one SIP websocket per key, with REST underneath; background work polls.
 - **Corporate actions (N662, ADR 0181).** Once a New York day the worker reads splits, spin-offs, mergers, redemptions, name changes and delistings processed from 3 days ago to 30 days ahead on every held stock (an option as its underlying), keeps them in `corporate_action`, and sends each holder one `corporate_action` notification per action. Cash dividends stay on the options path.
-- **Smallest bar: 5 minutes.** The Alpaca adapter loads 5-minute, hourly and daily bars only; 1-minute bars have no feed in the app (O135), so 5 minutes is the floor for strategies and back tests. SIP trades and quotes are fetched only for the Track B study (§17.4).
+- **Smallest bar: 1 minute (N945, ADR 0238).** The Alpaca adapter loads 1-minute, 5-minute, hourly and daily bars; the Mac Studio's store serves the same sizes to back tests from its stored minutes. SIP trades and quotes are fetched only for the Track B study (§17.4).
 - **News (N659, ADR 0180).** Ticker news for the pop-up (§14.1b) comes from `/v1beta1/news`, one request per ticker without article bodies, through the same key and request budget as prices; the worker queues each ask in `news_report` (cleared after a day) and reuses an answer for 10 minutes.
 - **History.** SIP daily history starts 2016-01-04 (§11.2; checked on staging 2026-12-09: SPY has 252 daily bars in 2016); IEX had it from 2020-07-27.
 - **A series break in stored factor history.** Factor snapshots and other stored readings made before 2026-12-05 used IEX bars; later ones use SIP. Ratio readings (relative volume, volume ratio, abnormal volume) stay roughly comparable (IEX abnormal volume ran about 1.15 × SIP in the flow-signals check), share counts do not, and nothing in the store marks the switch: readers that span 2026-12-05 must treat it as a break.
@@ -1580,7 +1580,7 @@ Later features carry their own acceptance checks in their briefs and ADRs (for e
 | 2   | Paper and live broker                    | Paper decided: built-in paper broker and Alpaca paper; new legs on Alpaca paper when connected. Live broker open (Phase 7).                                                                           |
 | 3   | Launch region and exchanges              | Partly: US stocks and ETFs on the five main US exchanges; indices watch-only. Launch region open.                                                                                                     |
 | 4   | Plans and limits                         | Decided (§4.4), with admin exemptions.                                                                                                                                                                |
-| 5   | Data resolution and back-test range      | Decided: bar size from the strategy; 11 years daily, 3 years hourly, 6 months 5-minute (N708); 1.2M-bar cap; no 1-minute bars yet (O135).                                                             |
+| 5   | Data resolution and back-test range      | Decided: bar size from the strategy; 11 years daily, 3 years hourly, 6 months 5-minute (N708), 1 year 1-minute (N945); 1.2M-bar cap; 1-minute bars since N945 (O135 closed).                          |
 | 6   | Fill model, fees, slippage, short borrow | Decided: next-bar open plus 5 bps; trade-through for limits and stops; no commission by default; 10 % of bar volume; 1 % a year borrow.                                                               |
 | 7   | Multi-leg default                        | Decided: concurrent.                                                                                                                                                                                  |
 | 8   | Partial fills and timeout                | Decided: 60 s; full Entry fill before Exit.                                                                                                                                                           |
@@ -1634,7 +1634,7 @@ Every open point O1 to O232 is listed with its proposal and outcome in `v1.2-dev
 
 - O137: Earnings window look-ahead in back tests (the actual release date stands in before the calendar listed a stock) — confirm, or keep pre-release windows unknown.
 - O138: renaming a running strategy is allowed while its theory cannot change until stopped — confirm.
-- O135: add 1-minute bars to the Alpaca feed and back tests, if wanted.
+- O135: closed by N945 (ADR 0238): 1-minute bars in the Alpaca feed and back tests.
 - O88 to O90: theory-profile conventions (No stop vs Not specified, no intraday schedule value, data needs without a list value).
 - O73 to O79 build choices on strategy letters (schedule wins over bars, fixtures, letters fixed, W and indices) — confirm.
 - O151: per-user ML model series.

@@ -39,7 +39,7 @@ export const STUDIO_OFFLINE_AFTER_MS = LAB_HOST_OFFLINE_AFTER_MS;
  * the 1-minute bars they are built from are filled, and their pairs match Railway's; hourly ones,
  * built from the same minutes, since N864.
  */
-export const STUDIO_BARS: readonly BarInterval[] = ['1d', '1h', '5m'];
+export const STUDIO_BARS: readonly BarInterval[] = ['1d', '1h', '5m', '1m'];
 /**
  * The first day the store's 1-minute bars are filled from (`backfill-minute`, N818): Alpaca's own
  * first day since N893. A run that reads 5-minute or hourly bars before it goes to Railway (N862);
@@ -51,7 +51,7 @@ export const STUDIO_MINUTES_FROM = '2016-01-04';
  * whose minutes the store then fetches for that run alone (N834), so pairs can be compared
  * before they are routed.
  */
-export const STUDIO_PINNED_BARS: readonly BarInterval[] = ['1d', '1h', '5m'];
+export const STUDIO_PINNED_BARS: readonly BarInterval[] = ['1d', '1h', '5m', '1m'];
 
 /**
  * Whether every back test with option legs runs on the Studio: yes since N867, with its store's

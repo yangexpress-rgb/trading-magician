@@ -394,7 +394,8 @@ const INTERVAL_MINUTES: Record<BarInterval, number> = {
 
 /**
  * The run interval that matches the rules (N179, ADR 0063): conditions on
- * bars shorter than an hour run on 5-minute bars, on hourly or 4-hour bars
+ * 1-minute bars, or a 1-minute check cadence, run on 1-minute bars (N945, ADR 0238);
+ * other bars shorter than an hour run on 5-minute bars, on hourly or 4-hour bars
  * hourly, otherwise daily; a picked bar cadence for Entry (N184) counts as a
  * condition on bars of its size. `finest` is the shortest bar size any condition,
  * indicator or order price reads, or undefined when none reads bars.
@@ -422,6 +423,11 @@ export function matchingBacktestInterval(def: StrategyDefinition): {
   const exitCadence = scheduleBarMinutes(def.exit.schedule);
   if (exitCadence !== undefined) minutes = Math.min(minutes, exitCadence);
   if (hasOptionLegs(def)) return { interval: '1d', finest };
+  // 1-minute runs (N945): when a rule reads 1-minute bars, or a check is set to every
+  // 1-minute bar on a strategy that trades named instruments. A group checked every
+  // minute but reading no 1-minute bars keeps 5-minute steps, as before, with the note.
+  if (minutes < 5 && (finest === '1m' || def.trade.kind !== 'group'))
+    return { interval: '1m', finest };
   return { interval: minutes < 60 ? '5m' : minutes < 1440 ? '1h' : '1d', finest };
 }
 
