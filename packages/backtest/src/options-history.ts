@@ -80,10 +80,10 @@ async function underlyingFives(
   },
   source: BarSource,
   beforeLoad?: () => Promise<void>,
-): Promise<Bar[] | undefined> {
+): Promise<{ bars: Bar[] } | { problem: string }> {
   const id = processSeriesExpr(input.definition)?.instrumentId;
   const ref = id ? input.instruments.get(id) : undefined;
-  if (!id || !ref) return undefined;
+  if (!id || !ref) return { problem: 'the strategy names no underlying series' };
   await beforeLoad?.();
   try {
     const series = await source.getBars({
@@ -96,11 +96,18 @@ async function underlyingFives(
       adjustment: 'split_only',
       session: 'regular',
     });
-    return series.bars;
-  } catch {
-    return undefined;
+    return series.bars.length ? { bars: series.bars } : { problem: 'none were held' };
+  } catch (e) {
+    // N941: say so on the run (it used to drop them silently, e.g. a run ending past the store's
+    // 1-minute data, so its entries were decided after the close with no word).
+    return { problem: e instanceof Error ? e.message : String(e) };
   }
 }
+
+/** N941: an intraday options run whose underlying's 5-minute bars could not be read. */
+export const OPTIONS_INTRADAY_NO_UNDERLYING_CODE = 'options_intraday_no_underlying';
+/** N941: an intraday options run where reading contracts' 1-minute bars failed. */
+export const OPTIONS_INTRADAY_MINUTES_FAILED_CODE = 'options_intraday_minutes_failed';
 
 /** N928: 1-minute option bars start here (Alpaca OPRA). */
 export const OPTION_MINUTES_FROM = '2024-01-18';
@@ -371,10 +378,12 @@ export async function simulateProcessWithOptions(
     input.inputs.optionsTiming ? input.inputs.optionsTiming === 'intraday' : settings.intraday,
   );
   const minutes = new Map<string, OptionMinuteBar[]>();
-  const underlying =
+  const fives =
     intraday && minuteBars && barSource
       ? await underlyingFives(input, barSource, beforeLoad)
       : undefined;
+  const underlying = fives && 'bars' in fives ? fives.bars : undefined;
+  let minutesFailed: string | undefined;
   const result = await simulateProcess({
     ...(intraday && minuteBars
       ? {
@@ -383,9 +392,10 @@ export async function simulateProcessWithOptions(
             loadMinutes: async (symbols: readonly string[], from: string, to: string) => {
               await beforeLoad?.();
               // A store without the 1-minute table (before migration 7) runs daily, with the warning.
-              const got = await minuteBars(symbols, from, to).catch(
-                () => new Map<string, OptionMinuteBar[]>(),
-              );
+              const got = await minuteBars(symbols, from, to).catch((e: unknown) => {
+                minutesFailed ??= e instanceof Error ? e.message : String(e);
+                return new Map<string, OptionMinuteBar[]>();
+              });
               for (const s of symbols) {
                 const list = got.get(s) ?? [];
                 const had = minutes.get(s);
@@ -413,5 +423,17 @@ export async function simulateProcessWithOptions(
       for (const [s, list] of got) bars.set(s, list);
     },
   });
+  if (fives && 'problem' in fives)
+    result.warnings.push({
+      code: OPTIONS_INTRADAY_NO_UNDERLYING_CODE,
+      message: `Intraday (1-minute): the underlying's 5-minute prices could not be read (${fives.problem}), so the entries were decided after the close as on a daily run`,
+      count: 1,
+    });
+  if (minutesFailed)
+    result.warnings.push({
+      code: OPTIONS_INTRADAY_MINUTES_FAILED_CODE,
+      message: `Intraday (1-minute): reading option 1-minute bars failed (${minutesFailed}), so the exits of those contracts were checked on daily closes`,
+      count: 1,
+    });
   return labelOpeningVwap(history, fetch.note(result));
 }
