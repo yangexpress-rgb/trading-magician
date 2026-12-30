@@ -18,6 +18,12 @@ import { syncUniverse } from './universe';
  *
  * A held series that ends before the run does is lacking too (N836): the days since are read
  * first, so a run is never quietly shorter than its dates when a nightly update was missed.
+ *
+ * N949: while the nightly update (or another writer) works, nothing is fetched and the run starts
+ * at once on the finished version: without the latest days (the owner: "exclude today's price
+ * from the scope of back test"), and without what the store does not hold yet (a symbol, a
+ * series), which `onLeftOut` names; the run leaves those out, or says up front that it can't go
+ * on without them. It never moves to Railway for it.
  */
 
 /** How long a fetch waits for a backfill or nightly update that is writing. */
@@ -55,6 +61,20 @@ export interface OnDemandOptions {
   optionNeeds?: readonly OptionNeed[];
   /** Told each thing the fetch brought, in words with the days, for the run's record (N836). */
   onFetched?: (what: string) => void;
+  /** N949: the symbols a run started during an update must go without. */
+  onLeftOut?: (symbols: string[]) => void;
+}
+
+/**
+ * Whether the nightly update or a backfill is writing (N949). Another back test's own fetch is
+ * short, and a run waits behind it as before (N868).
+ */
+async function writeUnderWay(sql: Sql): Promise<boolean> {
+  const [row] = await sql<{ writing: boolean }[]>`
+    SELECT exists (SELECT 1 FROM store.store_version
+                    WHERE status = 'running' AND started_at > now() - interval '6 hours'
+                      AND coalesce(detail->>'dataset', '') <> 'on-demand') AS writing`;
+  return row?.writing ?? false;
 }
 
 /** Whether the store's newest version is a back test's fetch still under way. */
@@ -135,7 +155,29 @@ export async function fetchLacking(
   requests: readonly BarRequest[],
   options: OnDemandOptions = {},
 ): Promise<string | null> {
-  if (nothing(await lacking(sql, requests, options))) return null;
+  const need = await lacking(sql, requests, options);
+  if (nothing(need)) return null;
+  // N949: during an update nothing is fetched: the run reads the finished version as it stands.
+  if (await writeUnderWay(sql)) {
+    const through = need.behind?.readThrough;
+    if (need.behind || need.staleIndices.length)
+      options.onFetched?.(
+        `nothing: the store was being updated, so the run read the finished version` +
+          (through ? `, through ${through}` : '') +
+          `, without the latest days`,
+      );
+    const missing = [
+      ...new Set([
+        ...need.unknown,
+        ...need.daily.map((r) => r.symbol),
+        ...need.intraday.flatMap((x) => x.instruments.map((r) => r.symbol)),
+        ...need.indices,
+        ...need.options,
+      ]),
+    ];
+    if (missing.length) options.onLeftOut?.(missing);
+    return null;
+  }
   let ctx: RunContext;
   try {
     ctx = await open();

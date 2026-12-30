@@ -18,7 +18,13 @@ import Decimal from 'decimal.js';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { childExecArgv, forkExecutor } from './backtest-child';
-import { executeWorkPackage, failureMessage, OPTIONS_NOT_ON_STUDIO } from './backtest-exec';
+import {
+  executeWorkPackage,
+  failureMessage,
+  leaveOut,
+  LEFT_OUT_DURING_UPDATE,
+  OPTIONS_NOT_ON_STUDIO,
+} from './backtest-exec';
 import { loadBarStore } from './backtest-store';
 
 /** N817: a Studio back test fails in the worker's words, and runs in its own process. */
@@ -212,4 +218,23 @@ describe('running a work package on the Studio (N817)', () => {
     later.abort();
     expect(await out).toEqual({ ok: false, message: 'The back test was stopped' });
   }, 60_000);
+});
+
+describe('leaveOut (N949)', () => {
+  it('refuses, in words for people, the symbols the store did not hold yet', async () => {
+    const asked: string[] = [];
+    const bars = {
+      getBars: async (r: { symbol: string }) => {
+        asked.push(r.symbol);
+        return { bars: [], dataVersion: 'v', warnings: [] } as never;
+      },
+    } as never;
+    const wrapped = leaveOut(bars, ['NEW']);
+    await wrapped.getBars({ symbol: 'KO' } as never);
+    await expect(wrapped.getBars({ symbol: 'NEW' } as never)).rejects.toThrow(
+      LEFT_OUT_DURING_UPDATE,
+    );
+    expect(asked).toEqual(['KO']);
+    expect(leaveOut(bars, undefined)).toBe(bars);
+  });
 });

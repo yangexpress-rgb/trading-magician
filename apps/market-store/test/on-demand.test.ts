@@ -225,7 +225,7 @@ const now = () => NOW;
 const ensure = (
   requests: BarRequest[],
   patch: Partial<RunContext> = {},
-  options: Pick<OnDemandOptions, 'onFetched' | 'optionNeeds' | 'queueMs'> = {},
+  options: Pick<OnDemandOptions, 'onFetched' | 'onLeftOut' | 'optionNeeds' | 'queueMs'> = {},
 ) => fetchLacking(sql, async () => ctx(patch), requests, { now, waitMs: 50, ...options });
 /** Bars as a run reads them: pinned to the newest finished version. */
 const read = async (r: BarRequest) => {
@@ -510,6 +510,31 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
       SELECT min(store_version) AS version FROM store.coverage WHERE series = 'bar_1d'`;
     expect(Number(row?.version)).toBe(r.version);
     expect(await ensure([request('KO')])).toBeNull();
+  });
+
+  it('fetches nothing while the nightly update writes, and names what a run goes without (N949)', async () => {
+    const update = await openVersion(sql, 'update', {}, 'test');
+    const left: string[][] = [];
+    const told: string[] = [];
+    const opened: string[] = [];
+    const got = await fetchLacking(
+      sql,
+      async () => {
+        opened.push('ctx');
+        return ctx();
+      },
+      [request('NEW'), request('KO')],
+      { now, waitMs: 50, onLeftOut: (s) => left.push(s), onFetched: (w) => told.push(w) },
+    );
+    expect(got).toBeNull();
+    expect(opened).toEqual([]);
+    expect(left).toEqual([['NEW']]);
+    await closeVersion(sql, update, 'failed');
+    // Once it has ended, the run asks the app as before (which lists no NEW here).
+    expect(await ensure([request('NEW')], {}, { onLeftOut: (s) => left.push(s) })).toMatch(
+      /lists no stock or ETF named NEW/,
+    );
+    expect(left).toHaveLength(1);
   });
 
   it('waits for another writer, then says so', async () => {

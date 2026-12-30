@@ -98,7 +98,10 @@ export async function executeWorkPackage(
     let last = 0;
     const ran = await runWorkPackage(
       pkg,
-      { bars: store.bars, optionsHistory: () => store.optionsHistory?.() },
+      {
+        bars: leaveOut(store.bars, version.leftOut),
+        optionsHistory: () => store.optionsHistory?.(),
+      },
       {
         onBarsProgress: async () => {
           if (hooks.signal?.aborted) throw new Error('The back test was stopped');
@@ -117,10 +120,32 @@ export async function executeWorkPackage(
       },
     );
     if (ran.status !== 'done') return { ok: false, message: 'The back test was stopped' };
-    return { ok: true, result: JSON.stringify(encodeValue(ran.result)), store: version };
+    const { leftOut: _, ...recorded } = version;
+    return { ok: true, result: JSON.stringify(encodeValue(ran.result)), store: recorded };
   } catch (error) {
     return { ok: false, message: failureMessage(error) };
   }
+}
+
+/** Why a symbol the store did not hold yet is left out of a run started during an update. */
+export const LEFT_OUT_DURING_UPDATE =
+  "the Mac Studio's market store was being updated and does not hold it yet; start the run again after the update, or leave it out";
+
+/**
+ * N949: the store's bars, where those it did not hold yet are refused in words for people: a
+ * group's member is then left out and named in the result's warnings, and any other symbol stops
+ * the run at once, before it simulates, saying so (`loadData`).
+ */
+export function leaveOut(bars: StudioBarStore['bars'], leftOut: readonly string[] | undefined) {
+  if (!leftOut?.length) return bars;
+  const missing = new Set(leftOut);
+  return {
+    getBars: ((request: { symbol: string }, ...rest: unknown[]) => {
+      if (missing.has(request.symbol))
+        return Promise.reject(new UnsupportedBarRequestError(LEFT_OUT_DURING_UPDATE));
+      return (bars.getBars as (...a: unknown[]) => unknown)(request, ...rest);
+    }) as StudioBarStore['bars']['getBars'],
+  };
 }
 
 /** Every bar series the run will ask its store for, as `loadData` asks for it. */
