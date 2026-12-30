@@ -145,7 +145,10 @@ export async function executeWorkPackage(
       },
     );
     if (ran.status !== 'done') return { ok: false, message: 'The back test was stopped' };
-    const { leftOut: _, earlierShare: __, ...recorded } = version;
+    // What the run read is recorded; what it left out is in its warnings.
+    const recorded = { ...version };
+    delete recorded.leftOut;
+    delete recorded.earlierShare;
     return { ok: true, result: JSON.stringify(encodeValue(ran.result)), store: recorded };
   } catch (error) {
     return { ok: false, message: failureMessage(error) };
