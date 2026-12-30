@@ -1348,11 +1348,30 @@ export class FakeAlpaca {
 
   private async barsFor(
     symbol: string,
-    timeframe: '1Day' | '30Min' | '5Min' | '1Min',
+    timeframe: '1Day' | '30Min' | '15Min' | '5Min' | '1Min',
     start: string,
     end: string,
     adjustment: string,
   ): Promise<AlpacaBar[]> {
+    if (timeframe === '15Min') {
+      // N955: the demo's 5-minute bars joined on the clock's quarter hours.
+      const out: AlpacaBar[] = [];
+      const q = 15 * 60_000;
+      for (const b of await this.barsFor(symbol, '5Min', start, end, adjustment)) {
+        const t = Math.floor(Date.parse(b.t) / q) * q;
+        const last = out.at(-1);
+        if (last && Date.parse(last.t) === t) {
+          last.h = Math.max(last.h, b.h);
+          last.l = Math.min(last.l, b.l);
+          last.c = b.c;
+          last.v += b.v;
+          last.vw = b.c;
+          continue;
+        }
+        out.push({ ...b, t: new Date(t).toISOString() });
+      }
+      return out;
+    }
     const demo = FAKE_ALPACA_ASSETS[symbol]?.demo ?? this.barsOnly.get(symbol);
     if (!demo) return [];
     const history = createDemoHistoryProvider({ now: this.now });
@@ -1446,6 +1465,7 @@ export class FakeAlpaca {
     if (
       timeframe !== '1Day' &&
       timeframe !== '30Min' &&
+      timeframe !== '15Min' &&
       timeframe !== '5Min' &&
       timeframe !== '1Min'
     ) {

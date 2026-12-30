@@ -138,10 +138,11 @@ function fiveOf(list: readonly VendorBar[], mode: 'exact' | 'trades', size = 300
 }
 
 let fiveMode: 'exact' | 'trades' = 'exact';
-const barsOf = (symbol: string, timeframe: IntradayTimeframe) =>
+const BUCKET_MS: Record<string, number> = { '5Min': 300_000, '15Min': 900_000, '30Min': 1_800_000 };
+const barsOf = (symbol: string, timeframe: IntradayTimeframe | '15Min') =>
   timeframe === '1Min'
     ? (minuteBars[symbol] ?? [])
-    : fiveOf(minuteBars[symbol] ?? [], fiveMode, timeframe === '30Min' ? 1_800_000 : 300_000);
+    : fiveOf(minuteBars[symbol] ?? [], fiveMode, BUCKET_MS[timeframe]);
 
 /**
  * Alpaca's split adjustment of NVDA before 2024-06-10, every adjusted intraday price rounded as
@@ -386,7 +387,7 @@ const railwayAlpaca = {
       }
       return { bars, next_page_token: null };
     }
-    const tf = String(q.timeframe) as IntradayTimeframe;
+    const tf = String(q.timeframe) as IntradayTimeframe | '15Min';
     const start = Date.parse(String(q.start));
     const end = Date.parse(String(q.end));
     return paged(
@@ -639,7 +640,8 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     expect(hours.pages).toBeGreaterThan(1);
   });
 
-  it.each(['1m', '5m', '1h'] as const)(
+  // N955: 15- and 30-minute and 4-hour bars too, from the same minutes.
+  it.each(['1m', '5m', '15m', '30m', '1h', '4h'] as const)(
     'serves %s bars from the stored 1-minute bars exactly as the app reads Alpaca’s',
     async (interval) => {
       fiveMode = 'exact';

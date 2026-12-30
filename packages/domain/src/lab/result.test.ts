@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   LabCandidate,
+  labGainPct,
   labGapLine,
   labPerTrade,
   labPrecursorLine,
   labStabilityLine,
+  labUnitWords,
 } from './result';
 
 const year = (y: number, levels: (number | null)[]) => ({
@@ -116,5 +118,40 @@ describe('precursor and gap lines (N900, N901)', () => {
     expect(labGapLine({ winners: 10, medianGapPct: 1.234, medianShare: 0.25 })).toContain(
       'a median 1.23% (25% of the move)',
     );
+  });
+});
+
+describe('intraday runs count bars, small gains keep their digits (N956)', () => {
+  it('names the bars of an intraday run', () => {
+    expect(labUnitWords('day').many).toBe('days');
+    expect(labUnitWords('5m').many).toBe('5-minute bars');
+    expect(labUnitWords('1h').one).toBe('hourly bar');
+    expect(
+      labPrecursorLine(
+        {
+          rows: 1000,
+          signed: 100,
+          winnersWithSign: 0.11,
+          othersWithSign: 0.1,
+          winRateWithSign: 0.43,
+          baseRate: 0.41,
+          timesSameDay: 1.06,
+        },
+        '5m',
+      ),
+    ).toBe(
+      'Before a win the sign was there 11% of the time, in other 5-minute bars 10%. When the sign was there, a win followed 43% of the time, against 41% in all 5-minute bars, and 1.06 times as often as for the average stock in the same 5-minute bars.',
+    );
+  });
+
+  it('shows two decimals, and two significant digits under 0.10%', () => {
+    expect(labGainPct(0.0123)).toBe('1.23%');
+    expect(labGainPct(0.001)).toBe('0.10%');
+    expect(labGainPct(0)).toBe('0.00%');
+    expect(labGainPct(0.00031)).toBe('0.031%');
+    expect(labGainPct(0.0000312)).toBe('0.0031%');
+    expect(labGainPct(-0.0000312)).toBe('-0.0031%');
+    expect(labGainPct(0.00000004)).toBe('0.0000%');
+    expect(labGainPct(-0.00000004)).toBe('0.0000%');
   });
 });

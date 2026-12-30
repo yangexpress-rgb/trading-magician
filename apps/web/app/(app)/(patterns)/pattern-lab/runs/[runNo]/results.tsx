@@ -1,13 +1,16 @@
 import {
   labColumns,
   labDuringUpdateLine,
+  labGainPct,
   labGapLine,
   labPrecursorLine,
   labPerTrade,
   labResultLine,
   labRuleLines,
   labStabilityLine,
+  labUnitWords,
   type LabCandidate,
+  type LabPeriod,
   type LabRunResult,
   type LabVerdictCode,
 } from '@tm/domain';
@@ -43,11 +46,15 @@ const n = (x: number) => Math.round(x).toLocaleString('en-US');
  * days it signals) where the figures carry the session count, else the average
  * over every test day with no-signal days as 0 (results scored before that).
  */
-function aboveAverage(s: { mean: number; days: number; sessions?: number | undefined }): string {
+function aboveAverage(
+  s: { mean: number; days: number; sessions?: number | undefined },
+  period: LabPeriod,
+): string {
+  const { one, many } = labUnitWords(period);
   const perTrade = labPerTrade(s);
   return perTrade === null
-    ? `${pct(s.mean)} above the index average, averaged over every test day (days without a signal count as 0)`
-    : `${pct(perTrade)} above the index average per trade (one holding period), ${pct(s.mean)} averaged over all ${n(s.sessions ?? 0)} test days`;
+    ? `${labGainPct(s.mean)} above the index average, averaged over every test ${one} (${many} without a signal count as 0)`
+    : `${labGainPct(perTrade)} above the index average per trade (one holding period), ${labGainPct(s.mean)} averaged over all ${n(s.sessions ?? 0)} test ${many}`;
 }
 
 interface LockboxProps {
@@ -57,7 +64,7 @@ interface LockboxProps {
   openings: LabLockboxOpeningRow[];
 }
 
-function Lockbox({ c, p }: { c: LabCandidate; p: LockboxProps }) {
+function Lockbox({ c, p, period }: { c: LabCandidate; p: LockboxProps; period: LabPeriod }) {
   const o = p.openings.find((x) => x.candidateKey === c.key);
   if (!o)
     return p.admin ? (
@@ -69,7 +76,7 @@ function Lockbox({ c, p }: { c: LabCandidate; p: LockboxProps }) {
       {o.status === 'requested'
         ? 'waiting for the ML host to score it.'
         : o.result
-          ? `${n(o.result.events)} events on ${n(o.result.days)} days, ${aboveAverage(o.result)} (t ${o.result.t.toFixed(2)}), ${o.result.from} to ${o.result.to}.`
+          ? `${n(o.result.events)} events on ${n(o.result.days)} ${labUnitWords(period).many}, ${aboveAverage(o.result, period)} (t ${o.result.t.toFixed(2)}), ${o.result.from} to ${o.result.to}.`
           : `could not be scored: ${o.error ?? 'no reason given'}`}
     </div>
   );
@@ -82,6 +89,7 @@ function CandidateCard({
   pooled,
   stability,
   lockbox,
+  period,
 }: {
   c: LabCandidate;
   rank: number;
@@ -90,7 +98,10 @@ function CandidateCard({
   pooled: boolean;
   stability: LabRunResult['stability'];
   lockbox: LockboxProps | null;
+  /** The run's bar size: an intraday run's "days" are its bars (N956). */
+  period: LabPeriod;
 }) {
+  const { many } = labUnitWords(period);
   return (
     <Card className="space-y-2" data-testid="lab-candidate" data-verdict={c.verdict.code}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -108,12 +119,12 @@ function CandidateCard({
       <ul className="space-y-1 text-sm">
         {c.precursor && (
           <li data-testid="lab-candidate-precursor">
-            Out of sample: {labPrecursorLine(c.precursor)}
+            Out of sample: {labPrecursorLine(c.precursor, period)}
           </li>
         )}
         <li>
-          Out of sample: {n(c.events)} events on {n(c.days)} days with a signal, {aboveAverage(c)}{' '}
-          after costs (t {c.t.toFixed(2)}).
+          Out of sample: {n(c.events)} events on {n(c.days)} {many} with a signal,{' '}
+          {aboveAverage(c, period)} after costs (t {c.t.toFixed(2)}).
         </li>
         <li>
           Score after correcting for the search: {pct(c.dsrEffective, 0)}, needs 95.00% (deflated
@@ -128,9 +139,9 @@ function CandidateCard({
           {pooled ? 'their pooled' : 'its'} 95th percentile (t {controlP95.toFixed(2)}).
         </li>
         <li>
-          Missing former-member prices could lower the average over all test days to{' '}
-          {pct(c.bias.worstMean)} (worst case, {n(c.bias.missingEvents)} events they might have
-          added).
+          Missing former-member prices could lower the average over all test {many} to{' '}
+          {labGainPct(c.bias.worstMean)} (worst case, {n(c.bias.missingEvents)} events they might
+          have added).
         </li>
         {c.stability && stability && (
           <li data-testid="lab-candidate-stability">
@@ -154,7 +165,7 @@ function CandidateCard({
             <th className="pr-4 text-right font-normal">
               {c.years.every((y) => labPerTrade(y) !== null)
                 ? 'Above average per trade'
-                : 'Above average (all days)'}
+                : `Above average (all ${many})`}
             </th>
             <th className="text-right font-normal">Hit rate</th>
           </tr>
@@ -168,7 +179,7 @@ function CandidateCard({
               </td>
               <td className="pr-4 text-right">{n(y.events)}</td>
               <td className="pr-4 text-right">
-                {pct(
+                {labGainPct(
                   c.years.every((v) => labPerTrade(v) !== null) ? (labPerTrade(y) ?? 0) : y.mean,
                 )}
               </td>
@@ -177,7 +188,7 @@ function CandidateCard({
           ))}
         </tbody>
       </table>
-      {lockbox && <Lockbox c={c} p={lockbox} />}
+      {lockbox && <Lockbox c={c} p={lockbox} period={period} />}
     </Card>
   );
 }
@@ -185,10 +196,13 @@ function CandidateCard({
 export function RunResults({
   result,
   lockbox,
+  period = 'day',
 }: {
   result: LabRunResult;
   /** Null for a benchmark (N807): it never opens the lockbox. */
   lockbox: LockboxProps | null;
+  /** The run's bar size (N956); results before it was stored are daily. */
+  period?: LabPeriod;
 }) {
   const stable = result.features.filter((f) => f.stable);
   const oneYear = result.features.filter((f) => f.oneYear);
@@ -248,6 +262,7 @@ export function RunResults({
           pooled={result.outOfSample !== undefined}
           stability={result.stability}
           lockbox={lockbox}
+          period={period}
         />
       ))}
     </div>

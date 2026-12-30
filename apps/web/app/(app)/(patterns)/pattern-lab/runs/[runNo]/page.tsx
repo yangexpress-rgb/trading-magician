@@ -6,6 +6,7 @@ import {
   labDay,
   labConditionLine,
   labObjectiveLine,
+  labObjectivePeriod,
   labRunTypeLine,
   labRunStateLine,
   type DisplayPreferences,
@@ -142,6 +143,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
       {stored ? (
         <RunResults
           result={stored.result}
+          period={labObjectivePeriod(o)}
           lockbox={benchmark ? null : { runId: run.id, runNo: run.runNo, admin, openings }}
         />
       ) : (
