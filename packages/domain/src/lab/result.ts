@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { LabPeriod } from './objective';
 
 /**
  * A discovery run's result as the ML host pushes it (P1c/P1d, N747, N748):
@@ -300,12 +301,50 @@ export function labPerTrade(s: {
 
 const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+/**
+ * What a run's "days" are (N956): the engine scores every period the same way, so for an
+ * intraday run its days are the run's own bars ("58,515 5-minute bars", not days).
+ */
+const UNIT_WORDS: Record<LabPeriod, { one: string; many: string }> = {
+  day: { one: 'day', many: 'days' },
+  '1h': { one: 'hourly bar', many: 'hourly bars' },
+  '5m': { one: '5-minute bar', many: '5-minute bars' },
+  '1m': { one: '1-minute bar', many: '1-minute bars' },
+};
+export function labUnitWords(period: LabPeriod = 'day'): { one: string; many: string } {
+  return UNIT_WORDS[period];
+}
+
+/**
+ * A discovery gain or average as a percentage (N956): two decimals as everywhere (N796), but a
+ * gain under 0.10% shows two significant digits, up to four decimals ("0.0031%"), so a tiny
+ * gain can be told from none and set against the trading cost. Named exception to N796, for
+ * these figures only.
+ */
+export function labGainPct(x: number): string {
+  const v = x * 100;
+  const a = Math.abs(v);
+  if (!Number.isFinite(v) || a >= 0.1 || a === 0)
+    return `${(Object.is(v, -0) ? 0 : v).toFixed(2)}%`;
+  const digits = Math.min(4, Math.max(2, 1 - Math.floor(Math.log10(a))));
+  const s = v.toFixed(digits);
+  return `${Number(s) === 0 ? (0).toFixed(digits) : s}%`;
+}
+
 /** The precursor figures in two plain sentences, both ways round, then the same-day figure. */
-export function labPrecursorLine(p: NonNullable<LabCandidate['precursor']>): string {
+export function labPrecursorLine(
+  p: NonNullable<LabCandidate['precursor']>,
+  period: LabPeriod = 'day',
+): string {
+  const { many } = labUnitWords(period);
+  const [other, all, same] =
+    period === 'day'
+      ? ['on other days', 'on all days', 'on the same days']
+      : [`in other ${many}`, `in all ${many}`, `in the same ${many}`];
   return (
-    `Before a win the sign was there ${pct(p.winnersWithSign)} of the time, on other days ${pct(p.othersWithSign)}. ` +
-    `When the sign was there, a win followed ${pct(p.winRateWithSign)} of the time, against ${pct(p.baseRate)} on all days, ` +
-    `and ${p.timesSameDay.toFixed(2)} times as often as for the average stock on the same days.`
+    `Before a win the sign was there ${pct(p.winnersWithSign)} of the time, ${other} ${pct(p.othersWithSign)}. ` +
+    `When the sign was there, a win followed ${pct(p.winRateWithSign)} of the time, against ${pct(p.baseRate)} ${all}, ` +
+    `and ${p.timesSameDay.toFixed(2)} times as often as for the average stock ${same}.`
   );
 }
 
