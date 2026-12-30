@@ -16,14 +16,17 @@ import {
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { childExecArgv, forkExecutor } from './backtest-child';
 import {
   executeWorkPackage,
   failureMessage,
+  earlierShareText,
   leaveOut,
   LEFT_OUT_DURING_UPDATE,
   OPTIONS_NOT_ON_STUDIO,
+  UPDATE_POLL_MS,
+  type StudioProgress,
 } from './backtest-exec';
 import { loadBarStore } from './backtest-store';
 
@@ -136,6 +139,79 @@ describe('running a work package on the Studio (N817)', () => {
     expect(order).toEqual(['ensure']);
   });
 
+  it('waits for the store update for a symbol it cannot go without, and may be canceled (N949)', async () => {
+    vi.useFakeTimers();
+    try {
+      const inputs = { ...DEFAULT_BACKTEST_INPUTS, from: '2024-01-02', to: '2024-04-19' };
+      const spec = {
+        instrumentId: 'i1',
+        interval: '1d',
+        adjustment: 'split_only',
+        session: 'regular',
+      } as const;
+      const pack = (members: string[]) =>
+        encodeWorkPackage({
+          version: WORK_PACKAGE_VERSION,
+          runId: '00000000-0000-4000-8000-0000000000c3',
+          inputs,
+          definition: createDefinition(sequentialIds('g')),
+          instruments: new Map([['i1', { symbol: 'NEW', assetClass: 'stock', lotSize: '1' }]]),
+          members,
+          plans: [{ spec, from: '2024-01-02', to: '2024-04-19' }],
+          universeWarnings: [],
+          readWarnings: [],
+        });
+      let updating = 2;
+      const read: string[] = [];
+      const store = {
+        ensure: async () => null,
+        version: async () => ({
+          version: '4',
+          dataThrough: '2026-12-29',
+          ...(updating-- > 0 ? { leftOut: ['NEW'] } : {}),
+        }),
+        bars: {
+          getBars: async (r: BarRequest) => {
+            read.push(r.symbol);
+            throw new UnsupportedBarRequestError('no bars');
+          },
+        },
+      };
+      const stages: StudioProgress[] = [];
+      const going = executeWorkPackage(pack([]), store, { onProgress: (p) => stages.push(p) });
+      await vi.advanceTimersByTimeAsync(UPDATE_POLL_MS * 2);
+      await going;
+      expect(stages.filter((p) => p.stage === 'waiting_update')).toEqual([
+        { stage: 'waiting_update', done: 0, total: 0, symbols: ['NEW'] },
+        { stage: 'waiting_update', done: 0, total: 0, symbols: ['NEW'] },
+      ]);
+      expect(stages.at(-1)?.stage).not.toBe('waiting_update');
+      // Read only once the update ended.
+      expect(read).toEqual(['NEW']);
+
+      // Its owner cancels it while it waits.
+      updating = 5;
+      const abort = new AbortController();
+      const waiting = executeWorkPackage(pack([]), store, {
+        onProgress: () => undefined,
+        signal: abort.signal,
+      });
+      await vi.advanceTimersByTimeAsync(1);
+      abort.abort();
+      expect(await waiting).toEqual({ ok: false, message: 'The back test was stopped' });
+
+      // A group's member does not hold the run up: it is left out.
+      updating = 5;
+      read.length = 0;
+      const member: StudioProgress[] = [];
+      await executeWorkPackage(pack(['i1']), store, { onProgress: (p) => member.push(p) });
+      expect(member.some((p) => p.stage === 'waiting_update')).toBe(false);
+      expect(read).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('names the underlyings an options run trades, and reads their contracts in the store (N846)', async () => {
     const inputs = { ...DEFAULT_BACKTEST_INPUTS, from: '2024-03-01', to: '2024-04-19' };
     const spec = {
@@ -236,5 +312,14 @@ describe('leaveOut (N949)', () => {
     );
     expect(asked).toEqual(['KO']);
     expect(leaveOut(bars, undefined)).toBe(bars);
+  });
+});
+
+describe('an earlier company under a ticker (N949)', () => {
+  it('is refused in words for people, naming the present share’s first day', async () => {
+    const bars = { getBars: async () => ({}) as never } as never;
+    await expect(
+      leaveOut(bars, undefined, ['NEWCO 2024-06-12']).getBars({ symbol: 'NEWCO' } as never),
+    ).rejects.toThrow(earlierShareText('2024-06-12'));
   });
 });

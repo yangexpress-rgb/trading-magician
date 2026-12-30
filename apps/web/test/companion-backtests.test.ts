@@ -212,6 +212,12 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     expect(await r.json()).toEqual({ cancelRequested: false, leaseSeconds: 300 });
     const run = await as(member, (tx) => getBacktest(tx, runId));
     expect(run.progress).toMatchObject({ stage: 'simulating', done: 10, total: 100 });
+    expect(run.progress).not.toHaveProperty('symbols');
+    // N949: waiting for the store's update, naming what for.
+    const wait = { stage: 'waiting_update', done: 0, total: 0, symbols: ['NEW'] };
+    expect((await act(runId, 'heartbeat', studioToken, wait)).status).toBe(200);
+    const waiting = await as(member, (tx) => getBacktest(tx, runId));
+    expect(waiting.progress).toMatchObject(wait);
   });
 
   it('stores a checked result with the store version, and refuses a malformed or huge one', async () => {

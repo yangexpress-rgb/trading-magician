@@ -46,6 +46,23 @@ export async function earlierShareLacks(
   sql: Sql,
   requests: readonly BarRequest[],
 ): Promise<string | null> {
+  const found = (await earlierShares(sql, requests)).map(
+    (e) => `${e.symbol} (its present share trades since ${e.first})`,
+  );
+  if (found.length === 0) return null;
+  const shown = found.sort().slice(0, 5).join(', ');
+  const more = found.length > 5 ? ` and ${found.length - 5} more` : '';
+  return `The Mac Studio's market store lacks daily bars for ${shown}${more}: ${EARLIER_SHARE_TEXT}`;
+}
+
+/**
+ * N949: the tickers these requests would read only an earlier share of, with the present share's
+ * first day; a back test leaves them out and names them instead of going to Railway (the owner).
+ */
+export async function earlierShares(
+  sql: Sql,
+  requests: readonly BarRequest[],
+): Promise<{ symbol: string; first: string }[]> {
   const ends = new Map<string, string>();
   for (const r of requests) {
     if (isIndicatorOnlyClass(r.assetClass)) continue;
@@ -53,24 +70,21 @@ export async function earlierShareLacks(
     const end = addDays(r.to, 1);
     if (end < (ends.get(r.symbol) ?? '9999-12-31')) ends.set(r.symbol, end);
   }
-  if (ends.size === 0) return null;
+  if (ends.size === 0) return [];
   const rows = await sql<{ id: string; symbol: string }[]>`
     SELECT instrument_id AS id, symbol FROM store.instrument
      WHERE symbol IN ${sql([...ends.keys()])} AND ticker_of IS NULL`;
   const ids = rows.map((r) => Number(r.id));
   const owners = await tickerOwners(sql, ids);
   const firsts = await firstDailyDays(sql, owners, ids);
-  const found: string[] = [];
+  const found: { symbol: string; first: string }[] = [];
   for (const r of rows) {
     const first = firsts.get(Number(r.id));
     if (first === undefined || first <= (ends.get(r.symbol) as string)) continue;
     const [m] = await sql<{ earlier: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM store.bar_1m_raw
                       WHERE instrument_id = ${r.id} AND ts < ${new Date(dayStart(first))}) AS earlier`;
-    if (m?.earlier) found.push(`${r.symbol} (its present share trades since ${first})`);
+    if (m?.earlier) found.push({ symbol: r.symbol, first });
   }
-  if (found.length === 0) return null;
-  const shown = found.sort().slice(0, 5).join(', ');
-  const more = found.length > 5 ? ` and ${found.length - 5} more` : '';
-  return `The Mac Studio's market store lacks daily bars for ${shown}${more}: ${EARLIER_SHARE_TEXT}`;
+  return found;
 }

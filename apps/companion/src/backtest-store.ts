@@ -22,6 +22,8 @@ export interface StudioStoreVersion {
   fetched?: string | null;
   /** N949: symbols the store did not hold yet when the run started during an update. */
   leftOut?: string[];
+  /** N949: tickers the run would read only an earlier share of, with the present share's start. */
+  earlierShare?: string[];
 }
 
 /** An underlying whose option contracts a run trades, and the run's last day (N846). */
@@ -98,6 +100,7 @@ export async function loadBarStore(path: string): Promise<OpenBarStore> {
           dataThrough: unknown;
           fetched?: unknown;
           leftOut?: unknown;
+          earlierShare?: unknown;
         } | null;
         if (!v) return null;
         return {
@@ -106,6 +109,13 @@ export async function loadBarStore(path: string): Promise<OpenBarStore> {
           ...(typeof v.fetched === 'string' ? { fetched: v.fetched.slice(0, 500) } : {}),
           ...(Array.isArray(v.leftOut) && v.leftOut.length
             ? { leftOut: v.leftOut.filter((x) => typeof x === 'string').slice(0, 500) as string[] }
+            : {}),
+          ...(Array.isArray(v.earlierShare) && v.earlierShare.length
+            ? {
+                earlierShare: v.earlierShare
+                  .filter((x) => typeof x === 'string')
+                  .slice(0, 500) as string[],
+              }
             : {}),
         };
       },

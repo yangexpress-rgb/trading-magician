@@ -328,6 +328,12 @@ export interface ChartGeometry {
  * N774 (spec Dec 18 Q4): what a queued or running run is doing — its place in
  * the queue, or its stage and how many bars it has simulated.
  */
+/** N949: a Studio run that waits for its store's nightly update to end, and why. */
+export function waitingUpdateText(symbols: readonly string[] | undefined): string {
+  const names = symbols?.length ? symbols.join(', ') : 'a symbol it needs';
+  return `Waiting for the Mac Studio's nightly data update to finish: its store does not hold ${names} yet. The run starts by itself when the update ends; cancel it if you would rather not wait, or run it again without ${symbols?.length === 1 ? 'that symbol' : 'those symbols'}.`;
+}
+
 export function activeRunText(
   run: Pick<BacktestRunSummaryDto, 'status' | 'queuePosition' | 'progress'> &
     Partial<Pick<BacktestRunSummaryDto, 'waitingFor'>>,
@@ -342,6 +348,8 @@ export function activeRunText(
       : `Waiting for a worker — ${n.toLocaleString('en-US')} in line, ${(n - 1).toLocaleString('en-US')} ahead`;
   }
   const p = run.progress;
+  // N949: the owner chooses: let it wait, or cancel it (and run it again without the symbol).
+  if (p?.stage === 'waiting_update') return waitingUpdateText(p.symbols);
   if (!p || p.stage === 'loading') return 'Running the back test — loading bars…';
   if (p.stage === 'saving') return 'Running the back test — saving the results…';
   if (p.total <= 0) return 'Running the back test — simulating…';

@@ -12,7 +12,7 @@ import {
   serverFromUrl,
   type Sql,
 } from '../src/db';
-import { earlierShareLacks } from '../src/earlier-share';
+import { earlierShareLacks, earlierShares } from '../src/earlier-share';
 import { createIndexStoreHistory, withIndexHistory } from '../src/index-history';
 import { intradayThrough } from '../src/intraday';
 import { fetchLacking, type OnDemandOptions } from '../src/on-demand';
@@ -610,6 +610,8 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     const text = await earlierShareLacks(sql, before);
     expect(text).toMatch(/NEWCO \(its present share trades since 2024-06-12\)/);
     expect(readsEarlierShare(text!)).toBe(true);
+    // N949: what a back test leaves out and names instead.
+    expect(await earlierShares(sql, before)).toEqual([{ symbol: 'NEWCO', first: '2024-06-12' }]);
     // Asked to the start of the second day after its last, so this one reaches the 12th.
     expect(await earlierShareLacks(sql, [five('2024-06-10', '2024-06-11')])).toBeNull();
     // Not listed yet: no minutes before the first daily bar, and nothing for Railway to read.

@@ -76,9 +76,12 @@ export interface BacktestRunSummaryDto {
   queuePosition: number | null;
   /** N775: a running run's last heartbeat: stage and bars done out of the total. */
   progress: {
-    stage: 'loading' | 'simulating' | 'saving';
+    /** N949: `waiting_update` while a Studio run waits for its store's update to end. */
+    stage: 'loading' | 'simulating' | 'saving' | 'waiting_update';
     done: number;
     total: number;
+    /** With `waiting_update`: the symbols the run waits for. */
+    symbols?: string[] | undefined;
     at: string;
   } | null;
   /** N812: the runner that ran it (such as "Mac Studio") and its code commit; null if not recorded. */

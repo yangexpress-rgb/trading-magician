@@ -252,7 +252,12 @@ export class CompanionClient {
   /** N817: renews the lease on a back test this computer holds; says whether a cancel was asked. */
   backtestHeartbeat(
     runId: string,
-    progress: { stage: 'loading' | 'simulating' | 'saving'; done: number; total: number },
+    progress: {
+      stage: 'loading' | 'simulating' | 'saving' | 'waiting_update';
+      done: number;
+      total: number;
+      symbols?: string[];
+    },
   ): Promise<z.infer<typeof BacktestHeartbeatReply>> {
     return this.call(
       'POST',
