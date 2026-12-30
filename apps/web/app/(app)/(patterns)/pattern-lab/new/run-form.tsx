@@ -217,7 +217,7 @@ export function RunForm({
           max="100"
           defaultValue={d.costs.slippageBps}
           error={f.slippageBps}
-          hint="5 bps is what the app's back tests use. Buys fill at the next session's open after the signal; long only."
+          hint={`5 bps is what the app's back tests use. Buys fill at ${period === 'day' ? "the next session's open" : "the next bar's open"} after the signal; long only.`}
         />
       </fieldset>
       <fieldset className="space-y-3">
