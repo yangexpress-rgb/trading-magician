@@ -163,6 +163,10 @@ export const LAB_SCHEMA = [
   // read soon after the close can hold part of the day's volume, and the next evening's read holds
   // it all. The feature step works that day and every later one out again, then clears this.
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS features_from date`,
+  // The first day of a real correction (a company, volume or other change, not a re-adjustment)
+  // whose features are still to be worked out again (N949): a run started meanwhile leaves the
+  // stock's days from it out. Cleared with features_from.
+  `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS changed_from date`,
   // The same for the ML feature store's rows (N856), which keep the row they replace.
   `ALTER TABLE lab.bar_state ADD COLUMN IF NOT EXISTS ml_from date`,
   // The last session whose bars were read once its volume was final (N857, barsFinalAt).
@@ -852,7 +856,8 @@ async function markCorrected(
     if (close) await markMlFrom(tx, null, close);
   }
   await tx`
-    update lab.bar_state set features_from = least(features_from, ${from}::date)
+    update lab.bar_state set features_from = least(features_from, ${from}::date),
+           changed_from = least(changed_from, ${from}::date)
      where instrument_id = ${t.id}::uuid and bar_size = ${BAR}
        and exists (select 1 from lab.feature where instrument_id = ${t.id}::uuid
                       and bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION} and day >= ${from}::date)`;
@@ -1037,7 +1042,7 @@ async function computeFeatures(
       if (stale) {
         await tx`delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
         await tx`
-          update lab.bar_state set features_stale = false, features_from = null
+          update lab.bar_state set features_stale = false, features_from = null, changed_from = null
            where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
         // Its features moved, so every day is ranked again.
         await tx`delete from lab.rank_state where bar_size = ${BAR}`;
@@ -1046,7 +1051,7 @@ async function computeFeatures(
           delete from lab.feature where instrument_id = ${id}::uuid and bar_size = ${BAR}
              and version = ${LAB_LIBRARY_VERSION} and day >= ${from}::date`;
         await tx`
-          update lab.bar_state set features_from = null
+          update lab.bar_state set features_from = null, changed_from = null
            where instrument_id = ${id}::uuid and bar_size = ${BAR}`;
         await redoRanksFrom(tx as unknown as postgres.Sql, from);
       }

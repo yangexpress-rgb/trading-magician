@@ -217,8 +217,11 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     for (const ddl of INTRADAY_REFRESH_SCHEMA) await store.sql.unsafe(ddl);
     await store.sql`insert into lab.intraday_refresh (period, owed, started_at, done_at)
       values ('1m', '{}'::jsonb, now(), now() - interval '1 day')`;
+    let loaded: (() => void) | undefined;
     let release: (() => void) | undefined;
-    const executor: LabRunExecutor = async () => {
+    const executor: LabRunExecutor = async (_spec, { report }) => {
+      await new Promise<void>((r) => (loaded = r));
+      await report.stage('screening');
       await new Promise<void>((r) => (release = r));
     };
     const one: LabRunSpec = { ...spec(70), objective: { ...LAB_DEFAULT_OBJECTIVE, period: '1m' } };
@@ -241,7 +244,11 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
       false,
       false,
     ]);
+    // Once it has loaded its data it reads no more: the refresh goes ahead beside it (N949).
+    await vi.waitFor(() => expect(loaded).toBeDefined());
+    loaded?.();
     await vi.waitFor(() => expect(release).toBeDefined());
+    expect(runs.busyOn('1m')).toBe(false);
     release?.();
     await runs.settle();
     expect(runs.busyOn('1m')).toBe(false);
@@ -272,11 +279,13 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     expect(labRunSlots(20)).toBe(8);
   });
 
-  it('holds a run while features or ranks are worked out again, says why, then starts it (N842)', async () => {
+  it('starts a run during an update, holds a lockbox, and waits only for a rebuild of the ranks (N949)', async () => {
     const A = ids(900);
     for (const ddl of LAB_SCHEMA) await store.sql.unsafe(ddl);
     await store.sql`insert into lab.bar_state (instrument_id, bar_size, status, features_stale)
       values (${A}, '1d', 'ok', true)`;
+    await store.sql`insert into lab.feature (instrument_id, bar_size, version, day, v)
+      values (${A}, '1d', ${LAB_LIBRARY_VERSION}, '2024-01-02', '{1}')`;
     pushes.length = 0;
     let runsOfWork = 0;
     let scored = 0;
@@ -301,49 +310,45 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
       objective: { win: LAB_DEFAULT_OBJECTIVE.win, costs: { slippageBps: 5 } },
       lockbox: { from: '2024-01-02', to: '2024-03-28' },
     };
-    answer = { host: true, runs: [spec(3), spec(4)], cancelled: [], openings: [opening] };
-    expect(await runs.pass()).toMatchObject({ received: 2, started: null, lockboxes: 0 });
-    // The cloud has both now. The reason goes up once, not on every pass.
+    // No ranks stored at all: the run waits, and says why once.
+    answer = { host: true, runs: [spec(3)], cancelled: [], openings: [opening] };
+    expect(await runs.pass()).toMatchObject({ received: 1, started: null, lockboxes: 0 });
     answer = { host: true, runs: [], cancelled: [], openings: [opening] };
     expect(await runs.pass()).toMatchObject({ started: null });
+    expect(pushes.at(-1)?.message).toMatch(/^Waiting: every day's ranks/);
     expect([runsOfWork, scored]).toEqual([0, 0]);
-    expect(pushes.map((p) => [p.runId, p.status, p.message])).toEqual([
-      [ids(3), 'received', null],
-      [ids(4), 'received', null],
-      [ids(3), 'received', expect.stringMatching(/^Waiting: the features of 1 stock are being/)],
-    ]);
 
-    // Cancelling works while it waits; the next run then says why it waits.
-    answer = { host: true, runs: [], cancelled: [ids(3)], openings: [] };
-    expect(await runs.pass()).toMatchObject({ cancelled: 1, started: null });
-    expect(pushes.at(-1)).toMatchObject({ runId: ids(4), status: 'received' });
-
-    // The features are done and the ranks are not: it still waits.
-    await store.sql`update lab.bar_state set features_stale = false`;
-    await store.sql`insert into lab.feature (instrument_id, bar_size, version, day, v)
+    // Ranks stored, features still being worked out again: the run starts (the engine leaves out
+    // what the update may change); the lockbox waits for a finished store.
+    await store.sql`insert into lab.feature_rank (instrument_id, bar_size, version, day, v)
       values (${A}, '1d', ${LAB_LIBRARY_VERSION}, '2024-01-02', '{1}')`;
+    await store.sql`insert into lab.rank_state (bar_size, version, members)
+      values ('1d', ${LAB_LIBRARY_VERSION}, ${await rankMembers(store.sql)})`;
+    expect(await runs.pass()).toMatchObject({ started: ids(3), lockboxes: 0 });
+    await runs.settle();
+    expect(scored).toBe(0);
+    // The engine found the ranks gone as it read: back to waiting.
+    expect(pushes.at(-1)).toMatchObject({ status: 'running', message: 'Waiting: it changed.' });
+
+    // A change of members ranks every day again: the run waits.
+    await store.sql`update lab.rank_state set members = 'other'`;
     answer = { host: true, runs: [], cancelled: [], openings: [] };
     expect(await runs.pass()).toMatchObject({ started: null });
     expect(pushes.at(-1)?.message).toMatch(/^Waiting: every day's ranks/);
 
-    // Finished: it starts. The store changes as the engine reads it, so it waits again.
-    await store.sql`insert into lab.rank_state (bar_size, version, members)
-      values ('1d', ${LAB_LIBRARY_VERSION}, ${await rankMembers(store.sql)})`;
-    expect(await runs.pass()).toMatchObject({ started: ids(4) });
-    await runs.settle();
-    expect(pushes.at(-1)).toMatchObject({
-      status: 'running',
-      stage: 'preparing',
-      message: 'Waiting: it changed.',
-      error: null,
-    });
+    // Finished: the run goes through, and the lockbox is scored.
+    await store.sql`update lab.rank_state set members = ${await rankMembers(store.sql)}`;
+    await store.sql`update lab.bar_state set features_stale = false`;
     changedUnderIt = false;
-    expect(await runs.pass()).toMatchObject({ started: ids(4) });
+    answer = { host: true, runs: [], cancelled: [], openings: [opening] };
+    expect(await runs.pass()).toMatchObject({ started: ids(3) });
     await runs.settle();
     expect(runsOfWork).toBe(2);
     const [row] = await store.sql<
       { status: string }[]
-    >`select status from lab.run where id = ${ids(4)}`;
+    >`select status from lab.run where id = ${ids(3)}`;
     expect(row?.status).toBe('done');
+    answer = { host: true, runs: [], cancelled: [], openings: [opening] };
+    expect(await runs.pass()).toMatchObject({ lockboxes: 1 });
   });
 });

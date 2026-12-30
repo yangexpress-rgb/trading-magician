@@ -13,7 +13,7 @@ import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
 import { intradayRefreshing } from './lab-intraday-refresh';
-import { labNotReady, LabRunWaits } from './lab-ready';
+import { labNotReady, labRunBlocked, LabRunWaits } from './lab-ready';
 import { pushOnce } from './ml';
 
 /**
@@ -117,7 +117,14 @@ export interface LabRunsOptions {
 export class LabRuns {
   private readonly current = new Map<
     string,
-    { abort: AbortController; done: Promise<void>; alone: boolean; period: LabPeriod }
+    {
+      abort: AbortController;
+      done: Promise<void>;
+      alone: boolean;
+      period: LabPeriod;
+      /** Labelling and loading its data (stage `preparing`): the tables must not change (N949). */
+      preparing: boolean;
+    }
   >();
   private slots: number;
   private stopped = false;
@@ -157,9 +164,13 @@ export class LabRuns {
     return [...this.current.keys()];
   }
 
-  /** Whether a run on these bars is working now: the nightly refresh then waits (N951). */
+  /**
+   * Whether a run on these bars is preparing now (labelling and loading its data): the nightly
+   * refresh then waits (N951). Once loaded, a run reads nothing more from the tables, so the
+   * refresh goes ahead beside it (N949).
+   */
   busyOn(period: LabPeriod): boolean {
-    return [...this.current.values()].some((r) => r.period === period);
+    return [...this.current.values()].some((r) => r.period === period && r.preparing);
   }
 
   /** Waits for the runs in progress to end (tests and shutdown). */
@@ -214,8 +225,11 @@ export class LabRuns {
     // Lockbox openings are short: answered here, one pass at a time, never alongside a run.
     let lockboxes = 0;
     const busy = this.current.size > 0;
-    const waiting = this.current.size >= this.slots ? null : await labNotReady(this.sql);
-    if (this.lockbox && !busy && !waiting)
+    // A lockbox scores a frozen candidate exactly: it waits for a finished store. A run starts
+    // during an update and leaves out what the update may still change (N949).
+    const unfinished = busy || !this.lockbox ? null : await labNotReady(this.sql);
+    const waiting = this.current.size >= this.slots ? null : await labRunBlocked(this.sql);
+    if (this.lockbox && !busy && !unfinished)
       for (const task of answer.openings ?? []) {
         const [sent] = await this.sql<{ n: number }[]>`
           select count(*)::int as n from companion.pushed
@@ -273,7 +287,7 @@ export class LabRuns {
     }
     this.toldWaiting = undefined;
     const abort = new AbortController();
-    const entry = { abort, done: Promise.resolve(), alone, period };
+    const entry = { abort, done: Promise.resolve(), alone, period, preparing: true };
     this.current.set(spec.id, entry);
     entry.done = this.execute(spec, abort).then(
       (ended) => {
@@ -304,7 +318,7 @@ export class LabRuns {
   /** Fills the free slots from the runs already received, as a pass would. */
   private async refill(): Promise<void> {
     if (this.stopped || this.current.size >= this.slots) return;
-    const waiting = await labNotReady(this.sql);
+    const waiting = await labRunBlocked(this.sql);
     while (!this.stopped && this.current.size < this.slots) {
       if (!(await this.startNext(waiting))) break;
     }
@@ -348,6 +362,8 @@ export class LabRuns {
       stage: async (next, message = null) => {
         check();
         stage = next;
+        const entry = this.current.get(spec.id);
+        if (entry) entry.preparing = next === 'preparing';
         lastProgress = 0;
         await this.push(spec.id, {
           status: 'running',

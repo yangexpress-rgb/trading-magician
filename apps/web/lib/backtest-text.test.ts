@@ -569,3 +569,17 @@ describe('back tests on the Mac Studio (N817)', () => {
     );
   });
 });
+
+describe('a Studio run waiting for its store update (N949)', () => {
+  it('names what it waits for and how to not wait', () => {
+    const text = activeRunText({
+      status: 'running',
+      queuePosition: null,
+      progress: { stage: 'waiting_update', done: 0, total: 0, symbols: ['NEW'], at: '' },
+    });
+    expect(text).toMatch(/nightly data update to finish: its store does not hold NEW yet/);
+    expect(text).toMatch(
+      /cancel it if you would rather not wait, or run it again without that symbol/,
+    );
+  });
+});

@@ -63,15 +63,18 @@ def main() -> None:
         obj = inputs["objective"]
         check_runnable(obj)
         emit(stage="preparing", done=0, total=1, message="Loading features and labels")
-        with db.finished_store(conn):
+        # N949: a run starts during a data update too, leaving out what the update may still change.
+        # A benchmark repeats a finished run exactly, so it still waits for a finished store.
+        with db.finished_store(conn, during_update=not source) as during:
             load = {"1h": db.load_dataset_1h, "5m": db.load_dataset_5m, "1m": db.load_dataset_1m}.get(period_of(obj), db.load_dataset)
-            ds = load(conn, source["id"] if source else a.run_id, obj["searchFrom"], obj["searchTo"])
+            ds = load(conn, source["id"] if source else a.run_id, obj["searchFrom"], obj["searchTo"], during)
         if len(ds.day) == 0:
             raise SystemExit("No labelled member rows in the search period")
         ds.horizon = win_bars(obj["win"])
         loaded = time.time()
         fp = db.fingerprint(ds, inputs)
-        emit(stage="screening", done=0, total=1, message=f"{len(ds.day):,} rows, {ds.X.shape[1]} features")
+        note = f". {during.message()}" if during else ""
+        emit(stage="screening", done=0, total=1, message=f"{len(ds.day):,} rows, {ds.X.shape[1]} features{note}")
         settings = {
             "seed": int(inputs["seed"]),
             "trial_cap": int(inputs["trialCap"]),
@@ -101,6 +104,7 @@ def main() -> None:
                 "seed": inputs["seed"],
                 "fingerprint": fp,
                 "seconds": {"load": round(loaded - started, 1), "total": round(time.time() - started, 1)},
+                **({"duringUpdate": {"before": during.before, "leftOut": len(during.skip)}} if during else {}),
             }
         )
     with open(a.out, "w") as f:

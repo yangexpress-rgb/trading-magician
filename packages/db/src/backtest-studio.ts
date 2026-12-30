@@ -380,7 +380,9 @@ export const StudioBacktestResult = z.looseObject({
 
 /** The progress a Studio heartbeat reports (N775's shape). */
 export const StudioBacktestProgress = z.object({
-  stage: z.enum(['loading', 'simulating', 'saving']),
+  // N949: `waiting_update` while the run waits for the store's update to end for `symbols`.
+  stage: z.enum(['loading', 'simulating', 'saving', 'waiting_update']),
   done: z.number().int().min(0),
   total: z.number().int().min(0),
+  symbols: z.array(z.string().max(32)).max(20).optional(),
 });

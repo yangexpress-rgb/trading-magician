@@ -12,6 +12,7 @@ import io
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -57,31 +58,95 @@ class StoreUnfinished(Exception):
     """Features or ranks are being worked out again, so a run has to wait (N842)."""
 
 
+@dataclass(frozen=True)
+class DuringUpdate:
+    """What a run started during an update leaves out (N949): the newest day, and each stock's
+    days from its first really corrected bar (a company, volume or other correction) still being
+    worked out again. Re-adjustments for a dividend move ratios by a rounding only (about 1e-4,
+    inside T1) and are read as they stand; so are ranks being worked out again, whose old rows
+    stay readable until one transaction replaces them all."""
+
+    before: str  # days from this one on are left out
+    skip: tuple[tuple[str, str], ...] = ()  # (instrument id, first day left out)
+
+    def message(self) -> str:
+        n = len(self.skip)
+        stocks = f", {n} corrected {'stock' if n == 1 else 'stocks'} left out from {'its' if n == 1 else 'their'} correction" if n else ""
+        return f"Started during a data update: data up to the day before {self.before}{stocks}"
+
+
+def _unfinished(conn: psycopg.Connection) -> str | None:
+    """Why the store is unfinished, or None."""
+    for mark in ("features_stale", "features_from is not null"):
+        if not _has_column(conn, "bar_state", mark.split()[0]):
+            continue
+        if conn.execute(f"select 1 from lab.bar_state where bar_size = '1d' and {mark} limit 1").fetchone():
+            return "Some stocks' features are being worked out again"
+    if _exists(conn, "lab.rank_state") and not conn.execute(
+        "select 1 from lab.rank_state where bar_size = '1d' and version = %s", (LIBRARY_VERSION,)
+    ).fetchone():
+        return "Every day's ranks are being worked out again"
+    if _has_column(conn, "rank_state", "redo_from") and conn.execute(
+        "select 1 from lab.rank_state where bar_size = '1d' and version = %s and redo_from is not null",
+        (LIBRARY_VERSION,),
+    ).fetchone():
+        return "The last days' ranks are being worked out again"
+    return None
+
+
 @contextmanager
-def finished_store(conn: psycopg.Connection) -> Iterator[None]:
+def finished_store(conn: psycopg.Connection, during_update: bool = False) -> Iterator[DuringUpdate | None]:
     """One view of the store for everything read inside, refused while it is unfinished (N842).
 
     The companion replaces a stock's features, and later every day's ranks, in transactions of its
     own. Reading year by year outside one snapshot could take some years from before such a change
     and some from after it.
+
+    With `during_update` (a discovery run, N949) an unfinished store is read all the same, leaving
+    out what `DuringUpdate` says; it yields that, or None when the store is finished. It is still
+    refused when no ranks are stored at all.
     """
     with conn.transaction():
         conn.execute("set transaction isolation level repeatable read, read only")
-        for mark in ("features_stale", "features_from is not null"):
-            if not _has_column(conn, "bar_state", mark.split()[0]):
-                continue
-            if conn.execute(f"select 1 from lab.bar_state where bar_size = '1d' and {mark} limit 1").fetchone():
-                raise StoreUnfinished("Some stocks' features are being worked out again")
-        if _exists(conn, "lab.rank_state") and not conn.execute(
-            "select 1 from lab.rank_state where bar_size = '1d' and version = %s", (LIBRARY_VERSION,)
+        why = _unfinished(conn)
+        if why is None:
+            yield None
+            return
+        if not during_update:
+            raise StoreUnfinished(why)
+        if not _exists(conn, "lab.feature_rank") or not conn.execute(
+            "select 1 from lab.feature_rank where bar_size = '1d' and version = %s limit 1", (LIBRARY_VERSION,)
         ).fetchone():
             raise StoreUnfinished("Every day's ranks are being worked out again")
-        if _has_column(conn, "rank_state", "redo_from") and conn.execute(
-            "select 1 from lab.rank_state where bar_size = '1d' and version = %s and redo_from is not null",
-            (LIBRARY_VERSION,),
-        ).fetchone():
-            raise StoreUnfinished("The last days' ranks are being worked out again")
-        yield
+        newest = conn.execute(
+            "select max(day)::text from lab.feature where bar_size = '1d' and version = %s", (LIBRARY_VERSION,)
+        ).fetchone()
+        skip: tuple[tuple[str, str], ...] = ()
+        if _has_column(conn, "bar_state", "changed_from"):
+            skip = tuple(
+                (r[0], r[1])
+                for r in conn.execute(
+                    "select instrument_id::text, changed_from::text from lab.bar_state"
+                    " where bar_size = '1d' and changed_from is not null order by 1"
+                ).fetchall()
+            )
+        yield DuringUpdate(before=(newest[0] if newest and newest[0] else "9999-12-31"), skip=skip)
+
+
+def _left_out(during: DuringUpdate | None, day_sql: str) -> tuple[str, dict[str, Any]]:
+    """The SQL that leaves out what a run started during an update may not read, and its values."""
+    if during is None:
+        return "", {}
+    return (
+        f""" and {day_sql} < %(du_before)s::date
+               and not exists (select 1 from unnest(%(du_ids)s::uuid[], %(du_from)s::date[]) du(id, d)
+                                where du.id = l.instrument_id and {day_sql} >= du.d)""",
+        {
+            "du_before": during.before,
+            "du_ids": [i for i, _ in during.skip],
+            "du_from": [d for _, d in during.skip],
+        },
+    )
 
 
 def _exists(conn: psycopg.Connection, table: str) -> bool:
@@ -102,8 +167,11 @@ def members_view(conn: psycopg.Connection) -> str:
     return MEMBERS if _exists(conn, MEMBERS) else "lab.membership"
 
 
-def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+def load_dataset(
+    conn: psycopg.Connection, run_id: str, search_from: str, search_to: str, during: DuringUpdate | None = None
+) -> Dataset:
     members = members_view(conn)
+    left_out, left_out_args = _left_out(during, "l.day")
     manifest = conn.execute(
         "select idx, key, kind from lab.column_manifest where version = %s order by idx", (LIBRARY_VERSION,)
     ).fetchall()
@@ -117,6 +185,7 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
         for r in conn.execute(
             "select distinct day::text from lab.label where run_id = %s order by 1", (run_id,)
         ).fetchall()
+        if during is None or r[0] < during.before
     ]
     day_ix = {d: i for i, d in enumerate(days)}
     mkt: dict[str, np.ndarray] = {}
@@ -144,9 +213,17 @@ def load_dataset(conn: psycopg.Connection, run_id: str, search_from: str, search
                and exists (select 1 from {members} p
                             where p.group_id = %(g)s and p.instrument_id = l.instrument_id
                               and p.from_date <= l.day and (p.to_date is null or l.day < p.to_date))
+               {left_out}
              order by l.day, l.instrument_id
             """,
-            {"v": LIBRARY_VERSION, "run": run_id, "a": f"{year}-01-01", "b": f"{year}-12-31", "g": GROUP},
+            {
+                "v": LIBRARY_VERSION,
+                "run": run_id,
+                "a": f"{year}-01-01",
+                "b": f"{year}-12-31",
+                "g": GROUP,
+                **left_out_args,
+            },
         ).fetchall()
         if not rows:
             continue
@@ -226,23 +303,34 @@ def _months(search_from: str, search_to: str) -> list[tuple[str, str]]:
     return out
 
 
-def load_dataset_1h(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+def load_dataset_1h(
+    conn: psycopg.Connection, run_id: str, search_from: str, search_to: str, during: DuringUpdate | None = None
+) -> Dataset:
     """An hourly run's rows (N914); see load_dataset_intraday."""
-    return load_dataset_intraday(conn, run_id, search_from, search_to, "1h")
+    return load_dataset_intraday(conn, run_id, search_from, search_to, "1h", during)
 
 
-def load_dataset_5m(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+def load_dataset_5m(
+    conn: psycopg.Connection, run_id: str, search_from: str, search_to: str, during: DuringUpdate | None = None
+) -> Dataset:
     """A 5-minute run's rows (N915); see load_dataset_intraday."""
-    return load_dataset_intraday(conn, run_id, search_from, search_to, "5m")
+    return load_dataset_intraday(conn, run_id, search_from, search_to, "5m", during)
 
 
-def load_dataset_1m(conn: psycopg.Connection, run_id: str, search_from: str, search_to: str) -> Dataset:
+def load_dataset_1m(
+    conn: psycopg.Connection, run_id: str, search_from: str, search_to: str, during: DuringUpdate | None = None
+) -> Dataset:
     """A 1-minute run's rows (N916); see load_dataset_intraday."""
-    return load_dataset_intraday(conn, run_id, search_from, search_to, "1m")
+    return load_dataset_intraday(conn, run_id, search_from, search_to, "1m", during)
 
 
 def load_dataset_intraday(
-    conn: psycopg.Connection, run_id: str, search_from: str, search_to: str, period: str
+    conn: psycopg.Connection,
+    run_id: str,
+    search_from: str,
+    search_to: str,
+    period: str,
+    during: DuringUpdate | None = None,
 ) -> Dataset:
     """An intraday run's rows: (member stock, bar) with a label, in the search period.
 
@@ -277,7 +365,9 @@ def load_dataset_intraday(
         for r in conn.execute(
             f"select distinct {ts_text.format(c='ts')} from {t['label']} where run_id = %s order by 1", (run_id,)
         ).fetchall()
+        if during is None or r[0][:10] < during.before
     ]
+    left_out, left_out_args = _left_out(during, "l.ts::date")
     day_ix = {d: i for i, d in enumerate(days)}
     mkt: dict[str, np.ndarray] = {}
     for d, v in conn.execute(
@@ -296,12 +386,13 @@ def load_dataset_intraday(
              where l.run_id = %(run)s and l.ts >= %(a)s::date and l.ts < (%(b)s::date + 1)
                and exists (select 1 from {members} p
                             where p.group_id = %(g)s and p.instrument_id = l.instrument_id
-                              and p.from_date <= f.day and (p.to_date is null or f.day < p.to_date))"""
+                              and p.from_date <= f.day and (p.to_date is null or f.day < p.to_date))
+               {left_out}"""
 
     rank_join = (
         f"left join {t['feature_rank']} r on r.instrument_id = l.instrument_id and r.version = %(v)s and r.ts = l.ts"
     )
-    whole = {"v": LIBRARY_VERSION, "run": run_id, "a": search_from, "b": search_to, "g": GROUP}
+    whole = {"v": LIBRARY_VERSION, "run": run_id, "a": search_from, "b": search_to, "g": GROUP, **left_out_args}
     total = int(conn.execute(f"select count(*) {rows_sql('')}", whole).fetchone()[0])
     X = np.full((total, len(columns)), np.nan, dtype=np.float32)
     ret = np.empty(total, dtype=np.float64)

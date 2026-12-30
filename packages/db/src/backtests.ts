@@ -184,7 +184,10 @@ export interface SupersededBy {
 
 /** N775: what a running back test last reported. */
 export interface BacktestProgress {
-  stage: 'loading' | 'simulating' | 'saving';
+  /** N949: `waiting_update` while a Studio run waits for its store's update to end. */
+  stage: 'loading' | 'simulating' | 'saving' | 'waiting_update';
+  /** With `waiting_update`: the symbols the run waits for. */
+  symbols?: string[] | undefined;
   /** Bars stepped through, and the run's total; 0 of 0 while loading. */
   done: number;
   total: number;
@@ -959,7 +962,7 @@ export async function heartbeatRun(
     .update(backtestRuns)
     .set({
       leaseExpiresAt: sql`now() + make_interval(secs => ${leaseSeconds})`,
-      progress: sql`jsonb_build_object('stage', ${progress.stage}::text, 'done', ${progress.done}::int, 'total', ${progress.total}::int, 'at', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`,
+      progress: sql`jsonb_strip_nulls(jsonb_build_object('stage', ${progress.stage}::text, 'done', ${progress.done}::int, 'total', ${progress.total}::int, 'symbols', ${progress.symbols ? JSON.stringify(progress.symbols) : null}::jsonb, 'at', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))`,
     })
     .where(ownedBy(runId, worker))
     .returning({ cancelRequested: backtestRuns.cancelRequested });

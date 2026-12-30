@@ -525,6 +525,12 @@ export async function applyCopy(
       // the ratios between days by a rounding only.
       const ml = first(['company', 'volume', 'other']);
       if (ml) await marks.ml(tx, id, ml);
+      // A run started before this stock's features are worked out again leaves out its days from
+      // the first real correction (N949); a re-adjustment alone is read as it stands.
+      if (ml && from)
+        await tx`
+          update lab.bar_state set changed_from = least(changed_from, ${ml}::date)
+           where instrument_id = ${id}::uuid and bar_size = ${BAR} and features_from is not null`;
       const priced = list.filter((c) => c.cause === 'company' || c.cause === 'other');
       const day = priced[0]?.pair.day;
       // Every ml_v1 row reads SPY's closes (beta, idiosyncratic volatility).

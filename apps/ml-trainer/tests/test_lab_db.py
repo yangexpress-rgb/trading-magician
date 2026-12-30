@@ -152,14 +152,20 @@ def test_runs_end_to_end(store_url: str, tmp_path: Path):
         assert c.execute("select count(*) from lab.benchmark_trial").fetchone() == (n,)
 
 
-def test_an_unfinished_store_is_not_read(store_url: str, tmp_path: Path):
-    """While features or ranks are being worked out again, the run ends with the wait code (N842)."""
+def test_an_unfinished_store_holds_a_lockbox_and_a_run_only_without_ranks(store_url: str, tmp_path: Path):
+    """While features or ranks are being worked out again a lockbox ends with the wait code (N842);
+    a run reads on (N949) unless no ranks are stored at all."""
     spec = {"id": "run-1", "objective": {"searchFrom": "2016-01-04", "searchTo": "2018-12-31"}}
     go = [sys.executable, "-m", "lab", "--run-id", "run-1", "--out", str(tmp_path / "r.json")]
     env = {**os.environ, "DATABASE_URL": store_url}
+    lockbox = ("--lockbox", json.dumps({"from": "2025-01-02", "to": "2025-03-01", "atoms": []}))
 
     def run(*more: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([*go, *more], cwd=ROOT, env=env, capture_output=True, text=True)
+
+    def reads_on(r: subprocess.CompletedProcess[str]) -> bool:
+        # It read on, and stops only because this store has no labels.
+        return r.returncode == 1 and "No labelled member rows" in r.stderr
 
     with psycopg.connect(store_url, autocommit=True) as c:
         c.execute(DDL)
@@ -168,26 +174,68 @@ def test_an_unfinished_store_is_not_read(store_url: str, tmp_path: Path):
         c.execute("create table lab.rank_state (bar_size text, version int, members text)")
         c.execute("insert into lab.bar_state values (%s, '1d', true)", (uid(1),))
         c.execute("insert into lab.rank_state values ('1d', 1, 'm')")
-        for more in ((), ("--lockbox", json.dumps({"from": "2025-01-02", "to": "2025-03-01", "atoms": []}))):
-            marked = run(*more)
-            assert marked.returncode == 75, marked.stderr
-            assert "features are being worked out again" in marked.stdout
-        c.execute("update lab.bar_state set features_stale = false")
-        c.execute("delete from lab.rank_state")
+        marked = run(*lockbox)
+        assert marked.returncode == 75, marked.stderr
+        assert "features are being worked out again" in marked.stdout
         unranked = run()
         assert unranked.returncode == 75 and "ranks are being worked out again" in unranked.stdout
+        c.execute("insert into lab.feature_rank values (%s, '1d', 1, '2016-01-04', '{1}')", (uid(1),))
+        assert reads_on(run())
+        c.execute("update lab.bar_state set features_stale = false")
+        c.execute("delete from lab.rank_state")
+        assert run(*lockbox).returncode == 75
+        assert reads_on(run())
         # Corrected last days (N854), in a store whose schema has those marks.
         c.execute("insert into lab.rank_state values ('1d', 1, 'm')")
         c.execute("alter table lab.bar_state add column features_from date")
         c.execute("alter table lab.rank_state add column redo_from date")
         for table, column in (("bar_state", "features_from"), ("rank_state", "redo_from")):
             c.execute(f"update lab.{table} set {column} = '2026-12-22'")
-            corrected = run()
+            corrected = run(*lockbox)
             assert corrected.returncode == 75 and "being worked out again" in corrected.stdout
+            assert reads_on(run())
             c.execute(f"update lab.{table} set {column} = null")
-        # Finished: it reads on, and stops only because this store has no labels.
-        finished = run()
-        assert finished.returncode == 1 and "No labelled member rows" in finished.stderr
+        assert reads_on(run())
+
+
+def test_a_run_during_an_update_leaves_out_the_newest_day_and_corrected_days(store_url: str):
+    """N949: the newest day goes, and a stock's days from its first real correction; a stock that
+    is only re-adjusted is read as it stands."""
+    days = ["2016-01-04", "2016-01-05", "2016-01-06", "2016-01-07"]
+    with psycopg.connect(store_url, autocommit=True) as c:
+        c.execute(DDL)
+        c.execute("insert into lab.column_manifest values (1, 0, 'x', 'own', 'f', '{}', '{}', 'x')")
+        c.execute(
+            "create table lab.bar_state (instrument_id uuid, bar_size text, features_stale boolean,"
+            " features_from date, changed_from date)"
+        )
+        c.execute("create table lab.rank_state (bar_size text, version int, members text, redo_from date)")
+        c.execute("insert into lab.rank_state values ('1d', 1, 'm', null)")
+        for i in (1, 2):
+            c.execute(
+                "insert into companion.membership_period values ('sp500', %s, %s, '2000-01-01', null)",
+                (uid(i), f"S{i}"),
+            )
+            for d in days:
+                c.execute("insert into lab.feature values (%s, '1d', 1, %s, '{1}')", (uid(i), d))
+                c.execute("insert into lab.feature_rank values (%s, '1d', 1, %s, '{1}')", (uid(i), d))
+                c.execute(
+                    "insert into lab.label values ('r', %s, %s, %s, 0.01, true, 'x')", (uid(i), d, d)
+                )
+        # Stock 1 only re-adjusted (stale); stock 2 corrected from the 5th.
+        c.execute("insert into lab.bar_state values (%s, '1d', true, null, null)", (uid(1),))
+        c.execute("insert into lab.bar_state values (%s, '1d', false, '2016-01-05', '2016-01-05')", (uid(2),))
+        with lab_db.finished_store(c, during_update=True) as during:
+            assert during == lab_db.DuringUpdate(before="2016-01-07", skip=((uid(2), "2016-01-05"),))
+            ds = lab_db.load_dataset(c, "r", "2016-01-01", "2016-12-31", during)
+        assert ds.days == days[:3]
+        assert len(ds.day) == 4  # stock 1 on three days, stock 2 on the 4th only
+        with lab_db.finished_store(c, during_update=True) as during:
+            full = lab_db.load_dataset(c, "r", "2016-01-01", "2016-12-31")
+        assert len(full.day) == 8
+        c.execute("update lab.bar_state set features_stale = false, features_from = null, changed_from = null")
+        with lab_db.finished_store(c, during_update=True) as during:
+            assert during is None
 
 
 def test_everything_is_read_from_one_view(store_url: str):

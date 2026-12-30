@@ -2,7 +2,7 @@ import { isIndicatorOnlyClass, nyDate, type BarRequest } from '@tm/domain';
 import { companionHome, readStoreSettings, STORE_DB, storeHome } from './config';
 import { openRunContext } from './context';
 import { connect, currentStoreVersion } from './db';
-import { earlierShareLacks } from './earlier-share';
+import { earlierShares } from './earlier-share';
 import { createIndexStoreHistory, withIndexHistory } from './index-history';
 import { defaultDeps, instanceServer, resolveInstance, startInstance } from './instance';
 import { makeLog } from './log';
@@ -43,6 +43,9 @@ export async function openBarStore() {
   let pinned: number | null = null;
   let asked: string[] = [];
   let fetched: string[] = [];
+  // N949: what a run started during an update goes without.
+  let leftOut: string[] = [];
+  let earlierShare: string[] = [];
   const stocks = createStoreHistory(sql, {
     rounding: { priceDecimals: settings.priceDecimals, roundVolume: settings.roundVolume },
     fiveMinute: settings.fiveMinuteSource,
@@ -65,6 +68,8 @@ export async function openBarStore() {
         ),
       ];
       fetched = [];
+      leftOut = [];
+      earlierShare = [];
       const lacks = await fetchLacking(
         sql,
         () => openRunContext(settings, sql, log, true),
@@ -73,10 +78,15 @@ export async function openBarStore() {
           fiveMinute: settings.fiveMinuteSource,
           optionNeeds,
           onFetched: (what) => fetched.push(what),
+          onLeftOut: (symbols) => (leftOut = symbols),
         },
       );
-      // N902: a run that ends before a ticker's present share began is Railway's.
-      return lacks ?? earlierShareLacks(sql, requests);
+      if (lacks) return lacks;
+      // N902, N949: a ticker the run would read only an earlier share of is left out and named
+      // (the owner: back tests stay on the Studio).
+      // "KO 2020-01-02": the ticker and its present share's first day.
+      earlierShare = (await earlierShares(sql, requests)).map((e) => `${e.symbol} ${e.first}`);
+      return null;
     },
     optionsHistory: () => createStoreOptionsHistory(sql),
     /**
@@ -125,6 +135,8 @@ export async function openBarStore() {
         dataThrough: own ?? v.dataThrough,
         // What this run's own fetch brought, with the days, recorded on the run.
         ...(fetched.length ? { fetched: fetched.join('; ') } : {}),
+        ...(leftOut.length ? { leftOut } : {}),
+        ...(earlierShare.length ? { earlierShare } : {}),
       };
     },
     close: async () => {

@@ -12,7 +12,7 @@ import {
   serverFromUrl,
   type Sql,
 } from '../src/db';
-import { earlierShareLacks } from '../src/earlier-share';
+import { earlierShareLacks, earlierShares } from '../src/earlier-share';
 import { createIndexStoreHistory, withIndexHistory } from '../src/index-history';
 import { intradayThrough } from '../src/intraday';
 import { fetchLacking, type OnDemandOptions } from '../src/on-demand';
@@ -225,7 +225,7 @@ const now = () => NOW;
 const ensure = (
   requests: BarRequest[],
   patch: Partial<RunContext> = {},
-  options: Pick<OnDemandOptions, 'onFetched' | 'optionNeeds' | 'queueMs'> = {},
+  options: Pick<OnDemandOptions, 'onFetched' | 'onLeftOut' | 'optionNeeds' | 'queueMs'> = {},
 ) => fetchLacking(sql, async () => ctx(patch), requests, { now, waitMs: 50, ...options });
 /** Bars as a run reads them: pinned to the newest finished version. */
 const read = async (r: BarRequest) => {
@@ -512,6 +512,31 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     expect(await ensure([request('KO')])).toBeNull();
   });
 
+  it('fetches nothing while the nightly update writes, and names what a run goes without (N949)', async () => {
+    const update = await openVersion(sql, 'update', {}, 'test');
+    const left: string[][] = [];
+    const told: string[] = [];
+    const opened: string[] = [];
+    const got = await fetchLacking(
+      sql,
+      async () => {
+        opened.push('ctx');
+        return ctx();
+      },
+      [request('NEW'), request('KO')],
+      { now, waitMs: 50, onLeftOut: (s) => left.push(s), onFetched: (w) => told.push(w) },
+    );
+    expect(got).toBeNull();
+    expect(opened).toEqual([]);
+    expect(left).toEqual([['NEW']]);
+    await closeVersion(sql, update, 'failed');
+    // Once it has ended, the run asks the app as before (which lists no NEW here).
+    expect(await ensure([request('NEW')], {}, { onLeftOut: (s) => left.push(s) })).toMatch(
+      /lists no stock or ETF named NEW/,
+    );
+    expect(left).toHaveLength(1);
+  });
+
   it('waits for another writer, then says so', async () => {
     const got = await withRunLock(sql, () => ensure([request('NEW')]));
     expect(got).toMatch(/could not fetch it: Another backfill or update/);
@@ -585,6 +610,8 @@ describe.skipIf(!server)('fetching what a back test needs and the store lacks (N
     const text = await earlierShareLacks(sql, before);
     expect(text).toMatch(/NEWCO \(its present share trades since 2024-06-12\)/);
     expect(readsEarlierShare(text!)).toBe(true);
+    // N949: what a back test leaves out and names instead.
+    expect(await earlierShares(sql, before)).toEqual([{ symbol: 'NEWCO', first: '2024-06-12' }]);
     // Asked to the start of the second day after its last, so this one reaches the 12th.
     expect(await earlierShareLacks(sql, [five('2024-06-10', '2024-06-11')])).toBeNull();
     // Not listed yet: no minutes before the first daily bar, and nothing for Railway to read.

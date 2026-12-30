@@ -151,6 +151,13 @@ export const LabRunResult = z.object({
    * to the entry fill, and the median share of the move to the winning close it was.
    */
   gap: z.object({ winners: z.number().int(), medianGapPct: num, medianShare: num }).optional(),
+  /**
+   * N949: the run started while a data update was working: it read days before `before` only, and
+   * left out `leftOut` stocks from their first corrected day.
+   */
+  duringUpdate: z
+    .object({ before: z.iso.date(), leftOut: z.number().int().nonnegative() })
+    .optional(),
   // Out-of-sample correction (Yong 2026-12-17): the candidates tested out of sample.
   outOfSample: z
     .object({ tested: z.number().int(), effective: num, effectiveRatio: num, varSharpe: num })
@@ -346,6 +353,15 @@ export function labPrecursorLine(
     `When the sign was there, a win followed ${pct(p.winRateWithSign)} of the time, against ${pct(p.baseRate)} ${all}, ` +
     `and ${p.timesSameDay.toFixed(2)} times as often as for the average stock ${same}.`
   );
+}
+
+/** The line for a run that started during a data update (N949). */
+export function labDuringUpdateLine(d: NonNullable<LabRunResult['duringUpdate']>): string {
+  const stocks =
+    d.leftOut > 0
+      ? `, and left out ${d.leftOut} ${d.leftOut === 1 ? 'stock' : 'stocks'} from the day a correction to ${d.leftOut === 1 ? 'its' : 'their'} prices began`
+      : '';
+  return `Started while a data update was working: it read data up to the day before ${d.before}${stocks}. A run started after the update may differ slightly.`;
 }
 
 /** The spike run's gap line. */

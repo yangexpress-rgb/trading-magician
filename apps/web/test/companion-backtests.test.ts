@@ -11,7 +11,6 @@ import {
   schema,
   setBacktestRunsOn,
   EARLIER_SHARE_NOTE,
-  STORE_BUSY_NOTE,
   startBacktest,
   withTenant,
   type Transaction,
@@ -213,6 +212,12 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     expect(await r.json()).toEqual({ cancelRequested: false, leaseSeconds: 300 });
     const run = await as(member, (tx) => getBacktest(tx, runId));
     expect(run.progress).toMatchObject({ stage: 'simulating', done: 10, total: 100 });
+    expect(run.progress).not.toHaveProperty('symbols');
+    // N949: waiting for the store's update, naming what for.
+    const wait = { stage: 'waiting_update', done: 0, total: 0, symbols: ['NEW'] };
+    expect((await act(runId, 'heartbeat', studioToken, wait)).status).toBe(200);
+    const waiting = await as(member, (tx) => getBacktest(tx, runId));
+    expect(waiting.progress).toMatchObject(wait);
   });
 
   it('stores a checked result with the store version, and refuses a malformed or huge one', async () => {
@@ -310,7 +315,7 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     expect(run).toMatchObject({ status: 'failed', error: 'No bars for DEMO-A in the store' });
   });
 
-  it('sends a run to Railway when only the store was busy, and says why (N851)', async () => {
+  it('hands a run back to the Studio when only the store was busy, never to Railway (N949)', async () => {
     // The sentence the installed Studio sends, word for word.
     const busy =
       "The Mac Studio's market store lacks data for this run and could not fetch it: Another backfill or update is running on this store.";
@@ -320,18 +325,10 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ status: 'queued' });
     const run = await as(member, (tx) => getBacktest(tx, runId));
-    expect(run).toMatchObject({
-      status: 'queued',
-      waitingFor: null,
-      error: null,
-      runNote: STORE_BUSY_NOTE,
-      ranOn: null,
-    });
-    expect(await claimStudioBacktestRun(t.app.db, studioId)).toBeNull();
+    expect(run).toMatchObject({ status: 'queued', error: null, runNote: null, ranOn: null });
     const queue = { leaseSeconds: 60, maxAttempts: 3 };
-    expect((await claimBacktestRun(t.app.db, 'railway-1', queue))?.runId).toBe(runId);
-    // The Studio no longer holds it, so a late word from it changes nothing.
-    expect((await act(runId, 'fail', studioToken, { message: busy })).status).toBe(409);
+    expect(await claimBacktestRun(t.app.db, 'railway-1', queue)).toBeNull();
+    expect((await claimStudioBacktestRun(t.app.db, studioId))?.runId).toBe(runId);
 
     const canceled = await held();
     await as(member, (tx) => cancelBacktest(tx, member, canceled));

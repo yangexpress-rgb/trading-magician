@@ -1,5 +1,6 @@
 import {
   labColumns,
+  labDuringUpdateLine,
   labGainPct,
   labGapLine,
   labPrecursorLine,
@@ -246,6 +247,9 @@ export function RunResults({
             <li data-testid="lab-stability">{labStabilityLine(result.stability)}</li>
           )}
           {result.gap && <li data-testid="lab-gap">{labGapLine(result.gap)}</li>}
+          {result.duringUpdate && (
+            <li data-testid="lab-during-update">{labDuringUpdateLine(result.duringUpdate)}</li>
+          )}
           <li>Run time {Math.round(result.seconds.total / 60)} minutes on the ML host.</li>
         </ul>
       </Card>
