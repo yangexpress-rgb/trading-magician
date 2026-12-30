@@ -278,7 +278,7 @@ if (databaseUrl) {
   let optionsHistory: OptionsHistory | undefined;
   // The admin's Alpaca key, also used for the Track B study's SIP pages (N559).
   let sipClient: AlpacaClient | undefined;
-  /** The same key, with bars by ticker: what Pattern Lab and the index outlook read (N880). */
+  /** The same key, with bars by ticker: for former members the app has no listing for (N749). */
   let labClient: AlpacaClient | undefined;
   const slots = backtestSlots({
     requested: env.BACKTEST_CONCURRENCY,
@@ -779,7 +779,7 @@ if (databaseUrl) {
   // Each pattern occurrence's event-study path (N499), so pattern pages stop reading the factor store.
   eventPaths = startEventPathLoop({ research: research.db, logger });
   // Research jobs read bars patiently, on the feed's background budget.
-  const researchHistory = (userId: string, byTicker = false) =>
+  const researchHistory = (userId: string) =>
     createMemberHistory({
       db,
       userId,
@@ -788,7 +788,6 @@ if (databaseUrl) {
       privateKey: credentialKey,
       patient: true,
       background: true,
-      byTicker,
     });
   // A model universe's members today, through the sharing admin's feeds.
   const mlMembers = async (universe: string) =>
@@ -839,8 +838,8 @@ if (databaseUrl) {
   companionFetch = startCompanionFetchLoop({
     db,
     research: research.db,
-    // Pattern Lab and the index outlook keep bars by ticker until the owner adopts N880's.
-    history: (userId) => researchHistory(userId, true),
+    // With the hand-kept corrections, as the market store has them (N953).
+    history: researchHistory,
     fundamentals: companyFilings,
     members: mlMembers,
     releaseStalledScans: env.RESEARCH_MODE === 'companion',

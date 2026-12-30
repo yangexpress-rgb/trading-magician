@@ -44,6 +44,16 @@ history whole and ranked every day again, until the next copy put it right: ever
 copy is on, a history that ended more than ten days before the last copied day is now the store's alone
 and counts as read. Switched off, the companion downloads it as before.
 
+## Amendment, 2026-12-30 (N953)
+
+The companion's own downloads now carry the hand-kept corrections (`sourcedData`: joined tickers, stray
+prints, dividends taken off twice), as back tests and the store do. N882 had kept them out until the owner
+adopted the corrected prices, which happened on 2026-12-27. Left out, they undid the copy: when a
+re-adjustment made the companion download a corrected stock's whole history again, the uncorrected prices
+came back. The next copy then found more than five differing days, and held the stock unless it was named.
+AstraZeneca and Becton Dickinson were held so in the copy of the night of 2026-12-29. The member list the
+outlook reads stays the one from before N880. Former members read by ticker (N749) stay as they are.
+
 ## Consequences
 
 - The copy waits while an outlook run is near, like back tests do, so a run never reads a half-changed
