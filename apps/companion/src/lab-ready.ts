@@ -49,3 +49,30 @@ export async function labNotReady(sql: postgres.Sql): Promise<string | null> {
   if (state && !state.redo && state.members === (await rankMembers(sql))) return null;
   return "Waiting: every day's ranks are being worked out again. It starts by itself when they are finished.";
 }
+
+/**
+ * Why a discovery run has to wait, or null when it may start (N949). A run reads an unfinished
+ * store too, leaving out the newest day and the stocks' days from a real correction still being
+ * worked out again (the engine's `finished_store`). It waits only while no ranks are stored at all,
+ * or while every day is ranked again for a change of members, which no old rows can stand for.
+ */
+export async function labRunBlocked(sql: postgres.Sql): Promise<string | null> {
+  const [has] = await sql<{ tables: boolean }[]>`
+    select to_regclass('lab.feature') is not null and to_regclass('lab.rank_state') is not null
+       and to_regclass('lab.feature_rank') is not null and to_regclass('lab.former_member') is not null
+       and to_regclass('lab.membership') is not null as tables`;
+  if (!has?.tables) return null;
+  const [any] = await sql`
+    select 1 from lab.feature where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION} limit 1`;
+  if (!any) return null;
+  const [ranked] = await sql`
+    select 1 from lab.feature_rank where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION} limit 1`;
+  if (!ranked) return RANKS_WAIT;
+  const [state] = await sql<{ members: string }[]>`
+    select members from lab.rank_state where bar_size = ${BAR} and version = ${LAB_LIBRARY_VERSION}`;
+  if (state && state.members !== (await rankMembers(sql))) return RANKS_WAIT;
+  return null;
+}
+
+const RANKS_WAIT =
+  "Waiting: every day's ranks are being worked out again. It starts by itself when they are finished.";
