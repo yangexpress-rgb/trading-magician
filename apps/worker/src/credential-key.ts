@@ -129,3 +129,18 @@ export async function loadCredentialKey(
   if (env.CREDENTIALS_PRIVATE_KEY) return pemUnwrapper(env.CREDENTIALS_PRIVATE_KEY);
   return undefined;
 }
+
+/**
+ * The public half of the worker's credential key (ADR 0240), so the worker can
+ * seal a value it receives, such as a TradeStation refresh token: the KMS
+ * key's own, or derived from a development PEM key.
+ */
+export function credentialPublicKeyPem(
+  key: KeyUnwrapper | undefined,
+  privateKeyPem: string | undefined,
+): string | undefined {
+  if (!key) return undefined;
+  if ('publicKeyPem' in key && typeof key.publicKeyPem === 'string') return key.publicKeyPem;
+  if (!privateKeyPem) return undefined;
+  return createPublicKey(privateKeyPem).export({ type: 'spki', format: 'pem' }).toString();
+}

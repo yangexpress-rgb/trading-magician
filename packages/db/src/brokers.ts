@@ -1,4 +1,4 @@
-import { isProviderId, PROVIDERS, type AccountCapabilities } from '@tm/domain';
+import { isProviderId, PROVIDERS, signsInWithOAuth, type AccountCapabilities } from '@tm/domain';
 import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { activeHalt, setAccountLimits } from './account-risk';
 import { assertLivePlatformAllowed, PILOT_DEFAULTS, pilotOf } from './live-gate';
@@ -12,6 +12,7 @@ import { accountFeedChains } from './account-feeds';
 import { IntegrationError } from './feeds';
 import {
   brokerConnections,
+  brokerSignIns,
   credentials,
   instruments,
   strategies,
@@ -99,6 +100,11 @@ export interface PlatformSummary {
   lastCheckedAt: string | null;
   lastError: string | null;
   checking: boolean;
+  /**
+   * For a platform the owner signs in to (OAuth, ADR 0240): where the sign-in
+   * stands. null for platforms that sign in with their key alone.
+   */
+  signIn: { status: string; signedInAt: string | null; lastError: string | null } | null;
   accounts: AccountSummary[];
   rowVersion: number;
 }
@@ -161,6 +167,14 @@ export async function listPlatforms(tx: Transaction): Promise<PlatformSummary[]>
     .leftJoin(credentials, eq(credentials.id, brokerConnections.credentialRef))
     .orderBy(asc(brokerConnections.createdAt));
   const accounts = await tx.select().from(tradingAccounts).orderBy(asc(tradingAccounts.createdAt));
+  const signIns = await tx
+    .select({
+      id: brokerSignIns.brokerConnectionId,
+      status: brokerSignIns.status,
+      signedInAt: brokerSignIns.signedInAt,
+      lastError: brokerSignIns.lastError,
+    })
+    .from(brokerSignIns);
   const [dependents, chains] = await Promise.all([
     accountDependents(
       tx,
@@ -179,6 +193,16 @@ export async function listPlatforms(tx: Transaction): Promise<PlatformSummary[]>
     lastCheckedAt: iso(p.lastCheckedAt),
     lastError: p.lastError,
     checking: p.checkRequestedAt !== null,
+    signIn: signsInWithOAuth(p.provider)
+      ? (() => {
+          const found = signIns.find((x) => x.id === p.id);
+          return {
+            status: found?.status ?? 'none',
+            signedInAt: iso(found?.signedInAt ?? null),
+            lastError: found?.lastError ?? null,
+          };
+        })()
+      : null,
     rowVersion: p.rowVersion,
     accounts: accounts
       .filter((a) => a.brokerConnectionId === p.id)

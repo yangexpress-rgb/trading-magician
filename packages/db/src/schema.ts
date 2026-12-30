@@ -729,6 +729,12 @@ export const credentials = pgTable(
     environment: tradingMode('environment').notNull().default('paper'),
     /** Field name to its masked tail, e.g. { keyId: '••••7Q2A' }. Never the value. */
     hint: jsonb('hint').notNull(),
+    /**
+     * Fields the provider publishes anyway, kept whole beside the sealed copy
+     * (ADR 0240): a TradeStation key's client id goes in the sign-in page's
+     * address, so the web app must read it. Never a secret.
+     */
+    publicFields: jsonb('public_fields').notNull().default({}),
     keyId: text('key_id').notNull(),
     wrappedKey: bytea('wrapped_key').notNull(),
     iv: bytea('iv').notNull(),
@@ -974,6 +980,57 @@ export const brokerConnections = pgTable(
     check(
       'broker_connection_live_acknowledged',
       sql`${t.environment} = 'paper' or ${t.realMoneyAcknowledgedAt} is not null`,
+    ),
+  ],
+);
+
+/**
+ * A platform's sign-in at a provider that signs in with OAuth, TradeStation
+ * first (ADR 0240). The owner signs in himself on the provider's page; the
+ * web app keeps a hash of the state it sent and seals the code it gets back,
+ * and only the worker opens the code, exchanges it and seals the refresh
+ * token. Access tokens stay in the worker's memory. tm_app never reads the
+ * sealed columns; tm_secrets reads only them.
+ */
+export const brokerSignIns = pgTable(
+  'broker_sign_in',
+  {
+    brokerConnectionId: uuid('broker_connection_id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** waiting (sent to sign in), code_received, signed_in, failed. */
+    status: text('status').notNull().default('waiting'),
+    stateHash: text('state_hash'),
+    stateExpiresAt: timestamp('state_expires_at', { withTimezone: true }),
+    /** The callback address sent with the state; the code exchange must name it again. */
+    redirectUri: text('redirect_uri'),
+    codeKeyId: text('code_key_id'),
+    codeWrappedKey: bytea('code_wrapped_key'),
+    codeIv: bytea('code_iv'),
+    codeCiphertext: bytea('code_ciphertext'),
+    codeAuthTag: bytea('code_auth_tag'),
+    codeReceivedAt: timestamp('code_received_at', { withTimezone: true }),
+    tokenKeyId: text('token_key_id'),
+    tokenWrappedKey: bytea('token_wrapped_key'),
+    tokenIv: bytea('token_iv'),
+    tokenCiphertext: bytea('token_ciphertext'),
+    tokenAuthTag: bytea('token_auth_tag'),
+    signedInAt: timestamp('signed_in_at', { withTimezone: true }),
+    refreshedAt: timestamp('refreshed_at', { withTimezone: true }),
+    /** Short and secret-free; shown to the person. */
+    lastError: text('last_error'),
+    ...timestamps(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'broker_sign_in_connection_fk',
+      columns: [t.brokerConnectionId, t.userId],
+      foreignColumns: [brokerConnections.id, brokerConnections.userId],
+    }).onDelete('cascade'),
+    check(
+      'broker_sign_in_status',
+      sql`${t.status} in ('waiting', 'code_received', 'signed_in', 'failed')`,
     ),
   ],
 );

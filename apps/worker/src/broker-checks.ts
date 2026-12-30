@@ -9,11 +9,13 @@ import {
   type DiscoveredAccountInput,
   type CredentialKey,
 } from '@tm/db';
-import { liveTradingEnabled } from '@tm/domain';
+import { liveTradingEnabled, signsInWithOAuth } from '@tm/domain';
+import { TradeStationAuthError, TradeStationRateLimitError } from '@tm/tradestation';
 import type { Logger } from 'pino';
 import type { BrokerRegistry } from './brokers';
 import { withTimeout } from './providers';
 import { setupRuns } from './setup-runs';
+import { NotSignedInError, type TradeStationSessions } from './tradestation';
 
 /**
  * Checks trading platforms (§9.3; ADR 0018): each one someone connected or
@@ -33,6 +35,8 @@ export interface BrokerCheckOptions {
   brokers: BrokerRegistry;
   privateKey: CredentialKey | undefined;
   logger: Pick<Logger, 'info' | 'warn'>;
+  /** Sign-ins for platforms the owner signs in to (OAuth, ADR 0240). */
+  signIns?: TradeStationSessions | undefined;
   now?: () => Date;
 }
 
@@ -46,6 +50,9 @@ function reason(error: unknown): string {
     return 'The stored API key could not be used';
   }
   if (e.message === 'Alpaca has blocked trading on this account.') return e.message;
+  // These messages are written for the person and hold no value.
+  if (error instanceof NotSignedInError || error instanceof TradeStationAuthError) return e.message;
+  if (error instanceof TradeStationRateLimitError) return 'TradeStation asked the app to slow down';
   if (/timed out/.test(e.message)) return 'The platform did not answer in time';
   return 'The platform could not be reached';
 }
@@ -111,8 +118,24 @@ export async function runBrokerChecks(options: BrokerCheckOptions): Promise<numb
           });
           return;
         }
+        let accessToken: (() => Promise<string>) | undefined;
+        if (signsInWithOAuth(platform.provider) && credential) {
+          if (!options.signIns)
+            throw new NotSignedInError('Sign-ins are not set up on this worker');
+          accessToken = await options.signIns.prepare(tx, {
+            userId,
+            platformId,
+            credential,
+          });
+        }
         accounts = await withTimeout(
-          provider.discover({ now: () => now, credential, environment: platform.environment }),
+          provider.discover({
+            now: () => now,
+            credential,
+            environment: platform.environment,
+            accessToken,
+            signInKey: accessToken ? userId : undefined,
+          }),
           BROKER_CHECKS.timeoutMs,
           'The check',
         );

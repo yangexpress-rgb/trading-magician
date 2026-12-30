@@ -22,6 +22,7 @@ const nextConfig: NextConfig = {
     '@tm/db',
     '@tm/domain',
     '@tm/observability',
+    '@tm/tradestation',
     '@tm/ui',
   ],
   async headers() {

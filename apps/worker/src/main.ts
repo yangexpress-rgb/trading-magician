@@ -14,7 +14,7 @@ import type { OptionsHistory } from './options-trading/backtest-data';
 import { startBillingLoop, type BillingLoop } from './billing-sync';
 import { loadWorkerEnv, patternSnapshotsOn, shiftedClock, shortInterestMode } from './env';
 import { createHealthServer } from './health';
-import { loadCredentialKey } from './credential-key';
+import { credentialPublicKeyPem, loadCredentialKey } from './credential-key';
 import { startFeedCheckLoop, type FeedCheckLoop } from './feed-checks';
 import { startHeartbeatLoop, type HeartbeatLoop } from './heartbeat';
 import { createErrorReporter, createLogger } from './logger';
@@ -130,6 +130,7 @@ import { startStorageLoop, type StorageLoop } from './storage';
 import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
 import { backtestRunner } from './runner-name';
 import { claimForStudio } from './studio-backtests';
+import { tradeStationBrokerProvider, TradeStationSessions } from './tradestation';
 
 const env = loadWorkerEnv();
 const reporter = createErrorReporter({
@@ -248,7 +249,14 @@ if (databaseUrl) {
   // N647: Alpaca's own order statuses, logged when they change.
   const brokers = {
     alpaca: alpacaBrokerProvider({ ...alpacaOptions, onOrderSeen: orderStatusLog(logger) }),
+    // N957 (ADR 0240): SIM sign-in and account discovery; orders come with the SIM step.
+    tradestation: tradeStationBrokerProvider(),
   };
+  const signIns = new TradeStationSessions({
+    db: handle.db,
+    privateKey: credentialKey,
+    publicKeyPem: credentialPublicKeyPem(credentialKey, env.CREDENTIALS_PRIVATE_KEY),
+  });
   let secOptions: SecProviderOptions = {};
   if (env.SEC_FAKE) {
     const fake = new FakeSec({ now: now ?? (() => new Date()) });
@@ -442,6 +450,7 @@ if (databaseUrl) {
     brokers,
     privateKey: credentialKey,
     logger,
+    signIns,
     pollMs: env.FEED_CHECK_POLL_MS,
   });
   valuations = startValuationLoop({

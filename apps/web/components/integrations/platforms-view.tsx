@@ -41,6 +41,15 @@ const BROKER_PROVIDERS = PROVIDER_IDS.filter(
     PROVIDERS[id].credentialFields.length > 0,
 );
 
+/** Where an OAuth sign-in stands (ADR 0240). The owner always signs in himself. */
+const SIGN_IN_TEXT: Record<string, string> = {
+  none: 'Not signed in yet: sign in at TradeStation to finish connecting',
+  waiting: 'Waiting for you to finish signing in at TradeStation',
+  code_received: 'Signed in; connecting…',
+  signed_in: 'Signed in',
+  failed: 'Sign in again to reconnect',
+};
+
 const ORDER_TYPE_LABELS: Record<string, string> = {
   market: 'market',
   limit: 'limit',
@@ -108,6 +117,32 @@ export function PlatformsView({
     void load();
     return subscribeLive({ onChange: () => void load() });
   }, [load]);
+  // Back from TradeStation's sign-in page (ADR 0240): say how it went, then tidy the address.
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const outcome = query.get('tradestation');
+    if (!outcome) return;
+    if (outcome === 'signed-in') {
+      setNotice(
+        'Signed in with TradeStation. The app is connecting and looking for your accounts.',
+      );
+    } else {
+      setError(query.get('reason') ?? 'TradeStation did not finish the sign-in.');
+    }
+    query.delete('tradestation');
+    query.delete('reason');
+    const rest = query.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
+  }, []);
+
+  async function signIn(platform: PlatformDto) {
+    try {
+      const { url } = await apiClient.brokers.signIn(platform.id);
+      window.location.assign(url);
+    } catch (e) {
+      setError(message(e, 'Could not start the sign-in.'));
+    }
+  }
 
   const when = (iso: string | null) =>
     iso
@@ -241,11 +276,32 @@ export function PlatformsView({
                       {p.credential ? `Signs in with ${p.credential.label} · ` : ''}
                       last checked {when(p.lastCheckedAt)}
                     </p>
+                    {p.signIn && (
+                      <p className="mt-1 text-ink-muted">
+                        {SIGN_IN_TEXT[p.signIn.status] ?? 'Not signed in yet'}
+                        {p.signIn.status === 'signed_in' && p.signIn.signedInAt
+                          ? ` since ${when(p.signIn.signedInAt)}`
+                          : ''}
+                      </p>
+                    )}
+                    {p.signIn?.status === 'failed' && p.signIn.lastError && (
+                      <p className="mt-1 text-danger">Sign-in: {p.signIn.lastError}</p>
+                    )}
                     {p.lastError && !p.checking && (
                       <p className="mt-1 text-danger">Last check: {p.lastError}</p>
                     )}
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {p.signIn && p.signIn.status !== 'signed_in' && (
+                      <Button size="sm" variant="primary" onClick={() => void signIn(p)}>
+                        Sign in with {providerName(p.provider)}
+                      </Button>
+                    )}
+                    {p.signIn?.status === 'signed_in' && (
+                      <Button size="sm" onClick={() => void signIn(p)}>
+                        Sign in again
+                      </Button>
+                    )}
                     {p.provider !== 'demo' && (
                       <Button
                         size="sm"

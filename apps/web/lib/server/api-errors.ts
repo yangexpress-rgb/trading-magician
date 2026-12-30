@@ -3,6 +3,7 @@ import type { ApiErrorBody, ApiErrorCode, ApiIssue } from '@tm/contracts';
 import {
   AgentConnectionError,
   CredentialError,
+  SignInError,
   IntegrationError,
   LibraryError,
   OrderError,
@@ -75,6 +76,7 @@ export function knownError(error: unknown): KnownError | null {
     };
   }
   if (error instanceof CredentialError) return { code: error.code, message: error.message };
+  if (error instanceof SignInError) return { code: error.code, message: error.message };
   if (error instanceof AgentConnectionError) return { code: error.code, message: error.message };
   if (error instanceof IntegrationError) {
     return {

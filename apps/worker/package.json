@@ -26,6 +26,7 @@
     "@tm/market-data": "workspace:*",
     "@tm/observability": "workspace:*",
     "@tm/sec": "workspace:*",
+    "@tm/tradestation": "workspace:*",
     "decimal.js": "^10.6.0",
     "pino": "^10.4.0",
     "zod": "^4.6.7"

@@ -1,0 +1,27 @@
+# The live path (ADR 0240, v5 design §3). A deploy that changes any file
+# matching these lines is a live-path deploy:
+# - the live service redeploys only on these files (its watch paths);
+# - after such a deploy the live accounts hold until the automatic SIM check
+#   passes, and for the first 20 trading days also until the owner taps
+#   release (safeguards step);
+# - a migration that touches a live table waits for the evening, after a backup.
+# One glob per line, from the repository root. Keep it short and specific:
+# research, discovery, paper and back-test files never belong here.
+
+packages/tradestation/**
+apps/worker/src/tradestation.ts
+apps/worker/src/broker-checks.ts
+apps/worker/src/account-router.ts
+apps/worker/src/brokers.ts
+apps/live/**
+deploy/railway/live.json
+deploy/live-path.txt
+packages/db/src/live-gate.ts
+packages/db/src/broker-sign-in.ts
+packages/db/src/credentials.ts
+packages/db/src/sealed.ts
+packages/db/src/reconcile.ts
+packages/db/src/account-risk.ts
+packages/domain/src/execution/**
+Dockerfile
+pnpm-lock.yaml

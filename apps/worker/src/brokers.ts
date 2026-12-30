@@ -13,6 +13,12 @@ export interface BrokerContext {
    * one is reached only while the server's LIVE_TRADING_ENABLED flag is on.
    */
   environment: 'paper' | 'live';
+  /**
+   * For a platform the owner signs in to (OAuth, ADR 0240): a current access
+   * token, and whose request limits the calls count against.
+   */
+  accessToken?: (() => Promise<string>) | undefined;
+  signInKey?: string | undefined;
 }
 
 export interface BrokerProvider {
