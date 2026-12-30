@@ -111,7 +111,10 @@ function stockDefinition(accountId = account): StrategyDefinition {
 const SHORT = { from: '2024-06-03', to: '2024-06-28' };
 
 /** The same strategy, its Entry reading another bar size. */
-function readingBars(interval: '1h' | '5m', accountId = account): StrategyDefinition {
+function readingBars(
+  interval: '1h' | '5m' | '15m' | '30m' | '4h' | '1w',
+  accountId = account,
+): StrategyDefinition {
   const def = stockDefinition(accountId);
   const [entry] = def.entry.condition.children;
   if (entry?.kind === 'comparison' && entry.left.kind === 'market') entry.left.interval = interval;
@@ -294,6 +297,23 @@ describe('back tests run on Railway or the Mac Studio (N817)', () => {
       expect(early.waitingFor).toBe('studio');
       expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
       expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(early.id);
+    },
+  );
+
+  it.each([
+    ['15m', '5m'],
+    ['30m', '5m'],
+    ['4h', '1h'],
+    ['1w', '1d'],
+  ] as const)(
+    'runs back tests reading %s bars on the Studio, never on Railway (N955)',
+    async (interval, steps) => {
+      await setRunsOn('studio');
+      const run = await queueRun(readingBars(interval), SHORT);
+      expect(run.inputs.interval).toBe(steps);
+      expect(run.waitingFor).toBe('studio');
+      expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
+      expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(run.id);
     },
   );
 
