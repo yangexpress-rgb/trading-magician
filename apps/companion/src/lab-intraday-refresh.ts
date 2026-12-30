@@ -221,7 +221,7 @@ export async function refreshIntraday(
   };
   await sql`
     insert into lab.intraday_refresh (period, copy_version, owed, result, started_at, done_at)
-    values (${bar.period}, ${copyVersion}, '{}'::jsonb, ${sql.json(JSON.parse(JSON.stringify(result)))},
+    values (${bar.period}, ${copyVersion}, '{}'::jsonb, ${JSON.stringify(result)}::text::jsonb,
             ${new Date(started)}, now())
     on conflict (period) do update
        set copy_version = excluded.copy_version, owed = '{}'::jsonb, result = excluded.result,
@@ -230,15 +230,17 @@ export async function refreshIntraday(
 }
 
 /** Keeps the stocks still owed features; the copy counts as done only when they are written. */
-async function saveOwed(
+export async function saveOwed(
   sql: postgres.Sql,
   bar: Pick<IntradayBar, 'period'>,
   owed: ReadonlyMap<string, string | null>,
 ): Promise<void> {
-  const json = sql.json(Object.fromEntries(owed));
+  // As text: the companion's connection is shared with drizzle, which hands objects to the wire
+  // unserialised (N952).
+  const json = JSON.stringify(Object.fromEntries(owed));
   await sql`
     insert into lab.intraday_refresh (period, copy_version, owed, started_at)
-    values (${bar.period}, null, ${json}, now())
+    values (${bar.period}, null, ${json}::text::jsonb, now())
     on conflict (period) do update set owed = excluded.owed, started_at = now()`;
 }
 
