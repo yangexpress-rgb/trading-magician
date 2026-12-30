@@ -71,7 +71,7 @@ class DuringUpdate:
 
     def message(self) -> str:
         n = len(self.skip)
-        stocks = f", {n} corrected {'stock' if n == 1 else 'stocks'} left out from their correction" if n else ""
+        stocks = f", {n} corrected {'stock' if n == 1 else 'stocks'} left out from {'its' if n == 1 else 'their'} correction" if n else ""
         return f"Started during a data update: data up to the day before {self.before}{stocks}"
 
 
