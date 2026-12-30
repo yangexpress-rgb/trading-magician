@@ -113,7 +113,7 @@ describe('spike win and precursor source (N900, N901)', () => {
   });
 });
 
-describe('run wording by period (N948)', () => {
+describe('run wording by period (N949)', () => {
   const win = { kind: 'triple_barrier', targetPct: 1, stopPct: 0.5, sessions: 60 } as const;
   it('keeps the daily words unchanged', () => {
     expect(labObjectiveLine({ ...stored, win })).toBe(

@@ -33,6 +33,10 @@ describe('price chart windows', () => {
 
   it('offers finer bars only for shorter ranges', () => {
     expect(chartIntervalAllowed('1d', '5m')).toBe(true);
+    // 1-minute bars for a day or a week (N948).
+    expect(chartIntervalAllowed('1d', '1m')).toBe(true);
+    expect(chartIntervalAllowed('1w', '1m')).toBe(true);
+    expect(chartIntervalAllowed('1m', '1m')).toBe(false);
     // On Algo Trader Plus: 5-minute to a month, hourly to a year (N710).
     expect(chartIntervalAllowed('1m', '5m')).toBe(true);
     expect(chartIntervalAllowed('3m', '5m')).toBe(false);

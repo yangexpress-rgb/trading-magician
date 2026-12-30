@@ -59,6 +59,10 @@ test('picks a stock and reads its price chart', async ({ page }) => {
   await page.getByRole('group', { name: 'Chart' }).getByRole('button', { name: 'Candles' }).click();
   await expect(chart).toHaveAttribute('aria-label', /DEMO-C, hourly prices over 1 month/);
   await expect(page).toHaveURL(/range=1m&interval=1h&style=candles/);
+  // 1-minute bars go to a week only (N948).
+  await expect(
+    page.getByRole('group', { name: 'Bars' }).getByRole('button', { name: '1 min' }),
+  ).toBeDisabled();
 
   // Hourly is offered up to a year (N710), not for 5 years; picking 5 years falls back to daily.
   await page.getByRole('group', { name: 'Range' }).getByRole('button', { name: '5Y' }).click();
