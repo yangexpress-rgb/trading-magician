@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ASK_AT_NIGHT_MS,
+  awaitingNightCopy,
   judgeCopy,
   labCopyFile,
   readLabCopy,
@@ -153,5 +155,46 @@ describe('the switch and the hand-over', () => {
     answer = { code: 1, tail: ['connection refused'] };
     await expect(layOut(3)).rejects.toThrow('connection refused');
     expect(events.at(-1)).toBe('close');
+  });
+
+  it('asks every minute while the night copy is awaited (N949)', async () => {
+    let clock = 0;
+    let hurry = true;
+    const asked: number[] = [];
+    const layOut = storeLayOut({
+      now: () => clock,
+      askEveryMs: () => (hurry ? ASK_AT_NIGHT_MS : 30 * 60_000),
+      run: async () => {
+        asked.push(clock);
+        return { code: 0, tail: ['{"nothing": "no update"}'] };
+      },
+    });
+    await layOut(3);
+    clock += 30_000;
+    expect(await layOut(3)).toEqual({ nothing: 'asked a moment ago' });
+    clock += 30_000;
+    await layOut(3);
+    hurry = false;
+    clock += 60_000;
+    expect(await layOut(3)).toEqual({ nothing: 'asked less than half an hour ago' });
+    expect(asked).toEqual([0, 60_000]);
+  });
+});
+
+describe('awaitingNightCopy (N949)', () => {
+  // Winter: New York is UTC-5.
+  const ny = (iso: string) => new Date(`${iso}-05:00`);
+  it('awaits the copy from the night start until one is applied that night', () => {
+    const yesterday = ny('2026-12-30T23:44:00'); // copied after the old 22:00 night
+    expect(awaitingNightCopy(ny('2026-12-31T01:59:00'), yesterday, '02:00')).toBe(false);
+    expect(awaitingNightCopy(ny('2026-12-31T02:00:00'), yesterday, '02:00')).toBe(true);
+    expect(awaitingNightCopy(ny('2026-12-31T03:10:00'), null, '02:00')).toBe(true);
+    const tonight = ny('2026-12-31T03:08:00');
+    expect(awaitingNightCopy(ny('2026-12-31T03:10:00'), tonight, '02:00')).toBe(false);
+    expect(awaitingNightCopy(ny('2026-12-31T08:00:00'), yesterday, '02:00')).toBe(false);
+    // Default night: a copy at 23:20 the evening before counts for that night only.
+    const evening = ny('2026-12-30T23:20:00');
+    expect(awaitingNightCopy(ny('2026-12-31T01:00:00'), evening, '22:00')).toBe(false);
+    expect(awaitingNightCopy(ny('2026-12-31T22:05:00'), evening, '22:00')).toBe(true);
   });
 });

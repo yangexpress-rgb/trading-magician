@@ -12,7 +12,15 @@ import { FLOW_FILL_EVERY_MS, FLOW_FILL_JOB, runFlowFill } from './flow';
 import { mineOnce, type MinerRunner } from './mining';
 import { pushMlOutputs, refusedPushes, syncMlMirror } from './ml';
 import { runLabPass } from './lab';
-import { readLabCopy, storeLayOut, type LabCopyJob } from './lab-copy';
+import {
+  ASK_AT_NIGHT_MS,
+  ASK_EVERY_MS,
+  awaitingNightCopy,
+  lastCopyAt,
+  readLabCopy,
+  storeLayOut,
+  type LabCopyJob,
+} from './lab-copy';
 import { exportMlParquet, type MlExport } from './lab-ml';
 import { mlSummaryFile, refreshMlSummary, type MlSummaryJob } from './lab-summary';
 import { join } from 'node:path';
@@ -40,7 +48,7 @@ import { intradayRefresher } from './lab-intraday-refresh';
 const INTRADAY_REFRESH_EVERY_MS = 15 * 60_000;
 import { companionCommit } from './commit';
 import { StudioTimingHolder } from './studio-timing';
-import type { SetupReport } from '@tm/domain';
+import { inNightWindow, nyClockOf, type SetupReport } from '@tm/domain';
 import { buildSetupReport, resultLine, setupJobId, setupTracker } from './setup-report';
 
 /** The companion's version, sent with each hello. */
@@ -60,6 +68,32 @@ export const FACTORS_EVERY_MS = 10 * 60_000;
 export const MINING_EVERY_MS = 5 * 60_000;
 /** Pattern Lab's data lake and features (N741): new bars are looked for every ten minutes. */
 export const LAB_EVERY_MS = 10 * 60_000;
+/** N949: the lab job's next pass, in the night: at once while features are owed and moving. */
+export const LAB_AGAIN_MS = 1_000;
+/** ... and every minute while the night's copy from the store is awaited. */
+export const LAB_AWAIT_COPY_MS = 60_000;
+
+/**
+ * When the lab job runs next (N949), from the evening read until 08:00 New York: at once while
+ * features are still owed and this pass made headway (rows written or a copy taken), every minute
+ * while the night's copy is awaited; otherwise, and in the day, its usual ten minutes (undefined).
+ */
+export function labNextMs(
+  detail: Record<string, unknown> | undefined,
+  awaitingCopy: boolean,
+  inNight: boolean,
+): number | undefined {
+  if (!inNight) return undefined;
+  const n = (k: string) => (typeof detail?.[k] === 'number' ? (detail[k] as number) : 0);
+  const owed = n('pendingFeatures') + n('pendingMlFeatures') > 0;
+  const moved =
+    n('featureRows') + n('mlFeatureRows') + n('mlLabelRows') > 0 ||
+    detail?.copiedVersion !== undefined;
+  if (owed && moved) return LAB_AGAIN_MS;
+  if (awaitingCopy) return LAB_AWAIT_COPY_MS;
+  return undefined;
+}
+
 /** Pattern Lab discovery runs (N744): the ML host asks for queued runs every five minutes. */
 export const LAB_RUNS_EVERY_MS = 5 * 60_000;
 
@@ -213,8 +247,24 @@ export function companionJobs(
       // Pattern Lab (requirements v0.1, N741, ADR 0205): bars, features, checks, status.
       name: 'lab',
       everyMs: LAB_EVERY_MS,
+      // N949: no waiting in the night once the store's update is in: features still owed after a
+      // pass that made headway are worked on at once, and the store is looked at every minute
+      // until the night's copy comes.
+      nextMs: (detail) =>
+        labNextMs(
+          detail,
+          labCopy?.hurry?.on ?? false,
+          inNightWindow(nyClockOf(new Date()), timing.current().eveningAt, '08:00'),
+        ),
       run: async () => {
         try {
+          if (labCopy?.hurry) {
+            labCopy.hurry.on = awaitingNightCopy(
+              new Date(),
+              await lastCopyAt(store.sql),
+              timing.current().nightAt,
+            );
+          }
           const pass = await runLabPass(store.sql, (requests) => cloud.bars(requests), client, {
             // N949: when the session's bars are read a second time.
             finalClock: timing.current().eveningAt,
@@ -244,6 +294,7 @@ export function companionJobs(
             },
           });
           const { extra, ...rest } = pass;
+          if (labCopy?.hurry && pass.copiedVersion !== undefined) labCopy.hurry.on = false;
           return { ...rest, ...extra };
         } catch (error) {
           if (error instanceof CompanionApiError && error.code === 'not_producer') {
@@ -440,14 +491,17 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
           })
         : undefined;
     // N896: the store's daily bars for Pattern Lab, once `lab-bars copy on` says so.
+    const hurry = { on: false };
     const labCopy: LabCopyJob | undefined =
       options.labExecutor || options.trainer
         ? undefined
         : {
             settings: () => readLabCopy(options.home),
+            hurry,
             layOut: trackedLayOut(
               storeLayOut({
                 openStore,
+                askEveryMs: () => (hurry.on ? ASK_AT_NIGHT_MS : ASK_EVERY_MS),
                 run: async (args) =>
                   runProcess(await ensurePython(options.home, options.log), args, {
                     cwd: TRAINER_DIR,
