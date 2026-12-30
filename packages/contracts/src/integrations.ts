@@ -421,6 +421,11 @@ export interface PlatformDto {
   lastError: string | null;
   /** A connect or test is waiting for the worker. */
   checking: boolean;
+  /**
+   * For a platform the owner signs in to (TradeStation, ADR 0240): none,
+   * waiting, code_received, signed_in or failed. null for key-only platforms.
+   */
+  signIn: { status: string; signedInAt: string | null; lastError: string | null } | null;
   accounts: AccountDto[];
   rowVersion: number;
 }

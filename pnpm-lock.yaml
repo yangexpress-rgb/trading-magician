@@ -149,6 +149,9 @@ importers:
       '@tm/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@tm/tradestation':
+        specifier: workspace:*
+        version: link:../../packages/tradestation
       '@tm/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -243,6 +246,9 @@ importers:
       '@tm/sec':
         specifier: workspace:*
         version: link:../../packages/sec
+      '@tm/tradestation':
+        specifier: workspace:*
+        version: link:../../packages/tradestation
       decimal.js:
         specifier: ^10.6.0
         version: 10.6.0
@@ -395,6 +401,8 @@ importers:
       '@tm/domain':
         specifier: workspace:*
         version: link:../domain
+
+  packages/tradestation: {}
 
   packages/ui:
     dependencies:

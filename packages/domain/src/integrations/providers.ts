@@ -8,6 +8,12 @@ export interface CredentialField {
   label: string;
   /** Shown under the field; never a real value. */
   help: string;
+  /**
+   * The provider publishes this value anyway (a TradeStation client id goes in
+   * the sign-in page's address), so it is kept whole beside the sealed copy
+   * for the web app to read (ADR 0240). Never true for a secret.
+   */
+  public?: boolean;
 }
 
 export interface ProviderInfo {
@@ -33,6 +39,11 @@ export interface ProviderInfo {
   coverage: 'demo' | 'us';
   /** Empty for providers that need no sign-in, like the built-in demo. */
   credentialFields: readonly CredentialField[];
+  /**
+   * The owner also signs in on the provider's own page (OAuth, ADR 0240):
+   * the stored key names the app, the sign-in names the person.
+   */
+  signIn?: 'oauth';
 }
 
 export const PROVIDERS = {
@@ -60,6 +71,28 @@ export const PROVIDERS = {
         name: 'secretKey',
         label: 'Secret key',
         help: 'Shown once by Alpaca when you create the key.',
+      },
+    ],
+  },
+  // Trading at TradeStation (ADR 0240): SIM first, live from the live service only.
+  tradestation: {
+    id: 'tradestation',
+    name: 'TradeStation',
+    offers: ['broker'],
+    assetClasses: ['stock', 'etf'],
+    coverage: 'us',
+    signIn: 'oauth',
+    credentialFields: [
+      {
+        name: 'clientId',
+        label: 'API key',
+        help: 'The API key TradeStation sent you (it is also the client id). Kept with the platform so the sign-in page can name the app.',
+        public: true,
+      },
+      {
+        name: 'clientSecret',
+        label: 'API secret',
+        help: 'Sent once by TradeStation with the key. It is sealed when you send it and only ever sent to TradeStation, by the worker.',
       },
     ],
   },
@@ -194,6 +227,13 @@ export function isOptionsProvider(id: string): id is ProviderId {
  */
 export function isEarningsProvider(id: string): id is ProviderId {
   return isProviderId(id) && (PROVIDERS[id].offers as readonly string[]).includes('earnings');
+}
+
+/** Whether the owner signs in on the provider's own page after adding the key (ADR 0240). */
+export function signsInWithOAuth(id: string): boolean {
+  if (!isProviderId(id)) return false;
+  const info: ProviderInfo = PROVIDERS[id];
+  return info.signIn === 'oauth';
 }
 
 export const FUNDAMENTALS_PROVIDER_IDS = PROVIDER_IDS.filter(isFundamentalsProvider);

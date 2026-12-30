@@ -240,3 +240,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0237](0237-flatten-in-the-last-minute.md)                          | Paper flattens at session end from 3:59 PM; what the close leaves unfilled sells at the next open (N944)                                        |
 | [0238](0238-one-minute-bars.md)                                     | 1-minute bars in back tests, paper and live: Alpaca 1Min, a 1m run interval, the Studio serves minutes; a warning for unloaded bar sizes (N945) |
 | [0239](0239-studio-job-times.md)                                    | The owner sets the Studio's job times on Patterns › Setup, in groups that move together; the outlook's times stay locked (N949)                 |
+| [0240](0240-tradestation-connect.md)                                | TradeStation platforms: the owner signs in on TradeStation's page; the code and refresh token are sealed, access tokens stay in memory (N957)   |

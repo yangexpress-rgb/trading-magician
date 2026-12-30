@@ -125,6 +125,7 @@ export * from './stock-screens';
 export * from './company-reports';
 export * from './news-reports';
 export * from './brokers';
+export * from './broker-sign-in';
 export * from './performance';
 export * from './valuations';
 export * from './performance-views';

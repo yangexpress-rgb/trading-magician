@@ -151,6 +151,7 @@ describe('account purge (design v1.1 D1)', () => {
       'session',
       'account',
       'credential',
+      'broker_sign_in', // with the platform's key, by trigger (N957)
       'backtest_run',
       'backtest_trade',
       'backtest_position_page',

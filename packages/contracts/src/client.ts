@@ -396,6 +396,8 @@ export function createApiClient(
       /** Connects or reconnects: the worker checks the key and discovers accounts. */
       connect: (id: string) => call<PlatformDto>('POST', `/brokers/${enc(id)}/connect`),
       test: (id: string) => call<PlatformDto>('POST', `/brokers/${enc(id)}/test`),
+      /** The owner's own sign-in at the provider (ADR 0240): the page to send the browser to. */
+      signIn: (id: string) => call<{ url: string }>('POST', `/brokers/${enc(id)}/sign-in`),
       accounts: (id: string) => call<AccountDto[]>('GET', `/brokers/${enc(id)}/accounts`),
       remove: (id: string) => call<undefined>('DELETE', `/brokers/${enc(id)}`),
     },

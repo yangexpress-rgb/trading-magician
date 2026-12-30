@@ -61,7 +61,12 @@ function payloadOf(provider: string, fields: Record<string, string>) {
   }
   const clean = Object.fromEntries(expected.map((k) => [k, (fields[k] ?? '').trim()]));
   const hint = Object.fromEntries(expected.map((k) => [k, maskTail(clean[k] ?? '')]));
-  return { plaintext: JSON.stringify(clean), hint };
+  const publicFields = Object.fromEntries(
+    PROVIDERS[provider].credentialFields
+      .filter((f) => 'public' in f && f.public === true)
+      .map((f) => [f.name, clean[f.name] ?? '']),
+  );
+  return { plaintext: JSON.stringify(clean), hint, publicFields };
 }
 
 function sealedColumns(sealed: SealedSecret) {
@@ -96,7 +101,7 @@ export async function createCredential(
   if (!input.publicKey) {
     throw new CredentialError('unavailable', 'Secure credential storage is not set up yet');
   }
-  const { plaintext, hint } = payloadOf(input.provider, input.fields);
+  const { plaintext, hint, publicFields } = payloadOf(input.provider, input.fields);
   const id = randomUUID();
   const sealed = sealSecret(input.publicKey, plaintext, aadOf(input.userId, id, input.provider));
   await tx.insert(credentials).values({
@@ -106,6 +111,7 @@ export async function createCredential(
     label: input.label.trim().slice(0, 100),
     environment,
     hint,
+    publicFields,
     ...sealedColumns(sealed),
   });
   await recordAudit(tx, {
@@ -137,7 +143,7 @@ export async function rotateCredential(
     .from(credentials)
     .where(eq(credentials.id, input.id));
   if (!row) throw new CredentialError('not_found', 'Credential not found');
-  const { plaintext, hint } = payloadOf(row.provider, input.fields);
+  const { plaintext, hint, publicFields } = payloadOf(row.provider, input.fields);
   const sealed = sealSecret(
     input.publicKey,
     plaintext,
@@ -145,7 +151,13 @@ export async function rotateCredential(
   );
   await tx
     .update(credentials)
-    .set({ ...sealedColumns(sealed), hint, rotatedAt: new Date(), rowVersion: row.rowVersion + 1 })
+    .set({
+      ...sealedColumns(sealed),
+      hint,
+      publicFields,
+      rotatedAt: new Date(),
+      rowVersion: row.rowVersion + 1,
+    })
     .where(eq(credentials.id, input.id));
   await recordAudit(tx, {
     userId: input.userId,

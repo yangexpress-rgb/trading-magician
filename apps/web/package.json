@@ -24,6 +24,7 @@
     "@tm/domain": "workspace:*",
     "@tm/market-data": "workspace:*",
     "@tm/observability": "workspace:*",
+    "@tm/tradestation": "workspace:*",
     "@tm/ui": "workspace:*",
     "better-auth": "^1.7.29",
     "clsx": "^2.1.1",
