@@ -3,6 +3,7 @@ import {
   LAB_ENGINE_KNOWS,
   labObjectivePeriod,
   LabLockboxTask,
+  type LabPeriod,
   LabRunSpec,
   type LabRunStage,
   type LabRunStatePush,
@@ -11,6 +12,7 @@ import { cpus, totalmem } from 'node:os';
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
+import { intradayRefreshing } from './lab-intraday-refresh';
 import { labNotReady, LabRunWaits } from './lab-ready';
 import { pushOnce } from './ml';
 
@@ -115,7 +117,7 @@ export interface LabRunsOptions {
 export class LabRuns {
   private readonly current = new Map<
     string,
-    { abort: AbortController; done: Promise<void>; alone: boolean }
+    { abort: AbortController; done: Promise<void>; alone: boolean; period: LabPeriod }
   >();
   private readonly slots: number;
   private stopped = false;
@@ -153,6 +155,11 @@ export class LabRuns {
   /** The ids of every run working now, in the order they began. */
   get runningIds(): string[] {
     return [...this.current.keys()];
+  }
+
+  /** Whether a run on these bars is working now: the nightly refresh then waits (N951). */
+  busyOn(period: LabPeriod): boolean {
+    return [...this.current.values()].some((r) => r.period === period);
   }
 
   /** Waits for the runs in progress to end (tests and shutdown). */
@@ -258,13 +265,15 @@ export class LabRuns {
     const alone = period === '5m' || period === '1m';
     if ((alone && taken.length > 0) || [...this.current.values()].some((r) => r.alone))
       return undefined;
-    if (waiting) {
-      await this.wait(spec, waiting);
+    // Nor on hourly, 5-minute or 1-minute tables a nightly refresh is rewriting (N951).
+    const busy = waiting ?? (period === 'day' ? null : await intradayRefreshing(this.sql, period));
+    if (busy) {
+      await this.wait(spec, busy);
       return undefined;
     }
     this.toldWaiting = undefined;
     const abort = new AbortController();
-    const entry = { abort, done: Promise.resolve(), alone };
+    const entry = { abort, done: Promise.resolve(), alone, period };
     this.current.set(spec.id, entry);
     entry.done = this.execute(spec, abort).then(
       (ended) => {

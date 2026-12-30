@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CompanionClient } from '../src/api';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA, rankMembers } from '../src/lab';
+import { INTRADAY_REFRESH_SCHEMA, intradayRefreshing } from '../src/lab-intraday-refresh';
 import { LabRunWaits } from '../src/lab-ready';
 import { LabRuns, labRunSlots, noEngine, type LabRunExecutor } from '../src/lab-runs';
 import { startLocalStore, type LocalStore } from '../src/store';
@@ -209,6 +210,41 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     gates.get(ids(62))?.();
     await runs.settle();
     expect(began).toEqual([ids(60), ids(61), ids(62)]);
+  });
+
+  it("waits while tonight's refresh rewrites its bars, and says it is busy on them (N951)", async () => {
+    pushes.length = 0;
+    for (const ddl of INTRADAY_REFRESH_SCHEMA) await store.sql.unsafe(ddl);
+    await store.sql`insert into lab.intraday_refresh (period, owed, started_at, done_at)
+      values ('1m', '{}'::jsonb, now(), now() - interval '1 day')`;
+    let release: (() => void) | undefined;
+    const executor: LabRunExecutor = async () => {
+      await new Promise<void>((r) => (release = r));
+    };
+    const one: LabRunSpec = { ...spec(70), objective: { ...LAB_DEFAULT_OBJECTIVE, period: '1m' } };
+    answer = { host: true, runs: [one], cancelled: [], openings: [] };
+    const runs = new LabRuns(store.sql, client, cloud, executor);
+    expect(await runs.pass()).toMatchObject({ received: 1, started: null });
+    expect(pushes.at(-1)?.message).toMatch(
+      /^Waiting: the 1-minute bars are being brought up to date/,
+    );
+    // A refresh of other bars holds nothing; one cut off long ago neither.
+    expect(await intradayRefreshing(store.sql, '5m')).toBeNull();
+    await store.sql`update lab.intraday_refresh set started_at = now() - interval '9 hours'`;
+    expect(await intradayRefreshing(store.sql, '1m')).toBeNull();
+    // Finished: it starts, and the refresh sees it busy on 1-minute bars only.
+    await store.sql`update lab.intraday_refresh set started_at = now() - interval '1 hour', done_at = now()`;
+    answer = { host: true, runs: [], cancelled: [], openings: [] };
+    expect(await runs.pass()).toMatchObject({ started: ids(70) });
+    expect([runs.busyOn('1m'), runs.busyOn('5m'), runs.busyOn('day')]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    release?.();
+    await runs.settle();
+    expect(runs.busyOn('1m')).toBe(false);
   });
 
   it('works out its slots from the computer, or takes the number set (N906)', () => {
