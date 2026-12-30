@@ -94,8 +94,8 @@ export function labNextMs(
   return undefined;
 }
 
-/** Pattern Lab discovery runs (N744): the ML host asks for queued runs every five minutes. */
-export const LAB_RUNS_EVERY_MS = 5 * 60_000;
+/** Pattern Lab discovery runs (N744): the ML host asks for queued runs every two minutes (N954). */
+export const LAB_RUNS_EVERY_MS = 2 * 60_000;
 
 export const platformName = () => `${platform()}-${arch()}`;
 
