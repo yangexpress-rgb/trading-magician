@@ -70,3 +70,5 @@ $$;
 --> statement-breakpoint
 CREATE TRIGGER broker_connection_sign_in_key AFTER UPDATE OF credential_ref ON broker_connection
   FOR EACH ROW EXECUTE FUNCTION broker_sign_in_drop_with_key();
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION broker_sign_in_drop_with_key() FROM PUBLIC;
