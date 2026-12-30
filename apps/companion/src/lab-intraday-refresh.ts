@@ -242,6 +242,31 @@ async function saveOwed(
     on conflict (period) do update set owed = excluded.owed, started_at = now()`;
 }
 
+/** A refresh not marked done within this long is taken as cut off (the companion stopped). */
+export const REFRESH_CUT_OFF_MS = 8 * 3_600_000;
+
+/**
+ * Why a discovery run on these bars must wait, or null (N951): a refresh of them has begun and not
+ * ended, so their tables hold old and new rows side by side. One cut off by a stop counts as
+ * ended after REFRESH_CUT_OFF_MS; the next night's refresh finishes what it owes.
+ */
+export async function intradayRefreshing(
+  sql: postgres.Sql,
+  period: '1h' | '5m' | '1m',
+): Promise<string | null> {
+  const [exists] = await sql<{ t: boolean }[]>`
+    select to_regclass('lab.intraday_refresh') is not null as t`;
+  if (!exists?.t) return null;
+  const [row] = await sql<{ n: number }[]>`
+    select count(*)::int as n from lab.intraday_refresh
+     where period = ${period} and started_at is not null
+       and (done_at is null or done_at < started_at)
+       and started_at > now() - make_interval(secs => ${REFRESH_CUT_OFF_MS / 1000})`;
+  if ((row?.n ?? 0) === 0) return null;
+  const words = { '1h': 'hourly', '5m': '5-minute', '1m': '1-minute' }[period];
+  return `Waiting: the ${words} bars are being brought up to date tonight. It starts by itself when that is finished.`;
+}
+
 /** New York's hour and minute as minutes after midnight (pure). */
 function nyClock(now: Date): number {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -286,6 +311,8 @@ export interface IntradayRefreshJob {
   blocked: (now: Date) => string | undefined;
   /** N949: the owner's window, read at each pass; without it 22:00 to 05:00. */
   window?: () => RefreshWindow;
+  /** Whether a discovery run on these bars is working: their refresh then waits (N951). */
+  runBusy?: (period: '1h' | '5m' | '1m') => boolean;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -311,8 +338,10 @@ export function intradayRefresher(
     const why: Record<string, string> = {};
     for (const p of ['1h', '5m', '1m'] as const) {
       const due = await refreshDue(sql, bars[p]);
-      why[p] = due.why;
-      if (due.due) owed.push(bars[p]);
+      // Not under a discovery run that reads these tables: it stays due, so a later pass does it.
+      if (due.due && job.runBusy?.(p)) why[p] = `${due.why}; waits for a discovery run`;
+      else why[p] = due.why;
+      if (due.due && !job.runBusy?.(p)) owed.push(bars[p]);
     }
     if (owed.length === 0) return { due: why };
     running = (async () => {
@@ -328,6 +357,10 @@ export function intradayRefresher(
           if (stop) {
             job.log?.(`lab ${bar.words} refresh: left for later, ${stop}`);
             break;
+          }
+          if (job.runBusy?.(bar.period)) {
+            job.log?.(`lab ${bar.words} refresh: left for later, a discovery run reads these bars`);
+            continue;
           }
           const r = await refreshIntraday(sql, store, bar, {
             concurrency: 2,

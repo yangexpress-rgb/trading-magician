@@ -595,6 +595,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                   from: timing.current().nightAt,
                   until: timing.current().intradayUntil,
                 }),
+                runBusy: (period) => labRuns.busyOn(period),
                 log: options.log,
               })
             : undefined,

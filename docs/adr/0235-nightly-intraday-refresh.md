@@ -27,3 +27,11 @@ Most nights: this year's stock-years (about 3 minutes hourly, 12 minutes 5-minut
 ## Amendment 2026-12-29: the whole history is read
 
 The first version read only 1,500 bars before the refreshed day. The Studio's test on the live hourly tables (store version 49) found 16 of 918 stocks whose refreshed features differed from a full rebuild: the 16 whose older years were laid out again. Running sums and Wilder's smoothing started from a later bar round differently in the last bit, and over a year of rows some float32 values came out one step apart. A refresh now reads each stock's whole history and writes only the rows from its day on.
+
+## Amendment 2026-12-30: refreshes and discovery runs take turns (N951)
+
+A refresh rewrites a bar size's bars, features and ranks in place, and a discovery run on that bar size reads them, so the two must not overlap. Now:
+
+- The nightly job does not start a bar size's refresh while a discovery run on that bar size is working (`LabRuns.busyOn`). That bar size stays due, since its copy is not marked done, and a later pass of the same night does it. If the run lasts past 05:00, the refresh is done the next night.
+- A discovery run on hourly, 5-minute or 1-minute bars does not start while a refresh of its bar size has begun and not ended (`intradayRefreshing`, from `lab.intraday_refresh`). It says why on its page and starts by itself afterwards. A refresh that was cut off by a stop counts as ended after 8 hours; the next night's refresh then finishes what it still owes.
+- Daily runs are not affected.
