@@ -10,7 +10,7 @@ import { addDays, isTradingDay, nyDate } from './calendar';
 export const CHART_RANGES = ['1d', '1w', '1m', '3m', '6m', '1y', '5y', '10y'] as const;
 export type ChartRange = (typeof CHART_RANGES)[number];
 
-export const CHART_INTERVALS = ['5m', '1h', '1d'] as const;
+export const CHART_INTERVALS = ['1m', '5m', '1h', '1d'] as const;
 export type ChartInterval = (typeof CHART_INTERVALS)[number];
 
 const RANGE_DAYS: Record<ChartRange, number> = {
@@ -29,9 +29,11 @@ const RANGE_DAYS: Record<ChartRange, number> = {
 /**
  * Bar sizes each range offers. On Algo Trader Plus (N710, ADR 0196) 5-minute
  * bars go to a month, hourly to a year and daily to ten years, each still at
- * most a couple of thousand bars.
+ * most a couple of thousand bars. 1-minute bars (N948) go to a week: about 390
+ * a day, so a week is under 2,000.
  */
 const ALLOWED: Record<ChartInterval, readonly ChartRange[]> = {
+  '1m': ['1d', '1w'],
   '5m': ['1d', '1w', '1m'],
   '1h': ['1d', '1w', '1m', '3m', '6m', '1y'],
   '1d': ['1w', '1m', '3m', '6m', '1y', '5y', '10y'],
@@ -87,10 +89,11 @@ export function stepChartEnd(
 
 /**
  * How much history is fetched at a time when the person scrolls a chart past
- * what it has (N197): a week of 5-minute bars, three months of hourly bars,
+ * what it has (N197): a week of 1-minute or 5-minute bars, three months of hourly bars,
  * a year of daily bars. Each is the longest range its bars are offered for.
  */
 export const CHART_HISTORY_CHUNK: Record<ChartInterval, ChartRange> = {
+  '1m': '1w',
   '5m': '1w',
   '1h': '3m',
   '1d': '1y',
