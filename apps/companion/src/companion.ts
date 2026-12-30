@@ -577,6 +577,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             ? intradayRefresher(store.sql, INTRADAY_BARS, {
                 openStore,
                 blocked: claimBlocked,
+                runBusy: (period) => labRuns.busyOn(period),
                 log: options.log,
               })
             : undefined,
