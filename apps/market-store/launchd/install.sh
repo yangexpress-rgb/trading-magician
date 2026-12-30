@@ -73,6 +73,6 @@ if [ "$label" = "com.tradingmagician.option-quotes" ]; then
 elif [ "$label" = "com.tradingmagician.option-nightly" ]; then
   echo "Installed $label: at 17:15 on weekdays it loads the day's new option bars and quotes into the store."
 else
-  echo "Installed $label: it ticks every 30 minutes and updates once a night from 22:00 New York."
+  echo "Installed $label: it ticks every 5 minutes and updates once a night from the night start on Patterns › Setup (22:00 New York by default)."
 fi
 echo "Logs: $log_dir"

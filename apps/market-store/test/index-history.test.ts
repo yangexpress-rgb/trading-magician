@@ -227,6 +227,25 @@ describe.skipIf(!server)('index histories in the store (N834)', () => {
     expect(await nightlyIndicesDue(sql, new Date('2024-06-14T17:00:00Z'))).toEqual([]);
   });
 
+  it('waits 30 minutes after a failed try before the next', async () => {
+    const night = new Date(Date.now());
+    night.setUTCHours(3, 30, 0, 0); // 22:30 or 23:30 New York
+    if (night.getTime() > Date.now()) night.setUTCDate(night.getUTCDate() - 1);
+    if (Date.now() - night.getTime() > 19 * 3600_000) return; // only inside the 20-hour lookback
+    await sql`UPDATE store.store_version SET status = 'stopped' WHERE kind = 'update'`;
+    const [v] = await sql<{ version: string }[]>`
+      INSERT INTO store.store_version (kind, detail) VALUES ('update', '{}') RETURNING version`;
+    const ended = new Date(night.getTime() + 10 * 60_000);
+    await sql`UPDATE store.store_version SET started_at = ${night}, finished_at = ${ended},
+      status = 'failed' WHERE version = ${v!.version}`;
+    const soon = await nightlyDue(sql, new Date(ended.getTime() + 20 * 60_000));
+    expect(soon.due).toBe(false);
+    expect(soon.why).toContain('waiting 30 minutes');
+    const later = await nightlyDue(sql, new Date(ended.getTime() + 30 * 60_000));
+    expect(later).toEqual({ due: true, why: 'retry 2' });
+    await sql`UPDATE store.store_version SET status = 'stopped' WHERE version = ${v!.version}`;
+  });
+
   it('lets one owner’s data be deleted alone', async () => {
     await sql.end();
     const drill = await runDrill(server!, {

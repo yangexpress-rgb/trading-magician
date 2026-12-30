@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   addDays,
@@ -1143,6 +1143,8 @@ export const NIGHT_TO = '08:00';
 export const NIGHT_WIDEST_FROM = '20:00';
 /** Failed tries a night before the LaunchAgent stops trying until the next. */
 export const NIGHT_TRIES = 3;
+/** Minutes between a failed try's end and the next (the tick itself comes every 5 minutes). */
+export const NIGHT_RETRY_WAIT_MIN = 30;
 
 /** The New York date a night belongs to: the evening it began (noon to noon). */
 export function nightKey(at: Date): string {
@@ -1178,8 +1180,8 @@ export function countsForNight(startedAt: Date, night: string): boolean {
 
 /** Whole updates started this night; a pull of one mirrored dataset is not one. */
 async function tonightsUpdates(sql: Sql, night: string) {
-  const rows = await sql<{ status: string; started_at: Date }[]>`
-    SELECT status, started_at FROM store.store_version
+  const rows = await sql<{ status: string; started_at: Date; finished_at: Date | null }[]>`
+    SELECT status, started_at, finished_at FROM store.store_version
     WHERE kind = 'update' AND detail->>'dataset' IS NULL
       AND started_at > now() - interval '20 hours'`;
   // Only updates begun inside the widest night count (20:00 to 08:00, whatever the owner's start):
@@ -1191,22 +1193,57 @@ async function tonightsUpdates(sql: Sql, night: string) {
 
 /**
  * Whether the LaunchAgent's tick should run the update now: inside the night,
- * with no finished update this night and fewer than NIGHT_TRIES failures.
- * The tick fires every 30 minutes whatever the Mac's own time zone is.
+ * with no finished update this night and fewer than NIGHT_TRIES failures, the last
+ * of them NIGHT_RETRY_WAIT_MIN minutes ago or more. The tick fires every 5 minutes
+ * whatever the Mac's own time zone is, so the update starts within 5 minutes of the
+ * owner's time. `settled` says nothing more will run this night.
  */
 export async function nightlyDue(
   sql: Sql,
   now: Date,
   from: string = NIGHT_FROM,
-): Promise<{ due: boolean; why: string }> {
+): Promise<{ due: boolean; why: string; settled?: true }> {
   const night = nightOf(now, from);
   if (!night) return { due: false, why: `outside the night (${from} to ${NIGHT_TO} New York)` };
   const tonight = await tonightsUpdates(sql, night);
   if (tonight.some((r) => r.status === 'done'))
-    return { due: false, why: 'tonight’s update is done' };
+    return { due: false, why: 'tonight’s update is done', settled: true };
   if (tonight.some((r) => r.status === 'running'))
     return { due: false, why: 'an update is running' };
-  const failed = tonight.filter((r) => r.status === 'failed').length;
-  if (failed >= NIGHT_TRIES) return { due: false, why: `${failed} failed tries tonight` };
-  return { due: true, why: failed ? `retry ${failed + 1}` : 'first try tonight' };
+  const failed = tonight.filter((r) => r.status === 'failed');
+  if (failed.length >= NIGHT_TRIES)
+    return { due: false, why: `${failed.length} failed tries tonight`, settled: true };
+  const lastEnd = Math.max(0, ...failed.map((r) => (r.finished_at ?? r.started_at).getTime()));
+  const waited = (now.getTime() - lastEnd) / 60_000;
+  if (failed.length && waited < NIGHT_RETRY_WAIT_MIN)
+    return {
+      due: false,
+      why: `waiting ${NIGHT_RETRY_WAIT_MIN} minutes after a failed try (${Math.floor(waited)} so far)`,
+    };
+  return { due: true, why: failed.length ? `retry ${failed.length + 1}` : 'first try tonight' };
+}
+
+const NIGHT_SETTLED_FILE = 'night-settled.json';
+
+/**
+ * The night whose work is over (update done or out of tries, index copies current), as the
+ * tick last wrote it in the store's log folder; null without one. Lets the 5-minute tick skip
+ * starting Postgres for the rest of that night.
+ */
+export async function settledNight(dir: string): Promise<string | null> {
+  try {
+    const v = JSON.parse(await readFile(join(dir, NIGHT_SETTLED_FILE), 'utf8')) as {
+      night?: unknown;
+    };
+    return typeof v.night === 'string' ? v.night : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function markNightSettled(dir: string, night: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, NIGHT_SETTLED_FILE);
+  await writeFile(`${file}.tmp`, JSON.stringify({ night }) + '\n');
+  await rename(`${file}.tmp`, file);
 }

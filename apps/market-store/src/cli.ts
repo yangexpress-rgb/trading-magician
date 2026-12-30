@@ -73,10 +73,12 @@ import {
   mirrorChains,
   mirrorIndices,
   lastFinalDay,
+  markNightSettled,
   nightlyDue,
   nightlyIndicesDue,
   nightOf,
   nightStartOf,
+  settledNight,
   publishCoverage,
   updateNightly,
   withRunLock,
@@ -981,14 +983,20 @@ async function main(argv: string[]): Promise<number> {
       });
     }
     case 'nightly': {
-      // The LaunchAgent's tick (every 30 minutes): runs the update once a night. It starts the
+      // The LaunchAgent's tick (every 5 minutes): runs the update once a night. It starts the
       // store's Postgres when needed and stops it again afterwards if it started it and no one
       // else is connected; outside the night it starts nothing.
       const e = await env();
       // N949: the night's start the owner set on Patterns › Setup, kept in the companion's folder.
       const nightFrom = await nightStartOf(companionHome());
-      if (!nightOf(new Date(), nightFrom)) {
+      const night = nightOf(new Date(), nightFrom);
+      if (!night) {
         e.log(`Nightly tick: nothing to do (outside the night (${nightFrom} to 08:00 New York)).`);
+        exitLog?.idle();
+        return 0;
+      }
+      // Once the night's work is over, later ticks need not start the store's Postgres to see it.
+      if ((await settledNight(logDir(e.home))) === night) {
         exitLog?.idle();
         return 0;
       }
@@ -1005,6 +1013,7 @@ async function main(argv: string[]): Promise<number> {
             return r.failed.length ? EXIT_PART_FAILED : 0;
           }
           e.log(`Nightly tick: nothing to do (${due.why}).`);
+          if (due.settled) await markNightSettled(logDir(e.home), night);
           exitLog?.idle();
           return 0;
         }

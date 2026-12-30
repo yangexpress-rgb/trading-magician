@@ -2,9 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   The market store's nightly updater (ADR 0223). install.sh fills in the
-  @@…@@ fields. It ticks every 30 minutes; `nightly` runs the update once a
-  night from 22:00 New York (whatever the Mac's own time zone) and does nothing
-  otherwise. In the night a tick starts the store's own Postgres if it is not
+  @@…@@ fields. It ticks every 5 minutes; `nightly` runs the update once a
+  night from the owner's night start (Patterns › Setup, 22:00 New York by
+  default, whatever the Mac's own time zone), so it starts within 5 minutes of
+  it, and does nothing otherwise. Once the night's work is over a tick only
+  reads one small file (N952). In the night a tick starts the store's own Postgres if it is not
   running (never the companion's) and stops it again when it started it and
   no one else is connected; outside the night it starts nothing. Normal
   priority, as the companion runs (N807). Logs go to the store's own folder,
@@ -29,7 +31,7 @@
     <string>@@NODE_DIR@@:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>StartInterval</key>
-  <integer>1800</integer>
+  <integer>300</integer>
   <key>RunAtLoad</key>
   <false/>
   <key>ProcessType</key>
