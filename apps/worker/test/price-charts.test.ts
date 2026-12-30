@@ -148,7 +148,7 @@ describe('price charts', () => {
           now: NOW,
         }),
       ),
-    ).rejects.toThrow(/5-minute bars go back up to a month/);
+    ).rejects.toThrow(/5-minute bars up to a month/);
   });
 
   it('ends on an earlier date the person went to (N196)', async () => {
