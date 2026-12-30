@@ -35,3 +35,7 @@ A refresh rewrites a bar size's bars, features and ranks in place, and a discove
 - The nightly job does not start a bar size's refresh while a discovery run on that bar size is working (`LabRuns.busyOn`). That bar size stays due, since its copy is not marked done, and a later pass of the same night does it. If the run lasts past 05:00, the refresh is done the next night.
 - A discovery run on hourly, 5-minute or 1-minute bars does not start while a refresh of its bar size has begun and not ended (`intradayRefreshing`, from `lab.intraday_refresh`). It says why on its page and starts by itself afterwards. A refresh that was cut off by a stop counts as ended after 8 hours; the next night's refresh then finishes what it still owes.
 - Daily runs are not affected.
+
+## Amendment 2026-12-30: owed stocks written as text (N952)
+
+On the Studio, every nightly pass from 22:05 NY on Dec 29 failed with `The "string" argument must be of type string…`. The companion's connection is shared with drizzle (`localDatabase`), which replaces postgres.js's JSON serializers, so `sql.json(...)` sent an unserialised object. `lab.intraday_refresh.owed` and `result` are now written as `JSON.stringify(...)::text::jsonb`, as the rest of the companion does. The test runs on a connection that has gone through drizzle.
