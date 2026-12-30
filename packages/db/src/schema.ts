@@ -4790,6 +4790,22 @@ export const backtestRunnerSetting = pgTable(
 );
 
 /**
+ * The Studio's job times the owner sets on Patterns › Setup (N949, ADR 0239): one row, the
+ * setting as JSON in @tm/domain's StudioTiming shape. No row reads as the defaults. tm_app reads
+ * it (the companion's hello hands it on); only `set_studio_timing`, by a platform admin, changes it.
+ */
+export const studioTiming = pgTable(
+  'studio_timing',
+  {
+    id: smallint('id').primaryKey().default(1),
+    timing: jsonb('timing').notNull(),
+    changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+    changedBy: uuid('changed_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (t) => [check('studio_timing_one', sql`${t.id} = 1`)],
+);
+
+/**
  * Pattern Lab objectives (P1, N744, ADR 0208): the only human input to a
  * discovery run, with its lockbox. The row is the lockbox commitment: written
  * once with the server's time (a trigger refuses changes and deletes), so

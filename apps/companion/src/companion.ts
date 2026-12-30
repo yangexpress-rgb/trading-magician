@@ -16,7 +16,7 @@ import { readLabCopy, storeLayOut, type LabCopyJob } from './lab-copy';
 import { exportMlParquet, type MlExport } from './lab-ml';
 import { mlSummaryFile, refreshMlSummary, type MlSummaryJob } from './lab-summary';
 import { join } from 'node:path';
-import { LabRuns, labRunSlots, noEngine, type LabRunExecutor } from './lab-runs';
+import { LabRuns, noEngine, type LabRunExecutor } from './lab-runs';
 import { labEngine, labLockbox } from './lab-engine';
 import { ensurePython, runProcess, runTrainer, TRAINER_DIR, type RunResult } from './python';
 import { fetchIndexSeries } from './lab-index';
@@ -39,6 +39,7 @@ import { intradayRefresher } from './lab-intraday-refresh';
 /** How often the nightly intraday refresh looks whether it is owed (N938). */
 const INTRADAY_REFRESH_EVERY_MS = 15 * 60_000;
 import { companionCommit } from './commit';
+import { StudioTimingHolder } from './studio-timing';
 import type { SetupReport } from '@tm/domain';
 import { buildSetupReport, resultLine, setupJobId, setupTracker } from './setup-report';
 
@@ -89,6 +90,8 @@ export function companionJobs(
   setupReport?: () => Promise<SetupReport>,
   /** N938: the nightly refresh of the hourly, 5-minute and 1-minute tables; tests leave it out. */
   intradayRefresh?: () => Promise<Record<string, unknown>>,
+  /** N949: the owner's job times, taken from each hello; tests leave it out (the defaults). */
+  timing: StudioTimingHolder = new StudioTimingHolder(null),
 ): Job[] {
   // Members whose bars stop short of the last day (delisted, halted) are tried
   // again only once a new day has closed, not every pass (N501).
@@ -111,7 +114,14 @@ export function companionJobs(
           ...(commit ? { commit } : {}),
           ...(setup ? { setup } : {}),
         });
-        return { seenAt: reply.seenAt };
+        // N949: the owner's job times; a change is used from the next pass of each job on.
+        const changed = await timing.take(reply.timing).catch((error: unknown) => {
+          log?.(`job times: not taken: ${String(error)}`);
+          return [];
+        });
+        labRuns.setSlots(timing.current().discoverySlots);
+        if (changed.length) log?.(`job times: ${JSON.stringify(timing.current())}`);
+        return { seenAt: reply.seenAt, ...(changed.length ? { timingChanged: changed } : {}) };
       },
     },
     {
@@ -206,6 +216,8 @@ export function companionJobs(
       run: async () => {
         try {
           const pass = await runLabPass(store.sql, (requests) => cloud.bars(requests), client, {
+            // N949: when the session's bars are read a second time.
+            finalClock: timing.current().eveningAt,
             version: COMPANION_VERSION,
             platform: platformName(),
             ...(log ? { log } : {}),
@@ -462,9 +474,11 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             log: options.log,
           })
         : undefined;
+    // N949: the owner's job times as last given, until the first hello brings them again.
+    const timing = await StudioTimingHolder.load(options.home);
     const labRuns = new LabRuns(store.sql, client, cloud, labExecutor, {
       log: options.log,
-      slots: labRunSlots(options.config.labRunSlots),
+      slots: timing.current().discoverySlots,
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
     });
     // The index outlook's clock (reading 30) runs beside the job loop: a long job there must
@@ -569,7 +583,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
                 buildSetupReport({
                   home: options.home,
                   sql: store.sql,
-                  labRunSlots: labRunSlots(options.config.labRunSlots),
+                  labRunSlots: timing.current().discoverySlots,
                   backtestSlots: backtests ? backtestSlots(options.config.backtestSlots) : null,
                   backupDir,
                 }),
@@ -577,10 +591,15 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             ? intradayRefresher(store.sql, INTRADAY_BARS, {
                 openStore,
                 blocked: claimBlocked,
+                window: () => ({
+                  from: timing.current().nightAt,
+                  until: timing.current().intradayUntil,
+                }),
                 runBusy: (period) => labRuns.busyOn(period),
                 log: options.log,
               })
             : undefined,
+          timing,
         ),
         options.signal,
         { ...options.hooks, log: options.log, ...trackedHooks(store.sql) },

@@ -1,4 +1,10 @@
 import { addDays, isTradingDay, NYSE_ZONE, nyDate } from '../market/calendar';
+import {
+  nightMinute,
+  STUDIO_TIMING_DEFAULTS,
+  storeUpdateDueAt,
+  type StudioTiming,
+} from '../setup/timing';
 import { zonedWallTimeToIso } from '../time';
 
 /**
@@ -27,16 +33,26 @@ const tradingDayBefore = (day: string) => {
   return d;
 };
 
-/** The night whose update was due last; between trading days it stays the one before. */
-export function storeNightDue(now: Date): StoreNight {
+/**
+ * The night whose update was due last; between trading days it stays the one before. The owner
+ * may move the night's start (N949): a start after midnight belongs to the evening before, and
+ * the due time moves with it (`storeUpdateDueAt`).
+ */
+export function storeNightDue(
+  now: Date,
+  timing: StudioTiming = STUDIO_TIMING_DEFAULTS,
+): StoreNight {
+  const due = storeUpdateDueAt(timing);
   const today = nyDate(now);
   const day =
-    isTradingDay(today) && now.getTime() >= Date.parse(instant(today, STORE_UPDATE_DUE))
+    isTradingDay(today) && now.getTime() >= Date.parse(instant(today, due))
       ? today
       : tradingDayBefore(today);
+  // Before noon on the clock is after midnight of the night, so on the morning of `day` itself.
+  const afterMidnight = nightMinute(timing.nightAt) >= nightMinute('00:00');
   return {
     day,
-    from: instant(addDays(day, -1), STORE_NIGHT_FROM),
+    from: instant(afterMidnight ? day : addDays(day, -1), timing.nightAt),
     through: tradingDayBefore(day),
   };
 }

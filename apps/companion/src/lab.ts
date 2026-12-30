@@ -272,6 +272,8 @@ export interface LabPassOptions {
   maxBarBatches?: number;
   /** Instruments whose features are computed in one pass. */
   maxFeatureInstruments?: number;
+  /** N949: the owner's time for the second read, "HH:MM" New York (default BARS_FINAL_CLOCK). */
+  finalClock?: string;
   version: string;
   platform: string;
   /** Pick for samples; tests pass a fixed one. */
@@ -340,11 +342,16 @@ export function expectedLastDay(now: Date): string {
  */
 export const BARS_FINAL_CLOCK = '20:15';
 
-export function barsFinalAt(day: string): number {
+export function barsFinalAt(day: string, clock: string = BARS_FINAL_CLOCK): number {
   const close = regularSession(day)?.close;
   if (!close) return Number.POSITIVE_INFINITY;
-  const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
-  return Date.parse(close) + (minutes(BARS_FINAL_CLOCK) - minutes(nyClock(close))) * 60_000;
+  const minutes = (c: string) => Number(c.slice(0, 2)) * 60 + Number(c.slice(3, 5));
+  // N949: the owner may set the read after midnight (2:00 AM): that is the next morning, not a
+  // time before the close. Counted in minutes from the close, so a clock time the March change
+  // skips can't be lost: the read is then due an hour later on the wall clock.
+  let after = minutes(clock) - minutes(nyClock(close));
+  if (after < 0) after += 24 * 60;
+  return Date.parse(close) + after * 60_000;
 }
 
 export function sessionsBetween(from: string, to: string): string[] {
@@ -472,7 +479,7 @@ async function fetchBars(
   );
   // The day's volume is final: a read from now on settles it, and what was read before is read
   // again, clear of the outlook's windows, whose runs read these bars (N857).
-  const final = now.getTime() >= barsFinalAt(expected);
+  const final = now.getTime() >= barsFinalAt(expected, options.finalClock);
   const again = final && !windowAt(now);
   const need = all
     .map((t) => ({ t, s: states.get(t.id) }))

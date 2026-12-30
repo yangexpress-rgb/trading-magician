@@ -1464,6 +1464,13 @@
       "when": 1798593519487,
       "tag": "0209_chart_one_minute",
       "breakpoints": true
+    },
+    {
+      "idx": 209,
+      "version": "7",
+      "when": 1798596242050,
+      "tag": "0210_studio_timing",
+      "breakpoints": true
     }
   ]
 }

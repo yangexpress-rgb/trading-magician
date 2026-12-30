@@ -1,7 +1,11 @@
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   addDays,
+  inNightWindow,
   nyDate,
+  readStudioTiming,
   STORE_BUSY_TEXT,
   TOLERANCES,
   tolerancesText,
@@ -1128,18 +1132,48 @@ export async function nightlyIndicesDue(sql: Sql, now: Date): Promise<string[]> 
   return indicesBehind(sql, lastFinalDay(now));
 }
 
-/** The nightly run's window: from 22:00 New York until 08:00 the next morning. */
+/**
+ * The nightly run's window: from 22:00 New York until 08:00 the next morning. The owner may move
+ * its start on Patterns › Setup (N949): the companion keeps that time in its folder
+ * (`studio-timing.json`), read here with `nightStartOf`.
+ */
 export const NIGHT_FROM = '22:00';
 export const NIGHT_TO = '08:00';
+/** The earliest start the owner may set is 21:05; an update begun after 20:00 belongs to the night. */
+export const NIGHT_WIDEST_FROM = '20:00';
 /** Failed tries a night before the LaunchAgent stops trying until the next. */
 export const NIGHT_TRIES = 3;
 
-/** The New York date a night belongs to (the evening it started), or null outside the night. */
-export function nightOf(now: Date): string | null {
-  const clock = nyHHMM(now);
-  if (clock >= NIGHT_FROM) return nyDate(now);
-  if (clock < NIGHT_TO) return addDays(nyDate(now), -1);
-  return null;
+/** The New York date a night belongs to: the evening it began (noon to noon). */
+export function nightKey(at: Date): string {
+  return nyHHMM(at) >= '12:00' ? nyDate(at) : addDays(nyDate(at), -1);
+}
+
+/**
+ * The New York date of the night now inside, or null outside it: from `from` (the owner's start,
+ * 22:00 by default; 2:00 AM is that same night, after midnight) until 08:00.
+ */
+export function nightOf(now: Date, from: string = NIGHT_FROM): string | null {
+  return inNightWindow(nyHHMM(now), from, NIGHT_TO) ? nightKey(now) : null;
+}
+
+/** The night's start the owner set (N949), from the companion's folder; 22:00 without one. */
+export async function nightStartOf(companionFolder: string): Promise<string> {
+  try {
+    const t = readStudioTiming(
+      JSON.parse(await readFile(join(companionFolder, 'studio-timing.json'), 'utf8')),
+    );
+    return t.nightAt;
+  } catch {
+    return NIGHT_FROM;
+  }
+}
+
+/** Whether an update begun at `startedAt` is the night of `night`'s (pure; N949). */
+export function countsForNight(startedAt: Date, night: string): boolean {
+  return (
+    inNightWindow(nyHHMM(startedAt), NIGHT_WIDEST_FROM, NIGHT_TO) && nightKey(startedAt) === night
+  );
 }
 
 /** Whole updates started this night; a pull of one mirrored dataset is not one. */
@@ -1148,7 +1182,11 @@ async function tonightsUpdates(sql: Sql, night: string) {
     SELECT status, started_at FROM store.store_version
     WHERE kind = 'update' AND detail->>'dataset' IS NULL
       AND started_at > now() - interval '20 hours'`;
-  return rows.filter((r) => nightOf(r.started_at) === night);
+  // Only updates begun inside the widest night count (20:00 to 08:00, whatever the owner's start):
+  // one run by hand in the afternoon reads only through the day before and must not stand in for
+  // the night's. Filed by the evening the night began, so a 22:05 update still counts after the
+  // start moves to 2:00 AM (N949).
+  return rows.filter((r) => countsForNight(r.started_at, night));
 }
 
 /**
@@ -1156,9 +1194,13 @@ async function tonightsUpdates(sql: Sql, night: string) {
  * with no finished update this night and fewer than NIGHT_TRIES failures.
  * The tick fires every 30 minutes whatever the Mac's own time zone is.
  */
-export async function nightlyDue(sql: Sql, now: Date): Promise<{ due: boolean; why: string }> {
-  const night = nightOf(now);
-  if (!night) return { due: false, why: 'outside the night (22:00 to 08:00 New York)' };
+export async function nightlyDue(
+  sql: Sql,
+  now: Date,
+  from: string = NIGHT_FROM,
+): Promise<{ due: boolean; why: string }> {
+  const night = nightOf(now, from);
+  if (!night) return { due: false, why: `outside the night (${from} to ${NIGHT_TO} New York)` };
   const tonight = await tonightsUpdates(sql, night);
   if (tonight.some((r) => r.status === 'done'))
     return { due: false, why: 'tonight’s update is done' };

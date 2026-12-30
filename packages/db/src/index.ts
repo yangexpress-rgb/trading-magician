@@ -164,6 +164,7 @@ export * from './companion-fetch';
 export * from './core-mirror';
 export * from './market-store';
 export * from './setup';
+export * from './studio-timing';
 export * from './screen-snapshots';
 export * from './ai-assistant';
 export * from './list-layouts';
