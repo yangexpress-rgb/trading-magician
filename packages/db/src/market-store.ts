@@ -15,6 +15,7 @@ import type { Database, Transaction } from './client';
 import { sharedFeedOwner } from './feed-sharing';
 import { alertRules, executionIncidents, marketStoreCoverage, researchCompanions } from './schema';
 import { recordSetupChange } from './setup';
+import { readStudioTimingRow } from './studio-timing';
 import { withTenant } from './tenant';
 
 /**
@@ -197,7 +198,8 @@ export async function checkStoreUpdate(
       .orderBy(desc(marketStoreCoverage.receivedAt), desc(marketStoreCoverage.appliedAt))
       .limit(1);
     if (!last?.checkedAt) return undefined;
-    const night = storeNightDue(now);
+    // N949: the owner may have moved the night's start, and the due time with it.
+    const night = storeNightDue(now, (await readStudioTimingRow(tx)).timing);
     const finished = new Date(last.checkedAt);
     const late =
       finished.getTime() < Date.parse(night.from) || (last.dataThrough ?? '') < night.through;

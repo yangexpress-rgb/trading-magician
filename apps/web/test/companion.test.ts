@@ -7,6 +7,7 @@ import {
   withTenant,
   type Transaction,
 } from '@tm/db';
+import { STUDIO_TIMING_DEFAULTS } from '@tm/domain';
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { handleMcpRequest } from '@/lib/server/agents/mcp';
@@ -79,9 +80,11 @@ describe('Local Companion API (ADR 0116)', () => {
       },
     );
     expect(r.status).toBe(200);
-    const body = (await r.json()) as { connectionId: string; seenAt: string };
+    const body = (await r.json()) as { connectionId: string; seenAt: string; timing: unknown };
     expect(body.connectionId).toBe(companionId);
     expect(Date.parse(body.seenAt)).not.toBeNaN();
+    // N949: the owner's job times ride with each hello; the defaults until saved.
+    expect(body.timing).toEqual(STUDIO_TIMING_DEFAULTS);
   });
 
   it('keeps a Setup report from the hello, twice in a row, through the app role (N909)', async () => {

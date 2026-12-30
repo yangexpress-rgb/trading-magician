@@ -22,6 +22,9 @@ import {
   type SetupJob,
   type SetupJobRun,
   type SetupJobStatus,
+  clockText,
+  STUDIO_TIMING_DEFAULTS,
+  type StudioTiming,
 } from '@tm/domain';
 
 /**
@@ -38,7 +41,25 @@ export interface SetupInputs {
   runner: { runsOn: 'railway' | 'studio'; changedAt: string | null };
   /** Code constants every deploy carries (backtest-studio.ts). */
   code: { studioBars: readonly string[]; minutesFrom: string; optionsOnStudio: boolean };
+  /** N949: the owner's job times; without them the defaults. */
+  timing?: StudioTiming;
   now: Date;
+}
+
+/** N949: the "When" line of the jobs whose time the owner sets, from the setting. */
+export function timedWhen(id: string, t: StudioTiming): string | null {
+  switch (id) {
+    case 'studio.lab-second-read':
+      return `Trading days from ${clockText(t.eveningAt)}, in the Pattern Lab data pass (Evening prices)`;
+    case 'studio.lab-copy':
+      return `After each finished night update, in the Pattern Lab data pass (Night prices, from ${clockText(t.nightAt)})`;
+    case 'studio.intraday-refresh':
+      return `After the night's copy, starts from ${clockText(t.nightAt)} until ${clockText(t.intradayUntil)} (Night prices)`;
+    case 'studio.discovery':
+      return `Every 5 minutes; up to ${t.discoverySlots} ${t.discoverySlots === 1 ? 'run' : 'runs'} side by side`;
+    default:
+      return null;
+  }
 }
 
 export const STATUS_LABEL: Record<SetupJobStatus, string> = {
@@ -199,6 +220,7 @@ function workerBeat(state: SetupState): string | null {
 
 export function jobRows(input: SetupInputs): JobRow[] {
   const { state, now } = input;
+  const timing = input.timing ?? STUDIO_TIMING_DEFAULTS;
   const report = state.studio?.report ?? null;
   const reported = new Map((report?.jobs ?? []).map((j) => [j.id, j]));
   const beat = workerBeat(state);
@@ -256,7 +278,7 @@ export function jobRows(input: SetupInputs): JobRow[] {
 
   return SETUP_JOBS.map((job) => {
     const f = find(job);
-    let status = jobStatus(job.schedule, f, now);
+    let status = jobStatus(job.schedule, f, now, timing);
     if (job.off) status = 'off';
     // Railway's loops are as alive as the worker.
     if ((job.source.kind === 'worker' || job.source.kind === 'alert') && f && !workerUp)
@@ -271,7 +293,7 @@ export function jobRows(input: SetupInputs): JobRow[] {
           : job.schedule.kind === 'note'
             ? { text: 'In its own window' }
             : (() => {
-                const at = nextDue(job.schedule, now, f);
+                const at = nextDue(job.schedule, now, f, timing);
                 return at === null ? { text: '—' } : { at: new Date(at).toISOString() };
               })();
     const seconds =
@@ -285,7 +307,7 @@ export function jobRows(input: SetupInputs): JobRow[] {
       what: job.what,
       machine: MACHINE[job.machine],
       group: SETUP_JOB_GROUPS.find((g) => g.id === job.group)?.label ?? job.group,
-      when: whenText(job.schedule, now),
+      when: timedWhen(job.id, timing) ?? whenText(job.schedule, now, timing),
       last: job.off
         ? { start: null, end: null, seconds: null, result: job.off }
         : f

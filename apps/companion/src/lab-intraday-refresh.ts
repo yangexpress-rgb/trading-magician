@@ -27,7 +27,7 @@ import {
   type HourlyBuildResult,
   type IntradayBar,
 } from './lab-hourly';
-import { LAB_LIBRARY_VERSION } from '@tm/domain';
+import { inNightWindow, LAB_LIBRARY_VERSION } from '@tm/domain';
 
 export const INTRADAY_REFRESH_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS lab.intraday_refresh (
@@ -254,16 +254,28 @@ function nyClock(now: Date): number {
   return n('hour') * 60 + n('minute');
 }
 
+/** When a refresh may start, New York "HH:MM" (N949: the owner's night start and its end). */
+export interface RefreshWindow {
+  from: string;
+  until: string;
+}
+
+export const DEFAULT_REFRESH_WINDOW: RefreshWindow = { from: '22:00', until: '05:00' };
+
 /**
- * Whether a refresh may start now (pure): at night only, from 22:00 to 05:00 New York, so that
- * a long one is done before the morning's outlook window, and never near an outlook window.
+ * Whether a refresh may start now (pure): at night only, from the night's start (22:00 New York
+ * unless the owner moved it) until its end (05:00), so that a long one is done before the
+ * morning's outlook window, and never near an outlook window.
  */
 export function mayStartRefresh(
   now: Date,
   blocked: (now: Date) => string | undefined,
+  window: RefreshWindow = DEFAULT_REFRESH_WINDOW,
 ): string | null {
   const m = nyClock(now);
-  if (m < 22 * 60 && m >= 5 * 60) return 'refreshes start between 22:00 and 05:00 New York';
+  const clock = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  if (!inNightWindow(clock, window.from, window.until))
+    return `refreshes start between ${window.from} and ${window.until} New York`;
   return blocked(now) ?? null;
 }
 
@@ -272,6 +284,8 @@ export interface IntradayRefreshJob {
   openStore: () => Promise<StudioBarStore>;
   /** Outlook windows (backtest-windows' claimBlocked). */
   blocked: (now: Date) => string | undefined;
+  /** N949: the owner's window, read at each pass; without it 22:00 to 05:00. */
+  window?: () => RefreshWindow;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -291,7 +305,7 @@ export function intradayRefresher(
   return async () => {
     if (running) return { running: true, ...last };
     const now = (job.now ?? (() => new Date()))();
-    const wait = mayStartRefresh(now, job.blocked);
+    const wait = mayStartRefresh(now, job.blocked, job.window?.());
     if (wait) return { waiting: wait, ...last };
     const owed: IntradayBar[] = [];
     const why: Record<string, string> = {};
@@ -306,7 +320,11 @@ export function intradayRefresher(
       try {
         for (const bar of owed) {
           // Not into an outlook window: what is left waits for the next night's start.
-          const stop = mayStartRefresh((job.now ?? (() => new Date()))(), job.blocked);
+          const stop = mayStartRefresh(
+            (job.now ?? (() => new Date()))(),
+            job.blocked,
+            job.window?.(),
+          );
           if (stop) {
             job.log?.(`lab ${bar.words} refresh: left for later, ${stop}`);
             break;

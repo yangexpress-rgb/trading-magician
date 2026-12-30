@@ -117,7 +117,7 @@ export class LabRuns {
     string,
     { abort: AbortController; done: Promise<void>; alone: boolean }
   >();
-  private readonly slots: number;
+  private slots: number;
   private stopped = false;
   /** The last refill after a run ended (tests wait on it). */
   private refilling: Promise<void> = Promise.resolve();
@@ -282,6 +282,14 @@ export class LabRuns {
       },
     );
     return spec.id;
+  }
+
+  /**
+   * N949: how many runs may work side by side from now on, as the owner set it. Runs already
+   * working go on; fewer slots only start fewer new ones.
+   */
+  setSlots(slots: number): void {
+    this.slots = Math.max(1, Math.min(4, Math.floor(slots)));
   }
 
   /** Fills the free slots from the runs already received, as a pass would. */

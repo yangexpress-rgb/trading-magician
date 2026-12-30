@@ -18,6 +18,7 @@ import {
   type ResearchTx,
   isPlatformAdmin,
   companionHello,
+  readStudioTimingRow,
   companionInstruments,
   companionMembership,
   companionMlState,
@@ -155,17 +156,20 @@ export function handleHello(request: Request, deps: CompanionDeps): Promise<Resp
     }
     const { setup, ...hello } = parsed.data;
     const report = setup === undefined ? undefined : SetupReport.safeParse(setup);
-    const seen = await asUser((tx) =>
-      companionHello(
+    const { seen, timing } = await asUser(async (tx) => ({
+      seen: await companionHello(
         tx,
         { connectionId: cred.connectionId, userId: cred.userId },
         { ...hello, ...(report?.success ? { setup: report.data } : {}) },
       ),
-    );
+      // N949: the owner's job times; the Studio keeps the last ones it was given.
+      timing: (await readStudioTimingRow(tx)).timing,
+    }));
     return json({
       connectionId: cred.connectionId,
       seenAt: seen.seenAt,
       serverTime: (deps.now ?? (() => new Date()))().toISOString(),
+      timing,
     });
   });
 }

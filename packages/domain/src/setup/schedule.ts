@@ -1,5 +1,6 @@
 import { addDays, isTradingDay, NYSE_ZONE, nyDate, regularSession } from '../market/calendar';
-import { STORE_NIGHT_FROM, STORE_UPDATE_DUE, storeNightDue } from '../market-store/update-watch';
+import { storeNightDue } from '../market-store/update-watch';
+import { STUDIO_TIMING_DEFAULTS, storeUpdateDueAt, type StudioTiming } from './timing';
 import { zonedWallTimeToIso } from '../time';
 
 /**
@@ -62,7 +63,11 @@ const every = (minutes: number): string => {
 };
 
 /** The schedule in one plain line, e.g. "Trading days, 9:10 AM" or "Every 15 minutes". */
-export function whenText(s: SetupSchedule, now: Date = new Date()): string {
+export function whenText(
+  s: SetupSchedule,
+  now: Date = new Date(),
+  timing: StudioTiming = STUDIO_TIMING_DEFAULTS,
+): string {
   switch (s.kind) {
     case 'every':
       return every(s.minutes);
@@ -82,7 +87,7 @@ export function whenText(s: SetupSchedule, now: Date = new Date()): string {
       return `Every day, ${clock12(nyHHMM(t))} (Railway's clock: ${s.at} UTC)`;
     }
     case 'nightly':
-      return `Every night from ${clock12(STORE_NIGHT_FROM)}, finished by ${clock12(STORE_UPDATE_DUE)} on trading days`;
+      return `Every night from ${clock12(timing.nightAt)}, finished by ${clock12(storeUpdateDueAt(timing))} on trading days`;
     case 'with':
     case 'note':
       return s.when;
@@ -111,11 +116,15 @@ function dueOn(s: SetupSchedule, day: string): number[] {
 }
 
 /** The last time a fixed-time job was due at or before `now`, epoch ms. */
-export function lastDue(s: SetupSchedule, now: Date): number | null {
+export function lastDue(
+  s: SetupSchedule,
+  now: Date,
+  timing: StudioTiming = STUDIO_TIMING_DEFAULTS,
+): number | null {
   const t = now.getTime();
   if (s.kind === 'nightly') {
-    const night = storeNightDue(now);
-    return instant(night.day, STORE_UPDATE_DUE);
+    const night = storeNightDue(now, timing);
+    return instant(night.day, storeUpdateDueAt(timing));
   }
   let day = nyDate(new Date(t + 86_400_000));
   for (let i = 0; i < 12; i++) {
@@ -131,6 +140,7 @@ export function nextDue(
   s: SetupSchedule,
   now: Date,
   last: { start: string | null; end: string | null } | null,
+  timing: StudioTiming = STUDIO_TIMING_DEFAULTS,
 ): number | null {
   const t = now.getTime();
   switch (s.kind) {
@@ -141,9 +151,10 @@ export function nextDue(
     case 'always':
       return t + s.seconds * 1000;
     case 'nightly': {
-      let day = nyDate(now);
-      for (let i = 0; i < 3; i++) {
-        const from = instant(day, STORE_NIGHT_FROM);
+      // A start after midnight is the night of the day before, so look from yesterday.
+      let day = addDays(nyDate(now), -1);
+      for (let i = 0; i < 4; i++) {
+        const from = instant(timing.nightAt < '12:00' ? addDays(day, 1) : day, timing.nightAt);
         if (from > t) return from;
         day = addDays(day, 1);
       }
@@ -180,7 +191,12 @@ export interface SetupJobRun {
  * OK, Running, Late, Failed or Off, worked out from the schedule and the last run (§3.2): Late when
  * the job has not run inside its expected window. Unknown while the host has said nothing of it.
  */
-export function jobStatus(s: SetupSchedule, run: SetupJobRun | null, now: Date): SetupJobStatus {
+export function jobStatus(
+  s: SetupSchedule,
+  run: SetupJobRun | null,
+  now: Date,
+  timing: StudioTiming = STUDIO_TIMING_DEFAULTS,
+): SetupJobStatus {
   if (run?.off) return 'off';
   if (run?.running) return 'running';
   if (!run || (!run.start && !run.end)) return 'unknown';
@@ -197,11 +213,11 @@ export function jobStatus(s: SetupSchedule, run: SetupJobRun | null, now: Date):
     case 'note':
       return 'ok';
     case 'nightly': {
-      const night = storeNightDue(now);
+      const night = storeNightDue(now, timing);
       return ended < Date.parse(night.from) ? 'late' : 'ok';
     }
     default: {
-      const due = lastDue(s, now);
+      const due = lastDue(s, now, timing);
       if (due === null) return 'ok';
       const grace = s.lateAfterMin * MIN;
       // Due, its window over, and no run started since it was due (a little early counts).

@@ -76,6 +76,7 @@ import {
   nightlyDue,
   nightlyIndicesDue,
   nightOf,
+  nightStartOf,
   publishCoverage,
   updateNightly,
   withRunLock,
@@ -984,15 +985,17 @@ async function main(argv: string[]): Promise<number> {
       // store's Postgres when needed and stops it again afterwards if it started it and no one
       // else is connected; outside the night it starts nothing.
       const e = await env();
-      if (!nightOf(new Date())) {
-        e.log('Nightly tick: nothing to do (outside the night (22:00 to 08:00 New York)).');
+      // N949: the night's start the owner set on Patterns › Setup, kept in the companion's folder.
+      const nightFrom = await nightStartOf(companionHome());
+      if (!nightOf(new Date(), nightFrom)) {
+        e.log(`Nightly tick: nothing to do (outside the night (${nightFrom} to 08:00 New York)).`);
         exitLog?.idle();
         return 0;
       }
       const { server, started } = await serverFor(e, false);
       const sql = connect(server, STORE_DB);
       try {
-        const due = await nightlyDue(sql, new Date());
+        const due = await nightlyDue(sql, new Date(), nightFrom);
         if (!due.due) {
           const behind = await nightlyIndicesDue(sql, new Date());
           if (behind.length) {

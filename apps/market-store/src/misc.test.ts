@@ -8,7 +8,7 @@ import { cloudSyncedReason } from './export';
 import { computeFactors } from './factors';
 import { KEY_ID_SERVICE, readAlpacaKey, SECRET_SERVICE } from './keychain';
 import { LAB_TICKERS, buildUniverse } from './universe';
-import { lastFinalDay, nightOf, nyHHMM } from './run';
+import { lastFinalDay, nightKey, nightOf, nyHHMM } from './run';
 import { insertParts } from './util';
 import Decimal from 'decimal.js';
 
@@ -162,6 +162,15 @@ describe('the nightly tick', () => {
     expect(nyHHMM(new Date('2026-12-23T05:05:00Z'))).toBe('00:05');
     expect(nightOf(new Date('2026-12-23T12:59:00Z'))).toBe('2026-12-22'); // 07:59
     expect(nightOf(new Date('2026-12-23T13:00:00Z'))).toBeNull(); // 08:00
+    // N949: the owner's start at 2:00 AM belongs to the evening before.
+    expect(nightOf(new Date('2026-12-23T03:30:00Z'), '02:00')).toBeNull(); // 22:30
+    expect(nightOf(new Date('2026-12-23T06:59:00Z'), '02:00')).toBeNull(); // 01:59
+    expect(nightOf(new Date('2026-12-23T07:00:00Z'), '02:00')).toBe('2026-12-22'); // 02:00
+    expect(nightOf(new Date('2026-12-23T12:59:00Z'), '02:00')).toBe('2026-12-22'); // 07:59
+    expect(nightOf(new Date('2026-12-23T13:00:00Z'), '02:00')).toBeNull(); // 08:00
+    // An update begun at 22:05 under the old start still counts for the night after a move.
+    expect(nightKey(new Date('2026-12-23T03:05:00Z'))).toBe('2026-12-22');
+    expect(nightKey(new Date('2026-12-23T07:05:00Z'))).toBe('2026-12-22');
   });
 });
 

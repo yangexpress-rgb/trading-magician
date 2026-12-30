@@ -32,6 +32,8 @@ const HelloReply = z.object({
   connectionId: z.string(),
   seenAt: z.string(),
   serverTime: z.string(),
+  /** N949: the owner's job times (an older app sends none); read with readStudioTiming. */
+  timing: z.unknown().optional(),
 });
 export type HelloReply = z.infer<typeof HelloReply>;
 
