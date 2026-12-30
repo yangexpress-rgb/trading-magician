@@ -265,7 +265,8 @@ export async function lackingBars(
   const behind = await behindDaily(sql, requests, known, unread, final);
   for (const r of requests) {
     // 1-minute runs (N945, N946) read the stored minutes as they are.
-    if (r.interval !== '1m' && r.interval !== '5m' && r.interval !== '1h') continue;
+    // N955: 15-, 30-minute and 4-hour bars are built from the stored minutes too.
+    if (!MINUTE_BUILT.has(r.interval)) continue;
     const series: IntradaySeries =
       r.interval === '5m' && options.fiveMinute === 'stored' ? 'bar_5m' : 'bar_1m';
     // The app's Alpaca code asks two days past the end, to be sure of the last session.
@@ -377,7 +378,9 @@ function splitOn(events: readonly EventFactors[], asOf: string) {
 }
 
 /** The bar sizes built from the stored 1-minute bars, in minutes. */
-const BUILT_MINUTES = { '5Min': 5, '30Min': 30 } as const;
+const BUILT_MINUTES = { '5Min': 5, '15Min': 15, '30Min': 30 } as const;
+/** Bar sizes read from the stored minutes (N818, N844, N955); weekly ones come from daily bars. */
+const MINUTE_BUILT: ReadonlySet<string> = new Set(['1m', '5m', '15m', '30m', '1h', '4h']);
 
 /** The store as the slice of Alpaca's API that the app's history and options code calls. */
 export function storeTransport(
@@ -392,7 +395,7 @@ export function storeTransport(
    * token while more may follow. Adjusted like the daily bars (raw × the
    * current factors of each bar's New York day).
    */
-  async function intraday(query: Query, timeframe: '1Min' | '5Min' | '30Min') {
+  async function intraday(query: Query, timeframe: '1Min' | '5Min' | '15Min' | '30Min') {
     const adjustment = String(query.adjustment ?? 'raw') as Adjustment;
     if (!ADJUSTMENTS.has(adjustment)) {
       throw new AlpacaRequestError(422, undefined, `Adjustment ${adjustment} is not served`);
@@ -519,12 +522,17 @@ export function storeTransport(
   }
 
   async function bars(query: Query) {
-    if (query.timeframe === '1Min' || query.timeframe === '5Min' || query.timeframe === '30Min') {
+    if (
+      query.timeframe === '1Min' ||
+      query.timeframe === '5Min' ||
+      query.timeframe === '15Min' ||
+      query.timeframe === '30Min'
+    ) {
       return intraday(query, query.timeframe);
     }
     if (query.timeframe !== '1Day') {
       throw new BarsNotHeldError(
-        "the Mac Studio's market store serves daily, hourly, 5-minute and 1-minute bars only",
+        "the Mac Studio's market store serves daily, 30-, 15-, 5- and 1-minute bars only (larger ones are joined from these)",
       );
     }
     const adjustment = String(query.adjustment ?? 'raw') as Adjustment;

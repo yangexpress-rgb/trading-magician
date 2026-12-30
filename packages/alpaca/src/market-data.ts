@@ -177,14 +177,51 @@ export async function checkAlpacaData(client: AlpacaClient): Promise<AlpacaCheck
  * bar at 9:00 holds the trades from 9:00 to 9:30, before the market opens, so its open, high,
  * low and volume are not the 9:30 to 10:00 session's.
  */
-const TIMEFRAMES: Partial<Record<BarInterval, string>> = {
+const TIMEFRAMES: Record<BarInterval, string> = {
   // 1-minute bars (N945, ADR 0238): for rules that read them, on paper, live and in back tests.
   '1m': '1Min',
   '5m': '5Min',
+  // N955: 15- and 30-minute bars as asked; 4-hour bars joined from 30-minute ones
+  // (9:30-13:00 and 13:00 to the close); weekly bars joined from daily ones.
+  '15m': '15Min',
+  '30m': '30Min',
   '1h': '30Min',
+  '4h': '30Min',
   '1d': '1Day',
+  '1w': '1Day',
 };
-const STEP_MS: Partial<Record<BarInterval, number>> = { '1m': 60_000, '5m': 5 * 60_000 };
+const STEP_MS: Partial<Record<BarInterval, number>> = {
+  '1m': 60_000,
+  '5m': 5 * 60_000,
+  '15m': 15 * 60_000,
+  '30m': 30 * 60_000,
+};
+/** Bar sizes joined here from Alpaca's smaller bars (N847, N955). */
+const JOINED: ReadonlySet<BarInterval> = new Set(['1h', '4h', '1w']);
+/** Bar sizes read from Alpaca's daily bars: one bar a session. */
+const isDaily = (interval: BarInterval) => interval === '1d' || interval === '1w';
+/** N955: a 4-hour bar's cut, minutes after the open (9:30 + 3½ h = 13:00 New York). */
+const FOUR_HOUR_CUT_MS = 210 * 60_000;
+/** The trading sessions of the Monday-to-Friday week a New York date is in (N955). */
+function weekSessions(date: string): { first: string; last: string } | undefined {
+  const d = new Date(`${date}T12:00:00Z`);
+  const monday = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86_400_000);
+  let first: string | undefined;
+  let last: string | undefined;
+  for (let i = 0; i < 5; i++) {
+    const day = new Date(monday.getTime() + i * 86_400_000).toISOString().slice(0, 10);
+    if (!regularSession(day)) continue;
+    first ??= day;
+    last = day;
+  }
+  return first && last ? { first, last } : undefined;
+}
+/** The first day asked of Alpaca: a weekly series starts at its first week's Monday (N955). */
+function fetchFrom(req: BarRequest): string {
+  if (req.interval !== '1w') return req.from;
+  const d = new Date(`${req.from}T12:00:00Z`);
+  return new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86_400_000).toISOString().slice(0, 10);
+}
 const ADJUSTMENTS: Record<PriceAdjustment, string> = {
   none: 'raw',
   split_only: 'split',
@@ -274,7 +311,7 @@ export function createAlpacaHistory(
   ): Promise<Auctions | undefined> => {
     if (!options.openingAuctions) return undefined;
     try {
-      const auctions = await fetchOpeningAuctions(client, symbols, req.from, req.to, call);
+      const auctions = await fetchOpeningAuctions(client, symbols, fetchFrom(req), req.to, call);
       if (req.adjustment === 'none') return { opens: auctions };
       const unadjusted = await fetchRaw({ ...req, adjustment: 'none' }, symbols);
       const out = new Map<string, Map<string, number>>();
@@ -337,7 +374,7 @@ export function createAlpacaHistory(
   };
   return {
     id: 'alpaca-iex',
-    intervals: ['1m', '5m', '1h', '1d'],
+    intervals: ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'],
     getBars,
     /**
      * Up to BATCH_SYMBOLS symbols a request (ADR 0087): a stock group's newest
@@ -423,9 +460,7 @@ interface Auctions {
 /** Why Alpaca can't answer a request, before asking. */
 function requestProblem(req: BarRequest): Error | undefined {
   if (!TIMEFRAMES[req.interval])
-    return new UnsupportedBarRequestError(
-      `Alpaca bars here are daily, hourly, 5-minute or 1-minute, not ${req.interval}`,
-    );
+    return new UnsupportedBarRequestError(`Alpaca bars here are not served at ${req.interval}`);
   if (req.from > req.to)
     return new UnsupportedBarRequestError('The start date is after the end date');
   return undefined;
@@ -435,7 +470,7 @@ function barsQuery(req: BarRequest, symbols: string, pageToken: string | undefin
   return {
     symbols,
     timeframe: TIMEFRAMES[req.interval],
-    start: `${req.from}T00:00:00Z`,
+    start: `${fetchFrom(req)}T00:00:00Z`,
     end: new Date(Date.parse(`${req.to}T00:00:00Z`) + 2 * 86_400_000).toISOString(),
     adjustment: ADJUSTMENTS[req.adjustment],
     feed: ALPACA_DATA_FEED,
@@ -448,7 +483,7 @@ function barsQuery(req: BarRequest, symbols: string, pageToken: string | undefin
 /** The New York trading date an Alpaca bar belongs to. */
 function barDate(req: BarRequest, t: string): string {
   const start = Date.parse(t);
-  return nyDate(new Date(req.interval === '1d' ? start + 12 * HOUR : start));
+  return nyDate(new Date(isDaily(req.interval) ? start + 12 * HOUR : start));
 }
 
 /**
@@ -473,23 +508,43 @@ function toSeries(
   if (req.interval === '1h') {
     warnings.push('Hourly bars follow clock hours; the first one each day covers 9:30–10:00');
   }
+  if (req.interval === '4h') {
+    warnings.push('4-hour bars cover 9:30–13:00 and 13:00 to the close; a half day has one');
+  }
+  if (req.interval === '1w') {
+    warnings.push("Weekly bars join each week's sessions and count once its last session closes");
+  }
   if (req.session === 'extended') {
     warnings.push('Alpaca bars here cover the regular session only');
   }
   const bars: Bar[] = [];
   for (const b of raw) {
     const start = Date.parse(b.t);
-    const date = nyDate(new Date(req.interval === '1d' ? start + 12 * HOUR : start));
-    if (date < req.from || date > req.to) continue;
+    const date = nyDate(new Date(isDaily(req.interval) ? start + 12 * HOUR : start));
     const session = regularSession(date);
     if (!session) continue;
     const open = Date.parse(session.open);
     const close = Date.parse(session.close);
     let from: number;
     let to: number;
-    if (req.interval === '1d') {
+    if (req.interval === '1w') {
+      // N955: Monday to Friday; the bar ends at the week's last close, whatever the run reads.
+      const week = weekSessions(date);
+      const first = week && regularSession(week.first);
+      const last = week && regularSession(week.last);
+      if (!week || !first || !last || week.last < req.from || week.last > req.to) continue;
+      from = Date.parse(first.open);
+      to = Date.parse(last.close);
+    } else if (date < req.from || date > req.to) {
+      continue;
+    } else if (req.interval === '1d') {
       from = open;
       to = close;
+    } else if (req.interval === '4h') {
+      if (start < open || start >= close) continue;
+      const cut = open + FOUR_HOUR_CUT_MS;
+      from = start < cut ? open : cut;
+      to = start < cut ? Math.min(cut, close) : close;
     } else {
       // A bar that starts before the open holds trades from before it: never the session's.
       if (start < open || start >= close) continue;
@@ -500,23 +555,25 @@ function toSeries(
       to = Math.min(bucket + step, close);
     }
     if (to > cutoff) continue;
-    const last = bars.at(-1);
-    if (req.interval === '1h' && last && Date.parse(last.start) === from) {
-      last.high = Decimal.max(last.high, b.h);
-      last.low = Decimal.min(last.low, b.l);
-      last.close = new Decimal(b.c);
-      last.volume = last.volume.plus(b.v);
-      continue;
-    }
     let o = b.o;
     let h = b.h;
     let l = b.l;
-    const official = from === open ? auction?.opens?.get(date) : undefined;
+    // Each session's first bar opens at the auction (N663), before bars are joined (N955).
+    const official =
+      isDaily(req.interval) || start === open ? auction?.opens?.get(date) : undefined;
     if (official !== undefined) {
       o = official;
       h = Math.max(h, o);
       l = Math.min(l, o);
       replaced.push([date, o]);
+    }
+    const last = bars.at(-1);
+    if (JOINED.has(req.interval) && last && Date.parse(last.start) === from) {
+      last.high = Decimal.max(last.high, h);
+      last.low = Decimal.min(last.low, l);
+      last.close = new Decimal(b.c);
+      last.volume = last.volume.plus(b.v);
+      continue;
     }
     bars.push({
       start: new Date(from).toISOString(),

@@ -276,11 +276,12 @@ describe('Alpaca bars for many symbols (ADR 0087)', () => {
     const two = await history.getBars(req('ZTSTB'));
     const before = fake.requests.length;
     const many = await history.getBarsMany!([req('ZTSTA'), req('ZTSTB'), req('ZTSTA', '15m')]);
-    expect(fake.requests.length - before).toBe(1);
-    expect(fake.requests.at(-1)?.url).toContain('symbols=ZTSTA%2CZTSTB');
+    // One request for the two daily series, one for the 15-minute one (N955).
+    expect(fake.requests.length - before).toBe(2);
+    expect(fake.requests.at(-2)?.url).toContain('symbols=ZTSTA%2CZTSTB');
     expect(many[0]).toEqual(one);
     expect(many[1]).toEqual(two);
-    expect(many[2]).toBeInstanceOf(Error);
+    expect(many[2]).toEqual(await history.getBars(req('ZTSTA', '15m')));
     expect(one.bars.length).toBe(5);
   });
 
@@ -335,5 +336,144 @@ describe('Alpaca quotes for many symbols (ADR 0087)', () => {
     expect(many.get('i-a')?.last.toString()).toBe(one?.last.toString());
     expect(many.get('i-b')?.symbol).toBe('ZTSTB');
     expect(many.has('i-x')).toBe(false);
+  });
+});
+
+describe('Alpaca 15-, 30-minute, 4-hour and weekly bars (N955)', () => {
+  type Size = '5m' | '15m' | '30m' | '1h' | '4h' | '1d' | '1w';
+  const req = (interval: Size, from = '2026-09-28', to = '2026-10-02') => ({
+    instrumentId: 'ZTSTA',
+    symbol: 'ZTSTA',
+    assetClass: 'stock',
+    interval,
+    from,
+    to,
+    adjustment: 'split_and_dividend' as const,
+    session: 'regular' as const,
+  });
+  const history = () => {
+    const now = { t: new Date('2026-12-30T00:00:00Z') };
+    const { client } = setup(now);
+    return createAlpacaHistory(client, { now: () => now.t });
+  };
+  const minutes = (b: { start: string; end: string }) =>
+    (Date.parse(b.end) - Date.parse(b.start)) / 60_000;
+  const nyTime = (iso: string) =>
+    new Date(iso).toLocaleTimeString('en-US', {
+      timeZone: 'America/New_York',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  /** Every bar of `big` joins the bars of `small` that fall inside it. */
+  const joins = (
+    big: Awaited<ReturnType<ReturnType<typeof history>['getBars']>>['bars'],
+    small: Awaited<ReturnType<ReturnType<typeof history>['getBars']>>['bars'],
+  ) => {
+    let used = 0;
+    for (const b of big) {
+      const inside = small.filter((s) => s.start >= b.start && s.end <= b.end);
+      expect(inside.length).toBeGreaterThan(0);
+      used += inside.length;
+      expect(b.open.toString()).toBe(inside[0]!.open.toString());
+      expect(b.close.toString()).toBe(inside.at(-1)!.close.toString());
+      expect(b.high.toString()).toBe(
+        inside.reduce((m, s) => (s.high.gt(m) ? s.high : m), inside[0]!.high).toString(),
+      );
+      expect(b.low.toString()).toBe(
+        inside.reduce((m, s) => (s.low.lt(m) ? s.low : m), inside[0]!.low).toString(),
+      );
+      expect(b.volume.toString()).toBe(
+        inside
+          .reduce((v, s) => v.plus(s.volume), inside[0]!.volume.minus(inside[0]!.volume))
+          .toString(),
+      );
+    }
+    expect(used).toBe(small.length);
+  };
+
+  it('serves every bar size a rule may pick', () => {
+    expect(history().intervals).toEqual(['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w']);
+  });
+
+  it('15-minute bars join three 5-minute bars, from 9:30', async () => {
+    const h = history();
+    const fifteen = (await h.getBars(req('15m'))).bars;
+    const five = (await h.getBars(req('5m'))).bars;
+    expect(fifteen.length).toBe(26 * 5);
+    expect(fifteen.every((b) => minutes(b) === 15)).toBe(true);
+    expect(nyTime(fifteen[0]!.start)).toBe('09:30');
+    joins(fifteen, five);
+  });
+
+  it('30-minute bars run 9:30, 10:00 … 15:30', async () => {
+    const thirty = (await history().getBars(req('30m'))).bars;
+    expect(thirty.length).toBe(13 * 5);
+    expect(thirty.every((b) => minutes(b) === 30)).toBe(true);
+    expect(thirty.slice(0, 13).map((b) => nyTime(b.start))).toEqual([
+      '09:30',
+      '10:00',
+      '10:30',
+      '11:00',
+      '11:30',
+      '12:00',
+      '12:30',
+      '13:00',
+      '13:30',
+      '14:00',
+      '14:30',
+      '15:00',
+      '15:30',
+    ]);
+  });
+
+  it('4-hour bars cut at 13:00 and join the 30-minute bars', async () => {
+    const h = history();
+    const four = await h.getBars(req('4h'));
+    expect(four.bars.length).toBe(10);
+    expect(four.bars.slice(0, 2).map((b) => `${nyTime(b.start)}-${nyTime(b.end)}`)).toEqual([
+      '09:30-13:00',
+      '13:00-16:00',
+    ]);
+    expect(four.warnings.some((w) => w.startsWith('4-hour bars cover 9:30–13:00'))).toBe(true);
+    joins(four.bars, (await h.getBars(req('30m'))).bars);
+  });
+
+  it('a half day has one 4-hour bar, 9:30 to 13:00', async () => {
+    const four = (await history().getBars(req('4h', '2026-11-27', '2026-11-27'))).bars;
+    expect(four.map((b) => `${nyTime(b.start)}-${nyTime(b.end)}`)).toEqual(['09:30-13:00']);
+  });
+
+  it('a weekly bar joins Monday to Friday and ends at the last close', async () => {
+    const h = history();
+    const week = await h.getBars(req('1w'));
+    const days = (await h.getBars(req('1d'))).bars;
+    expect(week.bars).toHaveLength(1);
+    expect(week.bars[0]!.start).toBe(days[0]!.start);
+    expect(week.bars[0]!.end).toBe(days.at(-1)!.end);
+    joins(week.bars, days);
+  });
+
+  it('a week not over by the last day is never read, and one begun before the first is whole', async () => {
+    const h = history();
+    expect((await h.getBars(req('1w', '2026-09-28', '2026-10-01'))).bars).toHaveLength(0);
+    const two = (await h.getBars(req('1w', '2026-09-30', '2026-10-09'))).bars;
+    const days = (await h.getBars(req('1d', '2026-09-28', '2026-10-09'))).bars;
+    expect(two).toHaveLength(2);
+    joins(two, days);
+  });
+
+  it('a week cut short by a holiday ends at its last session (Good Friday 2026)', async () => {
+    const week = (await history().getBars(req('1w', '2026-03-30', '2026-04-03'))).bars;
+    expect(week).toHaveLength(1);
+    expect(nyTime(week[0]!.end)).toBe('16:00');
+    expect(new Date(week[0]!.end).toISOString().slice(0, 10)).toBe('2026-04-02');
+  });
+
+  it('a weekly bar is not read before its week has closed', async () => {
+    const now = { t: new Date('2026-10-01T18:00:00Z') };
+    const { client } = setup(now);
+    const h = createAlpacaHistory(client, { now: () => now.t });
+    expect((await h.getBars(req('1w', '2026-09-21', '2026-10-02'))).bars).toHaveLength(1);
   });
 });
