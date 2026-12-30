@@ -15,6 +15,25 @@ function clock(until: number, controller: AbortController) {
 }
 
 describe('runJobs', () => {
+  it('waits what nextMs says after a pass that went through (N949)', async () => {
+    const controller = new AbortController();
+    const c = clock(30 * 60_000, controller);
+    const at: number[] = [];
+    const jobs: Job[] = [
+      {
+        name: 'lab',
+        everyMs: 10 * 60_000,
+        run: async () => {
+          at.push(c.now());
+          return { owed: at.length < 3 };
+        },
+        nextMs: (d) => (d?.owed ? 1_000 : undefined),
+      },
+    ];
+    await runJobs(jobs, controller.signal, { now: c.now, sleep: c.sleep, tickMs: 60_000 });
+    expect(at).toEqual([0, 1_000, 2_000, 2_000 + 10 * 60_000, 2_000 + 20 * 60_000]);
+  });
+
   it('runs each job at start and then on its interval', async () => {
     const controller = new AbortController();
     const c = clock(60 * 60_000, controller);

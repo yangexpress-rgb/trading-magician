@@ -69,9 +69,10 @@ describe('Studio timing (N949)', () => {
     const late = storeNightDue(now, t({ eveningAt: '01:00', nightAt: '02:00' }));
     expect(late.day).toBe('2026-12-30');
     expect(late.through).toBe('2026-12-29');
-    expect(late.from).toBe('2026-12-30T07:00:00.000Z');
+    // Any update finished from 8 PM the evening before counts, whatever the start.
+    expect(late.from).toBe('2026-12-30T01:00:00.000Z');
     const usual = storeNightDue(now);
-    expect(usual.from).toBe('2026-12-30T03:00:00.000Z');
+    expect(usual.from).toBe('2026-12-30T01:00:00.000Z');
     expect(
       whenText({ kind: 'nightly' }, now, t({ eveningAt: '01:00', nightAt: '02:00' })),
     ).toContain('2:00 AM');
@@ -80,6 +81,17 @@ describe('Studio timing (N949)', () => {
     expect(
       nextDue({ kind: 'nightly' }, eleven, null, t({ eveningAt: '01:00', nightAt: '02:00' })),
     ).toBe(Date.parse('2026-12-30T07:00:00Z'));
+  });
+
+  it('counts an update run before the start moved to 2 AM (the Dec 30 false alarm)', () => {
+    // Dec 30 2026, 6:00:34 AM: the night's update ran 22:21 to 23:20 on Dec 29, then the 5:32 AM
+    // restart set the night to 2:00 AM.
+    const now = new Date('2026-12-30T11:00:34Z');
+    const night = storeNightDue(now, t({ eveningAt: '01:00', nightAt: '02:00' }));
+    expect(night.through).toBe('2026-12-29');
+    expect(Date.parse('2026-12-30T04:20:00Z')).toBeGreaterThan(Date.parse(night.from));
+    // An update finished in the afternoon before is still an older one.
+    expect(Date.parse('2026-12-29T22:00:00Z')).toBeLessThan(Date.parse(night.from));
   });
 
   it('reads New York’s clock across the March change', () => {

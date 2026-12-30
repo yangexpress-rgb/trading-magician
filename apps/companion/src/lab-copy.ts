@@ -1,6 +1,13 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { LAB_LIBRARY_VERSION, samePrice, TOLERANCES, type LabCheckResult } from '@tm/domain';
+import {
+  inNightWindow,
+  LAB_LIBRARY_VERSION,
+  nyClockOf,
+  samePrice,
+  TOLERANCES,
+  type LabCheckResult,
+} from '@tm/domain';
 import type postgres from 'postgres';
 import type { OpenBarStore } from './backtest-store';
 import { claimBlocked } from './backtest-windows';
@@ -139,10 +146,39 @@ export interface LabCopyJob {
   settings: () => Promise<LabCopySettings>;
   /** Lays out the newest night update after this store version (0: whatever is newest). */
   layOut: (after: number) => Promise<LaidOut | NothingNew>;
+  /**
+   * Set by the lab job while the night's copy is still awaited (N949): the store is then asked
+   * every minute instead of every half hour.
+   */
+  hurry?: { on: boolean };
 }
 
 /** The store is asked for a new night update at most this often. */
-const ASK_EVERY_MS = 30 * 60_000;
+export const ASK_EVERY_MS = 30 * 60_000;
+/** ... and this often while the night's copy is awaited (N949). */
+export const ASK_AT_NIGHT_MS = 60_000;
+/** The night's work ends by 08:00 New York (the store's own window). */
+const NIGHT_END = '08:00';
+
+/** When the last copy (not undone) was applied; null before any. */
+export async function lastCopyAt(sql: postgres.Sql): Promise<Date | null> {
+  const [row] = await sql<{ at: Date | null }[]>`
+    select max(applied_at) as at from lab.bar_copy where undone_at is null`;
+  return row?.at ?? null;
+}
+
+/**
+ * Whether the night's copy is still awaited (N949): inside the night (the owner's start until
+ * 08:00 New York) with no copy applied since this night began.
+ */
+export function awaitingNightCopy(now: Date, lastAt: Date | null, nightAt: string): boolean {
+  if (!inNightWindow(nyClockOf(now), nightAt, NIGHT_END)) return false;
+  if (!lastAt) return true;
+  const sameNight =
+    now.getTime() - lastAt.getTime() < 12 * 3_600_000 &&
+    inNightWindow(nyClockOf(lastAt), nightAt, NIGHT_END);
+  return !sameNight;
+}
 
 /**
  * Lays the store's bars out with `python -m lab.bars.copy_in`. The store's own module, where the
@@ -152,12 +188,18 @@ export function storeLayOut(options: {
   openStore?: OpenBarStore | undefined;
   run: (args: string[]) => Promise<RunResult>;
   now?: () => number;
+  /** How long to leave the store before asking again (N949: a minute while the night's copy is awaited). */
+  askEveryMs?: () => number;
 }): LabCopyJob['layOut'] {
   const now = options.now ?? Date.now;
+  const every = options.askEveryMs ?? (() => ASK_EVERY_MS);
   let asked: { at: number; after: number } | null = null;
   return async (after) => {
-    if (asked && asked.after === after && now() - asked.at < ASK_EVERY_MS)
-      return { nothing: 'asked less than half an hour ago' };
+    const wait = every();
+    if (asked && asked.after === after && now() - asked.at < wait)
+      return {
+        nothing: wait >= ASK_EVERY_MS ? 'asked less than half an hour ago' : 'asked a moment ago',
+      };
     asked = { at: now(), after };
     const open = await options.openStore?.();
     try {

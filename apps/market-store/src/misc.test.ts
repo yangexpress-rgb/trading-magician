@@ -8,7 +8,15 @@ import { cloudSyncedReason } from './export';
 import { computeFactors } from './factors';
 import { KEY_ID_SERVICE, readAlpacaKey, SECRET_SERVICE } from './keychain';
 import { LAB_TICKERS, buildUniverse } from './universe';
-import { countsForNight, lastFinalDay, nightKey, nightOf, nyHHMM } from './run';
+import {
+  countsForNight,
+  lastFinalDay,
+  markNightSettled,
+  nightKey,
+  nightOf,
+  nyHHMM,
+  settledNight,
+} from './run';
 import { insertParts } from './util';
 import Decimal from 'decimal.js';
 
@@ -287,5 +295,19 @@ describe('insertParts (N872)', () => {
     // 1, 2, 4 ... 1,024, and the full 2,000.
     expect(sizes.size).toBe(12);
     expect(Math.max(...sizes)).toBe(2_000);
+  });
+});
+
+describe('settled night file (N949)', () => {
+  it('reads back the night written, and null without a file', async () => {
+    const { mkdtemp } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = join(await mkdtemp(join(tmpdir(), 'night-')), 'logs');
+    expect(await settledNight(dir)).toBeNull();
+    await markNightSettled(dir, '2026-12-30');
+    expect(await settledNight(dir)).toBe('2026-12-30');
+    await markNightSettled(dir, '2026-12-31');
+    expect(await settledNight(dir)).toBe('2026-12-31');
   });
 });

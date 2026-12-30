@@ -44,7 +44,7 @@ export function logExit(
   const started = now();
   let idle = false;
   let signal: string | null = null;
-  // The tick runs every 30 minutes and says itself when it starts the update.
+  // The tick runs every 5 minutes and says itself when it starts the update.
   if (command !== 'nightly') log(`Command ${command} started (process ${proc.pid}).`);
   for (const s of SIGNALS) {
     proc.on(s, () => {

@@ -12,6 +12,8 @@ export interface Job {
   everyMs: number;
   /** Returns a short detail for the log and status. */
   run: () => Promise<Record<string, unknown> | undefined>;
+  /** After a pass that went through: wait this long instead of `everyMs` (N949); undefined: `everyMs`. */
+  nextMs?: (detail: Record<string, unknown> | undefined) => number | undefined;
 }
 
 export interface SchedulerHooks {
@@ -63,7 +65,7 @@ export async function runJobs(
       try {
         hooks.onStart?.(job.name);
         const detail = await job.run();
-        due.set(job.name, now() + job.everyMs);
+        due.set(job.name, now() + (job.nextMs?.(detail) ?? job.everyMs));
         await hooks.onResult?.(job.name, detail ? { ok: true, detail } : { ok: true });
         log(`${job.name}: ok${detail ? ` ${JSON.stringify(detail)}` : ''}`);
       } catch (error) {

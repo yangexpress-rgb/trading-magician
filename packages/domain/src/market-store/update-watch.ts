@@ -1,10 +1,5 @@
 import { addDays, isTradingDay, NYSE_ZONE, nyDate } from '../market/calendar';
-import {
-  nightMinute,
-  STUDIO_TIMING_DEFAULTS,
-  storeUpdateDueAt,
-  type StudioTiming,
-} from '../setup/timing';
+import { STUDIO_TIMING_DEFAULTS, storeUpdateDueAt, type StudioTiming } from '../setup/timing';
 import { zonedWallTimeToIso } from '../time';
 
 /**
@@ -14,6 +9,8 @@ import { zonedWallTimeToIso } from '../time';
  */
 export const STORE_NIGHT_FROM = '22:00';
 export const STORE_UPDATE_DUE = '06:00';
+/** The earliest an update can begin and still be the night's (N949): after-hours ends at 8 PM. */
+export const STORE_NIGHT_WIDEST_FROM = '20:00';
 
 export interface StoreNight {
   /** The trading day whose 6 AM last passed. */
@@ -48,11 +45,13 @@ export function storeNightDue(
     isTradingDay(today) && now.getTime() >= Date.parse(instant(today, due))
       ? today
       : tradingDayBefore(today);
-  // Before noon on the clock is after midnight of the night, so on the morning of `day` itself.
-  const afterMidnight = nightMinute(timing.nightAt) >= nightMinute('00:00');
+  // Any update finished from 8 PM the evening before is this night's, whatever the start set (the
+  // store counts a night's updates the same way, run.ts countsForNight). Not the start itself: an
+  // update run before the owner moved the start to 2:00 AM is still this night's (Dec 30 2026,
+  // a false store_update_late after the 22:21 update and the 5:32 AM move).
   return {
     day,
-    from: instant(afterMidnight ? day : addDays(day, -1), timing.nightAt),
+    from: instant(addDays(day, -1), STORE_NIGHT_WIDEST_FROM),
     through: tradingDayBefore(day),
   };
 }
