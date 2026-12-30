@@ -4,7 +4,13 @@ import type { IndexMirrorPage, IndexMirrorSource, MirrorIndexHistory } from '../
 import { closeVersion, connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { runDrill } from '../src/drill';
 import { createIndexStoreHistory, indicesBehind, withIndexHistory } from '../src/index-history';
-import { mirrorIndices, nightlyDue, nightlyIndicesDue, type RunContext } from '../src/run';
+import {
+  indexCopyWait,
+  mirrorIndices,
+  nightlyDue,
+  nightlyIndicesDue,
+  type RunContext,
+} from '../src/run';
 
 /**
  * The indices' histories copied from Railway (N834) on a real Postgres
@@ -244,6 +250,26 @@ describe.skipIf(!server)('index histories in the store (N834)', () => {
     const later = await nightlyDue(sql, new Date(ended.getTime() + 30 * 60_000));
     expect(later).toEqual({ due: true, why: 'retry 2' });
     await sql`UPDATE store.store_version SET status = 'stopped' WHERE version = ${v!.version}`;
+  });
+
+  it('copies the index histories again only 30 minutes after the last copy of the night', async () => {
+    const night = new Date(Date.now());
+    night.setUTCHours(3, 30, 0, 0); // 22:30 or 23:30 New York
+    if (night.getTime() > Date.now()) night.setUTCDate(night.getUTCDate() - 1);
+    if (Date.now() - night.getTime() > 19 * 3600_000) return; // only inside the 20-hour lookback
+    await sql`UPDATE store.store_version SET status = 'stopped'
+      WHERE kind = 'update' AND detail->>'dataset' = 'index_history'`;
+    expect(await indexCopyWait(sql, night)).toBe(0); // the first copy goes at once
+    const [v] = await sql<{ version: string }[]>`
+      INSERT INTO store.store_version (kind, detail)
+      VALUES ('update', '{"dataset":"index_history"}') RETURNING version`;
+    const ended = new Date(night.getTime() + 5 * 60_000);
+    await sql`UPDATE store.store_version SET started_at = ${night}, finished_at = ${ended},
+      status = 'failed' WHERE version = ${v!.version}`;
+    expect(await indexCopyWait(sql, new Date(ended.getTime() + 10 * 60_000))).toBe(20);
+    expect(await indexCopyWait(sql, new Date(ended.getTime() + 30 * 60_000))).toBe(0);
+    await sql`UPDATE store.store_version SET status = 'done' WHERE version = ${v!.version}`;
+    expect(await indexCopyWait(sql, new Date(ended.getTime() + 29 * 60_000))).toBe(1);
   });
 
   it('lets one owner’s data be deleted alone', async () => {

@@ -1126,8 +1126,12 @@ export async function mirrorIndices(ctx: RunContext) {
  * The indices to copy again tonight: the update is done, but an index's day had
  * not been published when it ran (FRED's Nasdaq-100 close comes near midnight).
  */
-export async function nightlyIndicesDue(sql: Sql, now: Date): Promise<string[]> {
-  const night = nightOf(now);
+export async function nightlyIndicesDue(
+  sql: Sql,
+  now: Date,
+  from: string = NIGHT_FROM,
+): Promise<string[]> {
+  const night = nightOf(now, from);
   if (!night || !(await tonightsUpdates(sql, night)).some((r) => r.status === 'done')) return [];
   return indicesBehind(sql, lastFinalDay(now));
 }
@@ -1176,6 +1180,30 @@ export function countsForNight(startedAt: Date, night: string): boolean {
   return (
     inNightWindow(nyHHMM(startedAt), NIGHT_WIDEST_FROM, NIGHT_TO) && nightKey(startedAt) === night
   );
+}
+
+/**
+ * Minutes still to wait before copying the index histories again this night: the last copy
+ * (done or failed) ended less than NIGHT_RETRY_WAIT_MIN ago. 0 when none has run tonight, so the
+ * first copy after the update goes at once. The tick comes every 5 minutes, and each copy asks
+ * the app for the files and opens a store version.
+ */
+export async function indexCopyWait(
+  sql: Sql,
+  now: Date,
+  from: string = NIGHT_FROM,
+): Promise<number> {
+  const night = nightOf(now, from);
+  if (!night) return 0;
+  const rows = await sql<{ started_at: Date; finished_at: Date | null }[]>`
+    SELECT started_at, finished_at FROM store.store_version
+    WHERE kind = 'update' AND detail->>'dataset' = 'index_history'
+      AND status IN ('done', 'failed') AND started_at > now() - interval '20 hours'`;
+  const tonight = rows.filter((r) => countsForNight(r.started_at, night));
+  if (!tonight.length) return 0;
+  const lastEnd = Math.max(...tonight.map((r) => (r.finished_at ?? r.started_at).getTime()));
+  const left = NIGHT_RETRY_WAIT_MIN - (now.getTime() - lastEnd) / 60_000;
+  return left > 0 ? Math.ceil(left) : 0;
 }
 
 /** Whole updates started this night; a pull of one mirrored dataset is not one. */

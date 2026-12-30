@@ -72,6 +72,7 @@ import {
   everyStockStops,
   mirrorChains,
   mirrorIndices,
+  indexCopyWait,
   lastFinalDay,
   markNightSettled,
   nightlyDue,
@@ -1005,7 +1006,16 @@ async function main(argv: string[]): Promise<number> {
       try {
         const due = await nightlyDue(sql, new Date(), nightFrom);
         if (!due.due) {
-          const behind = await nightlyIndicesDue(sql, new Date());
+          const behind = await nightlyIndicesDue(sql, new Date(), nightFrom);
+          const wait = behind.length ? await indexCopyWait(sql, new Date(), nightFrom) : 0;
+          if (wait) {
+            // Not settled: the copy runs again once the wait is over.
+            e.log(
+              `Nightly tick: index histories behind (${behind.join(', ')}), next copy in ${wait} min.`,
+            );
+            exitLog?.idle();
+            return 0;
+          }
           if (behind.length) {
             e.log(`Nightly tick: copying the index histories again (${behind.join(', ')} behind).`);
             const r = await mirrorIndices(await runContext(e, sql, true));
