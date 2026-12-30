@@ -283,7 +283,7 @@ export const LAB_ENGINE_KNOWS = {
 const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, ''));
 const UNIVERSE_WORDS: Record<LabObjective['universe'], string> = { sp500: 'S&P 500' };
 
-/** What a run's holding is counted in: sessions on daily bars, the run's own bars intraday (N949). */
+/** What a run's holding is counted in: sessions on daily bars, the run's own bars intraday (N950). */
 const HOLD_UNIT: Record<LabPeriod, string> = {
   day: 'sessions',
   '1h': 'hourly bars',
@@ -291,7 +291,7 @@ const HOLD_UNIT: Record<LabPeriod, string> = {
   '1m': '1-minute bars',
 };
 
-/** The bar an order fills at the open of, after a signal (N949). */
+/** The bar an order fills at the open of, after a signal (N950). */
 const FILL_BAR: Record<LabPeriod, string> = {
   day: "the next session's open",
   '1h': "the next hourly bar's open",
@@ -311,7 +311,7 @@ export function labObjectiveLine(o: Pick<LabObjective, 'universe' | 'win' | 'per
   return `${u} stocks' return over the next ${w.sessions} ${unit}`;
 }
 
-/** The cost and fill assumptions, in words; intraday runs fill at the next bar's open (N949). */
+/** The cost and fill assumptions, in words; intraday runs fill at the next bar's open (N950). */
 export function labCostsLine(o: Pick<LabObjective, 'costs' | 'period'>): string {
   const period = labObjectivePeriod(o);
   const overnight =
