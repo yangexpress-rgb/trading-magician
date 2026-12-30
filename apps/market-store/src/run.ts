@@ -1139,6 +1139,8 @@ export async function nightlyIndicesDue(sql: Sql, now: Date): Promise<string[]> 
  */
 export const NIGHT_FROM = '22:00';
 export const NIGHT_TO = '08:00';
+/** The earliest start the owner may set is 21:05; an update begun after 20:00 belongs to the night. */
+export const NIGHT_WIDEST_FROM = '20:00';
 /** Failed tries a night before the LaunchAgent stops trying until the next. */
 export const NIGHT_TRIES = 3;
 
@@ -1167,14 +1169,24 @@ export async function nightStartOf(companionFolder: string): Promise<string> {
   }
 }
 
+/** Whether an update begun at `startedAt` is the night of `night`'s (pure; N949). */
+export function countsForNight(startedAt: Date, night: string): boolean {
+  return (
+    inNightWindow(nyHHMM(startedAt), NIGHT_WIDEST_FROM, NIGHT_TO) && nightKey(startedAt) === night
+  );
+}
+
 /** Whole updates started this night; a pull of one mirrored dataset is not one. */
 async function tonightsUpdates(sql: Sql, night: string) {
   const rows = await sql<{ status: string; started_at: Date }[]>`
     SELECT status, started_at FROM store.store_version
     WHERE kind = 'update' AND detail->>'dataset' IS NULL
       AND started_at > now() - interval '20 hours'`;
-  // Filed by the evening a night began, whenever in it the update started (N949).
-  return rows.filter((r) => nightKey(r.started_at) === night);
+  // Only updates begun inside the widest night count (20:00 to 08:00, whatever the owner's start):
+  // one run by hand in the afternoon reads only through the day before and must not stand in for
+  // the night's. Filed by the evening the night began, so a 22:05 update still counts after the
+  // start moves to 2:00 AM (N949).
+  return rows.filter((r) => countsForNight(r.started_at, night));
 }
 
 /**

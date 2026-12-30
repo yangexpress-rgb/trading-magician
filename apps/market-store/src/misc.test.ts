@@ -8,7 +8,7 @@ import { cloudSyncedReason } from './export';
 import { computeFactors } from './factors';
 import { KEY_ID_SERVICE, readAlpacaKey, SECRET_SERVICE } from './keychain';
 import { LAB_TICKERS, buildUniverse } from './universe';
-import { lastFinalDay, nightKey, nightOf, nyHHMM } from './run';
+import { countsForNight, lastFinalDay, nightKey, nightOf, nyHHMM } from './run';
 import { insertParts } from './util';
 import Decimal from 'decimal.js';
 
@@ -171,6 +171,12 @@ describe('the nightly tick', () => {
     // An update begun at 22:05 under the old start still counts for the night after a move.
     expect(nightKey(new Date('2026-12-23T03:05:00Z'))).toBe('2026-12-22');
     expect(nightKey(new Date('2026-12-23T07:05:00Z'))).toBe('2026-12-22');
+    expect(countsForNight(new Date('2026-12-23T03:05:00Z'), '2026-12-22')).toBe(true); // 22:05
+    expect(countsForNight(new Date('2026-12-23T07:05:00Z'), '2026-12-22')).toBe(true); // 02:05
+    // An update run by hand at 13:00 or 17:00 is not the night's (it reads through the day before).
+    expect(countsForNight(new Date('2026-12-22T18:00:00Z'), '2026-12-22')).toBe(false); // 13:00
+    expect(countsForNight(new Date('2026-12-22T22:00:00Z'), '2026-12-22')).toBe(false); // 17:00
+    expect(countsForNight(new Date('2026-12-23T01:00:00Z'), '2026-12-22')).toBe(true); // 20:00
   });
 });
 
