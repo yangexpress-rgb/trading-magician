@@ -656,7 +656,7 @@ was DPS), so Alpaca can be asked for it.
 
 **Which member list the app gives (N882).** The store asks the app for `membership?list=corrected`. Without
 a name the app answers with the list from before N880, which the Local Companion's Pattern Lab and index
-outlook keep, with their bars by ticker, until the owner adopts the corrected ones.
+outlook keep. Their bars have carried the corrections since 2026-12-30 (N953).
 
 **A move only the oldest days are under (N880).** Factors are read off Alpaca's adjusted bars. A stock
 with no listed event whose first weeks alone are under a move (Under Armour's class C shares, 66 of
