@@ -400,7 +400,7 @@ export interface LabRunView {
 export function labRunStateLine(r: LabRunView): string {
   switch (r.status) {
     case 'requested':
-      return 'Waiting for the ML host to pick it up (it checks every 5 minutes while awake).';
+      return 'Waiting for the ML host to pick it up (it checks every 2 minutes while awake).';
     case 'received':
       return r.message
         ? `The ML host has it. ${r.message}`

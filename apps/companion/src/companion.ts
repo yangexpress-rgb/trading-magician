@@ -60,8 +60,8 @@ export const FACTORS_EVERY_MS = 10 * 60_000;
 export const MINING_EVERY_MS = 5 * 60_000;
 /** Pattern Lab's data lake and features (N741): new bars are looked for every ten minutes. */
 export const LAB_EVERY_MS = 10 * 60_000;
-/** Pattern Lab discovery runs (N744): the ML host asks for queued runs every five minutes. */
-export const LAB_RUNS_EVERY_MS = 5 * 60_000;
+/** Pattern Lab discovery runs (N744): the ML host asks for queued runs every two minutes (N954). */
+export const LAB_RUNS_EVERY_MS = 2 * 60_000;
 
 export const platformName = () => `${platform()}-${arch()}`;
 
