@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CompanionClient } from '../src/api';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA, rankMembers } from '../src/lab';
-import { INTRADAY_REFRESH_SCHEMA, intradayRefreshing } from '../src/lab-intraday-refresh';
+import { INTRADAY_REFRESH_SCHEMA, intradayRefreshing, saveOwed } from '../src/lab-intraday-refresh';
 import { LabRunWaits } from '../src/lab-ready';
 import { LabRuns, labRunSlots, noEngine, type LabRunExecutor } from '../src/lab-runs';
 import { startLocalStore, type LocalStore } from '../src/store';
@@ -245,6 +245,23 @@ describe.skipIf(isRoot)('Pattern Lab runs on the host (N744)', () => {
     release?.();
     await runs.settle();
     expect(runs.busyOn('1m')).toBe(false);
+  });
+
+  it('keeps the stocks a refresh owes on a connection shared with drizzle (N952)', async () => {
+    // beforeAll handed this connection to drizzle, as the companion does (features.ts).
+    for (const ddl of INTRADAY_REFRESH_SCHEMA) await store.sql.unsafe(ddl);
+    await saveOwed(
+      store.sql,
+      { period: '5m' },
+      new Map([
+        [ids(1), '2026-01-02'],
+        [ids(2), null],
+      ]),
+    );
+    const [row] = await store.sql<{ owed: Record<string, string | null>; kind: string }[]>`
+      select owed, jsonb_typeof(owed) as kind from lab.intraday_refresh where period = '5m'`;
+    expect(row?.kind).toBe('object');
+    expect(row?.owed).toEqual({ [ids(1)]: '2026-01-02', [ids(2)]: null });
   });
 
   it('works out its slots from the computer, or takes the number set (N906)', () => {
