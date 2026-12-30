@@ -283,20 +283,40 @@ export const LAB_ENGINE_KNOWS = {
 const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, ''));
 const UNIVERSE_WORDS: Record<LabObjective['universe'], string> = { sp500: 'S&P 500' };
 
-/** "S&P 500 stocks that gain 6% before they lose 4%, within 10 sessions". */
-export function labObjectiveLine(o: Pick<LabObjective, 'universe' | 'win'>): string {
+/** What a run's holding is counted in: sessions on daily bars, the run's own bars intraday (N948). */
+const HOLD_UNIT: Record<LabPeriod, string> = {
+  day: 'sessions',
+  '1h': 'hourly bars',
+  '5m': '5-minute bars',
+  '1m': '1-minute bars',
+};
+
+/** The bar an order fills at the open of, after a signal (N948). */
+const FILL_BAR: Record<LabPeriod, string> = {
+  day: "the next session's open",
+  '1h': "the next hourly bar's open",
+  '5m': "the next 5-minute bar's open",
+  '1m': "the next 1-minute bar's open",
+};
+
+/** "S&P 500 stocks that gain 6% before they lose 4%, within 10 sessions" (bars on intraday runs). */
+export function labObjectiveLine(o: Pick<LabObjective, 'universe' | 'win' | 'period'>): string {
   const u = UNIVERSE_WORDS[o.universe];
   const w = o.win;
+  const unit = HOLD_UNIT[labObjectivePeriod(o)];
   if (w.kind === 'spike')
-    return `${u} stocks that close at least ${num(w.movePct)}% up within ${w.bars} sessions of buying`;
+    return `${u} stocks that close at least ${num(w.movePct)}% up within ${w.bars} ${unit} of buying`;
   if (w.kind === 'triple_barrier')
-    return `${u} stocks that gain ${num(w.targetPct)}% before they lose ${num(w.stopPct)}%, within ${w.sessions} sessions`;
-  return `${u} stocks' return over the next ${w.sessions} sessions`;
+    return `${u} stocks that gain ${num(w.targetPct)}% before they lose ${num(w.stopPct)}%, within ${w.sessions} ${unit}`;
+  return `${u} stocks' return over the next ${w.sessions} ${unit}`;
 }
 
-/** The cost and fill assumptions, in words. */
-export function labCostsLine(o: Pick<LabObjective, 'costs'>): string {
-  return `Buys at the next session's open after the signal, sells at the open after an exit; ${num(o.costs.slippageBps)} bps slippage each way, as the app's back tests.`;
+/** The cost and fill assumptions, in words; intraday runs fill at the next bar's open (N948). */
+export function labCostsLine(o: Pick<LabObjective, 'costs' | 'period'>): string {
+  const period = labObjectivePeriod(o);
+  const overnight =
+    period === 'day' ? '' : ' A holding can run on past the close into the next session.';
+  return `Buys at ${FILL_BAR[period]} after the signal, sells at the open after an exit; ${num(o.costs.slippageBps)} bps slippage each way, as the app's back tests.${overnight}`;
 }
 
 /* ---------- Runs ---------- */

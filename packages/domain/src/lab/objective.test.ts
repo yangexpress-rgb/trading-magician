@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   labConditionLine,
+  labCostsLine,
+  labObjectiveLine,
   LAB_DEFAULT_OBJECTIVE,
   LAB_ENGINE_KNOWS,
   LabObjective,
@@ -108,5 +110,32 @@ describe('spike win and precursor source (N900, N901)', () => {
     expect(
       LabObjective.safeParse({ ...stored, source: { kind: 'precursor', keep: 0 } }).success,
     ).toBe(false);
+  });
+});
+
+describe('run wording by period (N948)', () => {
+  const win = { kind: 'triple_barrier', targetPct: 1, stopPct: 0.5, sessions: 60 } as const;
+  it('keeps the daily words unchanged', () => {
+    expect(labObjectiveLine({ ...stored, win })).toBe(
+      'S&P 500 stocks that gain 1% before they lose 0.5%, within 60 sessions',
+    );
+    expect(labCostsLine(stored)).toBe(
+      "Buys at the next session's open after the signal, sells at the open after an exit; 5 bps slippage each way, as the app's back tests.",
+    );
+  });
+  it('counts bars and fills at the next bar on intraday runs', () => {
+    const o = { ...stored, win, period: '1m' } as const;
+    expect(labObjectiveLine(o)).toBe(
+      'S&P 500 stocks that gain 1% before they lose 0.5%, within 60 1-minute bars',
+    );
+    expect(labCostsLine(o)).toMatch(/^Buys at the next 1-minute bar's open after the signal/);
+    expect(labCostsLine(o)).toMatch(/past the close into the next session\.$/);
+    expect(
+      labObjectiveLine({
+        ...stored,
+        period: '1h',
+        win: { kind: 'spike', movePct: 3, bars: 2 },
+      } as LabObjective),
+    ).toBe('S&P 500 stocks that close at least 3% up within 2 hourly bars of buying');
   });
 });
