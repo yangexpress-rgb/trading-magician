@@ -158,7 +158,7 @@ export const copiesOf = (d: Draft) => (d.exit === 'scale' || d.exit === 'scale2R
 const PICK_PCT = 5;
 
 /** The draft as an app definition: S00511's chassis with the Longan entry and exits. */
-export function longanDefinition(d: Draft): StrategyDefinition {
+export function longanDefinition(d: Draft, poolPercent: number = POOL_PERCENT): StrategyDefinition {
   const base = structuredClone(s00511v2) as Record<string, unknown> & typeof s00511v2;
   const scale = d.capital / Number(s00511v2.initialCapital);
   const copies = copiesOf(d);
@@ -169,7 +169,7 @@ export function longanDefinition(d: Draft): StrategyDefinition {
     initialCapital: String(d.capital),
     trade: {
       ...base.trade,
-      ranking: { ...base.trade.ranking, count: { type: 'percent', value: POOL_PERCENT } },
+      ranking: { ...base.trade.ranking, count: { type: 'percent', value: poolPercent } },
     },
     entry: {
       ...base.entry,
@@ -307,6 +307,8 @@ export function runDraft(
   from: string,
   to: string,
   gate: ReadonlyMap<string, boolean>,
+  /** The pool's width, % of members by 12-1 month return; the spec's 20 unless a re-run says. */
+  poolPercent: number = POOL_PERCENT,
 ): DraftRun {
   const instruments = new Map<string, InstrumentRef>();
   const memberSpans = new Map<string, MembershipSpan[]>();
@@ -351,7 +353,7 @@ export function runDraft(
     }
   }
   const result = simulate({
-    definition: longanDefinition(d),
+    definition: longanDefinition(d, poolPercent),
     instruments,
     inputs: studyInputs(from, to, String(d.capital)),
     data: { ...s.data, series },

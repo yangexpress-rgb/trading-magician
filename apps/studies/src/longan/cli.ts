@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { dailyKey, loadFromStore, readSnapshot, SPY_ID, type StudyData } from './data';
-import { DRAFTS, RULES, S00511_RUNS, WINDOWS } from './definitions';
+import { DRAFTS, POOL_PERCENT, RULES, S00511_RUNS, WINDOWS } from './definitions';
 import { regimeGate, runDraft, runS00511 } from './engine';
 import {
   agreement,
@@ -25,6 +25,7 @@ import {
  *   load            the one read-only copy of the store's daily bars (into --dir)
  *   check           S00511 v2 on the copy, each window, against its stored runs (T2)
  *   run --draft X   one draft, every window: results-X.json
+ *       --pool 10   the pool's width (% of members), when not the spec's 20: results-X-pool10.json
  *   report          results.md from every results-*.json and check.json
  *
  * Only `load` opens the store. Everything is written under --dir.
@@ -35,6 +36,7 @@ const { positionals, values: options } = parseArgs({
   options: {
     dir: { type: 'string', default: join(homedir(), 'tm-longan') },
     draft: { type: 'string', multiple: true },
+    pool: { type: 'string' },
   },
 });
 const dir = resolve(options.dir as string);
@@ -98,7 +100,9 @@ interface WindowResult {
   trades: RealTrade[];
 }
 
-async function runDrafts(s: StudyData, ids: readonly string[]) {
+const suffix = (pool: number) => (pool === POOL_PERCENT ? '' : `-pool${pool}`);
+
+async function runDrafts(s: StudyData, ids: readonly string[], pool: number) {
   const gate = regimeGate(s);
   const spy = s.data.series.get(dailyKey(SPY_ID)) ?? [];
   for (const id of ids) {
@@ -107,7 +111,7 @@ async function runDrafts(s: StudyData, ids: readonly string[]) {
     const windows: WindowResult[] = [];
     for (const w of WINDOWS) {
       const started = Date.now();
-      const run = runDraft(s, draft, w.from, w.to, gate);
+      const run = runDraft(s, draft, w.from, w.to, gate, pool);
       const trades = realTrades(run, (m) => s.universe.instruments.get(m)?.symbol ?? m);
       const out: WindowResult = {
         year: w.year,
@@ -127,7 +131,13 @@ async function runDrafts(s: StudyData, ids: readonly string[]) {
         JSON.stringify({ ...out.agreement, differ: out.agreement.differ.length }),
       );
     }
-    await write(`results-${id}.json`, { draft, rules: RULES, commit: commit(), windows });
+    await write(`results-${id}${suffix(pool)}.json`, {
+      draft,
+      pool,
+      rules: RULES,
+      commit: commit(),
+      windows,
+    });
   }
 }
 
@@ -162,13 +172,14 @@ async function report() {
     lines.push('No chassis check yet.', '');
   }
   const grades: string[] = [];
-  for (const d of DRAFTS) {
+  for (const [d, pool] of DRAFTS.flatMap((x) => [POOL_PERCENT, 10].map((p) => [x, p] as const))) {
     let f: DraftFile;
     try {
-      f = await read<DraftFile>(`results-${d.id}.json`);
+      f = await read<DraftFile>(`results-${d.id}${suffix(pool)}.json`);
     } catch {
       continue;
     }
+    const name = `${d.id}${pool === POOL_PERCENT ? '' : ` (top ${pool}%)`}`;
     const w = f.windows;
     const chained = chain(w.map((x) => x.figures.netReturnPct));
     const spyChained = chain(w.map((x) => x.spy.returnPct));
@@ -185,12 +196,12 @@ async function report() {
     const passDd = worstDd <= spyWorstDd;
     const passAvg = avgPnl !== null && avgPnl > 0;
     grades.push(
-      `| ${d.id} | ${d.label} | ${pct(chained)} vs ${pct(spyChained)} ${passReturn ? '✓' : '✗'} | ${pct(worstDd)} vs ${pct(spyWorstDd)} ${passDd ? '✓' : '✗'} | ${pct(avgPnl)} ${passAvg ? '✓' : '✗'} | ${closed.length} | ${pct(closed.length ? (100 * closed.filter((t) => t.netPnl > 0).length) / closed.length : null, 1)} | ${fx(rs.length ? rs.reduce((a, x) => a + x, 0) / rs.length : null)} | ${fx(
+      `| ${name} | ${d.label}, top ${pool}% | ${pct(chained)} vs ${pct(spyChained)} ${passReturn ? '✓' : '✗'} | ${pct(worstDd)} vs ${pct(spyWorstDd)} ${passDd ? '✓' : '✗'} | ${pct(avgPnl)} ${passAvg ? '✓' : '✗'} | ${closed.length} | ${pct(closed.length ? (100 * closed.filter((t) => t.netPnl > 0).length) / closed.length : null, 1)} | ${fx(rs.length ? rs.reduce((a, x) => a + x, 0) / rs.length : null)} | ${fx(
         rs.reduce((a, x) => a + x, 0),
         1,
       )} | ${passReturn && passDd && passAvg ? 'PASS' : 'fail'} |`,
     );
-    lines.push(`## ${d.id}: ${d.label} ($${d.capital.toLocaleString('en-US')})`, '');
+    lines.push(`## ${name}: ${d.label}, top ${pool}% ($${d.capital.toLocaleString('en-US')})`, '');
     lines.push(
       '| Year | Net return | SPY | Max DD | SPY DD | Trades | Win rate | Avg R | Total R | Engine = shadow | Shadow trades not taken | 5% collar cancels |',
     );
@@ -225,7 +236,9 @@ if (command === 'load') {
   await check(await readSnapshot(dir));
 } else if (command === 'run') {
   const ids = (options.draft as string[] | undefined) ?? DRAFTS.map((d) => d.id);
-  await runDrafts(await readSnapshot(dir), ids);
+  const pool = options.pool === undefined ? POOL_PERCENT : Number(options.pool);
+  if (!(pool > 0 && pool <= 100)) throw new Error(`--pool ${options.pool} is not a percent`);
+  await runDrafts(await readSnapshot(dir), ids, pool);
 } else if (command === 'report') {
   await report();
 } else {
