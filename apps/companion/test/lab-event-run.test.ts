@@ -1,10 +1,11 @@
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LabEventRunResult, type LabEventSource, type LabRunSpec } from '@tm/domain';
+import { LabEventRunResult, LabObjective, type LabEventSource, type LabRunSpec } from '@tm/domain';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LAB_SCHEMA } from '../src/lab';
+import { LAB_HOURLY_SCHEMA } from '../src/lab-hourly';
 import { LAB_EVENT_PARITY_EVENTS, runLabEvent } from '../src/lab-events';
 import { COMPANION_SCHEMA, startLocalStore, type LocalStore } from '../src/store';
 import { rng } from '../src/lab-event-score';
@@ -56,7 +57,34 @@ async function series(inst: string, seed: number, vol = 0.02) {
     await sql`insert into lab.bar ${sql(rows.slice(i, i + 500))}`;
 }
 
-const spec = (source: LabEventSource): LabRunSpec => ({
+/** QQQ's hours: 9:30 to 10:00, then on the hour to 16:00 (N971). */
+async function hours(inst: string, seed: number) {
+  const r = rng(seed);
+  let p = 100;
+  const rows = DAYS.slice(0, 900).flatMap((day) =>
+    [0, 30, 90, 150, 210, 270, 330].map((m, slot) => {
+      const open = p;
+      p = open * (1 + (r() - 0.5) * 0.012);
+      return {
+        instrument_id: inst,
+        ts: new Date(Date.parse(`${day}T14:30:00Z`) + m * 60_000),
+        day,
+        slot,
+        open,
+        high: Math.max(open, p) * 1.001,
+        low: Math.min(open, p) * 0.999,
+        close: p,
+        volume: 10_000,
+        close_raw: p,
+        volume_raw: 10_000,
+      };
+    }),
+  );
+  for (let i = 0; i < rows.length; i += 1_000)
+    await sql`insert into lab.bar_1h ${sql(rows.slice(i, i + 1_000))}`;
+}
+
+const spec = (source: LabEventSource, period: 'day' | '1h' = 'day'): LabRunSpec => ({
   id: '00000000-0000-4000-8000-00000000abcd',
   runNo: 1,
   objective: {
@@ -66,7 +94,7 @@ const spec = (source: LabEventSource): LabRunSpec => ({
     costs: { slippageBps: 5 },
     searchFrom: '2016-01-04',
     searchTo: '2019-12-31',
-    period: 'day',
+    period,
     source,
   },
   lockbox: { from: '2025-01-02', to: '2025-12-31', committedAt: '2026-12-31T12:00:00.000Z' },
@@ -111,6 +139,8 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
         insert into companion.instrument (id, symbol, asset_class, kind, display_name, venue, currency)
         values (${inst}, ${symbol}, ${cls}, ${cls}, ${symbol}, 'X', 'USD')`;
     await series(QQQ, 1, 0.015);
+    for (const ddl of LAB_HOURLY_SCHEMA) await sql.unsafe(ddl);
+    await hours(QQQ, 3);
     await series(VIX, 2, 0.08);
     for (let k = 0; k < STOCKS; k++) {
       await series(id(k + 1), 100 + k);
@@ -130,13 +160,6 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
 
   it('QQQ watched on itself: a time series against other days and matched days', async () => {
     const r = await runLabEvent(sql, spec(qqq), report);
-    if (process.env.SHOW)
-      console.log(
-        JSON.stringify(r.verdict),
-        JSON.stringify(r.screen?.yardsticks),
-        JSON.stringify(r.screen?.path),
-        r.seconds,
-      );
     expect(() => LabEventRunResult.parse(r)).not.toThrow();
     expect(r.count.enough).toBe(true);
     expect(r.screen?.scorer).toBe('series');
@@ -145,6 +168,21 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
     expect(['holds', 'volatile', 'none']).toContain(r.verdict.code);
     // Only bars of the search period are read: no event, and no window, after it.
     expect(r.count.lastDay! <= '2019-12-31').toBe(true);
+  }, 120_000);
+
+  it('QQQ on hourly bars: lower three hours in a row, watched on itself', async () => {
+    const hourly = JSON.parse(
+      JSON.stringify({ ...qqq, cooldown: 7 }).replaceAll('"interval":"1d"', '"interval":"1h"'),
+    ) as LabEventSource;
+    const s = spec(hourly, '1h');
+    s.objective.win = { kind: 'spike', movePct: 1, bars: 7 };
+    expect(LabObjective.safeParse(s.objective).error?.issues ?? []).toEqual([]);
+    const r = await runLabEvent(sql, s, report);
+    expect(() => LabEventRunResult.parse(r)).not.toThrow();
+    expect(r.count.enough).toBe(true);
+    expect(r.list[0]?.day).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(r.screen?.scorer).toBe('series');
+    expect(r.notes.some((x) => x.includes('crossed a night'))).toBe(true);
   }, 120_000);
 
   it('QQQ watched on every stock: the basket', async () => {
@@ -156,8 +194,6 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
 
   it('each stock watched on itself: against the average stock and the same volatility tenth', async () => {
     const r = await runLabEvent(sql, spec(each), report);
-    if (process.env.SHOW)
-      console.log(JSON.stringify(r.verdict), JSON.stringify(r.screen?.yardsticks), r.seconds);
     expect(() => LabEventRunResult.parse(r)).not.toThrow();
     expect(r.screen?.scorer).toBe('each');
     expect(r.screen?.yardsticks.map((y) => y.key)).toEqual(['average', 'volatility']);

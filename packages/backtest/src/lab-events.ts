@@ -37,8 +37,10 @@ export interface LabEventMarkInput {
   event: ConditionGroup;
   /** The instrument "this stock" means, and whose events these are. */
   target: string;
-  /** Daily bars by instrument id, oldest first. */
+  /** Bars by instrument id, oldest first: daily unless `intervals` says otherwise. */
   bars: ReadonlyMap<string, Bar[]>;
+  /** The bar interval of each instrument's bars, where it isn't daily (hourly runs, N971). */
+  intervals?: ReadonlyMap<string, '1d' | '1h'>;
   /** Every instrument of `bars`: indices (the VIX) are only watched, as in back tests. */
   instruments: ReadonlyMap<string, InstrumentRef>;
   /** The first and last day the event is looked for (New York dates, both included). */
@@ -60,8 +62,15 @@ export interface LabEventMarks {
   clock: number[];
 }
 
-const KEY = (instrumentId: string) =>
-  seriesKey({ instrumentId, interval: '1d', adjustment: 'split_and_dividend', session: 'regular' });
+const KEY = (instrumentId: string, interval: '1d' | '1h' = '1d') =>
+  seriesKey({ instrumentId, interval, adjustment: 'split_and_dividend', session: 'regular' });
+
+/** The series of an input, each under its own interval's key. */
+function seriesOf(input: LabEventMarkInput): Map<string, Bar[]> {
+  const series = new Map<string, Bar[]>();
+  for (const [id, bars] of input.bars) series.set(KEY(id, input.intervals?.get(id)), bars);
+  return series;
+}
 
 /** The back-test trigger a run's counting is: the same code decides both (N968). */
 export function labEventTrigger(count: 'first' | 'every', cooldown: number): Trigger {
@@ -76,9 +85,7 @@ export function labEventTrigger(count: 'first' | 'every', cooldown: number): Tri
 
 export function markLabEvents(input: LabEventMarkInput): LabEventMarks {
   const watchOnly = watchOnlyInstruments(input.instruments);
-  const series = new Map<string, Bar[]>();
-  for (const [id, bars] of input.bars) series.set(KEY(id), bars);
-  const real = realSeries(series, input.instruments, watchOnly);
+  const real = realSeries(seriesOf(input), input.instruments, watchOnly);
   const view = new MarketView(real, watchOnly);
   const r = withContext(view, input.target);
   // The clock as the engine sets it: the bar ends of every instrument the run reads, indices aside.
@@ -86,7 +93,7 @@ export function markLabEvents(input: LabEventMarkInput): LabEventMarks {
   const used = new Set([input.target, ...readIds(input.event)]);
   for (const id of used) {
     if (watchOnly.has(id)) continue;
-    for (const b of real.get(KEY(id)) ?? []) {
+    for (const b of real.get(KEY(id, input.intervals?.get(id))) ?? []) {
       const day = nyDate(b.start);
       if (day >= input.from && day <= input.to) ends.add(Date.parse(b.end));
     }
@@ -158,8 +165,7 @@ export function labEventBacktestEntries(input: LabEventMarkInput): {
   ];
   def.exit.trigger = { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 };
   def.exit.orders = [{ ...order, id: 'sell', legLabel: 'sell', side: 'close' as never }];
-  const series = new Map<string, Bar[]>();
-  for (const [id, bars] of input.bars) series.set(KEY(id), bars);
+  const series = seriesOf(input);
   const result = simulate({
     definition: parseDefinition(def),
     instruments: input.instruments,
@@ -167,6 +173,7 @@ export function labEventBacktestEntries(input: LabEventMarkInput): {
       ...DEFAULT_BACKTEST_INPUTS,
       from: input.from,
       to: input.to,
+      interval: input.intervals?.get(input.target) ?? '1d',
       slippageBps: '0',
       initialCapital: '100000000',
     },

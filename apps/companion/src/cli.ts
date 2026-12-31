@@ -2038,7 +2038,7 @@ async function labBarsMembers(args: string[], home: string): Promise<number> {
 async function labEvent(args: string[], home: string): Promise<number> {
   if (args[0] !== 'parity' && args[0] !== 'next') {
     err(
-      'Usage: tm-companion lab-event parity [--stocks N] [--from DAY] [--to DAY]\n' +
+      'Usage: tm-companion lab-event parity [--stocks N] [--from DAY] [--to DAY] [--bar 1d|1h]\n' +
         '       tm-companion lab-event next [--bar 1d|1h] [--all]',
     );
     return 2;
@@ -2082,7 +2082,14 @@ async function labEvent(args: string[], home: string): Promise<number> {
     let exact = true;
     for (const [name, source] of Object.entries(LAB_EVENT_PARITY_EVENTS)) {
       const started = Date.now();
-      const r = await labEventParity(store.sql, source, from, to, stocks);
+      const r = await labEventParity(
+        store.sql,
+        source,
+        from,
+        to,
+        stocks,
+        flag(args, 'bar') === '1h' ? '1h' : 'day',
+      );
       if (r.differ.length > 0) exact = false;
       out(
         `${name}: ${r.instruments} instruments, ${r.marks} events, ${r.differ.length} differ` +

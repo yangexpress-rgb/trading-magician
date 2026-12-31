@@ -214,9 +214,9 @@ export const LabObjective = z
       o.source.rules.every((r) => r.every((c) => labPeriodHasColumn(o.period ?? 'day', c.column))),
     { message: "A rule names a feature the run's bar does not have", path: ['source'] },
   )
-  // Step 1 of the event build works events out on daily bars; hours come with step 2 (v3 §9).
-  .refine((o) => o.source?.kind !== 'event' || (o.period ?? 'day') === 'day', {
-    message: 'Events run on daily bars for now; hourly and minute bars come later',
+  // Events run on daily and hourly bars (N971); 5- and 1-minute bars come with step 5 (v3 §9).
+  .refine((o) => o.source?.kind !== 'event' || ['day', '1h'].includes(o.period ?? 'day'), {
+    message: 'Events run on daily and hourly bars for now; 5-minute and 1-minute bars come later',
     path: ['period'],
   })
   .superRefine((o, ctx) => {
