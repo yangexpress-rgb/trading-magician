@@ -56,7 +56,7 @@ export interface IntradayRefreshResult {
   featureRows: number;
   rankHours: number;
   marketHours: number;
-  /** How long each step took: the bars (older years and this one), then the derived tables (N975). */
+  /** How long each step took: the bars (older years and this one), then the derived tables (N978). */
   stepSeconds: { bars: number; features: number; ranks: number; market: number };
   seconds: number;
 }

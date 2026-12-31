@@ -170,7 +170,7 @@ describe.skipIf(isRoot)('The night’s intraday refresh on the shared connection
     expect(await pass()).toMatchObject({ due: { '1h': 'done for copy 1' } });
   }, 90_000);
 
-  it('lays out a 1-minute stock-year again though the stock left the year’s list, once (N975)', async () => {
+  it('lays out a 1-minute stock-year again though the stock left the year’s list, once (N978)', async () => {
     const sql = store.sql;
     for (const instrument of [STOCK, SPY])
       for (const day of OLD)

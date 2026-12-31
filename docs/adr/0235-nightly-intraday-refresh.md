@@ -46,7 +46,7 @@ The first refresh after N952 worked through the hourly bars, features and ranks 
 
 The fault is the connection's, not the statement's: `localDatabase` lets drizzle replace the connection's date and json serializers with ones that pass a value on untouched. It now sets them to write a `Date` or an object as text and to pass text on, which is what drizzle hands over, so no query on the shared connection can fail this way again. Reading is unchanged: a timestamp comes back as text there, and code that needs a date makes one. A test runs a whole refresh of the three bar sizes on such a connection, from its first statement to its last.
 
-## Amendment 2026-12-31: months read by their index, and stock-years that left the 1-minute list (N975)
+## Amendment 2026-12-31: months read by their index, and stock-years that left the 1-minute list (N978)
 
 Agreed with the owner on Dec 31 (design "Faster dividend nights", Steps 1 and 1b). That morning's 5-minute refresh took 2 hours 17 minutes and the 1-minute one 1 hour 28 minutes, with the disk busy and the processor nearly idle.
 

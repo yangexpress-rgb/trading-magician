@@ -474,7 +474,7 @@ export async function buildHourly(
   for (let year = first; year <= last; year++) {
     // 1-minute bars: only each year's most traded members (N916), and what is laid out again also
     // holds the stock-years already here: a corrected price can take a stock off the year's list,
-    // and its bars must still follow lab.bar (N975).
+    // and its bars must still follow lab.bar (N978).
     const chosen = bar.period === '1m' ? await minuteUniverse(sql, year) : null;
     const start = chosen ? [...chosen.values()][0] : undefined;
     const kept = new Set(
@@ -489,8 +489,10 @@ export async function buildHourly(
       if (done.has(`${t.id}:${year}`)) continue;
       if (options.only && !options.only.has(`${t.id}:${year}`)) continue;
       if (!chosen) jobs.push({ t, year });
-      else if (start && (chosen.has(t.id) || kept.has(t.id)))
-        jobs.push(start > `${year}-01-01` ? { t, year, from: start } : { t, year });
+      else if (start && (chosen.has(t.id) || kept.has(t.id))) {
+        const from = chosen.get(t.id) ?? start;
+        jobs.push(from > `${year}-01-01` ? { t, year, from } : { t, year });
+      }
     }
   }
   const result: HourlyBuildResult = {
@@ -864,7 +866,7 @@ export interface HourlyDerivedResult {
   featureRows: number;
   rankHours: number;
   marketHours: number;
-  /** How long each step took, in seconds (N975). */
+  /** How long each step took, in seconds (N978). */
   seconds: { features: number; ranks: number; market: number };
 }
 
@@ -996,7 +998,7 @@ export async function buildHourlyDerived(
   // A month at a time: a year of 5-minute rows would not fit in memory. A refresh ranks again
   // only the months from its first changed day on. Each month is asked by `ts` too, a day wider
   // on both sides: that has the index, `day` has none, and by `day` alone every month read the
-  // whole table (N975).
+  // whole table (N978).
   const rankMonths = months(range?.a ?? null, range?.b ?? null).filter(
     ([, to]) => firstDay === null || to >= firstDay,
   );
