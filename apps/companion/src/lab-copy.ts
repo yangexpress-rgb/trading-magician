@@ -162,9 +162,10 @@ const NIGHT_END = '08:00';
 
 /** When the last copy (not undone) was applied; null before any. */
 export async function lastCopyAt(sql: postgres.Sql): Promise<Date | null> {
-  const [row] = await sql<{ at: Date | null }[]>`
+  // The shared client hands timestamps back as strings once drizzle has wrapped it (localDatabase).
+  const [row] = await sql<{ at: Date | string | null }[]>`
     select max(applied_at) as at from lab.bar_copy where undone_at is null`;
-  return row?.at ?? null;
+  return row?.at ? new Date(row.at) : null;
 }
 
 /**

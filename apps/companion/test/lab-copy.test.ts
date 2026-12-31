@@ -6,7 +6,13 @@ import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { localDatabase } from '../src/features';
 import { LAB_FROM, runLabPass, sessionsBetween } from '../src/lab';
-import type { LabCopySettings, LaidOut, NothingNew } from '../src/lab-copy';
+import {
+  awaitingNightCopy,
+  lastCopyAt,
+  type LabCopySettings,
+  type LaidOut,
+  type NothingNew,
+} from '../src/lab-copy';
 import { labNotReady } from '../src/lab-ready';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
@@ -237,6 +243,14 @@ describe.skipIf(isRoot)('Pattern Lab’s bars from the market store (N896)', () 
       expect(
         await count(`lab.${table} where instrument_id = '${id('S04')}' and day < '2023-01-01'`),
       ).toBe(3);
+  });
+
+  it('knows when the last copy came, on the client drizzle has wrapped (N966)', async () => {
+    const at = await lastCopyAt(store.sql);
+    expect(at).toBeInstanceOf(Date);
+    expect(Math.abs(Date.now() - at!.getTime())).toBeLessThan(3_600_000);
+    // Inside a night (02:00 to 08:00 New York) this threw and failed the whole pass.
+    expect(awaitingNightCopy(new Date('2099-01-05T08:00:00Z'), at, '02:00')).toBe(true);
   });
 
   it('copies nothing again until the store has a newer night, or a name is accepted', async () => {
