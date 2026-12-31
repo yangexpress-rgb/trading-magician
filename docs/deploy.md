@@ -598,3 +598,28 @@ and sign in.
 `pnpm --filter @tm/db demo:check` (owner connection) lists any demo instruments still in the
 database and whose strategies, orders or positions use them. `demo:remove-unused` deletes the
 ones nothing uses any more (ADR 0046).
+
+## Live service (ADR 0241)
+
+A small service beside the worker, in the same project, environment and database. It alone leases
+live runs and checks live platforms; the worker never touches them.
+
+1. **Its database login.** Add a shared variable `DB_LIVE_LOGIN_PASSWORD` (generate it in the
+   dashboard; never paste it anywhere else) and add it to the web service too. The web service's
+   next deploy runs `db:setup-logins`, which makes `tm_live_login` with the worker's grants.
+2. **The service.** New → GitHub Repo → the same repository, branch `main`. Name it `live`. Settings
+   as in `deploy/railway/live.json`: Dockerfile build, start command
+   `pnpm --filter @tm/worker start:live`, restart policy Always, one replica, watch paths from
+   `deploy/live-path.txt`. No domain. Variables:
+
+   ```text
+   TM_SERVICE=live
+   DATABASE_WORKER_URL=postgresql://tm_live_login:${{shared.DB_LIVE_LOGIN_PASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}
+   AWS_REGION=${{worker.AWS_REGION}}
+   AWS_ACCESS_KEY_ID=${{worker.AWS_ACCESS_KEY_ID}}
+   AWS_SECRET_ACCESS_KEY=${{worker.AWS_SECRET_ACCESS_KEY}}
+   CREDENTIALS_KMS_KEY_ID=${{worker.CREDENTIALS_KMS_KEY_ID}}
+   ```
+
+   Never set `LIVE_TRADING_ENABLED` here until the owner turns the live switch on for a strategy
+   that has passed its dry run and the §6 conditions; never set it on the worker or web.
