@@ -1018,7 +1018,7 @@ describe('OAuth 2.1', () => {
  * fields it documents. A new tool fails here until it has a contract of its own.
  */
 describe('tool contracts', () => {
-  type Ctx = { strategy: string; runId: string; theory: string; snapshot: string };
+  type Ctx = { strategy: string; runId: string; theory: string; snapshot: string; labRun: number };
   const CONTRACTS: Record<
     string,
     { args: (c: Ctx) => Record<string, unknown>; keys: readonly string[] }
@@ -1147,6 +1147,32 @@ describe('tool contracts', () => {
       args: (c) => ({ code: c.snapshot }),
       keys: ['code', 'question', 'content', 'createdAt', 'expiresAt', 'appUrl'],
     },
+    // N979 (ADR 0249): the Patterns read tools.
+    list_discovery_runs: { args: () => ({ limit: 5 }), keys: ['runs', 'withheld'] },
+    get_discovery_run: {
+      args: (c) => ({ run: c.labRun }),
+      keys: [
+        'id',
+        'runNo',
+        'type',
+        'barSize',
+        'status',
+        'dates',
+        'objective',
+        'result',
+        'withheld',
+      ],
+    },
+    list_saved_events: { args: () => ({}), keys: ['savedEvents', 'withheld'] },
+    get_index_outlook_record: {
+      args: () => ({ sessions: 5 }),
+      keys: ['series', 'today', 'record', 'scores', 'withheld'],
+    },
+    get_model_and_study_reports: { args: () => ({}), keys: ['models', 'studies', 'withheld'] },
+    get_patterns_setup: {
+      args: () => ({}),
+      keys: ['hosts', 'jobs', 'data', 'switches', 'changes', 'rules'],
+    },
     create_strategy: {
       args: () => ({ name: 'Contract made', definition: simpleDefinition(accountA) }),
       keys: ['id', 'number', 'name', 'theory', 'validation', 'url'],
@@ -1209,7 +1235,23 @@ describe('tool contracts', () => {
         },
       }),
     );
+    // The Patterns tools: Setup is the owner's, and a run needs an admin to request it.
+    await t.owner.db.execute(sql`insert into platform_admin (user_id) values (${userA})`);
+    const { requestLabRun, LAB_DEFAULT } = {
+      requestLabRun: (await import('@tm/db')).requestLabRun,
+      LAB_DEFAULT: (await import('@tm/domain')).LAB_DEFAULT_OBJECTIVE,
+    };
+    const lab = await as(userA, (tx) =>
+      requestLabRun(tx, {
+        objective: LAB_DEFAULT,
+        lockbox: { from: '2025-01-02', to: '2026-12-16' },
+        seed: 1,
+        trialCap: 10,
+        maxConditions: 3,
+      }),
+    );
     const c: Ctx = {
+      labRun: lab.runNo,
       strategy: made.data.id,
       runId: run.data.runId,
       theory: theory?.number,

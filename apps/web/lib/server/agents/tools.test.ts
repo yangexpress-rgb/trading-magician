@@ -20,6 +20,13 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
   get_strategy_performance: 'read',
   get_reconciliation: 'read',
   get_screen_context: 'read',
+  // N979 (ADR 0249): Pattern Lab, discovery and the other Patterns pages, read only.
+  list_discovery_runs: 'read',
+  get_discovery_run: 'read',
+  list_saved_events: 'read',
+  get_index_outlook_record: 'read',
+  get_model_and_study_reports: 'read',
+  get_patterns_setup: 'read',
   create_strategy: 'operate',
   update_strategy: 'operate',
   run_backtest: 'operate',
