@@ -309,7 +309,10 @@ export async function recordBrokerFigures(
 }
 
 /** Whether a trading account's platform signs in with OAuth (TradeStation, ADR 0240). */
-export async function accountSignsInWithOAuth(tx: Transaction, accountId: string): Promise<boolean> {
+export async function accountSignsInWithOAuth(
+  tx: Transaction,
+  accountId: string,
+): Promise<boolean> {
   const [row] = await tx
     .select({ provider: brokerConnections.provider })
     .from(tradingAccounts)

@@ -49,7 +49,6 @@ const crash = (kind: string, reason: unknown) => {
 process.on('uncaughtException', (error) => crash('uncaught exception', error));
 process.on('unhandledRejection', (reason) => crash('unhandled rejection', reason));
 
-
 const databaseUrl = env.DATABASE_WORKER_URL;
 if (!databaseUrl) throw new Error('The live service needs DATABASE_WORKER_URL');
 const credentialKey = await loadCredentialKey(env);
@@ -109,7 +108,12 @@ const brokerChecks: BrokerCheckLoop = startBrokerCheckLoop({
   environment: 'live',
   pollMs: env.FEED_CHECK_POLL_MS,
 });
-const heartbeat: HeartbeatLoop = startHeartbeatLoop({ db, instance: workerId, logger, everyMs: env.HEARTBEAT_MS });
+const heartbeat: HeartbeatLoop = startHeartbeatLoop({
+  db,
+  instance: workerId,
+  logger,
+  everyMs: env.HEARTBEAT_MS,
+});
 
 const server = createHealthServer('none');
 server.listen(env.WORKER_HEALTH_PORT, () => {
