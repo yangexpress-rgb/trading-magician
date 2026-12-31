@@ -100,7 +100,14 @@ export * from './account-monitor';
 export * from './account-holdings';
 export * from './account-feeds';
 export * from './notifications';
-export { reconcileAccount, type Mismatch, type ReconcileResult } from './reconcile';
+export {
+  HELD_SEND_AFTER_MS,
+  heldOutside,
+  outsideHoldingsAllowed,
+  reconcileAccount,
+  type Mismatch,
+  type ReconcileResult,
+} from './reconcile';
 export * from './credentials';
 export {
   generateCredentialKeyPair,
@@ -127,6 +134,7 @@ export * from './news-reports';
 export * from './brokers';
 export * from './broker-sign-in';
 export * from './broker-sends';
+export * from './cash-gate';
 export * from './performance';
 export * from './valuations';
 export * from './performance-views';
@@ -199,3 +207,5 @@ export {
   type FillRow,
   type ReconciliationRow,
 } from './agent-reads';
+export * from './live-hold';
+export * from './twin';

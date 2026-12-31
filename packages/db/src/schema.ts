@@ -5555,3 +5555,32 @@ export const listLayouts = pgTable(
     check('list_layout_scope', sql`${t.scope} in ('any', 'phone', 'desktop')`),
   ],
 );
+
+/**
+ * N962 (ADR 0245, v5 decision 8): a hold on live orders after the live
+ * service starts on new code. Railway redeploys the live service only when a
+ * live-path file changed, so each new commit it starts on opens one row. Live
+ * orders wait until the simulator check passes and, in the first 20 trading
+ * days of live, the owner releases the hold with his password.
+ */
+export const liveDeployHolds = pgTable(
+  'live_deploy_hold',
+  {
+    commit: text('commit').primaryKey(),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+    releasedBy: uuid('released_by').references(() => users.id, { onDelete: 'set null' }),
+  },
+  // char_length(commit) between 1 and 64: checked in migration 0214.
+);
+
+/**
+ * N962 (ADR 0245, v5 decision 10): the live switch as the live service last
+ * saw it. When it goes from off to on, live runs started or resumed before
+ * then stay held until the owner resumes them with his password.
+ */
+export const liveSwitch = pgTable('live_switch', {
+  id: smallint('id').primaryKey().default(1),
+  enabled: boolean('enabled').notNull(),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+});

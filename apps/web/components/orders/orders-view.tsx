@@ -27,6 +27,7 @@ import {
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { withLivePassword } from '@/components/live-password';
 import { apiClient } from '@/lib/api-client';
 import {
   describeHolding,
@@ -315,7 +316,9 @@ function ExecutionBanner({
               disabled={busy || status.halted !== null}
               onClick={() =>
                 void run(async () => {
-                  await apiClient.execution.resume(r.id);
+                  await withLivePassword((password) =>
+                    apiClient.execution.resume(r.id, { password }),
+                  );
                   return `${strategyLabel(r)} resumed.`;
                 })
               }

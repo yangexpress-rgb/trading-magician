@@ -176,6 +176,8 @@ export interface BrokerFeeActivity {
 export interface BrokerAccountBalance {
   currency: string;
   cash: string;
+  /** N960: deposits not yet cleared, left out of what can be spent (TradeStation). */
+  unclearedDeposits?: string | undefined;
   equity: string;
   /** Day trades in the rolling five business days, where the broker says (ADR 0109). */
   dayTrades?: number | undefined;

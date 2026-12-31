@@ -2,11 +2,12 @@ import {
   BrokerRejectedError,
   BrokerUnavailableError,
   nyDate,
+  signsInWithOAuth,
   type BrokerAdapter,
   type BrokerOrderUpdate,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, lt, or } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Transaction } from './client';
 import { openIncident, resolveAccountIncidents } from './incidents';
@@ -14,7 +15,15 @@ import { workingBatchQuantities } from './open-batch';
 import { accountPositions } from './order-views';
 import { applyBrokerUpdates } from './orders';
 import { setReconciledAt, WORKING_STATES } from './runtime';
-import { brokerOrders, instruments, orderIntents, strategyRuntimes } from './schema';
+import {
+  brokerConnections,
+  brokerOrders,
+  brokerSends,
+  instruments,
+  orderIntents,
+  strategyRuntimes,
+  tradingAccounts,
+} from './schema';
 
 /**
  * Periodic account reconciliation (Design v1.0 §8.5; ADR 0014). Polls the
@@ -28,6 +37,8 @@ import { brokerOrders, instruments, orderIntents, strategyRuntimes } from './sch
 export type Mismatch =
   | { kind: 'missing_at_broker'; intentId: string; brokerOrderId: string }
   | { kind: 'unknown_order'; clientOrderId: string }
+  /** N960: a send whose answer was lost and that no broker order matched. */
+  | { kind: 'held_send'; clientOrderId: string; symbol: string }
   | {
       kind: 'position';
       instrumentId: string;
@@ -183,6 +194,24 @@ async function inFlightQuantities(
   return out;
 }
 
+/** N960 (ADR 0243): a send still unanswered after this long is held as an unknown order. */
+export const HELD_SEND_AFTER_MS = 2 * 60_000;
+
+/**
+ * N960 (ADR 0243): an account that may hold the owner's own shares (a
+ * TradeStation account funded by a transfer). There the broker holding more
+ * than the app's book is the owner's, "held outside the app": only holding
+ * less than the app's book is a mismatch.
+ */
+export function outsideHoldingsAllowed(provider: string): boolean {
+  return signsInWithOAuth(provider);
+}
+
+/** Whether a position gap is the owner's own shares on such an account, not a mismatch. */
+export function heldOutside(app: Decimal, broker: Decimal): boolean {
+  return app.gte(0) && broker.gte(app);
+}
+
 export async function reconcileAccount(
   tx: Transaction,
   broker: BrokerAdapter,
@@ -199,6 +228,25 @@ export async function reconcileAccount(
     kind: 'unknown_order' as const,
     clientOrderId,
   }));
+  const [account] = await tx
+    .select({ provider: brokerConnections.provider })
+    .from(tradingAccounts)
+    .innerJoin(brokerConnections, eq(brokerConnections.id, tradingAccounts.brokerConnectionId))
+    .where(eq(tradingAccounts.id, accountId));
+  const outside = account ? outsideHoldingsAllowed(account.provider) : false;
+  // N960: a send whose answer was lost and that no broker order matched: the app cannot
+  // be sure whether it is at the broker, so the account's runs pause until the owner says.
+  const held = await tx
+    .select({ clientOrderId: brokerSends.clientOrderId, symbol: brokerSends.symbol })
+    .from(brokerSends)
+    .where(
+      and(
+        eq(brokerSends.accountId, accountId),
+        eq(brokerSends.state, 'sending'),
+        lt(brokerSends.createdAt, new Date(input.now.getTime() - HELD_SEND_AFTER_MS)),
+      ),
+    );
+  for (const h of held) mismatches.push({ kind: 'held_send', ...h });
 
   // 1. Orders: poll each working order and apply anything missed.
   const working = await tx
@@ -247,12 +295,12 @@ export async function reconcileAccount(
   // position read below; a gap they can explain is not a mismatch (N277, ADR 0096).
   const inFlight = await inFlightQuantities(tx, accountId);
   const app = await accountPositions(tx, accountId);
-  const held = new Map(
+  const atBroker = new Map(
     (await broker.positions(accountId))
       .map((p) => [p.instrumentId, new Decimal(p.quantity)] as const)
       .filter(([, q]) => !q.isZero()),
   );
-  const ids = [...new Set([...app.keys(), ...held.keys()])];
+  const ids = [...new Set([...app.keys(), ...atBroker.keys()])];
   // Only the app's own ids can be looked up; a stand-in carries its symbol.
   const known = ids.filter(isAppInstrument);
   const symbols = new Map<string, string>(
@@ -269,7 +317,7 @@ export async function reconcileAccount(
   const gaps = new Map<string, { app: Decimal; broker: Decimal }>();
   for (const id of ids) {
     const a = app.get(id) ?? new Decimal(0);
-    const b = held.get(id) ?? new Decimal(0);
+    const b = atBroker.get(id) ?? new Decimal(0);
     if (!a.equals(b)) gaps.set(id, { app: a, broker: b });
   }
   const settling = pendingSettlements(
@@ -279,8 +327,10 @@ export async function reconcileAccount(
   );
   for (const id of ids) {
     const a = app.get(id) ?? new Decimal(0);
-    const b = held.get(id) ?? new Decimal(0);
+    const b = atBroker.get(id) ?? new Decimal(0);
     if (settling.has(id)) continue;
+    // The owner's own shares beside the app's: shown as held outside the app, never a mismatch.
+    if (outside && heldOutside(a, b)) continue;
     if (!a.equals(b) && !explainedByInFlight(b.minus(a), inFlight.get(id))) {
       mismatches.push({
         kind: 'position',
@@ -323,7 +373,7 @@ export async function reconcileAccount(
   // An order the app did not place, or a holding it has no instrument for, could
   // belong to anything on the account.
   const unknown =
-    mismatches.some((m) => m.kind === 'unknown_order') ||
+    mismatches.some((m) => m.kind === 'unknown_order' || m.kind === 'held_send') ||
     positionIds.some((id) => !isAppInstrument(id));
   const scope = or(
     instrumentIds.length ? inArray(orderIntents.instrumentId, instrumentIds) : undefined,
@@ -347,7 +397,9 @@ export async function reconcileAccount(
         ? `${m.symbol}: app ${m.app}, broker ${m.broker}`
         : m.kind === 'missing_at_broker'
           ? 'an order the broker does not know'
-          : 'a broker order the app did not place',
+          : m.kind === 'held_send'
+            ? `a ${m.symbol} order whose answer was lost: check TradeStation, then say whether it was placed`
+            : 'a broker order the app did not place',
     )
     .join('; ');
   const { incidentId } = await openIncident(tx, {

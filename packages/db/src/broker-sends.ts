@@ -1,6 +1,7 @@
-import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
+import { recordAudit } from './audit';
 import type { Transaction } from './client';
-import { brokerOrders, brokerSends, orderIntents } from './schema';
+import { brokerOrders, brokerSends, orderIntents, tradingAccounts } from './schema';
 
 /**
  * Send records (N959, ADR 0242) for brokers that keep no client order id
@@ -150,4 +151,97 @@ export async function recordedFill(
     )
     .limit(1);
   return row;
+}
+
+export class HeldSendError extends Error {
+  override name = 'HeldSendError';
+}
+
+/** Sends still unanswered on the owner's accounts: what the owner is asked to settle. */
+export async function heldSends(
+  tx: Transaction,
+  olderThan: Date,
+): Promise<(BrokerSend & { accountNickname: string })[]> {
+  const rows = await tx
+    .select({ ...columns, accountNickname: tradingAccounts.nickname })
+    .from(brokerSends)
+    .innerJoin(tradingAccounts, eq(tradingAccounts.id, brokerSends.accountId))
+    .where(and(eq(brokerSends.state, 'sending'), lt(brokerSends.createdAt, olderThan)))
+    .orderBy(asc(brokerSends.createdAt));
+  return rows as (BrokerSend & { accountNickname: string })[];
+}
+
+/**
+ * N960 (ADR 0243): the owner settles a held send after looking at
+ * TradeStation. `not_placed` lets it go again on the next pass; `placed`
+ * links the order TradeStation shows, and its fills follow from there.
+ */
+export async function releaseHeldSend(
+  tx: Transaction,
+  input: {
+    userId: string;
+    sendId: string;
+    outcome: 'placed' | 'not_placed';
+    brokerOrderId?: string | undefined;
+    now: Date;
+  },
+): Promise<void> {
+  const [send] = await tx
+    .select(columns)
+    .from(brokerSends)
+    .where(eq(brokerSends.id, input.sendId))
+    .for('update');
+  if (!send) throw new HeldSendError('That order was not found');
+  if (send.state !== 'sending') throw new HeldSendError('That order is already settled');
+  if (input.outcome === 'placed') {
+    const id = input.brokerOrderId?.trim() ?? '';
+    if (!/^[A-Za-z0-9-]{1,40}$/.test(id)) {
+      throw new HeldSendError('Give the order number TradeStation shows for it');
+    }
+    const [taken] = await tx
+      .select({ id: brokerSends.id })
+      .from(brokerSends)
+      .where(and(eq(brokerSends.accountId, send.accountId), eq(brokerSends.brokerOrderId, id)));
+    if (taken) throw new HeldSendError('That TradeStation order is already linked to another');
+    await markSendSent(tx, send.id, id, input.now);
+  } else {
+    await tx
+      .update(brokerSends)
+      .set({ state: 'not_sent', message: 'The owner said it was not placed' })
+      .where(eq(brokerSends.id, send.id));
+  }
+  await recordAudit(tx, {
+    userId: input.userId,
+    actorType: 'user',
+    action: 'broker_send.released',
+    resourceType: 'trading_account',
+    resourceId: send.accountId,
+    context: {
+      clientOrderId: send.clientOrderId,
+      outcome: input.outcome,
+      ...(input.outcome === 'placed' ? { brokerOrderId: input.brokerOrderId?.trim() } : {}),
+    },
+  });
+}
+
+/**
+ * N961 (ADR 0244): how many orders left for the account in the last ten
+ * minutes and on this New York day, for the runaway breaker. A request that
+ * never left (`not_sent`) does not count.
+ */
+export async function sendCounts(
+  tx: Transaction,
+  accountId: string,
+  now: Date,
+): Promise<{ tenMinutes: number; day: number }> {
+  const since = new Date(now.getTime() - 10 * 60_000).toISOString();
+  const at = now.toISOString();
+  const [row] = await tx
+    .select({
+      tenMinutes: sql<number>`count(*) filter (where ${brokerSends.createdAt} >= ${since}::timestamptz)::int`,
+      day: sql<number>`count(*) filter (where (${brokerSends.createdAt} at time zone 'America/New_York')::date = (${at}::timestamptz at time zone 'America/New_York')::date)::int`,
+    })
+    .from(brokerSends)
+    .where(and(eq(brokerSends.accountId, accountId), ne(brokerSends.state, 'not_sent')));
+  return { tenMinutes: row?.tenMinutes ?? 0, day: row?.day ?? 0 };
 }

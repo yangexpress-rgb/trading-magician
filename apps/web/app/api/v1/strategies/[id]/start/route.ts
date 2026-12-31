@@ -1,6 +1,7 @@
 import { startStrategyRequest } from '@tm/contracts';
 import { recordLiveRefusal, startStrategy, StrategyError } from '@tm/db';
 import { api, readJson } from '@/lib/server/api';
+import { confirmLivePassword } from '@/lib/server/live-password';
 import { requestSurface } from '@/lib/server/run-surface';
 
 export const dynamic = 'force-dynamic';
@@ -14,6 +15,7 @@ const LIVE_REASONS = new Set(['live_disabled', 'live_feed_delayed', 'live_unconf
  */
 export const POST = api<{ id: string }>(async (request, { tx, userId }, { id }) => {
   const body = await readJson(request, startStrategyRequest);
+  if (body.mode === 'live') await confirmLivePassword(request, body.password);
   try {
     return Response.json(
       await tx((t) =>

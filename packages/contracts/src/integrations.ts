@@ -391,9 +391,11 @@ export const accountPilotRequest = z.union([
       .string()
       .trim()
       .regex(/^\d+(\.\d{1,2})?$/, 'Enter an amount in dollars'),
+    /** N961: the owner's password, typed again for a live action. */
+    password: z.string().max(200).optional(),
   }),
   /** Ends pilot mode: a separate, deliberate action. */
-  z.object({ endPilot: z.literal(true) }),
+  z.object({ endPilot: z.literal(true), password: z.string().max(200).optional() }),
 ]);
 export type AccountPilotRequest = z.infer<typeof accountPilotRequest>;
 
@@ -443,4 +445,37 @@ export interface AccountUpdateDto {
 /** `details` of the invalid_state error when something running strategies use is turned off. */
 export interface AccountInUseDetails {
   dependents: { runtimeId: string; strategyId: string; strategyName: string; status: string }[];
+}
+
+/** N960 (ADR 0243): a TradeStation order whose answer was lost and that no order matched. */
+export interface HeldSendDto {
+  id: string;
+  account: string;
+  symbol: string;
+  side: string;
+  quantity: string;
+  createdAt: string;
+}
+
+export interface HeldSendListDto {
+  held: HeldSendDto[];
+}
+
+export interface ReleaseSendRequest {
+  outcome: 'placed' | 'not_placed';
+  brokerOrderId?: string | undefined;
+}
+
+/** N962 (ADR 0245): the hold on live orders after the live service starts on new code. */
+export interface LiveHoldDto {
+  hold: {
+    commit: string;
+    fullCommit: string;
+    startedAt: string;
+    simChecked: boolean;
+    needsOwner: boolean;
+    released: boolean;
+    held: boolean;
+    reason: string | null;
+  } | null;
 }

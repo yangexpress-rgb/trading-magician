@@ -30,10 +30,13 @@ import {
   Th,
 } from '@tm/ui';
 import { useCallback, useEffect, useState } from 'react';
+import { withLivePassword } from '@/components/live-password';
 import { apiClient } from '@/lib/api-client';
 import { ASSET_CLASS_LABELS, HEALTH_LABELS, providerName } from '@/lib/integration-text';
 import { subscribeLive } from '@/lib/live-events';
 import { CredentialFields } from './credential-fields';
+import { HeldSends } from './held-sends';
+import { LiveHold } from './live-hold';
 
 /** Platforms that can be added: real brokers signed in with a paper key. */
 const BROKER_PROVIDERS = PROVIDER_IDS.filter(
@@ -247,6 +250,16 @@ export function PlatformsView({
       </p>
       {error && <Alert>{error}</Alert>}
       {notice && <Alert tone="info">{notice}</Alert>}
+      <HeldSends />
+      <LiveHold hasLive={!!data?.platforms.some((p) => p.environment === 'live')} />
+      {data?.platforms.some((p) => signsInWithOAuth(p.provider)) && (
+        <p className="text-sm text-ink-muted">
+          On TradeStation, the app trades only what its own runs bought: stocks you hold there
+          yourself show as held outside the app and are never sold by a run. When a run sells a
+          symbol you also hold, TradeStation&rsquo;s tax-lot method decides which lots are sold.
+          Buys spend cash only, never buying power.
+        </p>
+      )}
       {!data && !error && <p className="text-sm">Loading platforms…</p>}
       {data && (
         <ul aria-label="Trading platforms" className="space-y-4">
@@ -525,7 +538,10 @@ export function PlatformsView({
               endingPilot &&
               void (async () => {
                 await act(
-                  () => apiClient.accounts.pilot(endingPilot.id, { endPilot: true }),
+                  () =>
+                    withLivePassword((password) =>
+                      apiClient.accounts.pilot(endingPilot.id, { endPilot: true, password }),
+                    ),
                   'Could not end pilot mode.',
                 );
                 setEndingPilot(null);
@@ -1377,10 +1393,13 @@ function PilotDialog({
     e.preventDefault();
     if (!account) return;
     try {
-      await apiClient.accounts.pilot(account.id, {
-        maxOrder: amount(maxOrder) ?? '',
-        maxExposure: amount(maxExposure) ?? '',
-      });
+      await withLivePassword((password) =>
+        apiClient.accounts.pilot(account.id, {
+          maxOrder: amount(maxOrder) ?? '',
+          maxExposure: amount(maxExposure) ?? '',
+          password,
+        }),
+      );
       onDone();
     } catch (err) {
       setError(message(err, 'Could not save the pilot caps.'));

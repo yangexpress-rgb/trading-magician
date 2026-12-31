@@ -8,7 +8,7 @@ import {
 } from '@tm/domain';
 import { and, eq, isNull } from 'drizzle-orm';
 import { evaluateRules } from './alert-rules';
-import type { Database } from './client';
+import type { Database, Transaction } from './client';
 import { COMPANION_CONNECTION_NAME } from './companion';
 import { sharedFeedOwner } from './feed-sharing';
 import {
@@ -102,4 +102,20 @@ export async function checkLabHost(
     );
     return { silentMin, band: judged?.band };
   });
+}
+
+/**
+ * N961 (ADR 0244): minutes since the ML host (the Mac Studio) last contacted
+ * the app, for the live Studio-freshness guard; undefined when no host is set.
+ */
+export async function labHostSilentMin(tx: Transaction, now: Date): Promise<number | undefined> {
+  const [host] = await tx
+    .select({ usedAt: agentConnections.lastUsedAt, seenAt: researchCompanions.seenAt })
+    .from(labHost)
+    .innerJoin(agentConnections, eq(agentConnections.id, labHost.connectionId))
+    .leftJoin(researchCompanions, eq(researchCompanions.connectionId, agentConnections.id))
+    .where(eq(labHost.id, 1));
+  const last = Math.max(host?.usedAt?.getTime() ?? 0, host?.seenAt?.getTime() ?? 0);
+  if (!host || last === 0) return undefined;
+  return Math.max(0, (now.getTime() - last) / 60_000);
 }
