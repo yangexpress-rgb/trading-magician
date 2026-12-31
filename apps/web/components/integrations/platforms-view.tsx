@@ -30,6 +30,7 @@ import {
   Th,
 } from '@tm/ui';
 import { useCallback, useEffect, useState } from 'react';
+import { withLivePassword } from '@/components/live-password';
 import { apiClient } from '@/lib/api-client';
 import { ASSET_CLASS_LABELS, HEALTH_LABELS, providerName } from '@/lib/integration-text';
 import { subscribeLive } from '@/lib/live-events';
@@ -535,7 +536,10 @@ export function PlatformsView({
               endingPilot &&
               void (async () => {
                 await act(
-                  () => apiClient.accounts.pilot(endingPilot.id, { endPilot: true }),
+                  () =>
+                    withLivePassword((password) =>
+                      apiClient.accounts.pilot(endingPilot.id, { endPilot: true, password }),
+                    ),
                   'Could not end pilot mode.',
                 );
                 setEndingPilot(null);
@@ -1387,10 +1391,13 @@ function PilotDialog({
     e.preventDefault();
     if (!account) return;
     try {
-      await apiClient.accounts.pilot(account.id, {
-        maxOrder: amount(maxOrder) ?? '',
-        maxExposure: amount(maxExposure) ?? '',
-      });
+      await withLivePassword((password) =>
+        apiClient.accounts.pilot(account.id, {
+          maxOrder: amount(maxOrder) ?? '',
+          maxExposure: amount(maxExposure) ?? '',
+          password,
+        }),
+      );
       onDone();
     } catch (err) {
       setError(message(err, 'Could not save the pilot caps.'));

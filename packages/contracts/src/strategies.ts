@@ -146,6 +146,8 @@ export const startStrategyRequest = z
     rowVersion,
     /** Paper or live: it must match the chosen account, so every start says which (ADR 0109). */
     mode: z.enum(['paper', 'live']),
+    /** N961: a live start needs the owner's password again; never stored or logged. */
+    password: z.string().max(200).optional(),
     confirmed: z.literal(true, { error: 'Confirm to start this strategy' }),
     acknowledgedWarnings: z.array(z.string().max(64)).max(50).default([]),
     /**

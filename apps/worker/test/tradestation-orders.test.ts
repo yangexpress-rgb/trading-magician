@@ -11,6 +11,7 @@ import {
   receiveSignInCode,
   registerInstrument,
   schema,
+  sendCounts,
   spendableCash,
   spendsCashOnly,
   startSignIn,
@@ -412,6 +413,14 @@ describe('TradeStation safeguards (N960)', () => {
       reconcileAccount(tx, await adapter(), { userId, accountId, now: later() }),
     );
     expect(result.mismatches).toEqual([]);
+  });
+
+  it('counts the orders that left, for the runaway breaker', async () => {
+    // c-1, c-2, c-3 and c-4 left (c-4 was refused); c-3 is now not_sent and does not count.
+    expect(await as((tx) => sendCounts(tx, accountId, new Date()))).toEqual({
+      tenMinutes: 3,
+      day: 3,
+    });
   });
 
   it('spends cash only on TradeStation: cash less uncleared deposits and working buys', async () => {

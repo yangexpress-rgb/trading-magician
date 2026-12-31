@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, lt } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, lt, ne, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Transaction } from './client';
 import { brokerOrders, brokerSends, orderIntents, tradingAccounts } from './schema';
@@ -222,4 +222,26 @@ export async function releaseHeldSend(
       ...(input.outcome === 'placed' ? { brokerOrderId: input.brokerOrderId?.trim() } : {}),
     },
   });
+}
+
+/**
+ * N961 (ADR 0244): how many orders left for the account in the last ten
+ * minutes and on this New York day, for the runaway breaker. A request that
+ * never left (`not_sent`) does not count.
+ */
+export async function sendCounts(
+  tx: Transaction,
+  accountId: string,
+  now: Date,
+): Promise<{ tenMinutes: number; day: number }> {
+  const since = new Date(now.getTime() - 10 * 60_000).toISOString();
+  const at = now.toISOString();
+  const [row] = await tx
+    .select({
+      tenMinutes: sql<number>`count(*) filter (where ${brokerSends.createdAt} >= ${since}::timestamptz)::int`,
+      day: sql<number>`count(*) filter (where (${brokerSends.createdAt} at time zone 'America/New_York')::date = (${at}::timestamptz at time zone 'America/New_York')::date)::int`,
+    })
+    .from(brokerSends)
+    .where(and(eq(brokerSends.accountId, accountId), ne(brokerSends.state, 'not_sent')));
+  return { tenMinutes: row?.tenMinutes ?? 0, day: row?.day ?? 0 };
 }

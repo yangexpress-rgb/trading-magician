@@ -23,6 +23,7 @@ import { accountCycles } from '@/lib/account-cycles';
 import { useExecutionStatus } from '@/components/phone/use-decisions';
 import { HomeIndexBlock } from '@/components/indices/index-ticker';
 import { usePhone } from '@/lib/phone';
+import { withLivePassword } from '@/components/live-password';
 import { apiClient } from '@/lib/api-client';
 import { formatMoney, formatPct } from '@/lib/backtest-text';
 import { decisions, type Decision } from '@/lib/decisions';
@@ -213,7 +214,13 @@ function NeedsDecision({
                       type="button"
                       className={action}
                       disabled={busy || status.halted !== null}
-                      onClick={() => act(() => apiClient.execution.resume(r.id))}
+                      onClick={() =>
+                        act(() =>
+                          withLivePassword((password) =>
+                            apiClient.execution.resume(r.id, { password }),
+                          ),
+                        )
+                      }
                     >
                       Resume {strategyLabel(r)}
                     </button>
@@ -230,7 +237,13 @@ function NeedsDecision({
                     type="button"
                     className={action}
                     disabled={busy || status.halted !== null}
-                    onClick={() => act(() => apiClient.execution.resume(d.runtime.id))}
+                    onClick={() =>
+                      act(() =>
+                        withLivePassword((password) =>
+                          apiClient.execution.resume(d.runtime.id, { password }),
+                        ),
+                      )
+                    }
                   >
                     Resume {strategyLabel(d.runtime)}
                   </button>

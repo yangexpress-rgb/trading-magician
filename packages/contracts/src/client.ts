@@ -305,8 +305,9 @@ export function createApiClient(
         call<StoppedRunsDto>('GET', `/execution/stopped${query(q)}`),
       killSwitch: (body: KillSwitchRequest) =>
         call<ExecutionStatusDto>('POST', '/execution/kill-switch', body),
-      resume: (runtimeId: string) =>
-        call<ExecutionStatusDto>('POST', `/execution/runtimes/${enc(runtimeId)}/resume`),
+      /** N961: a live run's resume carries the owner's password. */
+      resume: (runtimeId: string, body?: { password?: string | undefined }) =>
+        call<ExecutionStatusDto>('POST', `/execution/runtimes/${enc(runtimeId)}/resume`, body),
       /** N671: what a Pause would cancel on the run. */
       pauseInfo: (runtimeId: string) =>
         call<{ workingOrders: number }>('GET', `/execution/runtimes/${enc(runtimeId)}/pause`),

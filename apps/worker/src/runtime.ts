@@ -84,6 +84,11 @@ import {
   entryHoldRefusal,
   stopRunAtLimit,
   buyCost,
+  intentForLiveCheck,
+  labHostSilentMin,
+  runtimeSendsLive,
+  sendCounts,
+  setAccountKillSwitch,
   spendableCash,
   spendsCashOnly,
   workingBuyValue,
@@ -215,6 +220,13 @@ import {
 } from '@tm/domain';
 import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
+import {
+  livePriceCheck,
+  readsStudio,
+  runawayReason,
+  studioStaleReason,
+  type PriceCheck,
+} from './live-guards';
 import type { Logger } from 'pino';
 import { demoProvider, type ProviderRegistry } from './providers';
 import { decisionCloseOf } from './decision-close';
@@ -804,6 +816,12 @@ function markUnavailable(health: PassHealth, e: unknown) {
   else health.brokerDown = true;
 }
 
+/**
+ * N961 (ADR 0244): accounts this process has matched against the broker since it
+ * started. A live order waits until its account is in here (start-up matching).
+ */
+const MATCHED_SINCE_START = new Set<string>();
+
 /** Reconciles each account that is due, or at once when the stream showed unknown orders. */
 async function reconcile(
   tx: Transaction,
@@ -818,7 +836,11 @@ async function reconcile(
   for (const accountId of work.accounts) {
     const last = await getReconciledAt(tx, accountId);
     const strangers = [...new Set(unknown.get(accountId) ?? [])];
-    const due = !last || now.getTime() - last.getTime() >= SAFETY.reconcileEveryMs;
+    // N961: this process matches each account against the broker once before its first live send.
+    const due =
+      !last ||
+      !MATCHED_SINCE_START.has(accountId) ||
+      now.getTime() - last.getTime() >= SAFETY.reconcileEveryMs;
     if (!due && strangers.length === 0) continue;
     try {
       // Options lifecycle first (§5.8, ADR 0123): what it explains is no mismatch.
@@ -829,6 +851,7 @@ async function reconcile(
         now,
         unknownClientOrderIds: strangers,
       });
+      MATCHED_SINCE_START.add(accountId);
       healed += r.healed + (r.incidentId ? 1 : 0);
     } catch (e) {
       if (!(e instanceof BrokerUnavailableError)) throw e;
@@ -3700,6 +3723,43 @@ async function cashShortfall(
   return `Not enough cash: this buy needs ${dollars(cost)} and ${dollars(spendable)} can be spent (cash less uncleared deposits and the app's working buys; buying power is never used)`;
 }
 
+/**
+ * N961 (ADR 0244): the runaway breaker (too many live orders on the account
+ * engages its kill switch) and the price check (the order's price against the
+ * market's price now) for a live order about to leave.
+ */
+async function liveGuard(
+  tx: Transaction,
+  ctx: Pick<PassContext, 'work' | 'now'> & Partial<Pick<PassContext, 'quotes'>>,
+  intentId: string,
+  request: Parameters<BrokerAdapter['submitOrder']>[0],
+): Promise<PriceCheck> {
+  if (!MATCHED_SINCE_START.has(request.accountId))
+    return { kind: 'wait', reason: 'start-up matching with the broker not done yet' };
+  const runaway = runawayReason(await sendCounts(tx, request.accountId, ctx.now));
+  if (runaway) {
+    await setAccountKillSwitch(tx, ctx.work.userId, request.accountId, true, runaway);
+    return { kind: 'refuse', reason: runaway };
+  }
+  if (!ctx.quotes) return { kind: 'wait', reason: 'no market price feed in this pass' };
+  const ref = { instrumentId: request.instrumentId, symbol: request.symbol };
+  const quote = ctx.quotes.freshQuote
+    ? await ctx.quotes.freshQuote(ref)
+    : await ctx.quotes.latestQuote(ref);
+  const intent = await intentForLiveCheck(tx, intentId);
+  // Only this strategy waits: its entries stop while the Studio it reads is silent.
+  if (intent.phase === 'entry' && readsStudio(ctx.work.definition)) {
+    const stale = studioStaleReason(await labHostSilentMin(tx, ctx.now));
+    if (stale) return { kind: 'refuse', reason: stale };
+  }
+  const price = request.limitPrice ?? intent.referencePrice;
+  return livePriceCheck({
+    orderPrice: price ? new Decimal(price) : undefined,
+    quote,
+    now: ctx.now,
+  });
+}
+
 async function refusedAtSend(
   tx: Transaction,
   ctx: Pick<PassContext, 'work' | 'logger' | 'now'> & { health?: PassHealth | undefined },
@@ -3734,7 +3794,8 @@ async function refusedAtSend(
 
 async function submit(
   tx: Transaction,
-  ctx: Pick<PassContext, 'broker' | 'work' | 'logger' | 'health' | 'now'>,
+  ctx: Pick<PassContext, 'broker' | 'work' | 'logger' | 'health' | 'now'> &
+    Partial<Pick<PassContext, 'quotes'>>,
   intentId: string,
   request: Parameters<BrokerAdapter['submitOrder']>[0],
 ): Promise<boolean> {
@@ -3771,6 +3832,18 @@ async function submit(
     }
     if (short) {
       await refusedAtSend(tx, ctx, [intentId], short);
+      return false;
+    }
+  }
+  // N961 (ADR 0244): a real-money order passes the runaway breaker and the price check last.
+  if (!ctx.work.dryRun && (await runtimeSendsLive(tx, ctx.work.id))) {
+    const guard = await liveGuard(tx, ctx, intentId, request);
+    if (guard.kind === 'wait') {
+      ctx.logger.warn({ intentId, reason: guard.reason }, 'live order waits');
+      return false;
+    }
+    if (guard.kind === 'refuse') {
+      await refusedAtSend(tx, ctx, [intentId], guard.reason);
       return false;
     }
   }

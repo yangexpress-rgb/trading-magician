@@ -65,3 +65,15 @@ export async function buyCost(tx: Transaction, intentId: string): Promise<Decima
   if (!row) return undefined;
   return new Decimal(row.quantity).mul(row.limitPrice ?? row.referencePrice);
 }
+
+/** N961: the price an order's decision saw and its phase, for the live checks. */
+export async function intentForLiveCheck(
+  tx: Transaction,
+  intentId: string,
+): Promise<{ referencePrice: string | undefined; phase: string | undefined }> {
+  const [row] = await tx
+    .select({ referencePrice: orderIntents.referencePrice, phase: orderIntents.phase })
+    .from(orderIntents)
+    .where(eq(orderIntents.id, intentId));
+  return { referencePrice: row?.referencePrice ?? undefined, phase: row?.phase ?? undefined };
+}

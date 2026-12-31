@@ -16,6 +16,7 @@ apps/worker/src/account-router.ts
 apps/worker/src/brokers.ts
 apps/worker/src/live-main.ts
 apps/worker/src/runtime.ts
+apps/worker/src/live-guards.ts
 packages/db/src/runtime.ts
 packages/db/src/strategies.ts
 apps/live/**

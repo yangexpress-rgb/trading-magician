@@ -391,9 +391,11 @@ export const accountPilotRequest = z.union([
       .string()
       .trim()
       .regex(/^\d+(\.\d{1,2})?$/, 'Enter an amount in dollars'),
+    /** N961: the owner's password, typed again for a live action. */
+    password: z.string().max(200).optional(),
   }),
   /** Ends pilot mode: a separate, deliberate action. */
-  z.object({ endPilot: z.literal(true) }),
+  z.object({ endPilot: z.literal(true), password: z.string().max(200).optional() }),
 ]);
 export type AccountPilotRequest = z.infer<typeof accountPilotRequest>;
 

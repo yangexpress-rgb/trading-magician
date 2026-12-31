@@ -244,3 +244,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0241](0241-live-service-dry-runs.md)                               | The live service leases live runs and checks live platforms; TradeStation live accounts take dry runs only, sent to the simulator (N958)        |
 | [0242](0242-tradestation-sim-orders.md)                             | TradeStation orders: a send record before each one, the OrderID linked after; a lost answer is matched, never sent twice (N959)                 |
 | [0243](0243-tradestation-own-holdings-and-cash.md)                  | TradeStation: the owner's own holdings are held outside the app, buys spend cash only, held sends settled by the owner (N960)                   |
+| [0244](0244-live-send-guards-and-password.md)                       | Last checks before a live send (start-up matching, runaway breaker, price check, Studio freshness) and the password for live actions (N961)     |
