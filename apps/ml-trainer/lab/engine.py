@@ -485,6 +485,42 @@ def deflated_sharpe(series: np.ndarray, n_trials: float, var_sharpe: float, lag:
     return float(norm.cdf((sr - sr0) * math.sqrt(n - 1) / math.sqrt(denom)))
 
 
+def smallest_confirmable(series: np.ndarray, n_trials: float, var_sharpe: float, lag: int, control_bar: float) -> dict[str, float] | None:
+    """Size and reach (N984): the smallest mean this series could have had and still cleared both
+    significance bars, holding its spread, length, skew and tails: a deflated Sharpe of MIN_DSR
+    at n_trials, and an out-of-sample t above the control bar. None where neither can be read.
+    Returns the mean and the t it means."""
+    n = len(series)
+    if n < 3:
+        return None
+    sd = float(series.std(ddof=1))
+    lrv = long_run_var(series, lag)
+    if sd <= 0 or lrv <= 0:
+        return None
+    se = math.sqrt(lrv / n)
+    n_eff = max(2.0, n * float(series.var()) / lrv)
+    sr0 = expected_max_sharpe(n_trials, var_sharpe)
+    z = float(norm.ppf(MIN_DSR))
+    g3 = float(skew(series))
+    k = (float(kurtosis(series, fisher=False)) - 1) / 4
+    # (sr - sr0)^2 (n_eff - 1) = z^2 (1 - g3 sr + k sr^2), the larger root above sr0.
+    a2 = n_eff - 1
+    A, B, C = a2 - z * z * k, -2 * a2 * sr0 + z * z * g3, a2 * sr0 * sr0 - z * z
+    roots: list[float] = []
+    if abs(A) > 1e-12:
+        disc = B * B - 4 * A * C
+        if disc >= 0:
+            roots = [(-B + sgn * math.sqrt(disc)) / (2 * A) for sgn in (1, -1)]
+    elif abs(B) > 1e-12:
+        roots = [-C / B]
+    above = [r for r in roots if r >= sr0]
+    mean_dsr = max(above) * sd if above else math.inf
+    mean = max(mean_dsr, control_bar * se, 0.0)
+    if not math.isfinite(mean):
+        return None
+    return {"mean": mean, "t": mean / se}
+
+
 def with_missing(series: np.ndarray, has: np.ndarray, events: int, missing: float, value: float) -> np.ndarray:
     """The daily series with `missing` events at `value` spread over its signal days (bias bound)."""
     if events <= 0 or missing <= 0 or len(series) == 0:
@@ -927,6 +963,10 @@ def run_discovery(
         c["oosYears"] = sum(1 for yr in c["years"] if yr["outOfSample"])
         c["yearsPositive"] = sum(1 for yr in c["years"] if yr["outOfSample"] and yr["events"] > 0 and yr["mean"] > 0)
         c["verdict"] = verdict(c, control_p95)
+        # The smallest effect this candidate could have confirmed (N984), on its own spread.
+        sm = smallest_confirmable(s, oos_effective, oos_var_sharpe, lag, control_p95)
+        if sm is not None:
+            c["smallest"] = sm
         # The same rule read as a fall (N980), its own verdict beside the rise's, which is
         # unchanged. The second reading is a second test of each rule, so its deflated Sharpe
         # counts twice the out-of-sample tries.
@@ -973,6 +1013,9 @@ def run_discovery(
         "screens": [{k: (v if k != "top" else [ds.columns[i] for i in v]) for k, v in s.items()} for s in screens],
         "features": features,
         "candidates": real[:20],
+        # Size and reach (N984): the smallest mean a day the candidates tested out of sample
+        # could have confirmed (their median, and the best-placed), from the effective tries.
+        "reach": reach_of(real, oos_effective, oos_var_sharpe, control_p95),
         "control": {
             "candidates": len(ctrl),
             "p95": control_p95,
@@ -993,6 +1036,23 @@ def run_discovery(
     if kind != "search":  # a search's result keeps its exact shape (its digest is compared)
         result["source"] = kind
     return result, ledger
+
+
+def reach_of(real: list[dict[str, Any]], effective: float, var_sharpe: float, control_p95: float) -> dict[str, Any]:
+    """The run's size and reach (N984): from its effective out-of-sample tries and the events its
+    candidates had out of sample, the smallest effect it could have confirmed."""
+    sm = [c["smallest"] for c in real if "smallest" in c]
+    means = sorted(x["mean"] for x in sm)
+    return {
+        "effectiveTries": effective,
+        "controlP95": control_p95,
+        "expectedBestSharpe": expected_max_sharpe(effective, var_sharpe),
+        "candidates": len(sm),
+        "medianMean": float(np.median(means)) if means else None,
+        "lowestMean": means[0] if means else None,
+        "medianT": float(np.median([x["t"] for x in sm])) if sm else None,
+        "medianEvents": float(np.median([c["events"] for c in real])) if real else None,
+    }
 
 
 def fall_verdict(c: dict[str, Any], f: dict[str, Any], control_p05: float) -> dict[str, str]:

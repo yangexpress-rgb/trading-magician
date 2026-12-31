@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CONTEXT_INSTRUMENT_ID } from '../strategy/evaluate';
 import { labEventProblem, labEventWithIds } from './event';
+import { labEventPromising } from './result';
 import {
   LAB_DEFAULT_OBJECTIVE,
   LAB_ENGINE_KNOWS,
@@ -174,5 +175,84 @@ describe('an event run’s objective', () => {
     );
     const ids = e.children.map((c) => (c as { left: { instrumentId: string } }).left.instrumentId);
     expect(ids).toEqual([`lab:${QQQ}`, 'stock-1']);
+  });
+});
+
+describe('standings, the calendar and earnings in events (N981)', () => {
+  const metric = (metric: string, instrumentId: string, params: Record<string, unknown> = {}) => ({
+    kind: 'metric',
+    id: 'm1',
+    metric,
+    params,
+    instrumentId,
+  });
+  const cmp = (left: unknown, operator: string, value?: string) => ({
+    kind: 'comparison',
+    id: 'c',
+    left,
+    operator,
+    ...(value === undefined ? {} : { right: { kind: 'constant', id: 'k', value } }),
+  });
+  const problem = (event: unknown, on: 'each' | 'named') =>
+    labEventProblem(
+      {
+        event: group(event) as never,
+        symbols: on === 'named' ? { [QQQ]: 'QQQ' } : {},
+        on: on === 'named' ? { kind: 'named', symbol: 'QQQ' } : { kind: 'each' },
+      },
+      'day',
+    );
+  const ret = (id: string) => metric('return_days', id, { lookbackDays: 1, skipDays: 0 });
+
+  it('a tenth among the members fits each stock only, on its own metric', () => {
+    expect(problem(cmp(ret(CONTEXT_INSTRUMENT_ID), 'top_tenth'), 'each')).toBeUndefined();
+    expect(problem(cmp(ret(CONTEXT_INSTRUMENT_ID), 'bottom_quintile'), 'each')).toBeUndefined();
+    expect(problem(cmp(ret(QQQ), 'top_tenth'), 'named')).toMatch(/standing across the universe/);
+  });
+
+  it('the trading day of the month fits any daily event', () => {
+    const day = metric('trading_day_of_month', QQQ, { from: 'end' });
+    expect(problem(cmp(day, 'eq', '2'), 'named')).toBeUndefined();
+  });
+
+  it('an earnings reaction is read on each stock’s own releases only', () => {
+    const each = metric('earnings_reaction', CONTEXT_INSTRUMENT_ID);
+    expect(problem(cmp(each, 'gte', '0.05'), 'each')).toBeUndefined();
+    expect(problem(cmp(metric('earnings_reaction', QQQ), 'gte', '0.05'), 'named')).toMatch(
+      /each S&P 500 stock/,
+    );
+  });
+});
+
+describe('"promising" (N983)', () => {
+  const yard = (diff: number, stat: number) => ({
+    key: 'other' as const,
+    words: 'x',
+    move: 0,
+    diff,
+    stat,
+    bar: 2,
+    pass: false,
+    barLow: -2,
+    passFall: false,
+    bar80: 1,
+    bar20: -1,
+    judged: true,
+  });
+  const years = (...d: number[]) =>
+    d.map((diff, i) => ({ year: 2016 + i, events: 5, move: 0, diff }));
+  it('needs both yardsticks past the 80th percentile on the side, and more than half the years', () => {
+    const ok = { yardsticks: [yard(0.01, 1.5), yard(0.008, 1.2)], years: years(1, 1, -1) };
+    expect(labEventPromising(ok)).toBe('rise');
+    expect(labEventPromising({ ...ok, years: years(1, -1) })).toBeUndefined();
+    expect(
+      labEventPromising({ ...ok, yardsticks: [yard(0.01, 1.5), yard(0.008, 0.9)] }),
+    ).toBeUndefined();
+    expect(labEventPromising({ ...ok, heldAs: 'rise' })).toBeUndefined();
+    // A fall is read only when a fall or either was tested.
+    const fall = { yardsticks: [yard(-0.01, -1.5), yard(-0.008, -1.2)], years: years(-1, -1, 1) };
+    expect(labEventPromising(fall)).toBeUndefined();
+    expect(labEventPromising({ ...fall, side: 'fall' })).toBe('fall');
+    expect(labEventPromising({ ...fall, side: 'either' })).toBe('fall');
   });
 });

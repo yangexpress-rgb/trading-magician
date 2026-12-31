@@ -89,8 +89,44 @@ export interface MarketWindow {
   line?: [day: string, equity: number][];
 }
 
+/** One calendar year of entries (N982). */
+export interface MarketEdgeYear {
+  year: string;
+  trades: number;
+  averageReturnPct: number;
+  /** Less SPY over the same days, % a trade. */
+  differencePct: number;
+}
+
+/**
+ * The edge sheet's remaining figures (discovery value v2 B3, N982): year by year, how much the
+ * five best trades carry, return per point of drawdown, and the 2016–2021 block, whose trades
+ * may have been looked at when the rules were made. Absent on comparisons made before N982.
+ */
+export interface MarketEdge {
+  /** By the year a trade was entered, all trades with a SPY window. */
+  years: MarketEdgeYear[];
+  /** The five best trades' returns summed, and every trade's, % points. */
+  bestFivePct: number;
+  allTradesPct: number;
+  /** bestFive / allTrades, %; null when the trades sum to zero or less (no share to give). */
+  bestFiveSharePct: number | null;
+  /** The window's net return % per point of its deepest fall; null without a fall. */
+  returnPerDrawdown: number | null;
+  /** SPY bought and held over the window, the same way. */
+  spyReturnPerDrawdown: number | null;
+  /** Trades entered 2016-01-01 to 2021-12-31: "not confirmed as unseen" (design v2 decision 1). */
+  early: MarketFigures | null;
+}
+
+/** The block the owner has not confirmed as unseen when the rules were built. */
+export const MARKET_EARLY_FROM = '2016-01-01';
+export const MARKET_EARLY_TO = '2021-12-31';
+
 export interface MarketComparison {
   version: 1;
+  /** The edge sheet's year-by-year and concentration figures (N982). */
+  edge?: MarketEdge;
   /** When the strategy version was created: trades entered later are out of sample. */
   versionAt: string;
   /** Null for a run without closed trades, and for options strategies. */
@@ -466,6 +502,7 @@ export function compareWithMarket(input: MarketComparisonInput): StoredMarketCom
 
   const bought = hold(spyBars, 1, input);
   const exposed = hold(spyBars, input.averageExposurePct / 100, input);
+  const edge = edgeOf(rows, input.netReturnPct, input.maxDrawdownPct, bought, [...indexes, 'own']);
   const line = new Map<string, number>();
   spyBars.forEach((b, i) =>
     line.set(nyDate(b.start), round((bought.values[i] as number) * input.initialCapital, 2)),
@@ -480,6 +517,7 @@ export function compareWithMarket(input: MarketComparisonInput): StoredMarketCom
     leveraged,
     timingOnly: single && !isLeveragedEtf(single) ? [single] : [],
     leftOut: all.length - rows.length,
+    ...(edge ? { edge } : {}),
     window: {
       from: nyDate((spyBars[0] as MarketBar).start),
       to: nyDate((spyBars.at(-1) as MarketBar).start),
@@ -495,6 +533,48 @@ export function compareWithMarket(input: MarketComparisonInput): StoredMarketCom
       },
       line: [...line],
     },
+  };
+}
+
+const perPoint = (ret: number, dd: number) => (dd > 0 ? round(ret / dd, 2) : null);
+
+/** The edge sheet's figures from the compared trades (N982); null without any. */
+function edgeOf(
+  rows: readonly Row[],
+  netReturnPct: number,
+  maxDrawdownPct: number,
+  spy: MarketHold,
+  order: readonly string[],
+): MarketEdge | null {
+  if (rows.length === 0) return null;
+  const years = new Map<string, Row[]>();
+  for (const r of rows) {
+    const y = r.month.slice(0, 4);
+    years.set(y, [...(years.get(y) ?? []), r]);
+  }
+  const returns = rows.map((r) => r.trade.returnPct);
+  const best = [...returns].sort((a, b) => b - a).slice(0, 5);
+  const sum = (v: readonly number[]) => v.reduce((a, b) => a + b, 0);
+  const total = sum(returns);
+  const early = rows.filter((r) => {
+    const d = nyDate(r.trade.entry);
+    return d >= MARKET_EARLY_FROM && d <= MARKET_EARLY_TO;
+  });
+  return {
+    years: [...years]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([year, of]) => ({
+        year,
+        trades: of.length,
+        averageReturnPct: round(mean(of.map((r) => r.trade.returnPct))),
+        differencePct: round(mean(of.map((r) => r.trade.returnPct - (r.by.get('SPY')?.same ?? 0)))),
+      })),
+    bestFivePct: round(sum(best), 2),
+    allTradesPct: round(total, 2),
+    bestFiveSharePct: total > 0 ? round((sum(best) / total) * 100, 1) : null,
+    returnPerDrawdown: perPoint(netReturnPct, maxDrawdownPct),
+    spyReturnPerDrawdown: perPoint(spy.netReturnPct, spy.maxDrawdownPct),
+    early: early.length > 0 ? figures(early, order) : null,
   };
 }
 

@@ -80,6 +80,33 @@ describe('AgainstMarket', () => {
     expect(html).toContain('SPY at this strategy’s average exposure (2.00%)');
   });
 
+  it('shows the edge sheet: year by year, the five best trades, per point of drawdown, 2016–2021 (N982)', () => {
+    const html = render({
+      vsMarket: {
+        ...comparison,
+        edge: {
+          years: [
+            { year: '2021', trades: 9, averageReturnPct: 2, differencePct: 1.5 },
+            { year: '2022', trades: 4, averageReturnPct: -0.5, differencePct: -1 },
+          ],
+          bestFivePct: 17,
+          allTradesPct: 16,
+          bestFiveSharePct: 106.3,
+          returnPerDrawdown: 2.34,
+          spyReturnPerDrawdown: 2.4,
+          early: figures({ trades: 9, tooFew: true }),
+        },
+      },
+    });
+    expect(html).toContain('The edge, year by year');
+    expect(html).toContain('>2022<');
+    expect(html).toContain('106.3% of the total');
+    expect(html).toContain('Return per point of drawdown: 2.34; SPY bought and held, 2.40');
+    expect(html).toContain('not confirmed as unseen');
+    expect(html).toContain('(too few trades for a t value)');
+    expect(render({ vsMarket: comparison })).not.toContain('The edge, year by year');
+  });
+
   it('says why there is nothing to show', () => {
     expect(render({ vsMarket: null })).toContain('Not computed for this run');
     const now = new Date().toISOString();

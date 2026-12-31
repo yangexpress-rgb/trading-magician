@@ -49,12 +49,17 @@ const MachineScope = createContext<MachineRuleScope | null>(null);
 const StandingsAllowed = createContext(false);
 
 const allowsStandings = (path: Path) =>
-  (path[0] === 'entry' && path[1] === 'condition') || (path[0] === 'trade' && path[1] === 'filter');
+  (path[0] === 'entry' && path[1] === 'condition') ||
+  (path[0] === 'trade' && path[1] === 'filter') ||
+  // A discovery event (N981): each stock ranks among the day's members.
+  (path[0] === 'source' && path[1] === 'event');
 
 /** The Standing choice in plain words (N440, N441); quintiles for group strategies only. */
 const STANDING_CHOICES: { value: ComparisonOperator; label: string }[] = [
   { value: 'top_quintile', label: 'Top quintile of the universe' },
   { value: 'bottom_quintile', label: 'Bottom quintile of the universe' },
+  { value: 'top_tenth', label: 'Top tenth of the universe' },
+  { value: 'bottom_tenth', label: 'Bottom tenth of the universe' },
   { value: 'own_high', label: 'Top of its own past year (90th percentile)' },
   { value: 'own_low', label: 'Bottom of its own past year (10th percentile)' },
 ];

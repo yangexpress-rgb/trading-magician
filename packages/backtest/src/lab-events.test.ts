@@ -1,5 +1,7 @@
 import {
   CONTEXT_INSTRUMENT_ID,
+  computeCrossStandings,
+  crossKey,
   nyDate,
   regularSession,
   tradingDays,
@@ -17,10 +19,14 @@ import { simulate } from './engine';
 import { DEFAULT_BACKTEST_INPUTS } from './inputs';
 import {
   labEventBacktestEntries,
+  labEventCrossMetrics,
+  labEventCrossReads,
+  labEventMetricValues,
   labEventStrategy,
   markLabEvents,
   type LabEventMarkInput,
 } from './lab-events';
+import { MarketView } from './market';
 
 /**
  * The step 1 gate of "After an event I choose" (design v3 §9, N968), exact: the event marks
@@ -396,5 +402,152 @@ describe('"Make this a strategy" (N973): the event as the Entry, held for the wi
       expect(JSON.stringify(def.exit.condition)).toContain('"minutes_held"');
       expect(JSON.stringify(def.exit.condition)).toContain('"300"');
     }
+  });
+});
+
+describe('standings across the universe in an event (N981)', () => {
+  const ids = Array.from(
+    { length: 60 },
+    (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+  );
+  const bars = new Map(ids.map((s, i) => [s, walk(1_000 + i * 7, '2017-01-03', 220, 50 + i)]));
+  const refs = new Map(
+    ids.map((s, i) => [s, { symbol: `S${i}`, assetClass: 'stock', lotSize: '1' } as InstrumentRef]),
+  );
+  const ret1 = {
+    kind: 'metric',
+    id: id(),
+    metric: 'return_days',
+    params: { lookbackDays: 1, skipDays: 0 },
+    instrumentId: C,
+  } as const;
+  const tenth = (op: string): ConditionGroup =>
+    all({ kind: 'comparison', id: id(), left: ret1, operator: op } as ConditionNode);
+  const base = (target: string, event: ConditionGroup): LabEventMarkInput => ({
+    event,
+    target,
+    bars: new Map([[target, bars.get(target)!]]),
+    instruments: new Map([[target, refs.get(target)!]]),
+    from: '2017-03-01',
+    to: '2017-10-31',
+    count: 'every',
+    cooldown: 0,
+  });
+  // Stock 7 is not a member before July.
+  const member = (s: string) => (day: string) => s !== ids[7] || day >= '2017-07-01';
+  const reads = labEventCrossReads(
+    ids.map((s) => ({
+      id: s,
+      values: labEventMetricValues(
+        base(s, tenth('top_tenth')),
+        labEventCrossMetrics(tenth('top_tenth')),
+      ),
+      member: member(s),
+    })),
+  );
+
+  it('places each stock as the group strategies’ standings pass does, on every day', () => {
+    const view = new MarketView(new Map(ids.map((s) => [seriesKey(src(s)), bars.get(s)!])));
+    const key = crossKey(ret1);
+    let checked = 0;
+    for (const b of bars.get(ids[0]!)!) {
+      const day = nyDate(b.start);
+      if (day < '2017-03-01' || day > '2017-10-31') continue;
+      view.advance(Date.parse(b.end));
+      const members = ids.filter((s) => member(s)(day));
+      const app = computeCrossStandings([ret1], members, view).get(key)!;
+      for (const s of ids) expect(reads(s)(key, day)).toEqual(app.get(s));
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(150);
+  });
+
+  it('marks a stock on the days it is in the top or bottom tenth, and never when not a member', () => {
+    const key = crossKey(ret1);
+    for (const op of ['top_tenth', 'bottom_tenth'] as const) {
+      let marks = 0;
+      for (const s of ids) {
+        const m = markLabEvents({ ...base(s, tenth(op)), cross: reads(s) });
+        for (const t of m.marks) {
+          const p = reads(s)(key, nyDate(new Date(t)))!;
+          expect(op === 'top_tenth' ? p.fraction >= 0.9 : p.fraction < 0.1).toBe(true);
+          if (s === ids[7]) expect(nyDate(new Date(t)) >= '2017-07-01').toBe(true);
+        }
+        marks += m.marks.length;
+      }
+      // About a tenth of 60 stocks a day: 6 a day over ~170 days.
+      expect(marks).toBeGreaterThan(800);
+      expect(marks).toBeLessThan(1_300);
+    }
+  });
+});
+
+describe('earnings as events (N981)', () => {
+  const s = '00000000-0000-4000-8000-000000000901';
+  const bars = walk(4_242, '2018-01-02', 200, 80);
+  const event = (op: 'gte' | 'lte', v: string): ConditionGroup =>
+    all({
+      kind: 'comparison',
+      id: id(),
+      left: { kind: 'metric', id: id(), metric: 'earnings_reaction', params: {}, instrumentId: C },
+      operator: op,
+      right: { kind: 'constant', id: id(), value: v },
+    } as ConditionNode);
+  const close = (day: string) => Number(bars.find((b) => nyDate(b.start) === day)!.close);
+  const days = bars.map((b) => nyDate(b.start));
+  // Releases on four days; the reaction day and its move against the close before.
+  const releases = new Map([
+    [days[30]!, 'before_open'],
+    [days[60]!, 'after_close'],
+    [days[90]!, 'during_session'],
+    [days[120]!, 'after_close'],
+  ] as const);
+  const reactions = [
+    [days[30]!, close(days[30]!) / close(days[29]!) - 1],
+    [days[61]!, close(days[61]!) / close(days[60]!) - 1],
+    [days[90]!, close(days[90]!) / close(days[89]!) - 1],
+    [days[121]!, close(days[121]!) / close(days[120]!) - 1],
+  ] as const;
+  const input = (e: ConditionGroup): LabEventMarkInput => ({
+    event: e,
+    target: s,
+    bars: new Map([[s, bars]]),
+    instruments: new Map([
+      [s, { symbol: 'E1', assetClass: 'stock', lotSize: '1' } as InstrumentRef],
+    ]),
+    from: '2018-01-02',
+    to: '2018-12-31',
+    count: 'first',
+    cooldown: 0,
+    earnings: releases,
+  });
+
+  it('marks the first close after each release whose move passes, on the first bar', () => {
+    // 0 on other days: "≥ a small rise" or "≤ a small fall" is false there.
+    for (const [op, v] of [
+      ['gte', '0.000001'],
+      ['lte', '-0.000001'],
+    ] as const) {
+      const want = reactions
+        .filter(([, r]) => (op === 'gte' ? r >= Number(v) : r <= Number(v)))
+        .map(([d]) => d);
+      const got = markLabEvents(input(event(op, v))).marks.map((t) => nyDate(new Date(t)));
+      expect(got).toEqual(want);
+    }
+    // Each release reacts once: the four moves split between the two sides.
+    const both = ['gte', 'lte'].map(
+      (op) =>
+        markLabEvents(input(event(op as 'gte', op === 'gte' ? '0.000001' : '-0.000001'))).marks
+          .length,
+    );
+    expect(both[0]! + both[1]!).toBe(4);
+  });
+
+  it('reads nothing without the releases', () => {
+    const plain: LabEventMarkInput = { ...input(event('gte', '0.05')) };
+    delete plain.earnings;
+    const m = markLabEvents(plain);
+    expect(m.marks).toEqual([]);
+    expect(m.unknownSteps).toBe(m.steps);
   });
 });

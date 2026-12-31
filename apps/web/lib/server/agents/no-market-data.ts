@@ -40,10 +40,13 @@ export function agentMetrics(m: BacktestMetrics | null | undefined) {
   };
 }
 
-/** The run against SPY as one difference in %, and the trades it counts; null when none. */
+/**
+ * The run against SPY as one difference in %, its t value grouped by entry month (a ratio, not
+ * a price: N982) and the trades it counts; null when none.
+ */
 export function agentVsSpy(c: StoredMarketComparison | null | undefined) {
   const h = marketHeadline(c ?? null);
-  return h ? { differencePct: h.differencePct, trades: h.trades } : null;
+  return h ? { differencePct: h.differencePct, t: h.t, trades: h.trades } : null;
 }
 
 /** A back test run as agents read it: status, inputs, where it ran, whole-run figures. */

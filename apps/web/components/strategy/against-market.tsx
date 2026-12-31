@@ -6,6 +6,7 @@ import {
   tunedCaution,
   type MarketAgainst,
   type MarketComparison,
+  type MarketEdge,
   type MarketFigures,
   type MarketPart,
 } from '@tm/backtest';
@@ -79,6 +80,7 @@ function Comparison({ c }: { c: MarketComparison }) {
             <PartTable key={p.key} part={p} c={c} titled={(c.perTrade?.length ?? 0) > 1} />
           ))}
           <Notes c={c} />
+          {c.edge && <EdgeSheet edge={c.edge} />}
         </>
       ) : (
         <p className="text-sm text-ink-muted">
@@ -89,6 +91,78 @@ function Comparison({ c }: { c: MarketComparison }) {
       )}
       <WindowTable c={c} />
     </>
+  );
+}
+
+/** Year by year, the five best trades, return per point of drawdown, 2016–2021 (N982). */
+function EdgeSheet({ edge }: { edge: MarketEdge }) {
+  const pct = (x: number) => <Signed value={x}>{formatPct(String(x), true)}</Signed>;
+  const points = (x: number) => (
+    <Signed value={x}>
+      {x > 0 ? '+' : x < 0 ? '−' : ''}
+      {Math.abs(x).toFixed(2)} points
+    </Signed>
+  );
+  const early = edge.early;
+  const earlySpy = early?.against.find((a) => a.benchmark === 'SPY');
+  return (
+    <div className="space-y-3" data-testid="bt-edge-sheet">
+      <h4 className="text-sm font-semibold">The edge, year by year</h4>
+      <Table label="By the year a trade was entered" sortable={false}>
+        <thead>
+          <tr>
+            <Th>Entered in</Th>
+            <Th numeric>Trades</Th>
+            <Th numeric>Average trade</Th>
+            <Th numeric>Trades less SPY</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {edge.years.map((y) => (
+            <tr key={y.year}>
+              <Td>{y.year}</Td>
+              <Td numeric>{y.trades}</Td>
+              <Td numeric>{pct(y.averageReturnPct)}</Td>
+              <Td numeric>{pct(y.differencePct)}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <ul className="list-disc space-y-1 pl-5 text-sm">
+        <li data-testid="bt-edge-best-five">
+          The five best trades add {points(edge.bestFivePct)} of the trades’{' '}
+          {points(edge.allTradesPct)}
+          {edge.bestFiveSharePct !== null
+            ? `, ${edge.bestFiveSharePct.toLocaleString('en-US', { maximumFractionDigits: 1 })}% of the total.`
+            : '; the trades lose overall, so there is no share to give.'}
+        </li>
+        <li data-testid="bt-edge-per-drawdown">
+          Return per point of drawdown:{' '}
+          {edge.returnPerDrawdown === null ? '— (no fall)' : edge.returnPerDrawdown.toFixed(2)}
+          {edge.spyReturnPerDrawdown !== null &&
+            `; SPY bought and held, ${edge.spyReturnPerDrawdown.toFixed(2)}`}
+          .
+        </li>
+        <li data-testid="bt-edge-early">
+          Entered 2016–2021, not confirmed as unseen when the rules were made:{' '}
+          {early ? (
+            <>
+              {early.trades} {early.trades === 1 ? 'trade' : 'trades'}, average{' '}
+              {pct(early.averageReturnPct)}
+              {earlySpy && (
+                <>
+                  , less SPY {pct(earlySpy.differencePct)}
+                  {earlySpy.differenceT !== null && `, t ${earlySpy.differenceT.toFixed(1)}`}
+                </>
+              )}
+              {early.tooFew && ' (too few trades for a t value)'}.
+            </>
+          ) : (
+            'no trades.'
+          )}
+        </li>
+      </ul>
+    </div>
   );
 }
 

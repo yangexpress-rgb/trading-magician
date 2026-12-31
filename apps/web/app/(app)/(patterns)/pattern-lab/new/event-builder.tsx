@@ -135,6 +135,7 @@ export function EventBuilder({
     slotMode: where === 'each' ? 'selection' : 'none',
     contextName: 'Each stock',
     universeClasses: ['stock'],
+    labEvent: true,
   };
   const move = (next: string) => {
     // The starting event follows the instrument until it is changed.

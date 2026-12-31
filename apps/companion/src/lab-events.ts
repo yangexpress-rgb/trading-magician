@@ -1,6 +1,9 @@
 import {
   labEventBacktestEntries,
   markLabEvents,
+  labEventCrossMetrics,
+  labEventCrossReads,
+  labEventMetricValues,
   type InstrumentRef,
   type LabEventInterval,
   type LabEventMarkInput,
@@ -19,6 +22,10 @@ import {
   labEventWatchWords,
   LAB_LIBRARY_VERSION,
   labEventSide,
+  labEventHasCross,
+  labEventPromising,
+  type CrossRead,
+  type EarningsReleaseSession,
   labWinBars,
   longGapsAhead,
   type LabWin,
@@ -418,6 +425,46 @@ function namedSymbols(source: LabEventSource): string[] {
   return [...out];
 }
 
+/** Whether an event reads a metric (N981). */
+function labEventReadsMetric(node: unknown, metric: string): boolean {
+  if (Array.isArray(node)) return node.some((x) => labEventReadsMetric(x, metric));
+  if (!node || typeof node !== 'object') return false;
+  const o = node as Record<string, unknown>;
+  if (o.kind === 'metric' && o.metric === metric) return true;
+  return Object.values(o).some((x) => labEventReadsMetric(x, metric));
+}
+
+/**
+ * Pattern Lab's earnings releases (lab-earnings, from 2016) by instrument and New York trading
+ * day, a few days either side of the period (N981). Days are read as text: a date column through
+ * this connection can come back a day early (N977's fix).
+ */
+async function earningsReleases(
+  sql: postgres.Sql,
+  from: string,
+  to: string,
+): Promise<Map<string, Map<string, EarningsReleaseSession>>> {
+  const [have] = await sql<{ ok: boolean }[]>`
+    select to_regclass('lab.earnings_release') is not null as ok`;
+  if (!have?.ok)
+    throw new Error(
+      'Pattern Lab holds no earnings releases yet: run `tm-companion lab-earnings fetch` first.',
+    );
+  const rows = await sql<{ id: string; day: string; session: EarningsReleaseSession }[]>`
+    select instrument_id::text as id, day::text as day, session from lab.earnings_release
+     where day between (${from}::date - 10) and (${to}::date + 10)`;
+  if (rows.length === 0)
+    throw new Error(`Pattern Lab holds no earnings releases from ${from} to ${to}.`);
+  const out = new Map<string, Map<string, EarningsReleaseSession>>();
+  for (const r of rows) {
+    let m = out.get(r.id);
+    if (!m) out.set(r.id, (m = new Map()));
+    // Two sources on one day (EDGAR and the foreign table) agree on the day; keep the first.
+    if (!m.has(r.day)) m.set(r.day, r.session);
+  }
+  return out;
+}
+
 const member = (day: string, periods?: { from: string; to: string | null }[]) =>
   !periods || periods.some((p) => p.from <= day && (p.to === null || day < p.to));
 
@@ -463,8 +510,34 @@ export async function runLabEvent(
     periods?: LabInput['periods'];
   }[] = [];
   let loaded: number | undefined;
-  for await (const input of labEventInputs(sql, source, from, to, report, period)) {
+  // A standing across the universe (N981): every stock's values first, then each stock's place
+  // among the day's members, read while its events are worked out.
+  let crossOf: ((id: string) => (key: string, day: string) => CrossRead | undefined) | undefined;
+  if (source.on.kind === 'each' && labEventHasCross(source.event)) {
+    await report.stage('labelling', 'Ranking each stock among the day’s members');
+    const metrics = labEventCrossMetrics(source.event);
+    const stocks: Parameters<typeof labEventCrossReads>[0][number][] = [];
+    for await (const input of labEventInputs(sql, source, from, to, report, period)) {
+      const periods = input.periods;
+      stocks.push({
+        id: input.target,
+        values: labEventMetricValues(input, metrics),
+        member: (day) => member(day, periods),
+      });
+    }
+    crossOf = labEventCrossReads(stocks);
+  }
+  // Earnings as events (N981): Pattern Lab's releases, read once.
+  const releases = labEventReadsMetric(source.event, 'earnings_reaction')
+    ? await earningsReleases(sql, from, to)
+    : undefined;
+  for await (const raw of labEventInputs(sql, source, from, to, report, period)) {
     loaded ??= now();
+    const input = {
+      ...raw,
+      ...(crossOf ? { cross: crossOf(raw.target) } : {}),
+      ...(releases ? { earnings: releases.get(raw.target) ?? new Map() } : {}),
+    };
     const m = markLabEvents(input);
     const series = numbersOf(input.bars.get(input.target) ?? [], period);
     const fixed = options.fixedEvents?.get(input.target);
@@ -677,6 +750,9 @@ export async function runLabEvent(
         source.on.symbol === LAB_EVENT_INDEX &&
         source.watch.kind === 'same';
   const verdict = screenVerdict(screen, watched, paths);
+  // "Promising" (N983): a label only, set before the ladder reads the screen.
+  const promising = paths ? undefined : labEventPromising(screen);
+  if (promising) screen.promising = promising;
   // The ladder (step 4, N975): the same event at neighbouring settings, worked out the same way.
   let ladder: LabEventRunResult['ladder'];
   if (source.ladder) {

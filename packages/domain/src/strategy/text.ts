@@ -41,6 +41,8 @@ export const OPERATOR_LABELS: Record<ComparisonOperator, string> = {
   bottom_quintile: 'is in the bottom quintile of the universe',
   own_high: 'is at or above the 90th percentile of its own past year',
   own_low: 'is at or below the 10th percentile of its own past year',
+  top_tenth: 'is in the top tenth of the universe',
+  bottom_tenth: 'is in the bottom tenth of the universe',
 };
 
 export const OPERATOR_SYMBOLS: Record<ComparisonOperator, string> = {
@@ -61,6 +63,8 @@ export const OPERATOR_SYMBOLS: Record<ComparisonOperator, string> = {
   bottom_quintile: 'is in the bottom quintile of the universe',
   own_high: 'is at or above the 90th percentile of its own past year',
   own_low: 'is at or below the 10th percentile of its own past year',
+  top_tenth: 'is in the top tenth of the universe',
+  bottom_tenth: 'is in the bottom tenth of the universe',
 };
 
 export const FIELD_LABELS = {
