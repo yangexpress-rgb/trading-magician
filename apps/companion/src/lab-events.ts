@@ -11,6 +11,8 @@ import {
   LAB_EVENT_LIST_MAX,
   LAB_SVXY_FROM,
   labEventInstrumentIds,
+  labEventRungs,
+  labLadderTries,
   labEventMinimum,
   labEventWithIds,
   labEventWatchWords,
@@ -617,6 +619,39 @@ export async function runLabEvent(
         source.on.symbol === LAB_EVENT_INDEX &&
         source.watch.kind === 'same';
   const verdict = screenVerdict(screen, watched, paths);
+  // The ladder (step 4, N975): the same event at neighbouring settings, worked out the same way.
+  let ladder: LabEventRunResult['ladder'];
+  if (source.ladder) {
+    const rungOf = (
+      setting: string,
+      r: Pick<LabEventRunResult, 'count' | 'verdict' | 'screen'>,
+    ) => ({
+      setting,
+      events: r.count.events,
+      apart: r.count.apart,
+      verdict: r.verdict.code,
+      move: r.screen?.numbers.move ?? null,
+      yardsticks: (r.screen?.yardsticks ?? []).map((y) => ({
+        key: y.key,
+        diff: y.diff,
+        pass: y.pass,
+      })),
+      passRate: r.screen?.control.passRate ?? null,
+    });
+    const rungs = [rungOf('As run', { count, verdict, screen })];
+    for (const rung of labEventRungs(source)) {
+      await report.stage('validating', `The ladder: ${rung.setting}`);
+      const r = await runLabEvent(
+        sql,
+        { ...spec, objective: { ...spec.objective, source: rung.source } },
+        report,
+        now,
+        { noWhy: true },
+      );
+      rungs.push(rungOf(rung.setting, r));
+    }
+    ladder = { tries: labLadderTries(rungs.length), rungs };
+  }
   await report.stage('reporting', 'Writing the first screen');
   const nightNote =
     period === 'day'
@@ -636,6 +671,7 @@ export async function runLabEvent(
       `Judged on the move over the window, from the next bar's open to the close of its ${window}${window === 1 ? 'st' : 'th'} bar, ${words}; costs cancel in a difference. The average trade after costs (the app's hold of the window, ${slippage} bps a side) is shown on its own.`,
     ].slice(0, 20),
     screen,
+    ...(ladder ? { ladder } : {}),
   };
 }
 

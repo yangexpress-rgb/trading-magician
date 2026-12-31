@@ -4,7 +4,7 @@ import { LAB_EVENT_LOCKBOX_MIN, LAB_LOCKBOX_FIRST_DAY, labDay } from '@tm/domain
 import { Badge, Card, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
 import { MakeEventStrategyButton } from './make-strategy';
-import { OpenEventLockboxButton, SaveEventButton } from './saved-event';
+import { LadderButton, OpenEventLockboxButton, SaveEventButton } from './saved-event';
 
 const n = (x: number) => x.toLocaleString('en-US');
 const pct = (x: number | null | undefined, digits = 2) =>
@@ -426,9 +426,11 @@ export function EventResults({
           <div className="flex flex-wrap gap-4" data-testid="lab-event-buttons">
             <MakeEventStrategyButton runNo={runNo} />
             {!saved && <SaveEventButton runNo={runNo} />}
+            {!result.ladder && <LadderButton runNo={runNo} />}
           </div>
         )}
       </Card>
+      {result.ladder && <Ladder ladder={result.ladder} />}
       {saved && <SavedEvent saved={saved} engine={result.engine} runNo={runNo} />}
       {screen && <Sections screen={screen} />}
       <details
@@ -609,6 +611,57 @@ function SavedEvent({
           </>
         )}
       </div>
+    </Card>
+  );
+}
+
+/** The ladder (N975): the event as run and at neighbouring settings, side by side. */
+function Ladder({ ladder }: { ladder: NonNullable<LabEventRunResult['ladder']> }) {
+  const words: Record<string, string> = {
+    too_few: 'Too few events',
+    counted: 'Counted',
+    holds: 'Holds up',
+    volatile: 'Only a volatile time',
+    none: 'No difference',
+    paths: 'Paths only',
+  };
+  return (
+    <Card className="space-y-2" data-testid="lab-event-ladder">
+      <h2 className="section-title">The ladder</h2>
+      <p className="text-xs text-ink-muted">
+        The same event with one number moved a step either side, worked out the same way. It counts
+        as {ladder.tries} {ladder.tries === 1 ? 'try' : 'tries'} in the tally. An effect that holds
+        only on one rung is likely chance.
+      </p>
+      <Table label="The ladder">
+        <thead>
+          <tr>
+            <Th>Setting</Th>
+            <Th>Events</Th>
+            <Th>Average move</Th>
+            <Th>Against the 1st yardstick</Th>
+            <Th>Against the 2nd yardstick</Th>
+            <Th>Verdict</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {ladder.rungs.map((r) => (
+            <tr key={r.setting}>
+              <Td>{r.setting}</Td>
+              <Td>{n(r.apart)}</Td>
+              <Td>{pct(r.move)}</Td>
+              {[0, 1].map((k) => (
+                <Td key={k}>
+                  {r.yardsticks[k]
+                    ? `${pct(r.yardsticks[k].diff)}${r.yardsticks[k].pass ? ' (passes)' : ''}`
+                    : '–'}
+                </Td>
+              ))}
+              <Td>{words[r.verdict] ?? r.verdict}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
     </Card>
   );
 }

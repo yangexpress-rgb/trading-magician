@@ -412,6 +412,29 @@ export const LabEventRunResult = z.object({
   notes: z.array(z.string().max(300)).max(20),
   /** What happened after the events (step 2, N970); absent on step 1 runs and too few events. */
   screen: LabEventScreen.optional(),
+  /** The ladder (step 4, N975): the same event at neighbouring settings, side by side. */
+  ladder: z
+    .object({
+      /** What the ladder adds to the tally: a few tries, never one per rung past three. */
+      tries: z.number().int().min(1),
+      rungs: z
+        .array(
+          z.object({
+            /** "As run", or which number changed: "the 1st number 3 → 2". */
+            setting: z.string().max(120),
+            events: z.number().int(),
+            apart: z.number().int(),
+            verdict: z.enum(['too_few', 'counted', 'holds', 'volatile', 'none', 'paths']),
+            move: numOrNull,
+            yardsticks: z
+              .array(z.object({ key: z.string().max(20), diff: numOrNull, pass: z.boolean() }))
+              .max(2),
+            passRate: numOrNull,
+          }),
+        )
+        .max(5),
+    })
+    .optional(),
 });
 export type LabEventRunResult = z.infer<typeof LabEventRunResult>;
 

@@ -455,3 +455,42 @@ export async function openEventLockboxAction(
   revalidatePath(`/pattern-lab/runs/${runNo.data}`);
   return { done: true };
 }
+
+/**
+ * The ladder (design v3 §7, step 4, N975): a new run of the same event that also works it out at
+ * neighbouring settings, side by side; the tally counts it as a few tries.
+ */
+export async function requestLadderAction(
+  _prev: SavedEventState,
+  form: FormData,
+): Promise<SavedEventState> {
+  const tenant = await requireAdmin();
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!runNo.success) return { error: 'That run could not be found.' };
+  if (!(await hostOnline(tenant)))
+    return { error: 'The ML host is offline, so a run can’t start now.' };
+  let next: number;
+  try {
+    next = await withTenant(appDb(), tenant, async (tx) => {
+      const run = await labRunByNo(tx, runNo.data);
+      const source = run?.objective.source;
+      if (!run || source?.kind !== 'event' || source.ladder) throw new Error('not an event run');
+      const objective = LabObjective.parse({
+        ...run.objective,
+        source: { ...source, ladder: true },
+      });
+      const queued = await requestLabRun(tx, {
+        objective,
+        lockbox: { from: LAB_LOCKBOX_FIRST_DAY, to: lastClosedDay(Date.now()) },
+        seed: randomInt(0, 2_147_483_647),
+        trialCap: LAB_TRIAL_CAP,
+        maxConditions: LAB_MAX_CONDITIONS,
+      });
+      return queued.runNo;
+    });
+  } catch {
+    return { error: 'The ladder could not be queued. Please try again.' };
+  }
+  revalidatePath('/pattern-lab/discovery');
+  redirect(`/pattern-lab/runs/${next}`);
+}

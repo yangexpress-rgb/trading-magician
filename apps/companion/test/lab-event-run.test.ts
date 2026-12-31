@@ -215,6 +215,20 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
     expect(r.screen?.why?.kind).toBe('splits');
   }, 120_000);
 
+  it('the ladder: the same event at neighbouring settings, side by side (N975)', async () => {
+    const plain = await runLabEvent(sql, spec(qqq), report);
+    const r = await runLabEvent(sql, spec({ ...qqq, ladder: true }), report);
+    expect(() => LabEventRunResult.parse(r)).not.toThrow();
+    const rungs = r.ladder!.rungs;
+    expect(rungs.length).toBeGreaterThan(1);
+    expect(rungs[0]).toMatchObject({ setting: 'As run', events: plain.count.events });
+    expect(rungs[0]!.move).toBe(plain.screen!.numbers.move);
+    expect(r.screen!.numbers.move).toBe(plain.screen!.numbers.move);
+    expect(r.ladder!.tries).toBe(Math.min(rungs.length, 3));
+    // A rung moves one number: its count differs from the event as run.
+    expect(rungs.slice(1).some((g) => g.events !== plain.count.events)).toBe(true);
+  }, 180_000);
+
   it('QQQ on hourly bars: lower three hours in a row, watched on itself', async () => {
     const hourly = JSON.parse(
       JSON.stringify({ ...qqq, cooldown: 7 }).replaceAll('"interval":"1d"', '"interval":"1h"'),

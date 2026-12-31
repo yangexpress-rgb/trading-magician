@@ -1,5 +1,4 @@
-import type {
-  LabEventForwardRow} from '@tm/domain';
+import type { LabEventForwardRow } from '@tm/domain';
 import {
   LAB_EVENT_LOCKBOX_MIN,
   LabEventLockboxResult,

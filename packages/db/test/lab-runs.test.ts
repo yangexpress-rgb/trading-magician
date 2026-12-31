@@ -18,6 +18,7 @@ import {
   cancelLabRun,
   chooseLabHost,
   labRunByNo,
+  labEventTally,
   labRunResult,
   labLockboxOpenings,
   openLabLockbox,
@@ -634,6 +635,8 @@ describe('New types of run wait for a host that knows them (N898, N899)', () => 
     expect(done.status).toBe('done');
     expect(done.message).toBe(result.verdict.text);
     expect((await labRunResult(t.research!.app.db, runId))?.result).toEqual(result);
+    // A step 1 run (no screen) is not a try; the tally reads ladders' tries too (N975).
+    expect(await labEventTally(t.research!.app.db)).toEqual({ tested: 0, chance: 0 });
 
     // Step 4 (N974): the event is saved once, frozen; the lockbox opens once per family at 30.
     const family = labEventFamily(objective.source, 'day');

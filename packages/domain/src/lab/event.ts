@@ -85,6 +85,8 @@ export const LabEventSource = z.object({
   sessionOnly: z.boolean().optional(),
   /** Signs section E keeps (step 3); absent until then. */
   keep: z.number().int().min(1).max(50).optional(),
+  /** Also run at neighbouring settings, side by side (step 4, the ladder, N975). */
+  ladder: z.boolean().optional(),
 });
 export type LabEventSource = z.infer<typeof LabEventSource>;
 
