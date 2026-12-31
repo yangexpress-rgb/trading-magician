@@ -465,3 +465,17 @@ export interface ReleaseSendRequest {
   outcome: 'placed' | 'not_placed';
   brokerOrderId?: string | undefined;
 }
+
+/** N962 (ADR 0245): the hold on live orders after the live service starts on new code. */
+export interface LiveHoldDto {
+  hold: {
+    commit: string;
+    fullCommit: string;
+    startedAt: string;
+    simChecked: boolean;
+    needsOwner: boolean;
+    released: boolean;
+    held: boolean;
+    reason: string | null;
+  } | null;
+}

@@ -84,6 +84,7 @@ import {
   entryHoldRefusal,
   stopRunAtLimit,
   buyCost,
+  deployHoldState,
   intentForLiveCheck,
   labHostSilentMin,
   runtimeSendsLive,
@@ -3736,6 +3737,12 @@ async function liveGuard(
 ): Promise<PriceCheck> {
   if (!MATCHED_SINCE_START.has(request.accountId))
     return { kind: 'wait', reason: 'start-up matching with the broker not done yet' };
+  // N962: after new code, live orders wait for the simulator check and the owner's release.
+  const commit = process.env.RAILWAY_GIT_COMMIT_SHA;
+  if (commit) {
+    const hold = await deployHoldState(tx, commit);
+    if (hold?.held) return { kind: 'wait', reason: hold.reason ?? 'held after new code' };
+  }
   const runaway = runawayReason(await sendCounts(tx, request.accountId, ctx.now));
   if (runaway) {
     await setAccountKillSwitch(tx, ctx.work.userId, request.accountId, true, runaway);

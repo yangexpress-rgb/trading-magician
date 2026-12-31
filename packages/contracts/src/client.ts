@@ -51,6 +51,7 @@ import type {
   PlatformDto,
   PlatformListDto,
   HeldSendListDto,
+  LiveHoldDto,
   ReleaseSendRequest,
   SetPlatformActiveRequest,
   UpdateAccountRequest,
@@ -405,6 +406,10 @@ export function createApiClient(
       remove: (id: string) => call<undefined>('DELETE', `/brokers/${enc(id)}`),
       /** N960: TradeStation orders whose answer was lost, for the owner to settle. */
       heldSends: () => call<HeldSendListDto>('GET', '/broker-sends'),
+      /** N962: the hold on live orders after new code, and its release. */
+      liveHold: () => call<LiveHoldDto>('GET', '/live-hold'),
+      releaseLiveHold: (body: { commit: string; password?: string | undefined }) =>
+        call<{ ok: true }>('POST', '/live-hold', body),
       releaseSend: (id: string, body: ReleaseSendRequest) =>
         call<{ ok: true }>('POST', `/broker-sends/${enc(id)}/release`, body),
     },

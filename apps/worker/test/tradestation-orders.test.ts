@@ -2,11 +2,14 @@ import {
   createCredential,
   createPlatform,
   generateCredentialKeyPair,
+  deployHoldState,
   heldSends,
   listPlatforms,
+  openDeployHold,
   loadAccountRouting,
   provisionWorkspace,
   reconcileAccount,
+  releaseDeployHold,
   releaseHeldSend,
   receiveSignInCode,
   registerInstrument,
@@ -421,6 +424,23 @@ describe('TradeStation safeguards (N960)', () => {
       tenMinutes: 3,
       day: 3,
     });
+  });
+
+  it('holds live orders after new code until a SIM order went through and the owner releases', async () => {
+    // Code started before this file's SIM orders: the simulator check has passed.
+    await openDeployHold(t.app.db, 'commit-old', new Date(Date.now() - 3_600_000));
+    let hold = await as((tx) => deployHoldState(tx, 'commit-old'));
+    expect(hold).toMatchObject({ simChecked: true, needsOwner: true, released: false, held: true });
+    expect(hold?.reason).toMatch(/release them in Settings/);
+    await as((tx) => releaseDeployHold(tx, { userId, commit: 'commit-old', now: new Date() }));
+    hold = await as((tx) => deployHoldState(tx, 'commit-old'));
+    expect(hold?.held).toBe(false);
+    // Code that started after them waits for a simulator order on it.
+    await openDeployHold(t.app.db, 'commit-new', new Date(Date.now() + 1_000));
+    hold = await as((tx) => deployHoldState(tx, 'commit-new'));
+    expect(hold).toMatchObject({ simChecked: false, held: true });
+    expect(hold?.reason).toMatch(/simulator order/);
+    expect(await as((tx) => deployHoldState(tx, 'no-such-commit'))).toBeUndefined();
   });
 
   it('spends cash only on TradeStation: cash less uncleared deposits and working buys', async () => {

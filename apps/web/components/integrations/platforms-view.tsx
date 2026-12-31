@@ -36,6 +36,7 @@ import { ASSET_CLASS_LABELS, HEALTH_LABELS, providerName } from '@/lib/integrati
 import { subscribeLive } from '@/lib/live-events';
 import { CredentialFields } from './credential-fields';
 import { HeldSends } from './held-sends';
+import { LiveHold } from './live-hold';
 
 /** Platforms that can be added: real brokers signed in with a paper key. */
 const BROKER_PROVIDERS = PROVIDER_IDS.filter(
@@ -250,6 +251,7 @@ export function PlatformsView({
       {error && <Alert>{error}</Alert>}
       {notice && <Alert tone="info">{notice}</Alert>}
       <HeldSends />
+      <LiveHold hasLive={!!data?.platforms.some((p) => p.environment === 'live')} />
       {data?.platforms.some((p) => signsInWithOAuth(p.provider)) && (
         <p className="text-sm text-ink-muted">
           On TradeStation, the app trades only what its own runs bought: stocks you hold there

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
-import { createDb } from '@tm/db';
+import { createDb, openDeployHold } from '@tm/db';
 import { isLiveService, liveTradingEnabled } from '@tm/domain';
 import { createDemoHistoryProvider, createDemoLiveFeed } from '@tm/market-data';
 import { AccountSyncGate } from './account-sync';
@@ -78,8 +78,12 @@ const signIns = new TradeStationSessions({
   publicKeyPem: credentialPublicKeyPem(credentialKey, env.CREDENTIALS_PRIVATE_KEY),
 });
 
+// N962 (ADR 0245): new code holds live orders until the simulator check and the owner's release.
+const commit = env.RAILWAY_GIT_COMMIT_SHA;
+if (commit) await openDeployHold(db, commit, new Date());
+
 logger.info(
-  { workerId, liveTrading: liveTradingEnabled() },
+  { workerId, liveTrading: liveTradingEnabled(), commit },
   liveTradingEnabled()
     ? 'live service started: live switch ON, past-dry-run runs may send'
     : 'live service started: live switch off, dry runs only',
