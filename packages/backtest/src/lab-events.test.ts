@@ -215,3 +215,81 @@ describe('event marks equal an app back test’s entries on the same bars (v3 §
     }
   });
 });
+
+/** Hourly bars of a walk: 9:30 to 10:00, then on the hour to 16:00 (Pattern Lab's 1h bars). */
+function hours(daily: Bar[], seed: number): Bar[] {
+  let s = seed;
+  const rnd = () => {
+    s = (s * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return s / 2_147_483_648;
+  };
+  const out: Bar[] = [];
+  for (const d of daily) {
+    const open = Date.parse(d.start);
+    const starts = [0, 30, 90, 150, 210, 270, 330].map((m) => open + m * 60_000);
+    let px = d.open.toNumber();
+    starts.forEach((t, i) => {
+      const end = i === 0 ? t + 30 * 60_000 : t + 60 * 60_000;
+      const o = px;
+      const c = o * (1 + (rnd() - 0.5) * 0.012);
+      px = c;
+      out.push({
+        start: new Date(t).toISOString(),
+        end: new Date(end).toISOString(),
+        open: new Decimal(o.toFixed(4)),
+        high: new Decimal((Math.max(o, c) * 1.002).toFixed(4)),
+        low: new Decimal((Math.min(o, c) * 0.998).toFixed(4)),
+        close: new Decimal(c.toFixed(4)),
+        volume: new Decimal(Math.round(1e5 * (0.5 + rnd()))),
+      });
+    });
+  }
+  return out;
+}
+
+describe('hourly events equal an app back test’s entries on the same bars (N971)', () => {
+  const hourly = (e: Expr): Expr =>
+    e.kind === 'market' || e.kind === 'indicator' ? { ...e, interval: '1h' } : e;
+  const stockHours = hours(bars.get(STOCK)!, 5);
+  const hourBars = new Map<string, Bar[]>([
+    [STOCK, stockHours],
+    [VIX, bars.get(VIX)!],
+  ]);
+  const hourEvents: Record<string, ConditionGroup> = {
+    'lower three hours in a row': all(
+      cmp(hourly(ind(C, 'STREAK', { direction: 'down', minPct: 0 })), 'gte', k('3')),
+    ),
+    'below its 20-hour average while the VIX closed above 20': all(
+      cmp(hourly(close(C)), 'lt', hourly(ind(C, 'SMA', { period: 20 }))),
+      cmp(close(VIX), 'gt', k('20')),
+    ),
+  };
+  for (const [name, event] of Object.entries(hourEvents))
+    for (const [count, cooldown] of [
+      ['first', 0],
+      ['every', 0],
+      ['first', 7],
+    ] as const)
+      it(`${name}: ${count} bar, cooldown ${cooldown}`, () => {
+        const input: LabEventMarkInput = {
+          event,
+          target: STOCK,
+          bars: hourBars,
+          intervals: new Map([[STOCK, '1h']]),
+          instruments: INSTRUMENTS,
+          from: '2017-03-01',
+          to: '2018-06-30',
+          count,
+          cooldown,
+        };
+        const m = markLabEvents(input);
+        const app = labEventBacktestEntries(input);
+        expect(m.marks.length).toBeGreaterThan(10);
+        expect({
+          entries: m.marks,
+          evaluated: m.steps,
+          trueBars: m.trueSteps,
+          unknownBars: m.unknownSteps,
+        }).toEqual(app);
+      });
+});

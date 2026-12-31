@@ -23,6 +23,20 @@ import {
   type InstrumentOption,
 } from '@/components/strategy/editor-context';
 
+/**
+ * The event at the run's bar: every price an event reads is on the run's own bars, but the VIX,
+ * which is read for its daily values only (N971).
+ */
+function retime<T>(node: T, interval: '1d' | '1h', vixId: string | undefined): T {
+  if (Array.isArray(node)) return node.map((n) => retime(n, interval, vixId)) as T;
+  if (!node || typeof node !== 'object') return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) out[k] = retime(v, interval, vixId);
+  if (typeof out.instrumentId === 'string' && typeof out.interval === 'string')
+    out.interval = out.instrumentId === vixId ? '1d' : interval;
+  return out as T;
+}
+
 /** "Lower three sessions in a row" on the instrument: the design's first event, as a start. */
 function lowerThree(instrumentId: string): ConditionGroup {
   return {
@@ -61,10 +75,13 @@ function lowerThree(instrumentId: string): ConditionGroup {
 export function EventBuilder({
   instruments,
   error,
+  period = 'day',
 }: {
   /** SPY, QQQ, the VIX, the six ETFs and the S&P 500's members, as the app registers them. */
   instruments: readonly InstrumentOption[];
   error?: string | undefined;
+  /** The run's bar: daily or hourly (N971). */
+  period?: 'day' | '1h';
 }) {
   const bySymbol = useMemo(() => new Map(instruments.map((i) => [i.symbol, i])), [instruments]);
   const named = LAB_EVENT_NAMED.filter((s) => bySymbol.has(s));
@@ -76,7 +93,11 @@ export function EventBuilder({
   const [watch, setWatch] = useState<'same' | 'every' | string>('same');
   const [count, setCount] = useState<'first' | 'every'>('first');
   const target = where === 'each' ? CONTEXT_INSTRUMENT_ID : (bySymbol.get(where)?.id ?? '');
-  const [root, setRoot] = useState<ConditionGroup>(() => lowerThree(target));
+  const interval = period === '1h' ? '1h' : '1d';
+  const vixId = bySymbol.get(LAB_EVENT_INDEX)?.id;
+  const [tree, setRoot] = useState<ConditionGroup>(() => lowerThree(target));
+  const root = useMemo(() => retime(tree, interval, vixId), [tree, interval, vixId]);
+  const [sessionOnly, setSessionOnly] = useState(false);
 
   const on: LabEventOn = where === 'each' ? { kind: 'each' } : { kind: 'named', symbol: where };
   const watched: LabEventWatch =
@@ -86,7 +107,7 @@ export function EventBuilder({
     const s = instruments.find((i) => i.id === id)?.symbol;
     if (s) symbols[id] = s;
   }
-  const problem = labEventProblem({ event: root, symbols, on }, 'day');
+  const problem = labEventProblem({ event: root, symbols, on, watch: watched }, period);
   const notes = [
     ...new Set([
       ...Object.values(symbols),
@@ -117,9 +138,10 @@ export function EventBuilder({
     // The starting event follows the instrument until it is changed.
     const to = next === 'each' ? CONTEXT_INSTRUMENT_ID : (bySymbol.get(next)?.id ?? '');
     const was = JSON.stringify(lowerThree(target).children[0]).replace(/"id":"[^"]+",?/g, '');
-    const now = JSON.stringify(root.children[0] ?? {}).replace(/"id":"[^"]+",?/g, '');
-    if (root.children.length === 1 && was === now) setRoot(lowerThree(to));
+    const now = JSON.stringify(tree.children[0] ?? {}).replace(/"id":"[^"]+",?/g, '');
+    if (tree.children.length === 1 && was === now) setRoot(lowerThree(to));
     setWhere(next);
+    if (next === 'each') setWatch('same');
   };
 
   return (
@@ -127,7 +149,14 @@ export function EventBuilder({
       <input
         type="hidden"
         name="eventSource"
-        value={JSON.stringify({ event: root, symbols, on, watch: watched, count })}
+        value={JSON.stringify({
+          event: root,
+          symbols,
+          on,
+          watch: watched,
+          count,
+          ...(period === '1h' ? { sessionOnly } : {}),
+        })}
       />
       <div className="grid gap-3 sm:grid-cols-3">
         <SelectField
@@ -163,9 +192,9 @@ export function EventBuilder({
           }
         >
           <option value="same">{where === 'each' ? 'The same stock' : `${where} itself`}</option>
-          <option value="every">Every S&amp;P 500 stock</option>
+          {where !== 'each' && <option value="every">Every S&amp;P 500 stock</option>}
           {named
-            .filter((s) => s !== where)
+            .filter((s) => s !== where && where !== 'each')
             .map((s) => (
               <option key={s} value={s}>
                 {s}
@@ -187,6 +216,17 @@ export function EventBuilder({
           <option value="every">Every bar it is true</option>
         </SelectField>
       </div>
+      {period === '1h' && (
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            name="eventSessionOnly"
+            checked={sessionOnly}
+            onChange={(e) => setSessionOnly(e.target.checked)}
+          />
+          Inside one session only: leave out windows that would cross a night
+        </label>
+      )}
       <EditorContext.Provider value={ctx}>
         <ConditionTreeEditor
           root={root}
@@ -196,10 +236,10 @@ export function EventBuilder({
         />
       </EditorContext.Provider>
       <p className="text-xs text-ink-muted">
-        Worked out by the app’s own condition code on Pattern Lab’s daily bars, from{' '}
-        {labDay('2016-01-04')}: prices and volume, and the VIX on its daily values. A buy fills at
-        the next session’s open after the event bar. The run counts the events first and stops at
-        once, with the count, when there are too few.
+        Worked out by the app’s own condition code on Pattern Lab’s{' '}
+        {period === '1h' ? 'hourly' : 'daily'} bars, from {labDay('2016-01-04')}: prices and volume,
+        and the VIX on its daily values. A buy fills at the next bar’s open after the event bar. The
+        run counts the events first and stops at once, with the count, when there are too few.
       </p>
       {notes.map((n) => (
         <p key={n} className="text-xs text-ink-muted">

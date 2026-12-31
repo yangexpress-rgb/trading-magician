@@ -86,10 +86,10 @@ export function RunForm({
             onChange={(e) => {
               const next = e.target.value as LabSourceKind;
               setSource(next);
-              // An event's win is a spike by default (v3 §3.5), on daily bars at first.
+              // An event's win is a spike by default (v3 §3.5), on daily or hourly bars.
               if (next === 'event') {
                 setKind('spike');
-                setPeriod('day');
+                if (period !== '1h') setPeriod('day');
               }
             }}
             error={f.source}
@@ -120,10 +120,14 @@ export function RunForm({
               <option
                 key={p}
                 value={p}
-                disabled={!LAB_RUNNING_PERIODS.includes(p) || (source === 'event' && p !== 'day')}
+                disabled={
+                  !LAB_RUNNING_PERIODS.includes(p) ||
+                  (source === 'event' && p !== 'day' && p !== '1h')
+                }
               >
                 {LAB_PERIOD_WORDS[p]}
-                {!LAB_RUNNING_PERIODS.includes(p) || (source === 'event' && p !== 'day')
+                {!LAB_RUNNING_PERIODS.includes(p) ||
+                (source === 'event' && p !== 'day' && p !== '1h')
                   ? ' (not available yet)'
                   : ''}
               </option>
@@ -132,7 +136,12 @@ export function RunForm({
         </div>
         {source === 'named' && <NamedRules key={period} period={period} error={f.rules} />}
         {source === 'event' && (
-          <EventBuilder instruments={eventInstruments} error={f.event ?? f.cooldown} />
+          <EventBuilder
+            key={period}
+            instruments={eventInstruments}
+            error={f.event ?? f.cooldown}
+            period={period === '1h' ? '1h' : 'day'}
+          />
         )}
         {source === 'precursor' && (
           <TextField

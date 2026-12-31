@@ -118,6 +118,32 @@ describe('an event run’s objective', () => {
     expect(refused(group())).toMatch(/at least one condition/);
     expect(refused(group(streak(QQQ)), {})).toMatch(/does not know/);
     expect(refused(group(streak(QQQ)))).toBeUndefined();
+    // Hourly runs (N971): SPY, QQQ, the VIX's daily values and the members; not the ETFs yet.
+    const hour = streak(QQQ);
+    Object.assign(hour.left, { interval: '1h' });
+    const onHours = (on: string, watch?: string) =>
+      labEventProblem(
+        {
+          event: group(hour) as never,
+          symbols: { [QQQ]: 'QQQ' },
+          on: { kind: 'named', symbol: on },
+          ...(watch ? { watch: { kind: 'named' as const, symbol: watch } } : {}),
+        },
+        '1h',
+      );
+    expect(onHours('QQQ')).toBeUndefined();
+    expect(onHours('QQQ', 'TQQQ')).toMatch(/TQQQ has no hourly bars yet/);
+    expect(
+      labEventProblem(
+        {
+          event: group(streak(QQQ)) as never,
+          symbols: { [QQQ]: 'QQQ' },
+          on: { kind: 'each' },
+          watch: { kind: 'every' },
+        },
+        'day',
+      ),
+    ).toMatch(/same stock/);
   });
 
   it('events run on daily bars at first', () => {

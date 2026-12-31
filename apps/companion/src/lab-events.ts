@@ -13,7 +13,10 @@ import {
   labEventInstrumentIds,
   labEventMinimum,
   labEventWithIds,
+  labEventWatchWords,
   labWinBars,
+  longGapsAhead,
+  type LabWin,
   nyDate,
   regularSession,
   type Bar,
@@ -24,6 +27,17 @@ import {
 import Decimal from 'decimal.js';
 import type postgres from 'postgres';
 import { LAB_GROUP, loadSeries } from './lab';
+import {
+  apartEvents,
+  keepPeriod,
+  LabBasket,
+  scoreEachStock,
+  scoreSeries,
+  screenVerdict,
+  vixThirds,
+  watchedFigures,
+  type LabEachStock,
+} from './lab-event-score';
 import type { LabRunReporter } from './lab-runs';
 
 /**
@@ -34,7 +48,7 @@ import type { LabRunReporter } from './lab-runs';
  * What happened after the events comes with step 2.
  */
 
-export const LAB_EVENT_ENGINE = 'lab-event 1';
+export const LAB_EVENT_ENGINE = 'lab-event 2';
 
 interface LabInstrument {
   id: string;
@@ -88,6 +102,43 @@ async function barsOf(sql: postgres.Sql, inst: LabInstrument, to: string): Promi
   return out;
 }
 
+export type LabEventPeriod = 'day' | '1h';
+
+/** Hourly bars of one series through `to` (lab.bar_1h): 9:30 to 10:00, then on the hour (N971). */
+async function hoursOf(sql: postgres.Sql, inst: LabInstrument, to: string): Promise<Bar[]> {
+  const rows = await sql<
+    { ts: Date; slot: number; o: number; h: number; l: number; c: number; v: number }[]
+  >`
+    select ts, slot, open as o, high as h, low as l, close as c, volume as v
+      from lab.bar_1h where instrument_id = ${inst.id}::uuid and day <= ${to}::date order by ts`.catch(
+    () => [],
+  );
+  return rows.map((r) => {
+    const start = new Date(r.ts).getTime();
+    return {
+      start: new Date(start).toISOString(),
+      end: new Date(start + (r.slot === 0 ? 30 : 60) * 60_000).toISOString(),
+      open: new Decimal(r.o),
+      high: new Decimal(r.h),
+      low: new Decimal(r.l),
+      close: new Decimal(r.c),
+      volume: new Decimal(r.v),
+    };
+  });
+}
+
+/** A series' bars at the run's period; the VIX is read for its daily values only. */
+function barsAt(
+  sql: postgres.Sql,
+  inst: LabInstrument,
+  to: string,
+  period: LabEventPeriod,
+): Promise<Bar[]> {
+  return period === '1h' && inst.symbol !== LAB_EVENT_INDEX
+    ? hoursOf(sql, inst, to)
+    : barsOf(sql, inst, to);
+}
+
 /** The S&P 500's members during the search period, with their member periods. */
 async function membersOf(
   sql: postgres.Sql,
@@ -129,9 +180,20 @@ export interface LabEventCountInput {
   }[];
   window: number;
   minimum: { events: number; years: number };
+  /** How a bar is named in the list: its day, or on intraday bars its day and time. */
+  keyOf?: (t: number) => string;
 }
 
 const dayOf = (t: number) => nyDate(new Date(t - 1));
+const NY_TIME = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+/** An intraday bar by the New York day and time its bar ends: "2019-03-04 10:00". */
+const hourOf = (t: number) => `${dayOf(t)} ${NY_TIME.format(new Date(t))}`;
+const keyFor = (period: LabEventPeriod) => (period === 'day' ? dayOf : hourOf);
 
 /** The count at the run's start and the event list (v3 §3, §4.2): pure, so it is tested alone. */
 export function countLabEvents(
@@ -154,7 +216,8 @@ export function countLabEvents(
         last = i;
       }
       const next = m.clock[i + 1];
-      all.push({ symbol: m.symbol, day: dayOf(t), entryDay: next ? dayOf(next) : null });
+      const key = input.keyOf ?? dayOf;
+      all.push({ symbol: m.symbol, day: key(t), entryDay: next ? key(next) : null });
     }
   }
   all.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.symbol < b.symbol ? -1 : 1));
@@ -241,6 +304,7 @@ export async function* labEventInputs(
   from: string,
   to: string,
   report?: Pick<LabRunReporter, 'progress' | 'signal'>,
+  period: LabEventPeriod = 'day',
 ): AsyncGenerator<LabEventInput, void, undefined> {
   const ids = labEventInstrumentIds(source.event);
   const named = new Map<string, LabInstrument>();
@@ -259,9 +323,14 @@ export async function* labEventInputs(
   };
   const shared = new Map<string, Bar[]>();
   const refs = new Map<string, InstrumentRef>();
+  const intervals = new Map<string, '1d' | '1h'>();
+  const hourly = (id: string, inst: LabInstrument) => {
+    if (period === '1h' && inst.symbol !== LAB_EVENT_INDEX) intervals.set(id, '1h');
+  };
   for (const inst of named.values()) {
-    shared.set(inst.id, await barsOf(sql, inst, to));
+    shared.set(inst.id, await barsAt(sql, inst, to, period));
     refs.set(inst.id, { symbol: inst.symbol, assetClass: inst.assetClass, lotSize: '1' });
+    hourly(inst.id, inst);
   }
   const { cooldown, count } = source;
   if (source.on.kind === 'named') {
@@ -271,6 +340,7 @@ export async function* labEventInputs(
       target: target.id,
       bars: shared,
       instruments: refs,
+      intervals,
       from,
       to,
       count,
@@ -286,10 +356,12 @@ export async function* labEventInputs(
     done += 1;
     if (report && done % 25 === 0)
       await report.progress(done, members.size, 'Working the event out on every stock');
-    const own = await barsOf(sql, m.inst, to);
+    const own = await barsAt(sql, m.inst, to, period);
     if (own.length === 0) continue;
     const bars = new Map(shared);
     bars.set(m.inst.id, own);
+    const mine = new Map(intervals);
+    if (period === '1h') mine.set(m.inst.id, '1h');
     const instruments = new Map(refs);
     instruments.set(m.inst.id, { symbol: m.inst.symbol, assetClass: 'stock', lotSize: '1' });
     yield {
@@ -297,6 +369,7 @@ export async function* labEventInputs(
       target: m.inst.id,
       bars,
       instruments,
+      intervals: mine,
       from,
       to,
       count,
@@ -333,15 +406,31 @@ export async function runLabEvent(
   const source = spec.objective.source;
   if (source?.kind !== 'event') throw new Error('Not an event run');
   const { searchFrom: from, searchTo: to } = spec.objective;
+  const period: LabEventPeriod = spec.objective.period === '1h' ? '1h' : 'day';
   await report.stage('labelling', 'Working the event out with the app’s condition code');
   const marked: LabEventCountInput['marked'] = [];
+  // Each stock's prices and event bars, kept for the scorer (numbers only).
+  const kept: {
+    symbol: string;
+    series: Numbers;
+    events: number[];
+    periods?: LabInput['periods'];
+  }[] = [];
   let loaded: number | undefined;
-  for await (const input of labEventInputs(sql, source, from, to, report)) {
+  for await (const input of labEventInputs(sql, source, from, to, report, period)) {
     loaded ??= now();
     const m = markLabEvents(input);
     // For each stock, only days it was a member count (the engine's rows are member days).
     const marks = m.marks.filter((t) => member(dayOf(t), input.periods));
     marked.push({ symbol: input.symbol, ...m, marks });
+    const series = numbersOf(input.bars.get(input.target) ?? [], period);
+    const at = new Map(series.ends.map((e, i) => [e, i]));
+    kept.push({
+      symbol: input.symbol,
+      series,
+      events: marks.map((t) => at.get(t)).filter((i): i is number => i !== undefined),
+      ...(input.periods ? { periods: input.periods } : {}),
+    });
   }
   loaded ??= now();
   const symbols = namedSymbols(source);
@@ -350,21 +439,288 @@ export async function runLabEvent(
     marked,
     window,
     minimum: labEventMinimum(source.on),
+    keyOf: keyFor(period),
   });
-  await report.stage('reporting', 'Counting the events');
-  return {
-    kind: 'event',
+  const notes = notesOf(source, symbols, count, listedAll);
+  const base = {
+    kind: 'event' as const,
     runId: spec.id,
     engine: LAB_EVENT_ENGINE,
-    seconds: {
-      load: Math.round((loaded - started) / 100) / 10,
-      total: Math.round((now() - started) / 100) / 10,
-    },
     count,
     list,
-    verdict: labEventVerdict(count, source.on.kind === 'named'),
-    notes: notesOf(source, symbols, count, listedAll),
   };
+  const seconds = () => ({
+    load: Math.round(((loaded as number) - started) / 100) / 10,
+    total: Math.round((now() - started) / 100) / 10,
+  });
+  if (!count.enough) {
+    await report.stage('reporting', 'Counting the events');
+    return {
+      ...base,
+      seconds: seconds(),
+      verdict: labEventVerdict(count, source.on.kind === 'named'),
+      notes,
+    };
+  }
+  await report.stage('validating', 'Working out what happened after the events');
+  const win = spec.objective.win;
+  const slippage = spec.objective.costs.slippageBps;
+  const vix = await vixByDay(sql, to);
+  const words = labEventWatchWords(source.on, source.watch);
+  let screen;
+  let watched: string;
+  const groups = (n: Pick<Numbers, 'keys' | 'days'>) => groupsOf(n, vix, period);
+  const night = { crossed: 0, events: 0 };
+  /** The figures of a series, kept to the search period (and its session, when asked). */
+  const figuresOf = (n: Numbers, events: readonly number[] = []) => {
+    const f = watchedFigures(n, window, spikeOf(win), slippage);
+    keepPeriod(f, n.days, from, to);
+    if (period !== 'day')
+      for (let t = 0; t < n.days.length; t++) {
+        const crosses = n.days[t + window] !== n.days[t];
+        if (crosses && source.sessionOnly) f.move[t] = NaN;
+      }
+    if (period !== 'day')
+      for (const t of events) {
+        if (!Number.isFinite(f.move[t] as number) && !source.sessionOnly) continue;
+        night.events++;
+        if (n.days[t + window] !== n.days[t]) night.crossed++;
+      }
+    return f;
+  };
+  if (source.on.kind === 'each') {
+    watched = 'the stock';
+    const keys = [
+      ...new Set(
+        kept.flatMap((k) => k.series.keys.filter((_, i) => inPeriod(k.series.days[i], from, to))),
+      ),
+    ].sort();
+    const index = new Map(keys.map((d, i) => [d, i]));
+    const dates = keys.map((k) => k.slice(0, 10));
+    const stocks: LabEachStock[] = kept.map((k) => ({
+      f: figuresOf(k.series, k.events),
+      dayIndex: Int32Array.from(k.series.keys, (d) => index.get(d) ?? -1),
+      member: Uint8Array.from(k.series.keys, (d, i) => {
+        const day = k.series.days[i] as string;
+        return inPeriod(day, from, to) && index.has(d) && member(day, k.periods) ? 1 : 0;
+      }),
+      events: k.events,
+    }));
+    kept.length = 0;
+    screen = scoreEachStock({
+      stocks,
+      days: keys,
+      thirds: groups({ keys, days: dates }),
+      window,
+      seed: seedOf(spec.id),
+    });
+  } else {
+    const on = kept[0] as (typeof kept)[number];
+    const onKeys = on.events.map((i) => on.series.keys[i] as string);
+    let series: Pick<Numbers, 'keys' | 'days'>;
+    let f;
+    if (source.watch.kind === 'every') {
+      watched = 'the average S&P 500 stock';
+      ({ series, f } = await basketOf(
+        sql,
+        from,
+        to,
+        window,
+        spikeOf(win),
+        slippage,
+        period,
+        report,
+      ));
+    } else {
+      const symbol = source.watch.kind === 'named' ? source.watch.symbol : source.on.symbol;
+      watched = symbol;
+      const inst = await labInstrumentFor(sql, symbol);
+      if (!inst) throw new Error(`Pattern Lab holds no daily bars for ${symbol} yet.`);
+      const n =
+        symbol === on.symbol ? on.series : numbersOf(await barsAt(sql, inst, to, period), period);
+      series = n;
+      const index = new Map(n.keys.map((d, i) => [d, i]));
+      f = figuresOf(
+        n,
+        onKeys.map((d) => index.get(d)).filter((i): i is number => i !== undefined),
+      );
+    }
+    const index = new Map(series.keys.map((d, i) => [d, i]));
+    const events = apartEvents(
+      onKeys.map((d) => index.get(d)).filter((i): i is number => i !== undefined),
+      window,
+    );
+    screen = scoreSeries({
+      f,
+      days: series.keys,
+      thirds: groups(series),
+      events,
+      window,
+      seed: seedOf(spec.id),
+    });
+  }
+  const paths =
+    source.watch.kind === 'named'
+      ? source.watch.symbol === LAB_EVENT_INDEX
+      : source.on.kind === 'named' &&
+        source.on.symbol === LAB_EVENT_INDEX &&
+        source.watch.kind === 'same';
+  const verdict = screenVerdict(screen, watched, paths);
+  await report.stage('reporting', 'Writing the first screen');
+  const nightNote =
+    period === 'day'
+      ? []
+      : source.sessionOnly
+        ? ['Inside one session only: windows that would cross a night are left out.']
+        : [
+            `${n(night.crossed)} of ${n(night.events)} events’ windows crossed a night (the matched days keep to the same part of the session).`,
+          ];
+  return {
+    ...base,
+    seconds: seconds(),
+    verdict,
+    notes: [
+      ...notes,
+      ...nightNote,
+      `Judged on the move over the window, from the next bar's open to the close of its ${window}${window === 1 ? 'st' : 'th'} bar, ${words}; costs cancel in a difference. The average trade after costs (the app's hold of the window, ${slippage} bps a side) is shown on its own.`,
+    ].slice(0, 20),
+    screen,
+  };
+}
+
+const inPeriod = (day: string | undefined, from: string, to: string) =>
+  day !== undefined && day >= from && day <= to;
+
+/** A series' bars as numbers: each bar's key (its day, or day and time), its NY day and end. */
+interface Numbers {
+  keys: string[];
+  days: string[];
+  ends: number[];
+  open: Float64Array;
+  high: Float64Array;
+  low: Float64Array;
+  close: Float64Array;
+  gaps: Int32Array;
+}
+
+function numbersOf(bars: readonly Bar[], period: LabEventPeriod = 'day'): Numbers {
+  const ends = bars.map((b) => Date.parse(b.end));
+  const days = ends.map(dayOf);
+  return {
+    keys: period === 'day' ? days : ends.map(hourOf),
+    days,
+    ends,
+    open: Float64Array.from(bars, (b) => b.open.toNumber()),
+    high: Float64Array.from(bars, (b) => b.high.toNumber()),
+    low: Float64Array.from(bars, (b) => b.low.toNumber()),
+    close: Float64Array.from(bars, (b) => b.close.toNumber()),
+    gaps: longGapsAhead(days),
+  };
+}
+
+/**
+ * Each bar's group for the shuffles and the matched yardstick: its VIX third (on intraday bars,
+ * from the day before's close, the last one known), and on intraday bars the part of the session
+ * too: first hour, middle, last hour (v3 §5).
+ */
+function groupsOf(
+  n: Pick<Numbers, 'keys' | 'days'>,
+  vix: ReadonlyMap<string, number>,
+  period: LabEventPeriod,
+): Int8Array {
+  const vixDays = [...vix.keys()].sort();
+  const before = (day: string) => {
+    let lo = 0;
+    let hi = vixDays.length - 1;
+    let at = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if ((vixDays[mid] as string) < day) {
+        at = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    return at >= 0 ? (vix.get(vixDays[at] as string) ?? NaN) : NaN;
+  };
+  const thirds = vixThirds(n.days.map((d) => (period === 'day' ? (vix.get(d) ?? NaN) : before(d))));
+  if (period === 'day') return thirds;
+  return Int8Array.from(thirds, (t, i) => {
+    if (t < 0) return -1;
+    const time = (n.keys[i] as string).slice(11);
+    const part = time <= '11:00' ? 0 : time >= '16:00' ? 2 : 1;
+    return t * 3 + part;
+  });
+}
+
+type LabInput = LabEventInput;
+
+/** The win's spike as the app trades it: the target of a spike or a triple barrier. */
+function spikeOf(win: LabWin): number | null {
+  if (win.kind === 'spike') return win.movePct;
+  if (win.kind === 'triple_barrier') return win.targetPct;
+  return null;
+}
+
+/** A run's shuffles start from its id, so they come out the same each time. */
+function seedOf(id: string): number {
+  let h = 2166136261;
+  for (const c of id) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return h >>> 0;
+}
+
+async function vixByDay(sql: postgres.Sql, to: string): Promise<Map<string, number>> {
+  const inst = await labInstrumentFor(sql, LAB_EVENT_INDEX);
+  const out = new Map<string, number>();
+  if (!inst) return out;
+  for (const b of await barsOf(sql, inst, to))
+    out.set(dayOf(Date.parse(b.end)), b.close.toNumber());
+  return out;
+}
+
+/** The basket of every stock over the search period, one member at a time. */
+async function basketOf(
+  sql: postgres.Sql,
+  from: string,
+  to: string,
+  window: number,
+  spike: number | null,
+  slippage: number,
+  period: LabEventPeriod,
+  report: Pick<LabRunReporter, 'progress' | 'signal'>,
+): Promise<{ series: Pick<Numbers, 'keys' | 'days'>; f: ReturnType<LabBasket['figures']> }> {
+  const members = await membersOf(sql, from, to);
+  const keySet = new Set<string>();
+  let done = 0;
+  // The calendar needs every stock's bars first, so each stock's figures are kept until then.
+  const figures: {
+    f: ReturnType<typeof watchedFigures>;
+    n: Numbers;
+    periods: { from: string; to: string | null }[];
+  }[] = [];
+  for (const m of members.values()) {
+    if (report.signal.aborted) throw report.signal.reason ?? new Error('cancelled');
+    done += 1;
+    if (done % 25 === 0)
+      await report.progress(done, members.size, 'Working out every stock after the events');
+    const s = numbersOf(await barsAt(sql, m.inst, to, period), period);
+    if (s.days.length === 0) continue;
+    s.keys.forEach((k, i) => {
+      if (inPeriod(s.days[i], from, to)) keySet.add(k);
+    });
+    figures.push({ f: watchedFigures(s, window, spike, slippage), n: s, periods: m.periods });
+  }
+  const keys = [...keySet].sort();
+  const index = new Map(keys.map((d, i) => [d, i]));
+  const basket = new LabBasket(keys, window);
+  for (const x of figures.splice(0)) {
+    basket.add(x.f, (t) => {
+      const d = x.n.days[t] as string;
+      return inPeriod(d, from, to) && member(d, x.periods)
+        ? (index.get(x.n.keys[t] as string) ?? -1)
+        : -1;
+    });
+  }
+  return { series: { keys, days: keys.map((k) => k.slice(0, 10)) }, f: basket.figures() };
 }
 
 /**
@@ -377,6 +733,7 @@ export async function labEventParity(
   from: string,
   to: string,
   limit = Infinity,
+  period: LabEventPeriod = 'day',
 ): Promise<{
   instruments: number;
   marks: number;
@@ -385,7 +742,14 @@ export async function labEventParity(
   let marks = 0;
   let instruments = 0;
   const differ: { symbol: string; ours: number; app: number }[] = [];
-  for await (const input of labEventInputs(sql, source, from, to)) {
+  for await (const input of labEventInputs(
+    sql,
+    retimed(source, period),
+    from,
+    to,
+    undefined,
+    period,
+  )) {
     if (instruments >= limit) break;
     instruments += 1;
     const ours = markLabEvents(input);
@@ -401,6 +765,26 @@ export async function labEventParity(
       differ.push({ symbol: input.symbol, ours: ours.marks.length, app: app.entries.length });
   }
   return { instruments, marks, differ };
+}
+
+/** An event read on the run's bars: every price on them but the VIX's daily values (N971). */
+export function retimed(source: LabEventSource, period: LabEventPeriod): LabEventSource {
+  if (period === 'day') return source;
+  const vix = new Set(
+    Object.entries(source.symbols)
+      .filter(([, s]) => s === LAB_EVENT_INDEX)
+      .map(([id]) => id),
+  );
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (!v || typeof v !== 'object') return v;
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) o[k] = walk(x);
+    if (typeof o.instrumentId === 'string' && typeof o.interval === 'string')
+      o.interval = vix.has(o.instrumentId) ? '1d' : '1h';
+    return o;
+  };
+  return { ...source, event: walk(source.event) as LabEventSource['event'] };
 }
 
 const PARITY_IDS = {

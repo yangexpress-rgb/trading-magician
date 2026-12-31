@@ -203,6 +203,95 @@ export type LabRunResult = z.infer<typeof LabRunResult>;
  * condition code found on Pattern Lab's bars, counted at the run's start, and their list. Only
  * dates and tickers go up, never a price. What happened after them comes with step 2.
  */
+const numOrNull = num.nullable();
+
+/** One yardstick's comparison (v3 §5): the event's figure against it, and the shuffles' bar. */
+export const LabEventYardstick = z.object({
+  key: z.enum(['average', 'volatility', 'other', 'matched']),
+  /** "the average stock on the same day", "days as volatile as the event's", ... */
+  words: z.string().max(120),
+  /** The yardstick's own move over the window, averaged as the events are. */
+  move: numOrNull,
+  /** The events' move less the yardstick's. */
+  diff: numOrNull,
+  /** The figure judged: t value (each stock) or the difference itself (time series). */
+  stat: numOrNull,
+  /** The 95th percentile of that figure over the shuffled copies. */
+  bar: numOrNull,
+  pass: z.boolean(),
+  /** False when too many events found no match ("can't be judged"). */
+  judged: z.boolean(),
+  /** Events left out for want of a match (matched yardstick only). */
+  unmatched: z.number().int().optional(),
+});
+export type LabEventYardstick = z.infer<typeof LabEventYardstick>;
+
+export const LabEventScreen = z.object({
+  scorer: z.enum(['each', 'series']),
+  /** Bars in the window (the win's) and events scored. */
+  window: z.number().int(),
+  events: z.number().int(),
+  yardsticks: z.array(LabEventYardstick).max(2),
+  /** The month-block t value beside the overlap-aware one (each stock). */
+  monthT: numOrNull.optional(),
+  control: z.object({ shuffles: z.number().int(), passRate: numOrNull }),
+  /** The three numbers (v3 §4.5), and the average trade after costs. */
+  numbers: z.object({
+    move: numOrNull,
+    spikeShare: numOrNull,
+    fall: numOrNull,
+    afterCosts: numOrNull,
+  }),
+  /** The average path after the event, bar by bar from the entry, beside both yardsticks. */
+  path: z.object({
+    event: z.array(numOrNull).max(61),
+    first: z.array(numOrNull).max(61),
+    second: z.array(numOrNull).max(61),
+  }),
+  /** Section A: the moves after 1 to 20 bars; only the window's is tested. */
+  horizons: z
+    .array(
+      z.object({
+        bars: z.number().int(),
+        event: numOrNull,
+        first: numOrNull,
+        second: numOrNull,
+        tested: z.boolean(),
+      }),
+    )
+    .max(10),
+  /** Section B: how long until a move (and a fall) of each size, within 20 bars. */
+  reach: z
+    .array(
+      z.object({
+        level: num,
+        up: z.object({ never: numOrNull, median: numOrNull, firstNever: numOrNull }),
+        down: z.object({ never: numOrNull, median: numOrNull, firstNever: numOrNull }),
+      }),
+    )
+    .max(8),
+  /** Section C: the way to the spike, and the worst fall before it. */
+  way: z.object({
+    winners: z.number().int(),
+    medianBars: numOrNull,
+    medianFall: numOrNull,
+  }),
+  /** Section D: year by year, without 2020, and the share from the five largest events. */
+  years: z
+    .array(
+      z.object({
+        year: z.number().int(),
+        events: z.number().int(),
+        move: numOrNull,
+        diff: numOrNull,
+      }),
+    )
+    .max(20),
+  without2020: z.object({ events: z.number().int(), diff: numOrNull, stat: numOrNull }),
+  topFiveShare: numOrNull,
+});
+export type LabEventScreen = z.infer<typeof LabEventScreen>;
+
 export const LabEventRunResult = z.object({
   kind: z.literal('event'),
   runId: z.string(),
@@ -237,8 +326,18 @@ export const LabEventRunResult = z.object({
       }),
     )
     .max(LAB_EVENT_LIST_MAX),
-  verdict: z.object({ code: z.enum(['too_few', 'counted']), text: z.string().max(300) }),
+  /**
+   * The verdict sentence (v3 §4.1): holds up against both yardsticks; better than other days but
+   * not than equally volatile days; no difference; too few events. `counted` is a step 1 run's;
+   * `paths` a run watched on the VIX, which can't be bought.
+   */
+  verdict: z.object({
+    code: z.enum(['too_few', 'counted', 'holds', 'volatile', 'none', 'paths']),
+    text: z.string().max(400),
+  }),
   notes: z.array(z.string().max(300)).max(20),
+  /** What happened after the events (step 2, N970); absent on step 1 runs and too few events. */
+  screen: LabEventScreen.optional(),
 });
 export type LabEventRunResult = z.infer<typeof LabEventRunResult>;
 
