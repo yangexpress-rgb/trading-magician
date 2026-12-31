@@ -151,6 +151,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
       {eventResult ? (
         <EventResults
           result={eventResult}
+          {...(admin ? { runNo: run.runNo } : {})}
           {...(tally
             ? { tally: { ...tally, searchFrom: o.searchFrom, searchTo: o.searchTo } }
             : {})}

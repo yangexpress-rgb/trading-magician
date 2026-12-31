@@ -2,6 +2,7 @@ import type { LabEventRunResult, LabEventScreen, LabEventSign, LabEventWhy } fro
 import { LAB_LOCKBOX_FIRST_DAY, labDay } from '@tm/domain';
 import { Badge, Card, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
+import { MakeEventStrategyButton } from './make-strategy';
 
 const n = (x: number) => x.toLocaleString('en-US');
 const pct = (x: number | null | undefined, digits = 2) =>
@@ -379,7 +380,16 @@ function Sections({ screen }: { screen: LabEventScreen }) {
  * the count line, the tally line, the path beside both yardsticks, the three numbers, sections
  * A to D (step 2, N970), E (step 3, N972) and the event list with chart links.
  */
-export function EventResults({ result, tally }: { result: LabEventRunResult; tally?: EventTally }) {
+export function EventResults({
+  result,
+  tally,
+  runNo,
+}: {
+  result: LabEventRunResult;
+  tally?: EventTally;
+  /** Set for an admin: the buttons under the first screen (v3 §4.6). */
+  runNo?: number;
+}) {
   const c = result.count;
   const screen = result.screen;
   return (
@@ -407,6 +417,11 @@ export function EventResults({ result, tally }: { result: LabEventRunResult; tal
           </p>
         )}
         {screen && <Screen screen={screen} />}
+        {screen && runNo !== undefined && (
+          <div className="flex flex-wrap gap-4" data-testid="lab-event-buttons">
+            <MakeEventStrategyButton runNo={runNo} />
+          </div>
+        )}
       </Card>
       {screen && <Sections screen={screen} />}
       <details

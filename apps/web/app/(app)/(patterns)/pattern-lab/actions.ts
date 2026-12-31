@@ -1,8 +1,13 @@
 'use server';
 
 import { randomInt } from 'node:crypto';
+import { labEventStrategy } from '@tm/backtest';
 import {
   cancelLabRun,
+  createStrategy,
+  instrumentForSymbol,
+  labRunByNo,
+  preferredLegAccountId,
   chooseLabHost,
   labHostCandidates,
   labRunResult,
@@ -20,6 +25,9 @@ import {
   LAB_TRIAL_CAP,
   isLabEventResult,
   LabObjective,
+  labEventOnWords,
+  labEventWatchWords,
+  labWinBars,
   labHostState,
   lastClosedDay,
   OUTLOOK_CALL_REASON_MAX,
@@ -313,4 +321,58 @@ export async function recordOutlookCallAction(
   }
   revalidatePath('/pattern-lab');
   return { done: true };
+}
+
+export type EventStrategyState = { error?: string };
+
+/**
+ * "Make this a strategy" (design v3 §7, step 4, N973): a draft Lab strategy with the run's event
+ * as the Entry, held for the window's length. Admins only, as the run page is; the event and the
+ * window come from the stored run, never from the form. Nothing starts: the owner opens the new
+ * strategy and decides.
+ */
+export async function makeEventStrategyAction(
+  _prev: EventStrategyState,
+  form: FormData,
+): Promise<EventStrategyState> {
+  const tenant = await requireAdmin();
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!runNo.success) return { error: 'That run could not be found.' };
+  let id: string;
+  try {
+    id = await withTenant(appDb(), tenant, async (tx) => {
+      const run = await labRunByNo(tx, runNo.data);
+      const o = run?.objective;
+      const source = o?.source;
+      if (!run || !o || source?.kind !== 'event') throw new Error('not an event run');
+      const accountId = await preferredLegAccountId(tx);
+      if (!accountId) throw new Error('no account');
+      const ids: Record<string, string> = {};
+      for (const s of [source.on, source.watch])
+        if (s.kind === 'named') {
+          const inst = await instrumentForSymbol(tx, s.symbol);
+          if (inst) ids[s.symbol] = inst.id;
+        }
+      const definition = labEventStrategy({
+        source,
+        window: labWinBars(o.win),
+        period: o.period === '1h' ? '1h' : 'day',
+        accountId,
+        ids,
+      });
+      const created = await createStrategy(tx, tenant.userId, {
+        name: `Run ${runNo.data}: event on ${labEventOnWords(source.on)}`.slice(0, 120),
+        description: `Made from Pattern Lab run ${runNo.data}: the event as the Entry, ${labEventWatchWords(source.on, source.watch)}, held ${labWinBars(o.win)} ${o.period === '1h' ? 'hours' : 'sessions'}.`,
+        definition,
+      });
+      return created.id;
+    });
+  } catch (e) {
+    const m = e instanceof Error ? e.message : '';
+    if (m === 'no account')
+      return { error: 'Add a paper account first: a strategy’s legs need one.' };
+    if (m === 'not an event run') return { error: 'That run could not be found.' };
+    return { error: 'The strategy could not be made.' };
+  }
+  redirect(`/strategy-lab/${id}`);
 }

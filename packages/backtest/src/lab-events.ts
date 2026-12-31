@@ -9,8 +9,11 @@ import {
   nyDate,
   stepTrigger,
   withContext,
+  CONTEXT_INSTRUMENT_ID,
   type Bar,
   type ConditionGroup,
+  type LabEventSource,
+  type StrategyDefinition,
   type Trigger,
 } from '@tm/domain';
 import { realSeries } from './carried-bars';
@@ -189,4 +192,65 @@ export function labEventBacktestEntries(input: LabEventMarkInput): {
     trueBars: entry.trueBars,
     unknownBars: entry.unknownBars,
   };
+}
+
+/** A pick's amount in a strategy made from an event: the owner changes it in the builder. */
+export const LAB_EVENT_STRATEGY_AMOUNT = '1000';
+
+/**
+ * "Make this a strategy" (design v3 §7, step 4, N973): the event as the Entry, held for the
+ * window's length. Each stock (and every stock): the S&P 500 as a group, each member bought on its
+ * own; a named instrument: that instrument, or the one watched after it. On the hour bar the hold
+ * is the window's hours. The strategy starts as a draft the owner can change; nothing runs.
+ */
+export function labEventStrategy(input: {
+  source: LabEventSource;
+  /** Bars in the window (the win's). */
+  window: number;
+  period: 'day' | '1h';
+  accountId: string;
+  /** App instrument ids by ticker, for the instruments the strategy trades. */
+  ids: Readonly<Record<string, string>>;
+}): StrategyDefinition {
+  const { source, window, period } = input;
+  const def = createDefinition();
+  const group = source.on.kind === 'each' || source.watch.kind === 'every';
+  const traded = group
+    ? CONTEXT_INSTRUMENT_ID
+    : source.watch.kind === 'named'
+      ? input.ids[source.watch.symbol]
+      : source.on.kind === 'named'
+        ? input.ids[source.on.symbol]
+        : undefined;
+  if (!traded) throw new Error('The instrument to trade is not registered in the app.');
+  if (group) def.trade = { kind: 'group', universe: { type: 'builtin', id: 'sp500' } };
+  // For each stock the event's "each stock" is the member; for a named one it stays as built.
+  def.entry.condition = source.event;
+  def.entry.trigger = labEventTrigger(source.count, source.cooldown);
+  def.execution.reentry = { ...def.execution.reentry, mode: 'independent_cycles' };
+  const order = {
+    id: 'buy',
+    legLabel: 'Buy',
+    instrumentId: traded,
+    accountId: input.accountId,
+    side: 'buy' as const,
+    quantity: {
+      type: 'notional' as const,
+      value: LAB_EVENT_STRATEGY_AMOUNT,
+      rounding: 'up' as const,
+    },
+    orderType: 'market' as const,
+    timeInForce: 'day' as const,
+    timing: { mode: 'immediate' as const },
+  };
+  def.entry.orders = [order];
+  def.exit.mirrorEntry = false;
+  def.exit.condition.children = [
+    (period === 'day'
+      ? holdingCondition('held', traded, 'days_held', 'gte', String(window))
+      : holdingCondition('held', traded, 'minutes_held', 'gte', String(window * 60))) as never,
+  ];
+  def.exit.trigger = { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 };
+  def.exit.orders = [{ ...order, id: 'sell', legLabel: 'Sell', side: 'close' as never }];
+  return parseDefinition(def);
 }
