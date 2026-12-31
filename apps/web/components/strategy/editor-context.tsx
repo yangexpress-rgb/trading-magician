@@ -62,6 +62,8 @@ export interface AccountOption {
   brokerEquity?: string | null | undefined;
   brokerDayTrades?: number | null | undefined;
   brokerMargin?: boolean | null | undefined;
+  /** N958 (ADR 0241): a live account whose runs are dry runs: orders go to the simulator. */
+  dryRunOnly?: boolean | undefined;
 }
 
 export interface EditorContextValue {

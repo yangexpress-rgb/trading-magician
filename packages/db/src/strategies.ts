@@ -69,6 +69,7 @@ import {
   runUntilDate,
   runUntilInstant,
   runUntilProblem,
+  signsInWithOAuth,
 } from '@tm/domain';
 import {
   mixedAccountProblem,
@@ -109,7 +110,7 @@ import { demoDataEnabled } from './demo';
 import { accountHalt, haltText } from './account-risk';
 import { evaluateAccountRulesNow } from './account-monitor';
 import { accountEntryHold } from './alert-rules';
-import { liveStartProblem } from './live-gate';
+import { accountSignsInWithOAuth, liveStartProblem } from './live-gate';
 import { actorOf, personActor, recordAudit } from './audit';
 import { preferredLegAccountId } from './leg-accounts';
 import { bindDefinitionToAccount, legsAccount } from './strategy-accounts';
@@ -1112,6 +1113,7 @@ export async function loadValidationContext(
       mode: tradingAccounts.mode,
       isActive: tradingAccounts.isActive,
       platformActive: brokerConnections.isActive,
+      provider: brokerConnections.provider,
       capabilities: tradingAccounts.capabilities,
       optionsLevel: tradingAccounts.brokerOptionsLevel,
     })
@@ -1146,6 +1148,7 @@ export async function loadValidationContext(
           nickname: a.nickname,
           mode: a.mode,
           isActive: a.isActive && a.platformActive,
+          dryRunOnly: a.mode === 'live' && signsInWithOAuth(a.provider),
           capabilities:
             a.optionsLevel === null
               ? (a.capabilities as AccountCapabilities)
@@ -2186,9 +2189,12 @@ export async function startStrategy(
       { reason: 'mode_mismatch', details: [] },
     );
   }
+  // N958 (ADR 0241): a live TradeStation run starts in its dry run, whose orders go to the
+  // simulator, so it needs no live switch; sending for real is a separate step.
+  const dryRun = account.mode === 'live' && (await accountSignsInWithOAuth(tx, account.id));
   if (account.mode === 'live') {
     // The live gate (ADR 0109): the server's flag, a real-time feed, its own confirmation.
-    const problem = await liveStartProblem(tx, account.id, id);
+    const problem = await liveStartProblem(tx, account.id, id, { dryRun });
     if (problem) {
       throw new StrategyError('transition_blocked', problem.message, {
         reason: problem.reason,
@@ -2398,6 +2404,7 @@ export async function startStrategy(
     optionUses.length > 0,
     startingCapital,
     limits,
+    dryRun,
   );
   if (!adding) {
     await tx.insert(strategyStatusChanges).values({

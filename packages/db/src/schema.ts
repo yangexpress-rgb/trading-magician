@@ -1708,6 +1708,12 @@ export const strategyRuntimes = pgTable(
      */
     accountId: uuid('account_id'),
     mode: tradingMode('mode').notNull().default('paper'),
+    /**
+     * N958 (ADR 0241): a live run in its dry run. Its orders go to the app's
+     * simulator, never to the broker: the decisions are real, the fills are
+     * simulated. Only a live run can be in a dry run.
+     */
+    dryRun: boolean('dry_run').notNull().default(false),
     status: runtimeStatus('status').notNull().default('running'),
     pauseReason: text('pause_reason'),
     /**

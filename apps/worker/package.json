@@ -12,7 +12,8 @@
     "test:integration": "vitest run test/",
     "credentials:kms-public-key": "tsx scripts/kms-public-key.ts",
     "sentry:test": "tsx scripts/sentry-test.ts",
-    "short-interest:backfill": "tsx scripts/short-interest-backfill.ts"
+    "short-interest:backfill": "tsx scripts/short-interest-backfill.ts",
+    "start:live": "tsx src/live-main.ts"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "3.1179.0",

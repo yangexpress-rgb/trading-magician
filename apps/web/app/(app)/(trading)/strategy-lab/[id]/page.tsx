@@ -26,6 +26,7 @@ import {
   optionsTradingEnabled,
   STATUS_LABELS,
   isTestStrategy,
+  signsInWithOAuth,
 } from '@tm/domain';
 import { Alert, Badge, buttonClasses, Card, ModeBadge, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -101,8 +102,13 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           brokerEquity: schema.tradingAccounts.brokerEquity,
           brokerDayTrades: schema.tradingAccounts.brokerDayTrades,
           brokerMargin: schema.tradingAccounts.brokerMargin,
+          provider: schema.brokerConnections.provider,
         })
         .from(schema.tradingAccounts)
+        .innerJoin(
+          schema.brokerConnections,
+          eq(schema.brokerConnections.id, schema.tradingAccounts.brokerConnectionId),
+        )
         .where(eq(schema.tradingAccounts.isActive, true))
         .orderBy(schema.tradingAccounts.nickname),
       preferredAccountId: await preferredLegAccountId(tx),
@@ -122,8 +128,10 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
   const { strategy, instruments, optionUnderlyings, mlModels } = loaded;
   // New legs start on the Alpaca paper account when there is one (pickLegAccount).
   const accounts = loaded.accounts.map(
-    ({ pilotMaxOrder, pilotMaxExposure, pilotEndedAt, ...a }) => ({
+    ({ pilotMaxOrder, pilotMaxExposure, pilotEndedAt, provider, ...a }) => ({
       ...a,
+      // N958 (ADR 0241): a TradeStation live account only takes dry runs for now.
+      dryRunOnly: a.mode === 'live' && signsInWithOAuth(provider),
       pilot: pilotOf({ mode: a.mode, pilotMaxOrder, pilotMaxExposure, pilotEndedAt }),
       isDefault: a.id === loaded.preferredAccountId,
     }),

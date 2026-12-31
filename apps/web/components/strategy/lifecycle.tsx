@@ -434,6 +434,8 @@ function StartDialog({
   );
   const chosen = choices.find((a) => a.id === accountId);
   const live = chosen?.mode === 'live';
+  // N958: a dry run on a live account sends nothing; it runs beside the account on the simulator.
+  const dryRun = live && chosen.dryRunOnly === true;
   const grouped = groupAccounts(choices);
   const money = (v: string | null | undefined) => (v ? `${baseCurrency} ${v}` : 'Not set');
   // Pattern-day-trader awareness (N320): an intraday run on a live margin account under $25,000.
@@ -475,7 +477,11 @@ function StartDialog({
     ['Strategy', strategyName],
     [
       'Mode',
-      live ? 'LIVE (real orders with real money)' : 'Paper (simulated orders, no real money)',
+      dryRun
+        ? 'LIVE DRY RUN (simulated orders beside a real account; nothing is sent)'
+        : live
+          ? 'LIVE (real orders with real money)'
+          : 'Paper (simulated orders, no real money)',
     ],
     ...(live && chosen
       ? ([
@@ -528,7 +534,7 @@ function StartDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title={live ? 'Start on real money?' : 'Start on paper?'}
+      title={dryRun ? 'Start a dry run?' : live ? 'Start on real money?' : 'Start on paper?'}
       description="Starting pins these exact rules as a version and runs them on the account you choose."
     >
       <form
@@ -754,7 +760,9 @@ function StartDialog({
                 onChange={(e) => setRealMoney(e.target.checked)}
               />
               <span>
-                I understand this run sends real orders with real money to {chosen.nickname}.
+                {dryRun
+                  ? `I understand this is a dry run: it reads ${chosen.nickname} and sends no orders. Real orders need the live switch, turned on separately.`
+                  : `I understand this run sends real orders with real money to ${chosen.nickname}.`}
               </span>
             </label>
           </div>
@@ -788,9 +796,11 @@ function StartDialog({
               ? 'Starting…'
               : checking
                 ? 'Checking the account…'
-                : live
-                  ? 'Start on real money'
-                  : 'Start on paper'}
+                : dryRun
+                  ? 'Start dry run'
+                  : live
+                    ? 'Start on real money'
+                    : 'Start on paper'}
           </Button>
         </div>
       </form>

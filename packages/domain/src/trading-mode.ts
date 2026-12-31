@@ -45,3 +45,13 @@ export function assertAllowedTradingMode(
 export const PDT_EQUITY = 25_000;
 export const PDT_WARNING =
   'This account is under $25,000 — the broker limits it to 3 day trades in 5 days.';
+
+/**
+ * Whether this process is the live service (N958, ADR 0241): the one process
+ * that leases live runs, checks live platforms and opens live keys. Everything
+ * else (web, the worker) leaves live alone. Sending a live order also needs
+ * LIVE_TRADING_ENABLED, which only the live service is ever given.
+ */
+export function isLiveService(env: Env = processEnv()): boolean {
+  return env.TM_SERVICE === 'live';
+}

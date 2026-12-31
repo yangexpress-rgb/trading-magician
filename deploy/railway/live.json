@@ -1,0 +1,35 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "Dockerfile",
+    "watchPatterns": [
+      "/packages/tradestation/**",
+      "/apps/worker/src/tradestation.ts",
+      "/apps/worker/src/broker-checks.ts",
+      "/apps/worker/src/account-router.ts",
+      "/apps/worker/src/brokers.ts",
+      "/apps/worker/src/live-main.ts",
+      "/apps/worker/src/runtime.ts",
+      "/packages/db/src/runtime.ts",
+      "/packages/db/src/strategies.ts",
+      "/apps/live/**",
+      "/deploy/railway/live.json",
+      "/deploy/live-path.txt",
+      "/packages/db/src/live-gate.ts",
+      "/packages/db/src/broker-sign-in.ts",
+      "/packages/db/src/credentials.ts",
+      "/packages/db/src/sealed.ts",
+      "/packages/db/src/reconcile.ts",
+      "/packages/db/src/account-risk.ts",
+      "/packages/domain/src/execution/**",
+      "/Dockerfile",
+      "/pnpm-lock.yaml"
+    ]
+  },
+  "deploy": {
+    "startCommand": "pnpm --filter @tm/worker start:live",
+    "restartPolicyType": "ALWAYS",
+    "numReplicas": 1
+  }
+}

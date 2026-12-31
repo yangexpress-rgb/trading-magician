@@ -741,10 +741,17 @@ async function migrateStrategies(tx: Transaction, userId: string, from: string, 
 
 export async function claimBrokerChecks(
   db: Database,
-  options: { leaseSeconds: number; everySeconds: number; limit: number },
+  options: {
+    leaseSeconds: number;
+    everySeconds: number;
+    limit: number;
+    /** N958 (ADR 0241): the worker checks paper platforms; only the live service checks live ones. */
+    environment?: 'paper' | 'live' | undefined;
+  },
 ): Promise<{ platformId: string; userId: string }[]> {
+  const environment = options.environment ?? 'paper';
   const rows = await db.execute<{ claimed_id: string; claimed_user: string }>(
-    sql`select * from claim_broker_checks(${options.leaseSeconds}, ${options.everySeconds}, ${options.limit})`,
+    sql`select * from claim_broker_checks(${options.leaseSeconds}, ${options.everySeconds}, ${options.limit}, ${environment}::trading_mode)`,
   );
   return rows.map((r) => ({ platformId: r.claimed_id, userId: r.claimed_user }));
 }

@@ -438,3 +438,94 @@ describe('a live account', () => {
     expect((await as(admin, (tx) => getAccount(tx, account))).pilot).toBeNull();
   });
 });
+
+describe('a TradeStation live account (N958, ADR 0241)', () => {
+  it('is added with the live switch off and only ever starts dry runs', async () => {
+    liveOff();
+    const credential = await as(admin, (tx) =>
+      createCredential(tx, {
+        userId: admin,
+        provider: 'tradestation',
+        label: 'TradeStation key',
+        environment: 'live',
+        fields: { clientId: 'ts-client-id-0001', clientSecret: 'fake-secret' },
+        publicKey: keys.publicKey,
+      }),
+    );
+    const platform = await as(admin, (tx) =>
+      createPlatform(tx, {
+        userId: admin,
+        name: 'TradeStation live',
+        provider: 'tradestation',
+        credentialId: credential.id,
+        environment: 'live',
+        acknowledgeRealMoney: true,
+      }),
+    );
+    await asWorker(admin, async (tx) => {
+      const p = await loadPlatformToCheck(tx, platform.id);
+      await recordPlatformCheck(tx, {
+        userId: admin,
+        platform: p!,
+        now: new Date(),
+        ok: true,
+        accounts: [
+          {
+            externalId: '11111111',
+            displayId: '••••1111',
+            currency: 'USD',
+            nickname: 'TradeStation ••••1111',
+            capabilities: US,
+          },
+        ],
+      });
+    });
+    const [row] = await t.owner.db
+      .select({ id: tradingAccounts.id })
+      .from(tradingAccounts)
+      .where(eq(tradingAccounts.externalId, '11111111'));
+    const account = row!.id;
+    const [feed] = await as(admin, (tx) =>
+      tx
+        .insert(dataFeedConnections)
+        .values({
+          userId: admin,
+          name: 'Real-time feed for TradeStation',
+          provider: 'demo',
+          assetClasses: ['stock'],
+          isRealtime: true,
+        })
+        .returning({ id: dataFeedConnections.id }),
+    );
+    await as(admin, (tx) => setAccountFeeds(tx, admin, account, { feedIds: [feed!.id] }));
+
+    let s = await as(admin, (tx) =>
+      createStrategy(tx, admin, { name: 'TradeStation dry run', definition: definition(account) }),
+    );
+    s = await as(admin, (tx) =>
+      updateStrategy(tx, admin, s.id, { rowVersion: s.rowVersion, status: 'under_testing' }),
+    );
+    const started = await errorOf(
+      as(admin, (tx) =>
+        startStrategy(tx, admin, s.id, {
+          rowVersion: s.rowVersion,
+          confirmed: true,
+          acknowledgedWarnings: ['no_backtest'],
+          accountId: account,
+          mode: 'live',
+          liveConfirmed: true,
+        }),
+      ),
+    );
+    expect(started).toBeUndefined();
+    const [run] = await t.owner.db
+      .select()
+      .from(strategyRuntimes)
+      .where(eq(strategyRuntimes.strategyId, s.id));
+    expect(run).toMatchObject({ mode: 'live', dryRun: true });
+    // A dry run is live in the database only: a paper run cannot be marked one.
+    await expect(
+      t.ownerSql`update strategy_runtime set mode = 'paper' where id = ${run!.id}`,
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+});

@@ -178,9 +178,9 @@ const options = (workerId: string): RuntimeWorkerOptions => ({
 });
 
 /** Claims and runs one pass over every runtime that needs one, at the current clock. */
-async function pass(workerId = 'worker-1') {
+async function pass(workerId = 'worker-1', mode: 'paper' | 'live' = 'paper') {
   quoteCalls = new Map();
-  const claimed = await claimRuntimes(t.app.db, workerId, { leaseSeconds: 30, limit: 10 });
+  const claimed = await claimRuntimes(t.app.db, workerId, { leaseSeconds: 30, limit: 10, mode });
   for (const c of claimed) await runRuntimePass(options(workerId), c.runtimeId, c.userId);
   return claimed.length;
 }
@@ -753,7 +753,10 @@ describe('live gate: pilot caps on a live-flagged account (ADR 0109, A7)', () =>
         });
       });
       const run = s.runs.find((r) => r.accountId === live!.id)!.runtimeId;
-      await pass();
+      // N958: the worker never leases a live run; only the live service does.
+      expect(await pass()).toBe(0);
+      expect(await orders(run)).toHaveLength(0);
+      await pass('live-1', 'live');
       const placed = await orders(run);
       expect(placed.length).toBeGreaterThan(0);
       expect(placed.every((o) => o.reason === 'Risk check failed: risk_pilot_order')).toBe(true);
@@ -762,6 +765,86 @@ describe('live gate: pilot caps on a live-flagged account (ADR 0109, A7)', () =>
       expect(intents.map((i) => i.mode)).toEqual(['live']);
       const atBroker = await t.ownerSql`select 1 from paper_order where account_id = ${live!.id}`;
       expect(atBroker).toHaveLength(0);
+    } finally {
+      delete process.env.LIVE_TRADING_ENABLED;
+      await stopAll();
+    }
+  });
+  it('N958: a dry run sends to the simulator, with the live switch off', async () => {
+    clock = T0 + 2 * 86_400_000;
+    await stopAll();
+    process.env.LIVE_TRADING_ENABLED = 'true';
+    try {
+      const [first] = await asUser((tx) => tx.select().from(schema.tradingAccounts));
+      // A test live account on the simulated broker: nothing can reach a real one here.
+      const [connection] = await t.owner.db
+        .insert(schema.brokerConnections)
+        .values({
+          userId,
+          name: 'Test live dry',
+          provider: 'demo',
+          environment: 'live',
+          realMoneyAcknowledgedAt: new Date(),
+        })
+        .returning();
+      const [live] = await t.owner.db
+        .insert(schema.tradingAccounts)
+        .values({
+          userId,
+          brokerConnectionId: connection!.id,
+          nickname: 'Test live account',
+          externalId: 'test-live-dry',
+          maskedExternalId: '••••0009',
+          currency: 'USD',
+          capabilities: first!.capabilities,
+          mode: 'live',
+          pilotMaxOrder: '1000000',
+          pilotMaxExposure: '1000000',
+        })
+        .returning();
+      const [feed] = await t.owner.db
+        .insert(schema.dataFeedConnections)
+        .values({
+          userId,
+          name: 'Real-time dry feed',
+          provider: 'demo',
+          assetClasses: ['stock', 'etf'],
+          isRealtime: true,
+        })
+        .returning();
+      await asUser((tx) => setAccountFeeds(tx, userId, live!.id, { feedIds: [feed!.id] }));
+      const s = await asUser(async (tx) => {
+        let created = await createStrategy(tx, userId, {
+          name: 'Dry run',
+          definition: pairDefinition(),
+        });
+        created = await updateStrategy(tx, userId, created.id, {
+          rowVersion: created.rowVersion,
+          status: 'under_testing',
+        });
+        const { validation } = await validateStoredStrategy(tx, created.id, live!.id);
+        return startStrategy(tx, userId, created.id, {
+          rowVersion: created.rowVersion,
+          confirmed: true,
+          acknowledgedWarnings: validation.warnings.map((w) => w.code),
+          accountId: live!.id,
+          mode: 'live',
+          liveConfirmed: true,
+        });
+      });
+      const run = s.runs.find((r) => r.accountId === live!.id)!.runtimeId;
+      // What a start on a TradeStation live account records (ADR 0241); the switch goes off.
+      await t.ownerSql`update strategy_runtime set dry_run = true where id = ${run}`;
+      delete process.env.LIVE_TRADING_ENABLED;
+      expect(await pass()).toBe(0);
+      await pass('live-1', 'live');
+      const placed = await orders(run);
+      expect(placed.length).toBeGreaterThan(0);
+      expect(placed.every((o) => !o.reason?.startsWith('Risk check failed'))).toBe(true);
+      // The simulator holds the orders: nothing went to a broker.
+      const atSimulator =
+        await t.ownerSql`select 1 from paper_order where account_id = ${live!.id}`;
+      expect(atSimulator.length).toBeGreaterThan(0);
     } finally {
       delete process.env.LIVE_TRADING_ENABLED;
       await stopAll();
