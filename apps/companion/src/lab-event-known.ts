@@ -83,6 +83,16 @@ async function copyInto(live: postgres.Sql, copy: postgres.Sql, log: (l: string)
     bars += chunk.length;
   }
   log(`lab known answer: copied ${bars} daily bars`);
+  const span = (sql: postgres.Sql) =>
+    sql<{ a: string; b: string; n: string }[]>`
+      select min(day)::text as a, max(day)::text as b, count(distinct day)::text as n
+        from lab.bar where bar_size = '1d'`;
+  const [l] = await span(live);
+  const [c] = await span(copy);
+  if (l?.a !== c?.a || l?.b !== c?.b || l?.n !== c?.n)
+    throw new Error(
+      `The copy's days differ from the store's (${c?.a}..${c?.b}, ${c?.n} days against ${l?.a}..${l?.b}, ${l?.n}).`,
+    );
   await copy.unsafe('CREATE TABLE lab.bar_orig AS SELECT * FROM lab.bar');
 }
 
@@ -187,6 +197,9 @@ export async function labEventKnownAnswer(
   const copy = postgres(liveUrl.replace(/\/[^/]*$/, `/${name}`), {
     max: 1,
     onnotice: () => undefined,
+    // A date read from the live store comes back as UTC midnight; written in New York time it
+    // would land a day early (the Studio's first runs of Dec 31 read every bar shifted).
+    connection: { TimeZone: 'UTC' },
   });
   const trials: LabKnownTrial[] = [];
   try {
@@ -198,13 +211,17 @@ export async function labEventKnownAnswer(
     ] as const) {
       const spec = specOf(source, from, to);
       const events = await eventDays(copy, spec);
+      const fixedEvents = new Map([...events].map(([id, days]) => [id, new Set(days)]));
       for (const [planted, at] of [
         ['after the events', events],
         ['after other days', await otherDays(copy, events, 7)],
       ] as const) {
         const started = Date.now();
         await plant(copy, at, 10, LAB_KNOWN_EFFECT);
-        const r = await runLabEvent(copy, spec, quiet, Date.now, { noWhy: true });
+        // Scored on the events as marked before the planting: a planted rise moves the closes
+        // that make later events, and on one series most of the run's events would otherwise be
+        // other days than those planted after (76 -> 59 for QQQ on Dec 31).
+        const r = await runLabEvent(copy, spec, quiet, Date.now, { noWhy: true, fixedEvents });
         const [a, b] = r.screen?.yardsticks ?? [];
         const found = !!a?.pass && !!b?.pass;
         trials.push({
