@@ -182,6 +182,42 @@ describe('the time-series scorer (N970)', () => {
     expect(screenVerdict(s, 'QQQ', false).code).not.toBe('holds');
     expect(s.control.passRate).toBeLessThan(0.15);
   });
+  it('a fall (N980): holds up only when the side tested is a fall or either', () => {
+    const f = watchedFigures(walk(n, 11, events, -6), 10, 3, 5);
+    const rise = scoreSeries({ f, days, thirds, events, window: 10, shuffles: 200 });
+    expect(rise.side).toBe('rise');
+    expect(rise.tries).toBe(1);
+    expect(screenVerdict(rise, 'QQQ', false).code).toBe('none');
+    const fall = scoreSeries({ f, days, thirds, events, window: 10, shuffles: 200, side: 'fall' });
+    expect(fall.yardsticks.map((y) => y.passFall)).toEqual([true, true]);
+    expect(fall.yardsticks.map((y) => y.pass)).toEqual([false, false]);
+    expect(fall.heldAs).toBe('fall');
+    const v = screenVerdict(fall, 'QQQ', false);
+    expect(v.code).toBe('holds');
+    expect(v.text).toMatch(/^Holds up as a fall/);
+    const either = scoreSeries({
+      f,
+      days,
+      thirds,
+      events,
+      window: 10,
+      shuffles: 200,
+      side: 'either',
+    });
+    expect(either.tries).toBe(2);
+    expect(either.heldAs).toBe('fall');
+    // Either side's pass rate is at least each side's alone.
+    expect(either.control.passRate!).toBeGreaterThanOrEqual(fall.control.passRate!);
+    expect(either.control.passRate!).toBeGreaterThanOrEqual(rise.control.passRate!);
+  });
+  it('a rise run reads as before N980: the same figures, bars and pass rate', () => {
+    const f = watchedFigures(walk(n, 11, events, 6), 10, 3, 5);
+    const a = scoreSeries({ f, days, thirds, events, window: 10, shuffles: 200 });
+    const b = scoreSeries({ f, days, thirds, events, window: 10, shuffles: 200, side: 'rise' });
+    expect(b).toEqual(a);
+    expect(a.heldAs).toBe('rise');
+    expect(screenVerdict(a, 'QQQ', false).text).toMatch(/^Holds up against both yardsticks:/);
+  });
 });
 
 describe('each stock watched on itself (N970)', () => {
@@ -213,6 +249,15 @@ describe('each stock watched on itself (N970)', () => {
   it('does not without an effect', () => {
     const s = scoreEachStock({ stocks: make(0), days, thirds, window: 10, shuffles: 100 });
     expect(s.yardsticks.every((y) => y.pass)).toBe(false);
+  });
+  it('holds up as a fall when the stocks fall after their events and a fall is tested (N980)', () => {
+    const stocks = make(-5);
+    const rise = scoreEachStock({ stocks, days, thirds, window: 10, shuffles: 100 });
+    expect(rise.heldAs).toBeUndefined();
+    const fall = scoreEachStock({ stocks, days, thirds, window: 10, shuffles: 100, side: 'fall' });
+    expect(fall.yardsticks.map((y) => y.passFall)).toEqual([true, true]);
+    expect(fall.heldAs).toBe('fall');
+    expect(screenVerdict(fall, 'each stock', false).code).toBe('holds');
   });
 });
 

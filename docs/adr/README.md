@@ -250,3 +250,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0247](0247-sim-test-checklist.md)                                  | The SIM test checklist: a button on a TradeStation SIM platform; the worker runs one-share orders in the session and ends flat (N965)           |
 | [0248](0248-discovery-after-an-event.md)                            | Discovery "After an event I choose", step 1: event marks by the app's condition code, equal to a back test's entries (N968)                     |
 | [0249](0249-patterns-read-tools-for-ai.md)                          | Read tools for Pattern Lab, discovery and the Patterns pages, on N964's line (N979)                                                             |
+| [0250](0250-discovery-rise-fall-either.md)                          | Discovery tests a rise, a fall or either; search and named runs give each rule a fall verdict too (N980)                                        |

@@ -92,8 +92,30 @@ export const LabEventSource = z.object({
   keep: z.number().int().min(1).max(50).optional(),
   /** Also run at neighbouring settings, side by side (step 4, the ladder, N975). */
   ladder: z.boolean().optional(),
+  /**
+   * Which way the move is tested (discovery value v2 B2, N980): a rise, a fall, or either.
+   * Absent on runs before N980, which read as a rise; "either" counts 2 tries.
+   */
+  side: z.enum(['rise', 'fall', 'either']).optional(),
 });
 export type LabEventSource = z.infer<typeof LabEventSource>;
+export type LabEventSide = NonNullable<LabEventSource['side']>;
+
+/** The side an event run tests, a rise when the run predates N980. */
+export function labEventSide(source: Pick<LabEventSource, 'side'>): LabEventSide {
+  return source.side ?? 'rise';
+}
+
+/** Tries one event run counts in the tally (before a ladder's rungs): "either" tests two sides. */
+export function labEventSideTries(source: Pick<LabEventSource, 'side'>): number {
+  return labEventSide(source) === 'either' ? 2 : 1;
+}
+
+export const LAB_EVENT_SIDE_WORDS: Record<LabEventSide, string> = {
+  rise: 'a rise',
+  fall: 'a fall',
+  either: 'a rise or a fall (2 tries)',
+};
 
 /** The market fields an event may read: the ones Pattern Lab's bars hold. */
 const BAR_FIELDS = new Set(['open', 'high', 'low', 'close', 'volume']);

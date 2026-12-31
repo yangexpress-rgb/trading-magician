@@ -40,3 +40,21 @@ def test_an_unknown_feature_stops_the_run_with_its_name():
             synthetic(n_inst=5), seed=1, trial_cap=100, max_conditions=3,
             source={"kind": "named", "rules": [[{"column": "nope", "side": "ge", "q": 0.9}]]},
         )
+
+
+def test_a_rule_followed_by_a_fall_gets_its_own_fall_verdict():
+    """N980: the same rules read as a fall, beside the rise's verdict, which is unchanged."""
+    ds = synthetic()
+    source = {"kind": "named", "rules": [PLANTED, NOISE]}
+    up, _ = run_discovery(ds, seed=7, trial_cap=50_000, max_conditions=3, source=source)
+    ds.excess = -ds.excess
+    down, _ = run_discovery(ds, seed=7, trial_cap=50_000, max_conditions=3, source=source)
+    cols = lambda r: {frozenset(a["column"] for a in c["atoms"]): c for c in r["candidates"]}
+    rise, fall = cols(up)[frozenset({"f0", "f1"})], cols(down)[frozenset({"f0", "f1"})]
+    assert rise["verdict"]["code"] == "holds_up"
+    assert rise["fall"]["verdict"]["code"] != "holds_up"
+    assert fall["verdict"]["code"] != "holds_up"
+    assert fall["fall"]["verdict"]["code"] == "holds_up", fall["fall"]
+    assert fall["fall"]["t"] > 0 and fall["fall"]["yearsNegative"] == fall["oosYears"]
+    assert cols(down)[frozenset({"f3"})]["fall"]["verdict"]["code"] != "holds_up"
+    assert down["control"]["p05"] <= -down["control"]["p95"]

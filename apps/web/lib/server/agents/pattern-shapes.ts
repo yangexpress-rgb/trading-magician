@@ -234,6 +234,8 @@ export function agentCandidate(c: LabCandidate, labelOf: (column: string) => str
     stability: c.stability ?? null,
     verdict: c.verdict,
     failedBecause: c.verdict.code === 'holds_up' ? null : c.verdict.text,
+    /** The same rule read as a fall, its own verdict (N980); null before N980. */
+    fall: c.fall ?? null,
   };
 }
 
@@ -331,11 +333,16 @@ function agentScreen(s: LabEventScreen) {
       figure: y.stat,
       bar: y.bar,
       pass: y.pass,
+      barLow: y.barLow ?? null,
+      passFall: y.passFall ?? null,
       judged: y.judged,
       unmatched: y.unmatched ?? null,
     })),
     monthT: s.monthT ?? null,
     control: s.control,
+    side: s.side ?? 'rise',
+    tries: s.tries ?? 1,
+    heldAs: s.heldAs ?? null,
     numbers: s.numbers,
     path: s.path,
     sectionA_horizons: s.horizons,

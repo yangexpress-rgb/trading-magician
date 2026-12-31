@@ -106,7 +106,14 @@ function CandidateCard({
     <Card className="space-y-2" data-testid="lab-candidate" data-verdict={c.verdict.code}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">Candidate {rank}</h3>
-        <Badge tone={TONE[c.verdict.code]}>{c.verdict.text}</Badge>
+        <span className="flex flex-wrap gap-1">
+          <Badge tone={TONE[c.verdict.code]}>{c.verdict.text}</Badge>
+          {c.fall && (
+            <span data-testid="lab-candidate-fall">
+              <Badge tone={TONE[c.fall.verdict.code]}>{c.fall.verdict.text}</Badge>
+            </span>
+          )}
+        </span>
       </div>
       <ul className="space-y-0.5 text-sm font-semibold" data-testid="lab-candidate-rule">
         {labRuleLines(c, label).map((line, i) => (

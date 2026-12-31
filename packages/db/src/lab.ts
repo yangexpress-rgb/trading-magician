@@ -475,6 +475,10 @@ export async function labRunsForHost(
        and not (o.definition->'source'->>'kind' = 'event'
                 and coalesce((o.definition->'source'->>'ladder')::boolean, false)
                 and not ('event-ladder' = any(${sql.param(knows.features ?? [])}::text[])))
+       -- A fall or "either" (N980) waits for a host that knows sides: an older one tests a rise.
+       and not (o.definition->'source'->>'kind' = 'event'
+                and coalesce(o.definition->'source'->>'side', 'rise') <> 'rise'
+                and not ('event-side' = any(${sql.param(knows.features ?? [])}::text[])))
      order by r.run_no limit 5`);
   const runs = rows.flatMap((r) => {
     const run = toRun(r);
@@ -759,11 +763,13 @@ export async function ruleStrategiesLive(
 /**
  * The tally line of "After an event I choose" (v3 §4.3, N970): event runs judged so far (paths
  * only, too few and step 1 runs aside) and how many would pass by chance, the sum of each run's
- * measured pass rate of shuffled copies. A ladder (N975) counts as its few tries.
+ * measured pass rate of shuffled copies. A ladder (N975) counts as its few tries; "either"
+ * (N980) as 2, its pass rate already that of either side.
  */
 export async function labEventTally(research: Db): Promise<{ tested: number; chance: number }> {
   const rows = await research.execute<{ tested: number; chance: number | null }>(sql`
-    select coalesce(sum(coalesce((p->'result'->'ladder'->>'tries')::int, 1)), 0)::int as tested,
+    select coalesce(sum(coalesce((p->'result'->'ladder'->>'tries')::int, 1)
+             * coalesce((p->'result'->'screen'->>'tries')::int, 1)), 0)::int as tested,
            coalesce(sum((p->'result'->'screen'->'control'->>'passRate')::float
              * coalesce((p->'result'->'ladder'->>'tries')::int, 1)), 0)::float as chance
       from (select distinct on (payload->>'runId') payload as p from lab_artifact

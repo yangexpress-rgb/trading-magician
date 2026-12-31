@@ -104,6 +104,21 @@ export const LabCandidate = z.object({
    * enough of its trades held up again, and the largest such share in each. */
   stability: z.object({ again: z.number().int(), shares: z.array(num).max(20) }).optional(),
   verdict: z.object({ code: z.enum(LAB_VERDICT_CODES), text: z.string().max(200) }),
+  /**
+   * The same rule read as a fall (N980), with its own verdict: t below the control's 5th
+   * percentile, negative in enough out-of-sample years, deflated for twice the tries (each rule
+   * is read both ways). The rise's verdict above is unchanged. Absent before N980.
+   */
+  fall: z
+    .object({
+      t: num,
+      dsrEffective: num,
+      yearsNegative: z.number().int(),
+      worstMean: num,
+      worstDsrEffective: num,
+      verdict: z.object({ code: z.enum(LAB_VERDICT_CODES), text: z.string().max(200) }),
+    })
+    .optional(),
 });
 export type LabCandidate = z.infer<typeof LabCandidate>;
 
@@ -166,6 +181,8 @@ export const LabRunResult = z.object({
   control: z.object({
     candidates: z.number().int(),
     p95: num,
+    /** The bar a rule read as a fall must be below (N980); absent before N980. */
+    p05: num.optional(),
     best: num,
     // Pooled shuffled control runs and each one's 95th percentile (absent: one run).
     runs: z.number().int().optional(),
@@ -219,6 +236,12 @@ export const LabEventYardstick = z.object({
   /** The 95th percentile of that figure over the shuffled copies. */
   bar: numOrNull,
   pass: z.boolean(),
+  /**
+   * A fall (N980): the 5th percentile of the figure over the shuffled copies, and whether the
+   * figure is below it and below zero. Absent on runs before N980.
+   */
+  barLow: numOrNull.optional(),
+  passFall: z.boolean().optional(),
   /** False when too many events found no match ("can't be judged"). */
   judged: z.boolean(),
   /** Events left out for want of a match (matched yardstick only). */
@@ -307,6 +330,14 @@ export const LabEventScreen = z.object({
   /** The month-block t value beside the overlap-aware one (each stock). */
   monthT: numOrNull.optional(),
   control: z.object({ shuffles: z.number().int(), passRate: numOrNull }),
+  /**
+   * The side tested (N980) and the tries it counts: "either" passes on whichever side both
+   * yardsticks pass, and its control's pass rate is that of either side. Absent before N980 (a rise).
+   */
+  side: z.enum(['rise', 'fall', 'either']).optional(),
+  tries: z.number().int().min(1).max(2).optional(),
+  /** The side both yardsticks passed on, where they did. */
+  heldAs: z.enum(['rise', 'fall']).optional(),
   /** The three numbers (v3 §4.5), and the average trade after costs. */
   numbers: z.object({
     move: numOrNull,
@@ -453,11 +484,16 @@ export const isLabEventResult = (r: LabRunResult | LabEventRunResult): r is LabE
 export function labResultLine(r: LabRunResult | LabEventRunResult): string {
   if (isLabEventResult(r)) return r.verdict.text.slice(0, 200);
   const held = r.candidates.filter((c) => c.verdict.code === 'holds_up').length;
+  const falls = r.candidates.filter((c) => c.fall?.verdict.code === 'holds_up').length;
   const tries = r.trials.search.toLocaleString('en-US');
   if (r.candidates.length === 0) return `No combination had enough events (${tries} tries).`;
+  // A fall that holds up (N980) is named beside the rises.
+  const asFalls = falls ? `; ${falls} hold${falls === 1 ? 's' : ''} up as a fall` : '';
   return held === 0
-    ? `Nothing holds up: ${r.candidates.length} combinations checked out of sample (${tries} tries).`
-    : `${held} of ${r.candidates.length} combinations hold up (${tries} tries).`;
+    ? falls
+      ? `No rise holds up${asFalls}: ${r.candidates.length} combinations checked out of sample (${tries} tries).`
+      : `Nothing holds up: ${r.candidates.length} combinations checked out of sample (${tries} tries).`
+    : `${held} of ${r.candidates.length} combinations hold up${asFalls} (${tries} tries).`;
 }
 
 /** The run's stability check in words, and that its numbers are still provisional (N876). */

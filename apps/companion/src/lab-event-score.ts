@@ -20,8 +20,13 @@
  * Control: the events moved to other days of the same year in the same VIX third (and, for a time
  * series, kept a window apart), 1,000 times. A yardstick passes when its figure is above the
  * shuffled copies' 95th percentile. To hold up, the event must pass both.
+ *
+ * Side (discovery value v2 B2, N980): a fall passes a yardstick when its figure is below the
+ * shuffled copies' 5th percentile and below zero; "either" holds up on whichever side passes both
+ * yardsticks, and its control's pass rate is the share of shuffled copies that pass either side
+ * (so it counts as 2 tries). A run before N980 is a rise.
  */
-import type { LabEventScreen, LabEventYardstick } from '@tm/domain';
+import type { LabEventScreen, LabEventSide, LabEventYardstick } from '@tm/domain';
 
 export const LAB_EVENT_SHUFFLES = 1_000;
 export const LAB_EVENT_MATCHES = 5;
@@ -31,6 +36,43 @@ export const LAB_EVENT_HORIZONS = [1, 2, 3, 5, 10, 20] as const;
 export const LAB_EVENT_LEVELS = [2, 3, 5, 10] as const;
 /** Bars of a path kept for the chart (the spike's limit). */
 const PATH_MAX = 60;
+
+/** The control's bars on both sides and its pass rate for the side tested (N980). */
+function sideControl(c1: number[], c2: number[], side: LabEventSide) {
+  const bar1 = percentile(c1, 95);
+  const bar2 = percentile(c2, 95);
+  const low1 = percentile(c1, 5);
+  const low2 = percentile(c2, 5);
+  const rise = (x: number, y: number) => x > bar1 && y > bar2;
+  const fall = (x: number, y: number) => x < low1 && y < low2;
+  const passes = (x: number, y: number) =>
+    side === 'rise' ? rise(x, y) : side === 'fall' ? fall(x, y) : rise(x, y) || fall(x, y);
+  const passRate = c1.length
+    ? c1.filter((x, i) => passes(x, c2[i] as number)).length / c1.length
+    : NaN;
+  return { bar1, bar2, low1, low2, passRate };
+}
+
+/** A fall passes a yardstick below the 5th percentile and below zero. */
+const fallPass = (stat: number, low: number) =>
+  Number.isFinite(stat) && Number.isFinite(low) && stat < low && stat < 0;
+
+/** The side both yardsticks passed on, within the side tested. */
+function heldAs(
+  side: LabEventSide,
+  [a, b]: LabEventYardstick[],
+): LabEventScreen['heldAs'] | undefined {
+  if (!a || !b) return undefined;
+  if (side !== 'fall' && a.pass && b.pass) return 'rise';
+  if (side !== 'rise' && a.passFall && b.passFall) return 'fall';
+  return undefined;
+}
+
+/** The side fields a screen carries (N980). */
+function sideFields(side: LabEventSide, yardsticks: LabEventYardstick[]) {
+  const held = heldAs(side, yardsticks);
+  return { side, tries: side === 'either' ? 2 : 1, ...(held ? { heldAs: held } : {}) };
+}
 
 /** A watched series' figures for every bar it has a full window on (NaN where it has none). */
 export interface LabWatchedFigures {
@@ -410,6 +452,8 @@ export interface LabEachInput {
   window: number;
   seed?: number;
   shuffles?: number;
+  /** The side tested (N980); a rise when left out. */
+  side?: LabEventSide;
 }
 
 /**
@@ -536,11 +580,8 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
     s1.push(tOf(moved, 'first'));
     s2.push(tOf(moved, 'second'));
   }
-  const bar1 = percentile(s1, 95);
-  const bar2 = percentile(s2, 95);
-  const passRate = s1.length
-    ? s1.filter((x, i) => x > bar1 && (s2[i] as number) > bar2).length / s1.length
-    : NaN;
+  const side = input.side ?? 'rise';
+  const { bar1, bar2, low1, low2, passRate } = sideControl(s1, s2, side);
   const rows: EventRow[] = evs.map((e) => {
     const f = (stocks[e.s] as LabEachStock).f;
     return {
@@ -565,6 +606,7 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
     move: number,
     stat: number,
     bar: number,
+    low: number,
   ): LabEventYardstick => ({
     key,
     words,
@@ -573,6 +615,8 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
     stat: fin(stat),
     bar: fin(bar),
     pass: finite(stat) && finite(bar) && stat > bar && stat > 0,
+    barLow: fin(low),
+    passFall: fallPass(stat, low),
     judged: true,
   });
   // Paths: the events, the average stock and the same tenth on the event's day, per bar.
@@ -622,22 +666,25 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
         sameDays.push({ f: s.f, t });
   const without = evs.filter((e) => yearOf(e.d) !== 2020);
   const wRows = rows.filter((r) => yearOf(r.day) !== 2020);
+  const yardsticks = [
+    yard('average', 'the average stock on the same day', firstMove, t1, bar1, low1),
+    yard(
+      'volatility',
+      'stocks as volatile as the event’s stock on the same day (the same tenth of 20-day volatility)',
+      secondMove,
+      t2,
+      bar2,
+      low2,
+    ),
+  ];
   return {
     scorer: 'each',
     window,
     events: evs.length,
-    yardsticks: [
-      yard('average', 'the average stock on the same day', firstMove, t1, bar1),
-      yard(
-        'volatility',
-        'stocks as volatile as the event’s stock on the same day (the same tenth of 20-day volatility)',
-        secondMove,
-        t2,
-        bar2,
-      ),
-    ],
+    yardsticks,
     monthT: fin(monthT),
     control: { shuffles, passRate: fin(passRate) },
+    ...sideFields(side, yardsticks),
     numbers: numbers(rows),
     path: { event: evPath, first: peers('first'), second: peers('second') },
     horizons: LAB_EVENT_HORIZONS.map((bars, h) => ({
@@ -688,6 +735,8 @@ export interface LabSeriesInput {
   window: number;
   seed?: number;
   shuffles?: number;
+  /** The side tested (N980); a rise when left out. */
+  side?: LabEventSide;
 }
 
 /** Events kept at least a window apart: the first of each run of events. */
@@ -896,12 +945,9 @@ export function scoreSeries(input: LabSeriesInput): LabEventScreen {
     c1.push(s.d1);
     c2.push(s.unmatched / Math.max(taken.length, 1) > LAB_EVENT_UNMATCHED_MAX ? NaN : s.d2);
   }
-  const bar1 = percentile(c1, 95);
-  const bar2 = percentile(c2, 95);
+  const side = input.side ?? 'rise';
+  const { bar1, bar2, low1, low2, passRate } = sideControl(c1, c2, side);
   const judged = events.length > 0 && real.unmatched / events.length <= LAB_EVENT_UNMATCHED_MAX;
-  const passRate = c1.length
-    ? c1.filter((x, i) => x > bar1 && (c2[i] as number) > bar2).length / c1.length
-    : NaN;
   const rows: EventRow[] = events.map((e) => ({
     day: e,
     move: f.move[e] as number,
@@ -936,35 +982,41 @@ export function scoreSeries(input: LabSeriesInput): LabEventScreen {
     }
     return w > 0 ? s / w : NaN;
   };
+  const yardsticks: LabEventYardstick[] = [
+    {
+      key: 'other',
+      words: 'every other day of the watched series',
+      move: fin(real.other),
+      diff: fin(real.d1),
+      stat: fin(real.d1),
+      bar: fin(bar1),
+      pass: pass1,
+      barLow: fin(low1),
+      passFall: fallPass(real.d1, low1),
+      judged: true,
+    },
+    {
+      key: 'matched',
+      words:
+        'days of the same year in the same VIX third, the 5 nearest by 20-day volatility, outside every event’s window',
+      move: fin(real.matchedMove),
+      diff: fin(judged ? evMove - real.matchedMove : NaN),
+      stat: fin(judged ? real.d2 : NaN),
+      bar: fin(bar2),
+      pass: pass2,
+      barLow: fin(low2),
+      passFall: judged && fallPass(real.d2, low2),
+      judged,
+      unmatched: real.unmatched,
+    },
+  ];
   return {
     scorer: 'series',
     window,
     events: events.length,
-    yardsticks: [
-      {
-        key: 'other',
-        words: 'every other day of the watched series',
-        move: fin(real.other),
-        diff: fin(real.d1),
-        stat: fin(real.d1),
-        bar: fin(bar1),
-        pass: pass1,
-        judged: true,
-      },
-      {
-        key: 'matched',
-        words:
-          'days of the same year in the same VIX third, the 5 nearest by 20-day volatility, outside every event’s window',
-        move: fin(real.matchedMove),
-        diff: fin(judged ? evMove - real.matchedMove : NaN),
-        stat: fin(judged ? real.d2 : NaN),
-        bar: fin(bar2),
-        pass: pass2,
-        judged,
-        unmatched: real.unmatched,
-      },
-    ],
+    yardsticks,
     control: { shuffles, passRate: fin(passRate) },
+    ...sideFields(side, yardsticks),
     numbers: numbers(rows),
     path: {
       event: pathMean(evRows, W),
@@ -1021,21 +1073,34 @@ export function screenVerdict(
       code: 'paths',
       text: `Paths only: the VIX can't be bought, so there is no verdict. After the event it moved ${pct(screen.numbers.move)} on average ${over}.`,
     };
-  if (a.pass && b.pass)
+  const side = screen.side ?? 'rise';
+  const twin = b.key === 'matched' ? 'days' : 'stocks';
+  if (screen.heldAs === 'rise' || (side === 'rise' && a.pass && b.pass))
     return {
       code: 'holds',
-      text: `Holds up against both yardsticks: after the event ${watched} moved ${pct(screen.numbers.move)} ${over}, ${pct(a.diff)} against ${a.words} and ${pct(b.diff)} against ${b.key === 'matched' ? 'equally volatile days' : 'equally volatile stocks'}.`,
+      text: `Holds up against both yardsticks${side === 'rise' ? '' : ' as a rise'}: after the event ${watched} moved ${pct(screen.numbers.move)} ${over}, ${pct(a.diff)} against ${a.words} and ${pct(b.diff)} against equally volatile ${twin}.`,
     };
-  if (a.pass)
+  if (screen.heldAs === 'fall')
+    return {
+      code: 'holds',
+      text: `Holds up as a fall against both yardsticks: after the event ${watched} moved ${pct(screen.numbers.move)} ${over}, ${pct(a.diff)} against ${a.words} and ${pct(b.diff)} against equally volatile ${twin}.`,
+    };
+  const riseOne = side !== 'fall' && a.pass;
+  const fallOne = side !== 'rise' && a.passFall === true;
+  if (riseOne || fallOne) {
+    const word = riseOne ? 'Better' : 'Worse';
     return {
       code: 'volatile',
       text: b.judged
-        ? `Better than other days (${pct(a.diff)} ${over}) but not than equally volatile ${b.key === 'matched' ? 'days' : 'stocks'} (${pct(b.diff)}), so this may just be a volatile time.`
-        : `Better than other days (${pct(a.diff)} ${over}), but equally volatile days can't be judged: ${b.unmatched} events found no match. It can't hold up.`,
+        ? `${word} than other days (${pct(a.diff)} ${over}) but not than equally volatile ${twin} (${pct(b.diff)}), so this may just be a volatile time.`
+        : `${word} than other days (${pct(a.diff)} ${over}), but equally volatile days can't be judged: ${b.unmatched} events found no match. It can't hold up.`,
     };
+  }
+  const tested =
+    side === 'rise' ? '' : side === 'fall' ? ' (a fall was tested)' : ' (both sides were tested)';
   return {
     code: 'none',
-    text: `No difference can be seen: after the event ${watched} moved ${pct(screen.numbers.move)} ${over}, ${pct(a.diff)} against ${a.words}, inside what shuffled dates give.`,
+    text: `No difference can be seen${tested}: after the event ${watched} moved ${pct(screen.numbers.move)} ${over}, ${pct(a.diff)} against ${a.words}, inside what shuffled dates give.`,
   };
 }
 

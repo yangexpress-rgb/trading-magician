@@ -301,8 +301,11 @@ export const LAB_ENGINE_KNOWS = {
   periods: [...LAB_RUNNING_PERIODS],
   sources: Object.keys(LAB_SOURCE_WORDS) as LabSourceKind[],
   wins: [...LAB_FIRST_WIN_KINDS, 'spike'] as LabWin['kind'][],
-  /** Newer parts of a type of run: events on minute bars (N976) and the ladder (N975). */
-  features: ['event-minutes', 'event-ladder'],
+  /**
+   * Newer parts of a type of run: events on minute bars (N976), the ladder (N975), and an
+   * event's side, rise, fall or either (N980).
+   */
+  features: ['event-minutes', 'event-ladder', 'event-side'],
 };
 
 const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, ''));
