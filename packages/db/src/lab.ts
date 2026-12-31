@@ -444,7 +444,9 @@ export async function labRunsForHost(
   connectionId: string,
   request: {
     benchmarks?: boolean | undefined;
-    knows?: { periods: string[]; sources: string[]; wins: string[] } | undefined;
+    knows?:
+      | { periods: string[]; sources: string[]; wins: string[]; features?: string[] | undefined }
+      | undefined;
   } = {},
 ): Promise<LabRunsAnswer> {
   // An older companion's Zod strips fields it doesn't know, so it would run a new type of run
@@ -465,6 +467,14 @@ export async function labRunsForHost(
        and coalesce(o.definition->>'period', 'day') = any(${sql.param(knows.periods)}::text[])
        and coalesce(o.definition->'source'->>'kind', 'search') = any(${sql.param(knows.sources)}::text[])
        and o.definition->'win'->>'kind' = any(${sql.param(knows.wins)}::text[])
+       -- An event on minute bars, or a ladder, waits for a host that knows it (N975, N976):
+       -- an older one would read it as an hourly or daily event, or leave the ladder out.
+       and not (o.definition->'source'->>'kind' = 'event'
+                and o.definition->>'period' in ('5m', '1m')
+                and not ('event-minutes' = any(${sql.param(knows.features ?? [])}::text[])))
+       and not (o.definition->'source'->>'kind' = 'event'
+                and coalesce((o.definition->'source'->>'ladder')::boolean, false)
+                and not ('event-ladder' = any(${sql.param(knows.features ?? [])}::text[])))
      order by r.run_no limit 5`);
   const runs = rows.flatMap((r) => {
     const run = toRun(r);

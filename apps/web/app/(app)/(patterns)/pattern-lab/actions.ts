@@ -359,13 +359,13 @@ export async function makeEventStrategyAction(
       const definition = labEventStrategy({
         source,
         window: labWinBars(o.win),
-        period: o.period === '1h' ? '1h' : 'day',
+        period: o.period ?? 'day',
         accountId,
         ids,
       });
       const created = await createStrategy(tx, tenant.userId, {
         name: `Run ${runNo.data}: event on ${labEventOnWords(source.on)}`.slice(0, 120),
-        description: `Made from Pattern Lab run ${runNo.data}: the event as the Entry, ${labEventWatchWords(source.on, source.watch)}, held ${labWinBars(o.win)} ${o.period === '1h' ? 'hours' : 'sessions'}.`,
+        description: `Made from Pattern Lab run ${runNo.data}: the event as the Entry, ${labEventWatchWords(source.on, source.watch)}, held ${labWinBars(o.win)} ${({ day: 'sessions', '1h': 'hours', '5m': '5-minute bars', '1m': 'minutes' } as const)[o.period ?? 'day']}.`,
         definition,
       });
       return created.id;
@@ -404,7 +404,7 @@ export async function saveEventAction(
     const result = stored?.result;
     if (!result || !isLabEventResult(result))
       return { error: 'The run’s result could not be read.' };
-    const period = o.period === '1h' ? '1h' : 'day';
+    const period = o.period ?? 'day';
     await withTenant(appDb(), tenant, (tx) =>
       saveLabEvent(tx, {
         runId: run.id,

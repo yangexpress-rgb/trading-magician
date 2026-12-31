@@ -20,7 +20,7 @@ const numOrNull = num.nullable();
 /** What a saved event keeps: the event and the settings it was judged under. */
 export const LabSavedEventDefinition = z.object({
   source: LabEventSource,
-  period: z.enum(['day', '1h']),
+  period: z.enum(['day', '1h', '5m', '1m']),
   win: LabWin,
   costs: z.object({ slippageBps: z.number() }),
   searchFrom: z.string(),
@@ -35,7 +35,7 @@ export type LabSavedEventDefinition = z.infer<typeof LabSavedEventDefinition>;
  * out, the instruments by ticker, where it is looked for, what is watched, how it is counted and
  * the bar. Two events of one family differ only in their numbers, the window and the win.
  */
-export function labEventFamily(source: LabEventSource, period: 'day' | '1h'): string {
+export function labEventFamily(source: LabEventSource, period: 'day' | '1h' | '5m' | '1m'): string {
   const ticker = (id: string) =>
     id === CONTEXT_INSTRUMENT_ID ? 'each' : (source.symbols[id] ?? 'other');
   const walk = (v: unknown, key?: string): unknown => {

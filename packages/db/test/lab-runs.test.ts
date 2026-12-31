@@ -593,6 +593,25 @@ describe('New types of run wait for a host that knows them (N898, N899)', () => 
     const spec = (await ids(['search', 'precursor', 'named', 'event'])).find((r) => r.id === runId);
     expect(spec?.objective.source).toEqual(objective.source);
 
+    // A ladder (N975) waits for a host that names it; so would an event on minute bars (N976).
+    const { runId: ladderId } = await asUser(admin, (tx) =>
+      requestLabRun(tx, {
+        objective: { ...objective, source: { ...objective.source, ladder: true } },
+        lockbox: { from: '2025-01-02', to: '2026-12-16' },
+        seed: 8,
+        trialCap: 50_000,
+        maxConditions: 3,
+      }),
+    );
+    const all = ['search', 'precursor', 'named', 'event'];
+    expect((await ids(all)).map((r) => r.id)).not.toContain(ladderId);
+    const withFeatures = await labRunsForHost(t.worker.db, host, {
+      benchmarks: true,
+      knows: { ...knows(all), features: ['event-minutes', 'event-ladder'] },
+    });
+    expect(withFeatures.runs.map((r) => r.id)).toContain(ladderId);
+    expect(await asUser(admin, (tx) => cancelLabRun(tx, ladderId))).toBe(true);
+
     const result = {
       kind: 'event' as const,
       runId,

@@ -118,7 +118,7 @@ describe('an event run’s objective', () => {
     expect(refused(group())).toMatch(/at least one condition/);
     expect(refused(group(streak(QQQ)), {})).toMatch(/does not know/);
     expect(refused(group(streak(QQQ)))).toBeUndefined();
-    // Hourly runs (N971): SPY, QQQ, the VIX's daily values and the members; not the ETFs yet.
+    // Hourly runs (N971): SPY, QQQ, the VIX's daily values and the members; the ETFs too (N976).
     const hour = streak(QQQ);
     Object.assign(hour.left, { interval: '1h' });
     const onHours = (on: string, watch?: string) =>
@@ -132,7 +132,23 @@ describe('an event run’s objective', () => {
         '1h',
       );
     expect(onHours('QQQ')).toBeUndefined();
-    expect(onHours('QQQ', 'TQQQ')).toMatch(/TQQQ has no hourly bars yet/);
+    expect(onHours('QQQ', 'TQQQ')).toBeUndefined();
+    // On minute bars (N976): one named instrument, not each stock nor every stock, for now.
+    const minute = streak(QQQ);
+    Object.assign(minute.left, { interval: '5m' });
+    const onMinutes = (on: { kind: 'each' } | { kind: 'named'; symbol: string }, every = false) =>
+      labEventProblem(
+        {
+          event: group(minute) as never,
+          symbols: { [QQQ]: 'QQQ' },
+          on,
+          watch: every ? { kind: 'every' } : { kind: 'same' },
+        },
+        '5m',
+      );
+    expect(onMinutes({ kind: 'named', symbol: 'QQQ' })).toBeUndefined();
+    expect(onMinutes({ kind: 'each' })).toMatch(/more memory/);
+    expect(onMinutes({ kind: 'named', symbol: 'QQQ' }, true)).toMatch(/more memory/);
     expect(
       labEventProblem(
         {

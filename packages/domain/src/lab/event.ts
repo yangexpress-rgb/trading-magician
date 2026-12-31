@@ -32,8 +32,13 @@ export const LAB_EVENT_ETFS = ['TQQQ', 'SQQQ', 'SVXY', 'IWM'] as const;
 export const LAB_SVXY_FROM = '2018-03-01';
 /** Read for its daily values only, and watched for paths only: it can't be bought. */
 export const LAB_EVENT_INDEX = 'VIX';
-/** Named instruments with hourly bars (N971): the ETFs' intraday bars come with step 5. */
-export const LAB_EVENT_HOURLY_NAMED: readonly string[] = ['SPY', 'QQQ', 'VIX'];
+/**
+ * Each stock, and every stock watched, on 5- and 1-minute bars (step 5, N976): left out for now.
+ * The universe's minute bars (157 million 5-minute bars) don't fit the ML host's memory the way
+ * the run holds them; a named instrument's do.
+ */
+export const LAB_EVENT_MINUTE_GROUP_REFUSED =
+  'On 5-minute and 1-minute bars an event is looked for on one named instrument and watched on itself or another named instrument, for now: each stock and every stock need more memory than the ML host has';
 /** Leveraged ETFs, with their note (v3 §3.2). */
 export const LAB_EVENT_LEVERAGED: Readonly<Record<string, string>> = {
   TQQQ: 'TQQQ moves about three times QQQ each day, so its moves are not QQQ’s.',
@@ -194,19 +199,11 @@ export function labEventProblem(
   period: keyof typeof LAB_EVENT_INTERVAL,
 ): string | undefined {
   const interval = LAB_EVENT_INTERVAL[period];
-  if (period !== 'day') {
-    const named = [
-      ...Object.values(source.symbols),
-      ...(source.on.kind === 'named' ? [source.on.symbol] : []),
-      ...(source.watch?.kind === 'named' ? [source.watch.symbol] : []),
-    ];
-    const missing = named.find(
-      (s) =>
-        (LAB_EVENT_NAMED as readonly string[]).includes(s) && !LAB_EVENT_HOURLY_NAMED.includes(s),
-    );
-    if (missing)
-      return `${missing} has no hourly bars yet; on hourly bars an event reads SPY, QQQ, the VIX (daily values) and the index members`;
-  }
+  if (
+    (period === '5m' || period === '1m') &&
+    (source.on.kind === 'each' || source.watch?.kind === 'every')
+  )
+    return LAB_EVENT_MINUTE_GROUP_REFUSED;
   let comparisons = 0;
   const walk = (n: ConditionNode): string | undefined => {
     if (n.kind === 'group') {

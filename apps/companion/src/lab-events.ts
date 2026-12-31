@@ -2,6 +2,7 @@ import {
   labEventBacktestEntries,
   markLabEvents,
   type InstrumentRef,
+  type LabEventInterval,
   type LabEventMarkInput,
 } from '@tm/backtest';
 import {
@@ -107,22 +108,36 @@ async function barsOf(sql: postgres.Sql, inst: LabInstrument, to: string): Promi
   return out;
 }
 
-export type LabEventPeriod = 'day' | '1h';
+export type LabEventPeriod = 'day' | '1h' | '5m' | '1m';
 
-/** Hourly bars of one series through `to` (lab.bar_1h): 9:30 to 10:00, then on the hour (N971). */
-async function hoursOf(sql: postgres.Sql, inst: LabInstrument, to: string): Promise<Bar[]> {
+/** The bar interval an event of the period reads (the VIX keeps its daily values). */
+const intervalOf = (period: LabEventPeriod) => (period === 'day' ? '1d' : period);
+
+/**
+ * Intraday bars of one series through `to`: hours (lab.bar_1h, 9:30 to 10:00, then on the hour,
+ * N971), or 5- and 1-minute bars (lab.bar_5m and lab.bar_1m, N976).
+ */
+async function intradayOf(
+  sql: postgres.Sql,
+  inst: LabInstrument,
+  to: string,
+  period: Exclude<LabEventPeriod, 'day'>,
+): Promise<Bar[]> {
+  const table = sql.unsafe(intradayTable({ period }, 'bar'));
   const rows = await sql<
     { ts: Date; slot: number; o: number; h: number; l: number; c: number; v: number }[]
   >`
     select ts, slot, open as o, high as h, low as l, close as c, volume as v
-      from lab.bar_1h where instrument_id = ${inst.id}::uuid and day <= ${to}::date order by ts`.catch(
+      from ${table} where instrument_id = ${inst.id}::uuid and day <= ${to}::date order by ts`.catch(
     () => [],
   );
+  const minutes = (slot: number) =>
+    period === '1h' ? (slot === 0 ? 30 : 60) : period === '5m' ? 5 : 1;
   return rows.map((r) => {
     const start = new Date(r.ts).getTime();
     return {
       start: new Date(start).toISOString(),
-      end: new Date(start + (r.slot === 0 ? 30 : 60) * 60_000).toISOString(),
+      end: new Date(start + minutes(r.slot) * 60_000).toISOString(),
       open: new Decimal(r.o),
       high: new Decimal(r.h),
       low: new Decimal(r.l),
@@ -139,8 +154,8 @@ function barsAt(
   to: string,
   period: LabEventPeriod,
 ): Promise<Bar[]> {
-  return period === '1h' && inst.symbol !== LAB_EVENT_INDEX
-    ? hoursOf(sql, inst, to)
+  return period !== 'day' && inst.symbol !== LAB_EVENT_INDEX
+    ? intradayOf(sql, inst, to, period)
     : barsOf(sql, inst, to);
 }
 
@@ -328,12 +343,17 @@ export async function* labEventInputs(
   };
   const shared = new Map<string, Bar[]>();
   const refs = new Map<string, InstrumentRef>();
-  const intervals = new Map<string, '1d' | '1h'>();
+  const intervals = new Map<string, LabEventInterval>();
   const hourly = (id: string, inst: LabInstrument) => {
-    if (period === '1h' && inst.symbol !== LAB_EVENT_INDEX) intervals.set(id, '1h');
+    if (period !== 'day' && inst.symbol !== LAB_EVENT_INDEX) intervals.set(id, intervalOf(period));
   };
   for (const inst of named.values()) {
-    shared.set(inst.id, await barsAt(sql, inst, to, period));
+    const own = await barsAt(sql, inst, to, period);
+    if (own.length === 0 && period !== 'day' && inst.symbol !== LAB_EVENT_INDEX)
+      throw new Error(
+        `Pattern Lab holds no ${period === '1h' ? 'hourly' : period === '5m' ? '5-minute' : '1-minute'} bars for ${inst.symbol} yet.`,
+      );
+    shared.set(inst.id, own);
     refs.set(inst.id, { symbol: inst.symbol, assetClass: inst.assetClass, lotSize: '1' });
     hourly(inst.id, inst);
   }
@@ -366,7 +386,7 @@ export async function* labEventInputs(
     const bars = new Map(shared);
     bars.set(m.inst.id, own);
     const mine = new Map(intervals);
-    if (period === '1h') mine.set(m.inst.id, '1h');
+    if (period !== 'day') mine.set(m.inst.id, intervalOf(period));
     const instruments = new Map(refs);
     instruments.set(m.inst.id, { symbol: m.inst.symbol, assetClass: 'stock', lotSize: '1' });
     yield {
@@ -424,7 +444,8 @@ export async function runLabEvent(
   const source = spec.objective.source;
   if (source?.kind !== 'event') throw new Error('Not an event run');
   const { searchFrom: from, searchTo: to } = spec.objective;
-  const period: LabEventPeriod = spec.objective.period === '1h' ? '1h' : 'day';
+  const p = spec.objective.period;
+  const period: LabEventPeriod = p === '1h' || p === '5m' || p === '1m' ? p : 'day';
   await report.stage('labelling', 'Working the event out with the app’s condition code');
   const marked: LabEventCountInput['marked'] = [];
   // Each stock's prices and event bars, kept for the scorer (numbers only).
@@ -461,7 +482,20 @@ export async function runLabEvent(
     minimum: options.minimum ?? labEventMinimum(source.on),
     keyOf: keyFor(period),
   });
+  // "Every bar it is true" on minute bars: refused for an event true on more than 10% of bars
+  // (v3 §3.4), with the share shown.
+  if ((period === '5m' || period === '1m') && source.count === 'every' && count.bars > 0) {
+    const share = count.trueBars / count.bars;
+    if (share > 0.1)
+      throw new Error(
+        `"Every bar it is true" is refused on ${period === '5m' ? '5-minute' : '1-minute'} bars for an event true on more than 10% of bars: this one is true on ${(share * 100).toFixed(1)}%. Count the first bar instead.`,
+      );
+  }
   const notes = notesOf(source, symbols, count, listedAll);
+  if (period === '1m')
+    notes.push(
+      'On 1-minute bars Pattern Lab holds each year’s 100 most traded members (by the year before), SPY, QQQ and the ETFs: a member has minutes only in its years among them.',
+    );
   const base = {
     kind: 'event' as const,
     runId: spec.id,
@@ -737,7 +771,19 @@ function groupsOf(
   return Int8Array.from(thirds, (t, i) => {
     if (t < 0) return -1;
     const time = (n.keys[i] as string).slice(11);
-    const part = time <= '11:00' ? 0 : time >= '16:00' ? 2 : 1;
+    // On minute bars the first hour ends 10:30 and the last starts 15:00 (N976).
+    const part =
+      period === '1h'
+        ? time <= '11:00'
+          ? 0
+          : time >= '16:00'
+            ? 2
+            : 1
+        : time <= '10:30'
+          ? 0
+          : time > '15:00'
+            ? 2
+            : 1;
     return t * 3 + part;
   });
 }
@@ -894,7 +940,7 @@ export function retimed(source: LabEventSource, period: LabEventPeriod): LabEven
     const o: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v)) o[k] = walk(x);
     if (typeof o.instrumentId === 'string' && typeof o.interval === 'string')
-      o.interval = vix.has(o.instrumentId) ? '1d' : '1h';
+      o.interval = vix.has(o.instrumentId) ? '1d' : intervalOf(period);
     return o;
   };
   return { ...source, event: walk(source.event) as LabEventSource['event'] };

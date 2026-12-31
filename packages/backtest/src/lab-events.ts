@@ -43,7 +43,7 @@ export interface LabEventMarkInput {
   /** Bars by instrument id, oldest first: daily unless `intervals` says otherwise. */
   bars: ReadonlyMap<string, Bar[]>;
   /** The bar interval of each instrument's bars, where it isn't daily (hourly runs, N971). */
-  intervals?: ReadonlyMap<string, '1d' | '1h'>;
+  intervals?: ReadonlyMap<string, LabEventInterval>;
   /** Every instrument of `bars`: indices (the VIX) are only watched, as in back tests. */
   instruments: ReadonlyMap<string, InstrumentRef>;
   /** The first and last day the event is looked for (New York dates, both included). */
@@ -65,7 +65,10 @@ export interface LabEventMarks {
   clock: number[];
 }
 
-const KEY = (instrumentId: string, interval: '1d' | '1h' = '1d') =>
+/** The bar interval an event reads: daily, hourly, or 5- and 1-minute bars (step 5, N976). */
+export type LabEventInterval = '1d' | '1h' | '5m' | '1m';
+
+const KEY = (instrumentId: string, interval: LabEventInterval = '1d') =>
   seriesKey({ instrumentId, interval, adjustment: 'split_and_dividend', session: 'regular' });
 
 /** The series of an input, each under its own interval's key. */
@@ -194,6 +197,9 @@ export function labEventBacktestEntries(input: LabEventMarkInput): {
   };
 }
 
+/** Minutes in a bar of each intraday period, for the hold of a strategy made from an event. */
+export const LAB_EVENT_BAR_MINUTES = { day: 0, '1h': 60, '5m': 5, '1m': 1 } as const;
+
 /** A pick's amount in a strategy made from an event: the owner changes it in the builder. */
 export const LAB_EVENT_STRATEGY_AMOUNT = '1000';
 
@@ -207,7 +213,7 @@ export function labEventStrategy(input: {
   source: LabEventSource;
   /** Bars in the window (the win's). */
   window: number;
-  period: 'day' | '1h';
+  period: 'day' | '1h' | '5m' | '1m';
   accountId: string;
   /** App instrument ids by ticker, for the instruments the strategy trades. */
   ids: Readonly<Record<string, string>>;
@@ -248,7 +254,13 @@ export function labEventStrategy(input: {
   def.exit.condition.children = [
     (period === 'day'
       ? holdingCondition('held', traded, 'days_held', 'gte', String(window))
-      : holdingCondition('held', traded, 'minutes_held', 'gte', String(window * 60))) as never,
+      : holdingCondition(
+          'held',
+          traded,
+          'minutes_held',
+          'gte',
+          String(window * LAB_EVENT_BAR_MINUTES[period]),
+        )) as never,
   ];
   def.exit.trigger = { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 };
   def.exit.orders = [{ ...order, id: 'sell', legLabel: 'Sell', side: 'close' as never }];
