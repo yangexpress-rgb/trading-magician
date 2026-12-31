@@ -136,7 +136,8 @@ describe.skipIf(isRoot)('The night’s intraday refresh on the shared connection
       now: () => new Date('2026-10-31T07:00:00Z'),
       log: (line) => lines.push(line),
     });
-    expect(await pass()).toMatchObject({ started: ['1h', '5m', '1m'] });
+    // N969: the daily "what happened next" table is owed too; the hourly one once hours are in.
+    expect(await pass()).toMatchObject({ started: ['1h', '5m', '1m', 'next 1d'] });
     await expect.poll(async () => (await pass()).running, { timeout: 60_000 }).toBeUndefined();
 
     expect(lines.filter((l) => l.includes('failed:'))).toEqual([]);
@@ -156,6 +157,10 @@ describe.skipIf(isRoot)('The night’s intraday refresh on the shared connection
          where instrument_id = ${SPY}::uuid`;
       expect(n?.n).toBe(a * DAYS.length);
     }
+    const [next] = await store.sql<{ d: number; h: number }[]>`
+      select (select count(*)::int from lab.next_1d) as d, (select count(*)::int from lab.next_1h) as h`;
+    expect(next?.d).toBe(2 * (DAYS.length - 20));
+    expect(next?.h).toBeGreaterThan(0);
     expect(await pass()).toMatchObject({ due: { '1h': 'done for copy 1' } });
   }, 90_000);
 });
