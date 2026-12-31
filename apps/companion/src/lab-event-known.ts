@@ -83,6 +83,16 @@ async function copyInto(live: postgres.Sql, copy: postgres.Sql, log: (l: string)
     bars += chunk.length;
   }
   log(`lab known answer: copied ${bars} daily bars`);
+  const span = (sql: postgres.Sql) =>
+    sql<{ a: string; b: string; n: string }[]>`
+      select min(day)::text as a, max(day)::text as b, count(distinct day)::text as n
+        from lab.bar where bar_size = '1d'`;
+  const [l] = await span(live);
+  const [c] = await span(copy);
+  if (l?.a !== c?.a || l?.b !== c?.b || l?.n !== c?.n)
+    throw new Error(
+      `The copy's days differ from the store's (${c?.a}..${c?.b}, ${c?.n} days against ${l?.a}..${l?.b}, ${l?.n}).`,
+    );
   await copy.unsafe('CREATE TABLE lab.bar_orig AS SELECT * FROM lab.bar');
 }
 
@@ -187,6 +197,9 @@ export async function labEventKnownAnswer(
   const copy = postgres(liveUrl.replace(/\/[^/]*$/, `/${name}`), {
     max: 1,
     onnotice: () => undefined,
+    // A date read from the live store comes back as UTC midnight; written in New York time it
+    // would land a day early (the Studio's first runs of Dec 31 read every bar shifted).
+    connection: { TimeZone: 'UTC' },
   });
   const trials: LabKnownTrial[] = [];
   try {
