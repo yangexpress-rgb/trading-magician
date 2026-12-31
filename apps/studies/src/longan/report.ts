@@ -139,7 +139,7 @@ export function agreement(run: DraftRun): Agreement {
     // The engine's fill less its slippage: 5 bps against the order.
     const entry = n(leg.averagePrice) / 1.0005;
     if (!close(entry, shadow.entryPrice)) {
-      out.differ.push(`${name}: entry ${entry.toFixed(4)} vs ${shadow.entryPrice}`);
+      out.differ.push(`${name}: entry price differs from the shadow trade's`);
       continue;
     }
     if (t.status === 'open') {
@@ -160,7 +160,7 @@ export function agreement(run: DraftRun): Agreement {
     const exit = n(exitLeg.averagePrice) / (part.reason === 'target' ? 1 : 1 - 0.0005);
     if (bars[part.index]?.day !== exitDay || !close(exit, part.price)) {
       out.differ.push(
-        `${name}: exit ${exitDay} ${exit.toFixed(4)} vs ${bars[part.index]?.day} ${part.price} (${part.reason})`,
+        `${name}: exit ${exitDay} vs the shadow's ${bars[part.index]?.day} (${part.reason})${close(exit, part.price) ? '' : ', price differs'}`,
       );
       continue;
     }

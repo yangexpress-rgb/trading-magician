@@ -123,7 +123,7 @@ async function runDrafts(s: StudyData, ids: readonly string[]) {
         id,
         w.year,
         `${((Date.now() - started) / 1000).toFixed(0)}s`,
-        JSON.stringify({ ...out.figures, warnings: undefined }),
+        JSON.stringify({ ...out.figures, avgTradePnl: undefined, warnings: undefined }),
         JSON.stringify({ ...out.agreement, differ: out.agreement.differ.length }),
       );
     }
@@ -175,13 +175,17 @@ async function report() {
     const worstDd = Math.max(...w.map((x) => x.figures.maxDrawdownPct));
     const spyWorstDd = Math.max(...w.map((x) => x.spy.maxDrawdownPct));
     const closed = w.flatMap((x) => x.trades.filter((t) => !t.open));
-    const avgPnl = closed.length ? closed.reduce((a, t) => a + t.netPnl, 0) / closed.length : null;
+    // Average trade as a return on its entry value: percentages only, no prices or amounts (N964).
+    const avgPnl = closed.length
+      ? (100 * closed.reduce((a, t) => a + t.netPnl / (t.quantity * t.entryPrice), 0)) /
+        closed.length
+      : null;
     const rs = closed.map((t) => t.r).filter((r): r is number => r !== null);
     const passReturn = chained > spyChained;
     const passDd = worstDd <= spyWorstDd;
     const passAvg = avgPnl !== null && avgPnl > 0;
     grades.push(
-      `| ${d.id} | ${d.label} | ${pct(chained)} vs ${pct(spyChained)} ${passReturn ? '✓' : '✗'} | ${pct(worstDd)} vs ${pct(spyWorstDd)} ${passDd ? '✓' : '✗'} | $${fx(avgPnl)} ${passAvg ? '✓' : '✗'} | ${closed.length} | ${pct(closed.length ? (100 * closed.filter((t) => t.netPnl > 0).length) / closed.length : null, 1)} | ${fx(rs.length ? rs.reduce((a, x) => a + x, 0) / rs.length : null)} | ${fx(
+      `| ${d.id} | ${d.label} | ${pct(chained)} vs ${pct(spyChained)} ${passReturn ? '✓' : '✗'} | ${pct(worstDd)} vs ${pct(spyWorstDd)} ${passDd ? '✓' : '✗'} | ${pct(avgPnl)} ${passAvg ? '✓' : '✗'} | ${closed.length} | ${pct(closed.length ? (100 * closed.filter((t) => t.netPnl > 0).length) / closed.length : null, 1)} | ${fx(rs.length ? rs.reduce((a, x) => a + x, 0) / rs.length : null)} | ${fx(
         rs.reduce((a, x) => a + x, 0),
         1,
       )} | ${passReturn && passDd && passAvg ? 'PASS' : 'fail'} |`,
