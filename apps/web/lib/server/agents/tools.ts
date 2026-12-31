@@ -5,11 +5,8 @@ import {
   IEX_ERA_TEXT,
   lookbackFits,
   lookbackStart,
-  marketHeadline,
-  marketInWords,
   matchingBacktestInterval,
   runOutcome,
-  tunedCaution,
   type BacktestInterval,
   type BacktestLookback,
 } from '@tm/backtest';
@@ -28,17 +25,11 @@ import {
   getBacktest,
   getLibraryEntry,
   getScreenSnapshot,
-  getStockScreen,
-  getStockScreenData,
   getStrategy,
   strategyStartChecklist,
-  listAccountValuations,
   listBacktests,
   listBacktestTrades,
   listCycleTrades,
-  listOrders,
-  listPositions,
-  listStrategyFills,
   accountReconciliation,
   listLibraryEntries,
   listPlatforms,
@@ -48,7 +39,6 @@ import {
   loadUsage,
   loadValidationContext,
   registerLibraryEntry,
-  requestStockScreen,
   schema,
   setStrategiesArchived,
   sql,
@@ -61,38 +51,23 @@ import {
 import {
   BUILT_STATUSES,
   DATA_NEEDS,
-  fromScreenTuple,
   LIBRARY_CATEGORIES,
   LIBRARY_STATUSES,
   nyDate,
   registerLibraryEntrySchema,
-  STOCK_GROUP_IDS,
   STRATEGY_STATUSES,
-  type ConditionNode,
   type StrategyDefinition,
   type ValidationResult,
   initialCapitalSchema,
 } from '@tm/domain';
 import { earlyHourlyBarsNote } from '@/lib/backtest-text';
-import {
-  describeCondition,
-  describeIssueLocation,
-  type SymbolLookup,
-} from '@tm/domain/strategy-text';
+import { describeIssueLocation, type SymbolLookup } from '@tm/domain/strategy-text';
 import { z } from 'zod';
-import { buildCycles, cycleCounts, type CycleView } from '@/lib/backtest-cycles';
-import { comparisonEvidence, comparisonsOf } from '@/lib/backtest-explain';
-import { processRunCycles } from '@/lib/process-cycles';
+import { buildCycles, cycleCounts } from '@/lib/backtest-cycles';
 import { strategyRunStats } from '@/lib/strategy-run-stats';
-import {
-  COLUMN_BY_KEY,
-  filterRows,
-  sortRows,
-  type ScreenFilters,
-  type SortKey,
-} from '@/lib/screener';
 import { HttpError } from '../api-errors';
 import { queueBacktest } from '../backtest-start';
+import { agentMetrics, agentRun, WITHHELD } from './no-market-data';
 import { machineSummary, strategySummary } from './strategy-summary';
 
 /**
@@ -108,6 +83,10 @@ import { machineSummary, strategySummary } from './strategy-summary';
  * shares, change billing or plans, change credentials or data feeds, manage
  * invites or users, or delete anything. Adding a tool fails the tool-list
  * snapshot test until the design doc says so.
+ *
+ * N964 (ADR 0246): no tool returns Alpaca market data or anything built from it: no
+ * screener, positions, orders or fills, no prices or dollar amounts, and back tests in
+ * whole-run percentages and counts only (see no-market-data.ts).
  */
 
 export interface ToolContext {
@@ -206,6 +185,21 @@ const strategyUrl = (ctx: ToolContext, id: string) => `${ctx.appUrl}/strategy-la
 
 /** JSON as the screens receive it: dates as ISO strings. */
 const asJson = <T>(value: unknown): T => JSON.parse(JSON.stringify(value)) as T;
+
+/** N964: the start checklist without the budget check's amounts, which come from equity. */
+function withoutAmounts<T extends { id: string; state: string; detail: string }>(items: T[]): T[] {
+  return items.map((i) =>
+    i.id === 'allocation' && i.state !== 'not_applicable'
+      ? {
+          ...i,
+          detail:
+            i.state === 'pass'
+              ? 'The allocation fits the account budget.'
+              : 'The allocation does not fit the account budget. The Start dialog in the app shows the amounts.',
+        }
+      : i,
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Read tools
@@ -322,7 +316,18 @@ const listStrategiesTool = tool({
         instruments: s.instruments.map((i) => i.symbol),
         universe: s.universe,
         versionNo: s.currentVersionNo,
-        latestBacktest: s.latestBacktest,
+        // N964: whole-run figures only.
+        latestBacktest: s.latestBacktest && {
+          runId: s.latestBacktest.runId,
+          status: s.latestBacktest.status,
+          netReturnPct: s.latestBacktest.netReturnPct,
+          finishedAt: s.latestBacktest.finishedAt?.toISOString() ?? null,
+          dataEra: s.latestBacktest.dataEra,
+          vsSpy: s.latestBacktest.vsSpy && {
+            differencePct: s.latestBacktest.vsSpy.differencePct,
+            trades: s.latestBacktest.vsSpy.trades,
+          },
+        },
         archived: s.archivedAt !== null,
         updatedAt: s.updatedAt.toISOString(),
       })),
@@ -365,7 +370,8 @@ const getStrategyTool = tool({
         // (`definition`) leaves out; the runs are held to these.
         ...(detail.machine ? { stateMachineRisk: detail.machine.risk } : {}),
         // N781 (spec Dec 18 P1-3): the pre-start checklist for a start on its own account.
-        startChecklist: await strategyStartChecklist(t, id),
+        // N964: the budget check's words carry the account's equity, built from Alpaca prices.
+        startChecklist: withoutAmounts(await strategyStartChecklist(t, id)),
         currentVersion: asJson(detail.currentVersion),
         hasUnpublishedChanges: detail.hasUnpublishedChanges,
         url: strategyUrl(ctx, id),
@@ -377,20 +383,13 @@ const listBacktestsTool = tool({
   name: 'list_backtests',
   title: 'List back tests',
   description:
-    'A strategy\'s back test runs, newest first, with status and headline metrics (metrics.vsSpyPerTrade: its trades less SPY over the same days, % a trade, with t clustered by entry month; null when not worked out). Each completed run has an outcome: outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected" (one or more orders refused, such as for buying power); outcome.flags lists both when both are true and outcome.reason says it in words. A failed run has failure: cause (stopped_responding, data or engine), causeText, attempts, retried and retryText. Each run has provenance: where its data came from (key, vendor, feed, adjustment, from, to, label). supersededBy names the later run with the same rules and inputs, whose figures stand in place of this one\'s; null for the run to read. atOnce gives how many of the person’s back tests are waiting or running and how many may be at once. Each run gives dataVersionCount; the data versions themselves (one per series read, thousands for a group run) only with includeDataVersions, or from get_backtest. Each run has ranOn, the runner that ran it (such as "Railway staging worker" or "Mac Studio"), and ranCommit, the code commit it ran; both are null for a queued run and for runs from before they were recorded (N812). ranCommit is the commit of the back-test engine that ran the simulation, the one to compare runs by; on the Mac Studio, runnerCommit is the commit of the companion that claimed and ran it, when that differs (else null; always null on Railway) (N820). claimedUnder is the "Back tests run on" setting the run was claimed under (railway or studio). A run on the Mac Studio also has storeVersion and dataThrough: the market store version it read its bars from and the last day its stocks were read through; storeFetched says what the store read for this run before it started, with the days, or null when it held everything (N836). While back tests run on the Mac Studio, a queued run has waitingFor: studio (waiting for the Mac Studio) or studio_offline (the Mac Studio has not been in contact for 35 minutes; the run waits until it is back); else null (N817). A run started on the Mac Studio while its store\'s nightly update or a download is writing reads the last finished version, without the newest days; a group member the store does not hold yet is left out and named in the warnings, and a run that cannot go on without it fails at once saying so (N949). Runs taken by the Mac Studio before Dec 31 2026 could go to Railway for a busy store: ranOn says so, with claimedUnder studio, and runNote says why (N836, N851, N893). runNote is a correction to what a run recorded, such as a wrong commit, or why a run the Mac Studio had taken was sent to Railway; null for nearly every run.',
+    'A strategy\'s back test runs, newest first: status, inputs, where it ran and its whole-run figures. metrics holds percentages and counts only (net and gross return %, max drawdown %, win rate %, average exposure %, cycles, orders, fills; perTrade: closed trades, average return per trade % and median hold in days); vsSpy is the trades less SPY over the same days, % a trade, with the trades it counts. No prices, dollar amounts or per-trade rows: those come from Alpaca market data, which AI tools may not read (N964); the app shows them. outcome.outcome is "traded", "no_trades" (0 fills) or "orders_rejected"; outcome.reason says it in words. A failed run has failure: cause (stopped_responding, data or engine), causeText, attempts, retried. provenance says where its data came from. supersededBy names the later run with the same rules and inputs, whose figures stand in place of this one\'s. atOnce gives how many of the person’s back tests are waiting or running and how many may be at once. ranOn is the runner that ran it (such as "Railway staging worker" or "Mac Studio") and ranCommit the engine commit; runnerCommit the Mac Studio companion\'s commit when it differs; claimedUnder the "Back tests run on" setting it was claimed under; storeVersion and dataThrough the Mac Studio store version and last day read. A queued run has waitingFor: studio or studio_offline (the Mac Studio has not been in contact for 35 minutes), else null. runNote is a correction to what a run recorded; null for nearly every run.',
   scope: 'read',
-  input: z.object({
-    strategy: strategyRef,
-    includeDataVersions: z
-      .boolean()
-      .default(false)
-      .describe('Also list each run’s data versions (large for group strategies)'),
-  }),
+  input: z.object({ strategy: strategyRef }),
   run: async (ctx, a) =>
     ctx.tx(async (t) => {
       const id = await resolveStrategy(t, a.strategy);
-      // N775 (spec Dec 18 Q5): the versions only when asked; the count always.
-      const runs = await listBacktests(t, id, 20, { includeDataVersions: a.includeDataVersions });
+      const runs = await listBacktests(t, id, 20, { includeDataVersions: false });
       // N785 (spec Dec 18 P2-6): the person's limit on back tests at once, and their use of it.
       const [entitlement, usage] = [await loadPersonEntitlement(t), await loadUsage(t)];
       return {
@@ -399,225 +398,77 @@ const listBacktestsTool = tool({
           waitingOrRunning: usage.concurrentBacktests,
           allowed: entitlement.limits.concurrentBacktests,
         },
-        runs: asJson<BacktestRunSummaryDto[]>(runs).map(({ vsMarket, metrics, ...r }) => ({
-          ...r,
-          metrics: metrics && { ...metrics, vsSpyPerTrade: marketHeadline(vsMarket) },
-        })),
+        runs: asJson<BacktestRunSummaryDto[]>(runs).map(agentRun),
       };
     }),
 });
-
-/** N883: the headline metrics with the run against the market, in words too, less its chart line. */
-function withMarket(metrics: BacktestRunDto['metrics'], vsMarket: BacktestRunDto['vsMarket']) {
-  if (!metrics) return metrics;
-  if (!vsMarket || 'unavailable' in vsMarket) return { ...metrics, vsMarket };
-  const { line: _line, ...window } = vsMarket.window;
-  void _line;
-  const lead = vsMarket.perTrade?.[0]?.all;
-  return {
-    ...metrics,
-    vsMarket: {
-      ...vsMarket,
-      window,
-      inWords: lead
-        ? marketInWords(lead, lead.against[0]?.benchmark === vsMarket.timingOnly[0])
-        : null,
-      caution: tunedCaution(vsMarket),
-    },
-  };
-}
-
-/** Each comparison of a condition as it read on one bar, with its Why line (N218). */
-function whyLines(
-  condition: ConditionNode | undefined,
-  bar: Pick<NonNullable<CycleView['entry']['bar']>, 'checks'> | null | undefined,
-  symbol: SymbolLookup,
-): string[] {
-  if (!condition || !bar) return [];
-  const byId = new Map(bar.checks.map((c) => [c.id, c]));
-  return comparisonsOf(condition).map((c) => {
-    const ev = comparisonEvidence(c, byId.get(c.id), symbol);
-    return `${describeCondition(c, symbol)} — ${ev.reason ?? 'not checked on this bar'}`;
-  });
-}
 
 const getBacktestTool = tool({
   name: 'get_backtest',
   title: 'Get a back test',
   description:
-    'A back test run: status (a failed run has failure: its cause — stopped_responding, data or engine — and whether it was retried), inputs (inputs.capitalSource: where its capital came from — override, strategy, allocation, account or default), metrics (metrics.perTrade: closed trades, average return per trade on its entry value, expectancy in $ and %, median hold in days; metrics.stoppedBars, only when the run closed a stock at its last price because its bars stop: each stock with its last bar day, and the result with those shares at zero; metrics.vsMarket: the run against the market (N883), null until it is worked out a few seconds after the run and for runs from before it: perTrade gives, for all trades and those entered before and after the strategy version was saved (after = out of sample), the average trade beside each benchmark over the same days, with the difference, the timing (the benchmark over the trades’ days less all stretches of the same length) and t values clustered by entry month, null with tooFew; benchmark own is the traded ETF itself; window sets the net return and drawdown beside SPY bought and held, and SPY at the strategy’s average exposure; inWords and caution say it in a line; dataEra "iex" marks a run made before the 2026-12-05 switch to SIP stock data), supersededBy (the later run with the same rules and inputs, whose figures stand in place of this one\'s; else null), and its cycles (entry to exit; cycles.counts splits the total into filled = closed + openAtEnd, which is metrics.cycles, and notFilled) with P/L, exit reason and the Why lines that show what each Entry and Exit condition read when it fired. An options process run (metrics.cycles 0) reads by its own cycles under process: each sale of a block with its legs, net and the Entry check lines of the decision that started it, and process.skipped, the days it did not enter, with the reason and readings for each day. A queued or running run has no cycles yet: call again until status is completed. Each run has ranOn, the runner that ran it (such as "Railway staging worker" or "Mac Studio"), and ranCommit, the code commit it ran; both are null for a queued run and for runs from before they were recorded (N812). ranCommit is the commit of the back-test engine that ran the simulation, the one to compare runs by; on the Mac Studio, runnerCommit is the commit of the companion that claimed and ran it, when that differs (else null; always null on Railway) (N820). claimedUnder is the "Back tests run on" setting the run was claimed under (railway or studio). A run on the Mac Studio also has storeVersion and dataThrough: the market store version it read its bars from and the last day its stocks were read through; storeFetched says what the store read for this run before it started, with the days, or null when it held everything (N836). While back tests run on the Mac Studio, a queued run has waitingFor: studio (waiting for the Mac Studio) or studio_offline (the Mac Studio has not been in contact for 35 minutes; the run waits until it is back); else null (N817). A run started on the Mac Studio while its store\'s nightly update or a download is writing reads the last finished version, without the newest days; a group member the store does not hold yet is left out and named in the warnings, and a run that cannot go on without it fails at once saying so (N949). Runs taken by the Mac Studio before Dec 31 2026 could go to Railway for a busy store: ranOn says so, with claimedUnder studio, and runNote says why (N836, N851, N893). runNote is a correction to what a run recorded, such as a wrong commit, or why a run the Mac Studio had taken was sent to Railway; null for nearly every run.',
+    'A back test run: status, inputs (inputs.capitalSource: where its capital came from — override, strategy, allocation, account or default), where it ran, and its whole-run figures: metrics in percentages and counts only (net and gross return %, max drawdown %, win rate %, average exposure %, cycles, orders, fills; perTrade: closed trades, average return per trade %, median hold in days), vsSpy (its trades less SPY over the same days, % a trade), outcome (traded, no_trades or orders_rejected, with the reason in words) and cycles.counts (filled = closed + openAtEnd, and notFilled). Warnings give their codes and counts. A failed run has failure: its cause and whether it was retried. No cycle rows, prices, dollar amounts, legs, equity curve or the values conditions read: those come from Alpaca market data, which AI tools may not read (N964); url opens the run in the app, which shows them. A queued or running run has no figures yet: call again until status is completed.',
   scope: 'read',
-  input: z.object({
-    runId: z.uuid(),
-    cycleLimit: z.number().int().min(0).max(500).default(50),
-    cycleOffset: z.number().int().min(0).default(0),
-  }),
+  input: z.object({ runId: z.uuid() }),
   run: async (ctx, a) =>
     ctx.tx(async (t) => {
       const run = asJson<BacktestRunDto>(await getBacktest(t, a.runId));
-      const { result, vsMarket, metrics, ...rest } = run;
-      const base = { ...rest, metrics: withMarket(metrics, vsMarket) };
       // N634: a run before the SIP switch says so in words too.
       // N848: and an hourly run from before the first bar of the day was corrected.
-      const notes = [
-        base.dataEra === 'iex' ? IEX_ERA_TEXT : null,
-        earlyHourlyBarsNote(base),
-      ].filter((n) => n !== null);
-      const summary = notes.length ? { ...base, dataNote: notes.join(' ') } : base;
-      if (!result) return { ...summary, cycles: { total: 0, items: [] } };
+      const notes = [run.dataEra === 'iex' ? IEX_ERA_TEXT : null, earlyHourlyBarsNote(run)].filter(
+        (n) => n !== null,
+      );
+      const summary = {
+        ...agentRun(run),
+        ...(notes.length ? { dataNote: notes.join(' ') } : {}),
+        url: `${strategyUrl(ctx, run.strategyId)}?run=${run.id}`,
+        withheld: WITHHELD,
+      };
+      const { result } = run;
+      if (!result) return { ...summary, warnings: [], cycles: { counts: null } };
       // N766: read from the full result, so a run from before it was stored has it too.
       const outcome = run.metrics ? runOutcome({ ...result, metrics: run.metrics }) : null;
       const trades = asJson<BacktestTradeDto[]>(await listBacktestTrades(t, a.runId, ctx.research));
-      const symbols = result.symbols ?? {};
-      const symbol: SymbolLookup = (id) => symbols[id];
-      const cycles = buildCycles(result, trades);
+      const counts = cycleCounts(buildCycles(result, trades));
       return {
         ...summary,
-        // N737: an options process run reads by its own cycles (sales of a block) and
-        // skipped days, with what the Entry conditions read when the run waits (N734).
-        ...(result.process && !result.machine && run.metrics
-          ? {
-              process: processRunCycles({
-                report: result.process,
-                fills: result.fills,
-                equity: result.equity,
-                initialCapital: run.metrics.initialCapital,
-                finalEquity: run.metrics.finalEquity,
-                offset: a.cycleOffset,
-                limit: a.cycleLimit,
-              }),
-            }
-          : {}),
-        outcome,
-        warnings: result.warnings,
-        url: `${strategyUrl(ctx, run.strategyId)}?run=${run.id}`,
+        outcome: outcome && {
+          outcome: outcome.outcome,
+          flags: outcome.flags,
+          reason: outcome.reason,
+        },
+        warnings: (result.warnings ?? []).map((w) => ({ code: w.code, count: w.count })),
+        // N731: filled = closed + openAtEnd = metrics.cycles.
         cycles: {
-          total: cycles.length,
-          // N731: total = filled + notFilled; filled = closed + openAtEnd = metrics.cycles.
-          counts: (({ filled, closed, open, notFilled }) => ({
-            filled,
-            closed,
-            openAtEnd: open,
-            notFilled,
-          }))(cycleCounts(cycles)),
-          offset: a.cycleOffset,
-          items: cycles.slice(a.cycleOffset, a.cycleOffset + a.cycleLimit).map((c) => ({
-            cycle: c.cycle,
-            status: c.status,
-            symbols: c.symbols,
-            direction: c.direction,
-            entryTime: c.trade?.entryTime ?? c.entry.decidedAt,
-            exitTime: c.trade?.exitTime ?? null,
-            netPnl: c.trade?.netPnl ?? null,
-            returnPct: c.trade?.returnPct ?? null,
-            exitReason: c.exitReason,
-            heldDays: c.heldDays,
-            // A group pick's own check, with the member bound to "this stock" (N728),
-            // is what the entry decision read and what the cycle card shows.
-            entryWhy: whyLines(
-              c.entry.report?.condition,
-              c.detail?.pick?.enterWhen ?? c.entry.bar,
-              symbol,
-            ),
-            exitWhy: whyLines(c.exit.report?.condition, c.exit.bar, symbol),
-            legs: c.legs,
-          })),
+          counts: {
+            filled: counts.filled,
+            closed: counts.closed,
+            openAtEnd: counts.open,
+            notFilled: counts.notFilled,
+          },
         },
       };
     }),
-});
-
-const screenColumn = z
-  .string()
-  .refine((k) => COLUMN_BY_KEY.has(k as never), 'Not a screener column')
-  .describe('A screener column, such as last, changePct, dollarVolume, marketCap or pe');
-
-const screenStocks = tool({
-  name: 'screen_stocks',
-  title: 'Screen stocks',
-  description:
-    "The stock screener (Market): today's prices and key figures for a stock group, filtered and sorted. Each row has the instrumentId strategies use. A screen takes some seconds; if it is still pending, call again with the screenId it returned.",
-  scope: 'read',
-  input: z.object({
-    universe: z.enum([...STOCK_GROUP_IDS, 'all']).default('sp500'),
-    screenId: z.uuid().optional().describe('A pending screen from an earlier call'),
-    text: z
-      .string()
-      .trim()
-      .max(60)
-      .default('')
-      .describe('Start of a symbol, or a word of the name'),
-    type: z.enum(['all', 'stock', 'etf']).default('all'),
-    exchange: z.string().trim().max(20).default(''),
-    sector: z.string().trim().max(60).default(''),
-    ranges: z
-      .record(screenColumn, z.object({ min: z.number().optional(), max: z.number().optional() }))
-      .default({}),
-    sort: z
-      .object({ key: z.string().max(40), dir: z.enum(['asc', 'desc']) })
-      .default({ key: 'dollarVolume', dir: 'desc' }),
-    limit: z.number().int().min(1).max(200).default(25),
-  }),
-  run: async (ctx, a) => {
-    let screen = a.screenId
-      ? await ctx.tx((t) => getStockScreen(t, a.screenId as string))
-      : await ctx.tx((t) => requestStockScreen(t, { userId: ctx.userId, universe: a.universe }));
-    const deadline = ctx.now().getTime() + 20_000;
-    while (screen.status === 'pending' && ctx.now().getTime() < deadline) {
-      await ctx.sleep(1_500);
-      screen = await ctx.tx((t) => getStockScreen(t, screen.id));
-    }
-    if (screen.status === 'pending') {
-      return {
-        status: 'pending',
-        screenId: screen.id,
-        next: 'The screen is still being made. Call screen_stocks again with this screenId in a few seconds.',
-      };
-    }
-    if (screen.status === 'failed') {
-      throw new HttpError('unavailable', screen.message ?? 'The screen could not be made.');
-    }
-    const data = await ctx.tx((t) => getStockScreenData(t, screen.id));
-    const filters: ScreenFilters = {
-      text: a.text,
-      type: a.type,
-      exchange: a.exchange,
-      sector: a.sector,
-      ranges: a.ranges,
-    };
-    const rows = sortRows(
-      filterRows((data.rows ?? []).map(fromScreenTuple), filters, data.universe),
-      { key: a.sort.key as SortKey, dir: a.sort.dir },
-    );
-    return {
-      status: 'ready',
-      screenId: screen.id,
-      universe: data.universe,
-      sessionDate: data.sessionDate,
-      source: data.source,
-      warnings: data.warnings,
-      matched: rows.length,
-      rows: rows.slice(0, a.limit),
-    };
-  },
 });
 
 const getPaperAccounts = tool({
   name: 'get_paper_accounts',
   title: 'Get paper accounts',
   description:
-    "The person's trading platforms and paper accounts, with each account's latest equity. Read only: nothing here can change an account.",
+    "The person's trading platforms and paper accounts: names, mode, health and which strategies use each. No equity, cash or holdings: those are valued at Alpaca market data prices, which AI tools may not read (N964). Read only: nothing here can change an account.",
   scope: 'read',
   input: z.object({}),
   run: async (ctx) =>
     ctx.tx(async (t) => {
       const platforms = await listPlatforms(t);
-      const out = [];
-      for (const p of platforms) {
-        const accounts = [];
-        for (const acc of p.accounts) {
-          const latest = (await listAccountValuations(t, acc.id)).at(-1) ?? null;
-          accounts.push({
+      return {
+        platforms: platforms.map((p) => ({
+          id: p.id,
+          name: p.name,
+          provider: p.provider,
+          environment: p.environment,
+          health: p.health,
+          accounts: p.accounts.map((acc) => ({
             id: acc.id,
             nickname: acc.nickname,
             account: acc.maskedExternalId,
@@ -626,24 +477,9 @@ const getPaperAccounts = tool({
             isDefault: acc.isDefault,
             isActive: acc.isActive,
             usedBy: acc.usedBy,
-            equity: latest && {
-              sessionDate: latest.sessionDate,
-              asOf: latest.asOf,
-              appEquity: latest.appEquity,
-              brokerEquity: latest.brokerEquity,
-            },
-          });
-        }
-        out.push({
-          id: p.id,
-          name: p.name,
-          provider: p.provider,
-          environment: p.environment,
-          health: p.health,
-          accounts,
-        });
-      }
-      return { platforms: out };
+          })),
+        })),
+      };
     }),
 });
 
@@ -651,7 +487,7 @@ const getScreenContext = tool({
   name: 'get_screen_context',
   title: 'Get screen context',
   description:
-    "What the person was looking at in Trading Magician when they asked you a question from the app's Ask AI panel: the page, the strategy, theory, back test or symbol on it, and the page text they chose to share, with their question. The prompt names a code such as K7Q2MX9A; leave code out to get their latest snapshot. Snapshots last 24 hours. Look items up with the other tools for full detail.",
+    "What the person was looking at in Trading Magician when they asked you a question from the app's Ask AI panel: the page, the strategy, theory, back test or symbol on it, with their question. No page text: pages show prices built from Alpaca market data, which AI tools may not read (N964). The prompt names a code such as K7Q2MX9A; leave code out to get their latest snapshot. Snapshots last 24 hours. Look items up with the other tools for full detail.",
   scope: 'read',
   input: z.object({
     code: z
@@ -672,7 +508,10 @@ const getScreenContext = tool({
             : 'No screen snapshot in the last 24 hours. Ask the person to use Ask AI in the app.',
         );
       }
-      return { ...snap, appUrl: ctx.appUrl };
+      // N964: no page text, which can show prices; snapshots saved before it may hold some.
+      const { text: _text, ...content } = (snap.content ?? {}) as Record<string, unknown>;
+      void _text;
+      return { ...snap, content, appUrl: ctx.appUrl };
     }),
 });
 
@@ -987,12 +826,6 @@ const createTheoryTool = tool({
 // Spec Dec 18 P1-1 (N778): live results through the connector. Read only: the
 // same rows the Execution pages show, nothing that places, changes or cancels.
 
-const sinceInput = z
-  .string()
-  .datetime({ offset: true })
-  .optional()
-  .describe('Only rows at or after this instant (ISO 8601), such as 2026-12-01T00:00:00Z');
-
 /** An account by its id, or by the last four characters of its number (••••4BD4 → 4BD4). */
 async function resolveAccount(t: Transaction, ref: string): Promise<string> {
   const wanted = ref
@@ -1015,81 +848,11 @@ async function resolveAccount(t: Transaction, ref: string): Promise<string> {
   );
 }
 
-const getPositionsTool = tool({
-  name: 'get_positions',
-  title: 'Get positions',
-  description:
-    "What the person's strategy runs hold now, one row per run and instrument: quantity (negative is short), average cost, the latest mark and its time (lastPriceStale when the mark is old), market value and unrealized gain. Give strategy for one strategy's runs, account for one account, or neither for everything. The same rows as Execution › Positions.",
-  scope: 'read',
-  input: z.object({
-    strategy: strategyRef.optional(),
-    account: z
-      .string()
-      .trim()
-      .min(1)
-      .max(64)
-      .optional()
-      .describe('An account id, or the last four characters of its number'),
-  }),
-  run: async (ctx, a) =>
-    ctx.tx(async (t) => {
-      const strategyId = a.strategy ? await resolveStrategy(t, a.strategy) : null;
-      const accountId = a.account ? await resolveAccount(t, a.account) : null;
-      const rows = (await listPositions(t)).filter(
-        (p) =>
-          (!strategyId || p.strategyId === strategyId) && (!accountId || p.accountId === accountId),
-      );
-      return { positions: asJson(rows) };
-    }),
-});
-
-const listStrategyOrdersTool = tool({
-  name: 'list_orders',
-  title: 'List orders',
-  description:
-    "A strategy's orders across its runs, newest first: side, quantity, type, limit, state, filled quantity and average price, and reason (why the broker rejected it, or why the app refused it before sending: those have state rejected and no submittedAt). Read only: nothing here places, changes or cancels an order.",
-  scope: 'read',
-  input: z.object({
-    strategy: strategyRef,
-    since: sinceInput,
-    limit: z.number().int().min(1).max(200).default(50),
-  }),
-  run: async (ctx, a) =>
-    ctx.tx(async (t) => {
-      const strategyId = await resolveStrategy(t, a.strategy);
-      const list = await listOrders(t, {
-        strategyId,
-        since: a.since,
-        limit: a.limit,
-        includeUnsent: true,
-      });
-      return { orders: asJson(list.orders), scheduled: asJson(list.scheduled) };
-    }),
-});
-
-const listFillsTool = tool({
-  name: 'list_fills',
-  title: 'List fills',
-  description:
-    "A strategy's fills across its runs, newest first: symbol, side, quantity, price, fee and kind (trade, or expiry, assignment or exercise for options), with the order and cycle each belongs to.",
-  scope: 'read',
-  input: z.object({
-    strategy: strategyRef,
-    since: sinceInput,
-    limit: z.number().int().min(1).max(500).default(100),
-  }),
-  run: async (ctx, a) =>
-    ctx.tx(async (t) => {
-      const strategyId = await resolveStrategy(t, a.strategy);
-      return { fills: await listStrategyFills(t, strategyId, { since: a.since, limit: a.limit }) };
-    }),
-});
-
 const getStrategyPerformanceTool = tool({
   name: 'get_strategy_performance',
   title: 'Get strategy performance',
   description:
-    "A strategy's live results across all its runs, as its execution page shows them: cycles, completed, open, win rate, realized net P/L, average net and return per cycle, best, worst and profit factor; open positions with their unrealized gain; each running run with the headline metrics of the latest completed back test of the version it runs, to set beside the live figures. Money in dollars, percentages as numbers.",
+    "A strategy's live results across all its runs, in counts and percentages: completed cycles, wins, losses, win rate % and average return per completed cycle %; each run's status, account and version, with the whole-run figures of the latest completed back test of the version it runs, to set beside the live ones. No dollar amounts, open positions or open cycles: those come from Alpaca market data, which AI tools may not read (N964); url opens the strategy's execution page, which shows them.",
   scope: 'read',
   input: z.object({ strategy: strategyRef }),
   run: async (ctx, a) =>
@@ -1098,9 +861,6 @@ const getStrategyPerformanceTool = tool({
       const strategy = await getStrategy(t, id);
       const trades = asJson<PerformanceTradeDto[]>(await listCycleTrades(t, { strategyIds: [id] }));
       const stats = strategyRunStats(trades);
-      const positions = (await listPositions(t)).filter((p) => p.strategyId === id);
-      const cents = (v: string | null) => Math.round(Number(v ?? 0) * 100);
-      const unrealized = positions.reduce((s, p) => s + cents(p.unrealized), 0);
       const runs = await listBacktests(t, id, 50, { includeDataVersions: false });
       const latestFor = (versionNo: number | null) =>
         runs.find((r) => r.status === 'completed' && r.metrics && r.versionNo === versionNo) ??
@@ -1108,11 +868,12 @@ const getStrategyPerformanceTool = tool({
       return {
         strategy: { id, number: strategy.labNumber, name: strategy.name },
         live: {
-          ...stats,
-          unrealized: (unrealized / 100).toFixed(2),
-          unpricedPositions: positions.filter((p) => p.unrealized === null).length,
+          completed: stats.completed,
+          wins: stats.wins,
+          losses: stats.losses,
+          winRatePct: stats.winRatePct,
+          averageReturnPct: stats.averageReturnPct,
         },
-        positions: asJson(positions),
         runs: strategy.runs.map((r) => {
           const bt = latestFor(r.versionNo);
           return {
@@ -1121,16 +882,16 @@ const getStrategyPerformanceTool = tool({
             accountName: r.accountName,
             versionNo: r.versionNo,
             startedAt: r.startedAt.toISOString(),
-            startingCapital: r.startingCapital,
             backtest: bt && {
               runId: bt.id,
               finishedAt: bt.finishedAt?.toISOString() ?? null,
-              metrics: asJson(bt.metrics),
-              outcome: asJson(bt.outcome),
+              metrics: agentMetrics(asJson(bt.metrics)),
+              outcome: bt.outcome && { outcome: bt.outcome.outcome, reason: bt.outcome.reason },
             },
           };
         }),
         url: `${ctx.appUrl}/execution/strategy/${id}`,
+        withheld: WITHHELD,
       };
     }),
 });
@@ -1139,7 +900,7 @@ const getReconciliationTool = tool({
   name: 'get_reconciliation',
   title: 'Get reconciliation',
   description:
-    "An account's close reconciliation against its broker for a session date (YYYY-MM-DD; the latest on or before it, or the latest of all without one): the app's and the broker's equity and cash, the difference, the part explained by options held at cost, instruments whose quantities differ, the close split into cash and per-instrument lines, whether it was flagged, and whether the close is provisional or final.",
+    "Whether an account's close agreed with its broker for a session date (YYYY-MM-DD; the latest on or before it, or the latest of all without one): whether it was flagged, and whether the close is provisional or final. No equity, cash, differences or instruments: those are valued at Alpaca market data prices or show what the account holds, which AI tools may not read (N964); the app's account page shows them.",
   scope: 'read',
   input: z.object({
     account: z
@@ -1157,7 +918,18 @@ const getReconciliationTool = tool({
   run: async (ctx, a) =>
     ctx.tx(async (t) => {
       const accountId = await resolveAccount(t, a.account);
-      return { reconciliation: await accountReconciliation(t, accountId, a.date) };
+      const r = await accountReconciliation(t, accountId, a.date);
+      return {
+        reconciliation: r && {
+          accountId: r.accountId,
+          sessionDate: r.sessionDate,
+          asOf: r.asOf,
+          closeStatus: r.closeStatus,
+          closeSource: r.closeSource,
+          flagged: r.flagged,
+        },
+        withheld: WITHHELD,
+      };
     }),
 });
 
@@ -1169,11 +941,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   getStrategyTool,
   listBacktestsTool,
   getBacktestTool,
-  screenStocks,
   getPaperAccounts,
-  getPositionsTool,
-  listStrategyOrdersTool,
-  listFillsTool,
   getStrategyPerformanceTool,
   getReconciliationTool,
   getScreenContext,

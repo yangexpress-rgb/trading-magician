@@ -324,6 +324,9 @@ describe('tools', () => {
       ['assignment', 'not_applicable'],
       ['run_until', 'not_applicable'],
     ]);
+    // N964: the budget check's words carry no amounts (the account's equity).
+    const budget = got.data.startChecklist.find((i: { id: string }) => i.id === 'allocation');
+    expect(budget.detail).toBe('The allocation fits the account budget.');
 
     // N783 (spec Dec 18 P1-4): a capital sent is used for that run only, never saved.
     const beforeRun = await call(token, 'get_strategy', { strategy: made.data.id });
@@ -364,7 +367,7 @@ describe('tools', () => {
     // N785 (spec Dec 18 P2-6): the person's limit on back tests at once, and their use of it.
     expect(listed.data.atOnce).toEqual({ waitingOrRunning: 1, allowed: expect.any(Number) });
     const read = await call(token, 'get_backtest', { runId: run.data.runId });
-    expect(read.data).toMatchObject({ status: 'queued', cycles: { total: 0, items: [] } });
+    expect(read.data).toMatchObject({ status: 'queued', cycles: { counts: null } });
 
     // N766 (spec Dec 18 Q1): the run sends a $25,000 order into its $10,000 account
     // and makes no fill; the connector says so instead of a bare 0%.
@@ -421,17 +424,15 @@ describe('tools', () => {
     ).toBe('completed');
     const relisted = await call(token, 'list_backtests', { strategy: made.data.number });
     const mine = relisted.data.runs.find((r: { id: string }) => r.id === run.data.runId);
-    // N775 (spec Dec 18 Q5): the list leaves the data versions out unless asked; the count stays.
+    // N775: the count of data versions stays; N964: the versions themselves never go out.
     expect(mine.dataVersions).toBeUndefined();
     expect(mine.dataVersionCount).toBe(3000);
     expect(JSON.stringify(relisted.data).length).toBeLessThan(30_000);
-    const withVersions = await call(token, 'list_backtests', {
-      strategy: made.data.number,
-      includeDataVersions: true,
-    });
-    const full = withVersions.data.runs.find((r: { id: string }) => r.id === run.data.runId);
-    expect(full.dataVersions).toHaveLength(3000);
-    expect(JSON.stringify(withVersions.data).length).toBeGreaterThan(30_000);
+    // N964: whole-run percentages and counts only; no dollar amounts.
+    expect(mine.metrics).toMatchObject({ netReturnPct: '0', cycles: 0, fills: 0 });
+    expect(mine.metrics).not.toHaveProperty('initialCapital');
+    expect(mine.metrics).not.toHaveProperty('finalEquity');
+    expect(mine.metrics).not.toHaveProperty('commission');
     expect(mine.outcome).toMatchObject({
       outcome: 'orders_rejected',
       reason: '0 trades — orders rejected for buying power',
@@ -441,6 +442,14 @@ describe('tools', () => {
       outcome: 'orders_rejected',
       flags: ['no_trades', 'orders_rejected'],
     });
+    // N964: warnings by code and count, cycles as counts, no rows, legs or data versions.
+    expect(done.data.warnings).toEqual([{ code: 'buying_power', count: 1 }]);
+    expect(done.data.cycles).toEqual({
+      counts: { filled: 0, closed: 0, openAtEnd: 0, notFilled: expect.any(Number) },
+    });
+    expect(done.data).not.toHaveProperty('dataVersions');
+    expect(done.data).not.toHaveProperty('result');
+    expect(done.data.metrics).not.toHaveProperty('finalEquity');
     // N775: a run can be canceled from the connector; a finished one is refused.
     const another = await call(token, 'run_backtest', {
       strategy: made.data.id,
@@ -520,7 +529,7 @@ describe('tools', () => {
     ).toBeGreaterThan(0);
   });
 
-  it('reads live positions, orders, fills, performance and reconciliation (N778)', async () => {
+  it('reads live results and reconciliation with no positions, orders, fills or amounts (N964)', async () => {
     const { token: op } = await mint(userA, 'operate');
     const made = (
       await call(op, 'create_strategy', {
@@ -532,29 +541,35 @@ describe('tools', () => {
     const accounts = (await call(token, 'get_paper_accounts')).data.platforms.flatMap(
       (p: { accounts: { id: string; account: string }[] }) => p.accounts,
     );
-    // The same rows Execution › Positions reads, filtered as asked.
-    const all = await call(token, 'get_positions');
-    expect(all.isError).toBe(false);
-    expect(Array.isArray(all.data.positions)).toBe(true);
-    const byAccount = await call(token, 'get_positions', { account: accounts[0].id });
-    expect(byAccount.isError).toBe(false);
-    for (const tool of ['list_orders', 'list_fills'] as const) {
-      const r = await call(token, tool, { strategy: made.number });
-      expect(r.isError, tool).toBe(false);
+    // N964: no equity on accounts, and no positions, orders or fills tools at all.
+    for (const a of accounts) expect(a).not.toHaveProperty('equity');
+    for (const tool of ['get_positions', 'list_orders', 'list_fills', 'screen_stocks']) {
+      const r = await mcp(token, 'tools/call', {
+        name: tool,
+        arguments: { strategy: made.number },
+      });
+      expect(r.body?.error.code, tool).toBe(-32602);
     }
     const perf = await call(token, 'get_strategy_performance', { strategy: made.number });
     expect(perf.isError).toBe(false);
-    expect(perf.data.live).toMatchObject({
-      cycles: 0,
+    expect(perf.data.live).toEqual({
       completed: 0,
-      net: '0.00',
-      unrealized: '0.00',
+      wins: 0,
+      losses: 0,
+      winRatePct: null,
+      averageReturnPct: null,
     });
+    expect(perf.data).not.toHaveProperty('positions');
     // By the last four of the account number, as the app shows it (••••4BD4).
     const last4 = accounts[0].account.slice(-4);
     const rec = await call(token, 'get_reconciliation', { account: last4 });
     expect(rec.isError).toBe(false);
     expect(rec.data).toHaveProperty('reconciliation');
+    if (rec.data.reconciliation) {
+      expect(Object.keys(rec.data.reconciliation).sort()).toEqual(
+        ['accountId', 'asOf', 'closeSource', 'closeStatus', 'flagged', 'sessionDate'].sort(),
+      );
+    }
     const nobody = await call(token, 'get_reconciliation', { account: 'ZZZZ' });
     expect(nobody).toMatchObject({ isError: true, data: { error: { code: 'not_found' } } });
   });
@@ -577,7 +592,15 @@ describe('tools', () => {
     expect(snap.code).toMatch(/^[A-Z0-9]{8}$/);
     const { token } = await mint(userA, 'read');
     const byCode = await call(token, 'get_screen_context', { code: older.code.toLowerCase() });
-    expect(byCode.data).toMatchObject({ code: older.code, question: 'First?', content });
+    const { text: _text, ...withoutText } = content;
+    void _text;
+    expect(byCode.data).toMatchObject({
+      code: older.code,
+      question: 'First?',
+      content: withoutText,
+    });
+    // N964: page text, which can show prices, never reaches an agent.
+    expect(byCode.data.content).not.toHaveProperty('text');
     const latest = await call(token, 'get_screen_context');
     expect(latest.data).toMatchObject({ code: snap.code, question: 'Why +4.2%?' });
 
@@ -1093,12 +1116,9 @@ describe('tool contracts', () => {
         'status',
         'inputs',
         'dataSource',
-        'engineVersion',
-        'dataVersions',
         'dataVersionCount',
         'metrics',
-        'error',
-        'cancelRequested',
+        'vsSpy',
         'createdAt',
         'startedAt',
         'finishedAt',
@@ -1108,19 +1128,21 @@ describe('tool contracts', () => {
         'dataEra',
         'provenance',
         'outcome',
+        'warnings',
         'cycles',
+        'url',
+        'withheld',
       ],
     },
-    screen_stocks: { args: () => ({ limit: 1 }), keys: ['status', 'screenId', 'next'] },
     get_paper_accounts: { args: () => ({}), keys: ['platforms'] },
-    get_positions: { args: () => ({}), keys: ['positions'] },
-    list_orders: { args: (c) => ({ strategy: c.strategy }), keys: ['orders', 'scheduled'] },
-    list_fills: { args: (c) => ({ strategy: c.strategy }), keys: ['fills'] },
     get_strategy_performance: {
       args: (c) => ({ strategy: c.strategy }),
-      keys: ['strategy', 'live', 'positions', 'runs', 'url'],
+      keys: ['strategy', 'live', 'runs', 'url', 'withheld'],
     },
-    get_reconciliation: { args: () => ({ account: accountA }), keys: ['reconciliation'] },
+    get_reconciliation: {
+      args: () => ({ account: accountA }),
+      keys: ['reconciliation', 'withheld'],
+    },
     get_screen_context: {
       args: (c) => ({ code: c.snapshot }),
       keys: ['code', 'question', 'content', 'createdAt', 'expiresAt', 'appUrl'],
