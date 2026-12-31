@@ -264,10 +264,13 @@ async function handleMessage(
         instructions:
           "Trading Magician is a paper-trading planning app. These tools act in one person's account. " +
           `This connection's scope is "${cred.scope}". Read tools look up theories, strategies, back tests ` +
-          'and paper accounts. Operate tools create and change strategies and theories and run back tests. ' +
+          'and paper accounts, and Pattern Lab: discovery runs and their results, saved events, the index ' +
+          "outlook's record, model and study reports and, for the owner, the Setup tab (all read only). " +
+          'Operate tools create and change strategies and theories and run back tests. ' +
           'Nothing here starts strategies, places orders, shares or deletes. Prices, quotes, charts, ' +
           'positions, orders and fills come from Alpaca market data, which AI tools may not read, so no ' +
-          'tool returns them: back tests give whole-run percentages and counts only (N964).',
+          'tool returns them: back tests give whole-run percentages and counts only, and Pattern Lab gives ' +
+          'verdicts, settings, counts and percentages, with no per-event or per-trade rows (N964, N979).',
       });
     }
     case 'ping':

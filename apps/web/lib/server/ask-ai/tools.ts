@@ -1,7 +1,7 @@
 import 'server-only';
 import { rateLimitHit, recordAgentCall, withTenant, type AgentCallOutcome } from '@tm/db';
 import { knownError, toIssues } from '../api-errors';
-import { appDb } from '../db';
+import { appDb, researchFor } from '../db';
 import { summarizeArgs } from '../agents/mcp';
 import { AGENT_TOOLS, toolByName, toolListing, type ToolContext } from '../agents/tools';
 import type { ChatTools } from './chat';
@@ -21,6 +21,8 @@ export function askAiTools(userId: string, appUrl: string): ChatTools {
   const ctx: ToolContext = {
     userId,
     tx: asUser,
+    // N979: Pattern Lab's results are in the Research Store.
+    research: researchFor({ userId }),
     appUrl: new URL(appUrl).origin,
     now: () => new Date(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),

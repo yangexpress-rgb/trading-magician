@@ -68,6 +68,7 @@ import { strategyRunStats } from '@/lib/strategy-run-stats';
 import { HttpError } from '../api-errors';
 import { queueBacktest } from '../backtest-start';
 import { agentMetrics, agentRun, WITHHELD } from './no-market-data';
+import { PATTERN_TOOLS } from './pattern-tools';
 import { machineSummary, strategySummary } from './strategy-summary';
 
 /**
@@ -87,6 +88,9 @@ import { machineSummary, strategySummary } from './strategy-summary';
  * N964 (ADR 0246): no tool returns Alpaca market data or anything built from it: no
  * screener, positions, orders or fills, no prices or dollar amounts, and back tests in
  * whole-run percentages and counts only (see no-market-data.ts).
+ *
+ * N979 (ADR 0249): read tools for discovery runs, saved events, the index outlook record, model
+ * and study reports and the Setup tab, on the same line (pattern-tools.ts, pattern-shapes.ts).
  */
 
 export interface ToolContext {
@@ -945,6 +949,8 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   getStrategyPerformanceTool,
   getReconciliationTool,
   getScreenContext,
+  // N979 (ADR 0249): Pattern Lab, discovery and the other Patterns pages, read only.
+  ...PATTERN_TOOLS,
   createStrategyTool,
   updateStrategyTool,
   runBacktestTool,
