@@ -34,6 +34,7 @@ import { apiClient } from '@/lib/api-client';
 import { ASSET_CLASS_LABELS, HEALTH_LABELS, providerName } from '@/lib/integration-text';
 import { subscribeLive } from '@/lib/live-events';
 import { CredentialFields } from './credential-fields';
+import { HeldSends } from './held-sends';
 
 /** Platforms that can be added: real brokers signed in with a paper key. */
 const BROKER_PROVIDERS = PROVIDER_IDS.filter(
@@ -247,6 +248,15 @@ export function PlatformsView({
       </p>
       {error && <Alert>{error}</Alert>}
       {notice && <Alert tone="info">{notice}</Alert>}
+      <HeldSends />
+      {data?.platforms.some((p) => signsInWithOAuth(p.provider)) && (
+        <p className="text-sm text-ink-muted">
+          On TradeStation, the app trades only what its own runs bought: stocks you hold there
+          yourself show as held outside the app and are never sold by a run. When a run sells a
+          symbol you also hold, TradeStation&rsquo;s tax-lot method decides which lots are sold.
+          Buys spend cash only, never buying power.
+        </p>
+      )}
       {!data && !error && <p className="text-sm">Loading platforms…</p>}
       {data && (
         <ul aria-label="Trading platforms" className="space-y-4">

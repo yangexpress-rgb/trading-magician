@@ -444,3 +444,22 @@ export interface AccountUpdateDto {
 export interface AccountInUseDetails {
   dependents: { runtimeId: string; strategyId: string; strategyName: string; status: string }[];
 }
+
+/** N960 (ADR 0243): a TradeStation order whose answer was lost and that no order matched. */
+export interface HeldSendDto {
+  id: string;
+  account: string;
+  symbol: string;
+  side: string;
+  quantity: string;
+  createdAt: string;
+}
+
+export interface HeldSendListDto {
+  held: HeldSendDto[];
+}
+
+export interface ReleaseSendRequest {
+  outcome: 'placed' | 'not_placed';
+  brokerOrderId?: string | undefined;
+}

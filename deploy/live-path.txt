@@ -27,6 +27,7 @@ packages/db/src/broker-sends.ts
 packages/db/src/credentials.ts
 packages/db/src/sealed.ts
 packages/db/src/reconcile.ts
+packages/db/src/cash-gate.ts
 packages/db/src/account-risk.ts
 packages/domain/src/execution/**
 Dockerfile

@@ -378,6 +378,7 @@ export function createTradeStationAdapter(options: TradeStationAdapterOptions): 
       return {
         currency: 'USD',
         cash: b.CashBalance ?? '0',
+        ...(b.UnclearedDeposit ? { unclearedDeposits: b.UnclearedDeposit } : {}),
         equity: b.Equity ?? '0',
         margin: b.AccountType === 'Margin',
         ...(b.BuyingPower ? { buyingPower: b.BuyingPower } : {}),

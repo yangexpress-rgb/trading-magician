@@ -83,6 +83,10 @@ import {
   openIncidentOf,
   entryHoldRefusal,
   stopRunAtLimit,
+  buyCost,
+  spendableCash,
+  spendsCashOnly,
+  workingBuyValue,
 } from '@tm/db';
 import { RuntimeBarCache, RuntimeSideData, RuntimeUniverses } from './runtime-cache';
 import {
@@ -3662,6 +3666,40 @@ export function crossAccountRefusal(runAccountId: string, orderAccountId: string
  * again, for up to WASH_WAIT_MS. Anything else, or a wait that ran out, fails
  * them; an Entry that ends this way notes its cycle and opens an incident.
  */
+/**
+ * The refusal text when a buy would spend more than the account's cash, or
+ * `unknown` when the cash cannot be read just now. Only accounts that spend
+ * cash only (TradeStation) are checked.
+ */
+async function cashShortfall(
+  tx: Transaction,
+  ctx: Pick<PassContext, 'broker'>,
+  intentId: string,
+  accountId: string,
+): Promise<string | 'unknown' | undefined> {
+  if (!(await spendsCashOnly(tx, accountId))) return undefined;
+  let balance;
+  try {
+    balance = ctx.broker.account ? await ctx.broker.account(accountId) : undefined;
+  } catch (e) {
+    if (e instanceof BrokerUnavailableError) return 'unknown';
+    throw e;
+  }
+  if (!balance) return 'unknown';
+  const [cost, working] = await Promise.all([
+    buyCost(tx, intentId),
+    workingBuyValue(tx, accountId, intentId),
+  ]);
+  const spendable = spendableCash({
+    cash: new Decimal(balance.cash),
+    uncleared: new Decimal(balance.unclearedDeposits ?? 0),
+    workingBuys: working,
+  });
+  if (cost === undefined || cost.lte(spendable)) return undefined;
+  const dollars = (d: Decimal) => `$${Decimal.max(d, 0).toFixed(2)}`;
+  return `Not enough cash: this buy needs ${dollars(cost)} and ${dollars(spendable)} can be spent (cash less uncleared deposits and the app's working buys; buying power is never used)`;
+}
+
 async function refusedAtSend(
   tx: Transaction,
   ctx: Pick<PassContext, 'work' | 'logger' | 'now'> & { health?: PassHealth | undefined },
@@ -3722,6 +3760,19 @@ async function submit(
   if (held) {
     await markOrderFailed(tx, intentId, held, { by: 'app' });
     return false;
+  }
+  // N960 (ADR 0243): a buy on a TradeStation account spends cash only, never buying power.
+  // A dry run's buys go to the simulator and spend nothing real.
+  if (request.direction === 'buy' && !request.short && !ctx.work.dryRun) {
+    const short = await cashShortfall(tx, ctx, intentId, request.accountId);
+    if (short === 'unknown') {
+      ctx.logger.warn({ intentId }, 'cash not known yet; will retry');
+      return false;
+    }
+    if (short) {
+      await refusedAtSend(tx, ctx, [intentId], short);
+      return false;
+    }
   }
   try {
     const { brokerOrderId } = await ctx.broker.submitOrder(request);

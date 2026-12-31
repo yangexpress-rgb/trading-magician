@@ -50,6 +50,8 @@ import type {
   CreatePlatformRequest,
   PlatformDto,
   PlatformListDto,
+  HeldSendListDto,
+  ReleaseSendRequest,
   SetPlatformActiveRequest,
   UpdateAccountRequest,
   UpdatePlatformRequest,
@@ -400,6 +402,10 @@ export function createApiClient(
       signIn: (id: string) => call<{ url: string }>('POST', `/brokers/${enc(id)}/sign-in`),
       accounts: (id: string) => call<AccountDto[]>('GET', `/brokers/${enc(id)}/accounts`),
       remove: (id: string) => call<undefined>('DELETE', `/brokers/${enc(id)}`),
+      /** N960: TradeStation orders whose answer was lost, for the owner to settle. */
+      heldSends: () => call<HeldSendListDto>('GET', '/broker-sends'),
+      releaseSend: (id: string, body: ReleaseSendRequest) =>
+        call<{ ok: true }>('POST', `/broker-sends/${enc(id)}/release`, body),
     },
     accounts: {
       update: (id: string, body: UpdateAccountRequest) =>
