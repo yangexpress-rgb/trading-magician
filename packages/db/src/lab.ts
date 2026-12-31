@@ -4,6 +4,7 @@ import {
   LabRunSpec,
   LabRunResultPush,
   LabLockboxTask,
+  type LabSavedEventTask,
   LabLockboxFigures,
   LabLockboxResultPush,
   type LabCandidate,
@@ -430,6 +431,8 @@ export interface LabRunsAnswer {
   cancelled: string[];
   /** Lockbox openings waiting for the host's answer (V2, N748). */
   openings: LabLockboxTask[];
+  /** Saved events, with what the host owes for each (N974); absent from older clouds. */
+  events?: LabSavedEventTask[];
 }
 
 /**
@@ -441,7 +444,9 @@ export async function labRunsForHost(
   connectionId: string,
   request: {
     benchmarks?: boolean | undefined;
-    knows?: { periods: string[]; sources: string[]; wins: string[] } | undefined;
+    knows?:
+      | { periods: string[]; sources: string[]; wins: string[]; features?: string[] | undefined }
+      | undefined;
   } = {},
 ): Promise<LabRunsAnswer> {
   // An older companion's Zod strips fields it doesn't know, so it would run a new type of run
@@ -462,6 +467,14 @@ export async function labRunsForHost(
        and coalesce(o.definition->>'period', 'day') = any(${sql.param(knows.periods)}::text[])
        and coalesce(o.definition->'source'->>'kind', 'search') = any(${sql.param(knows.sources)}::text[])
        and o.definition->'win'->>'kind' = any(${sql.param(knows.wins)}::text[])
+       -- An event on minute bars, or a ladder, waits for a host that knows it (N975, N976):
+       -- an older one would read it as an hourly or daily event, or leave the ladder out.
+       and not (o.definition->'source'->>'kind' = 'event'
+                and o.definition->>'period' in ('5m', '1m')
+                and not ('event-minutes' = any(${sql.param(knows.features ?? [])}::text[])))
+       and not (o.definition->'source'->>'kind' = 'event'
+                and coalesce((o.definition->'source'->>'ladder')::boolean, false)
+                and not ('event-ladder' = any(${sql.param(knows.features ?? [])}::text[])))
      order by r.run_no limit 5`);
   const runs = rows.flatMap((r) => {
     const run = toRun(r);
@@ -512,7 +525,9 @@ export async function labRunsForHost(
     });
     return parsed.success ? [parsed.data] : [];
   });
-  return { host: true, runs, cancelled: cancelled.map((r) => r.id), openings };
+  const { labSavedEventTasks } = await import('./lab-events-saved');
+  const events = await labSavedEventTasks(db);
+  return { host: true, runs, cancelled: cancelled.map((r) => r.id), openings, events };
 }
 
 /**
@@ -744,12 +759,13 @@ export async function ruleStrategiesLive(
 /**
  * The tally line of "After an event I choose" (v3 §4.3, N970): event runs judged so far (paths
  * only, too few and step 1 runs aside) and how many would pass by chance, the sum of each run's
- * measured pass rate of shuffled copies.
+ * measured pass rate of shuffled copies. A ladder (N975) counts as its few tries.
  */
 export async function labEventTally(research: Db): Promise<{ tested: number; chance: number }> {
   const rows = await research.execute<{ tested: number; chance: number | null }>(sql`
-    select count(*)::int as tested,
-           coalesce(sum((p->'result'->'screen'->'control'->>'passRate')::float), 0)::float as chance
+    select coalesce(sum(coalesce((p->'result'->'ladder'->>'tries')::int, 1)), 0)::int as tested,
+           coalesce(sum((p->'result'->'screen'->'control'->>'passRate')::float
+             * coalesce((p->'result'->'ladder'->>'tries')::int, 1)), 0)::float as chance
       from (select distinct on (payload->>'runId') payload as p from lab_artifact
              where kind = 'run_result' and payload->'result'->>'kind' = 'event'
              order by payload->>'runId', made_at desc) x

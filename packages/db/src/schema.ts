@@ -4779,7 +4779,7 @@ export const companionPushes = pgTable(
     index('companion_push_user_idx').on(t.userId, t.receivedAt),
     check(
       'companion_push_kind',
-      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state', 'lab_run_result', 'lab_lockbox_result', 'index_outlook_snapshot', 'index_outlook_outcome', 'market_store_coverage')`,
+      sql`${t.kind} in ('ml_run', 'ml_evaluation', 'ml_report', 'pattern_scan_result', 'pattern_decay', 'factor_coverage_report', 'study_register', 'study_results', 'lab_status', 'lab_run_state', 'lab_run_result', 'lab_lockbox_result', 'index_outlook_snapshot', 'index_outlook_outcome', 'market_store_coverage', 'lab_event_update')`,
     ),
     check('companion_push_key', sql`char_length(${t.clientKey}) BETWEEN 1 AND 120`),
   ],
@@ -5113,6 +5113,121 @@ export const labLockboxOpenings = pgTable(
     uniqueIndex('lab_lockbox_opening_uq').on(t.runId, t.candidateKey),
     check('lab_lockbox_opening_status', sql`${t.status} in ('requested', 'done', 'failed')`),
   ],
+);
+
+/**
+ * Saved events of "After an event I choose" (design v3 §7, step 4, N974, ADR 0248): frozen with
+ * the server's time, the event's definition and the code version that judged it. Written once
+ * (a trigger refuses changes and removals); one per run.
+ */
+export const labSavedEvents = pgTable(
+  'lab_saved_event',
+  {
+    id: id(),
+    runId: uuid('run_id')
+      .notNull()
+      .references(() => labRuns.id, { onDelete: 'restrict' }),
+    /** The family key (@tm/domain labEventFamily): neighbouring settings share it. */
+    family: text('family').notNull(),
+    definition: jsonb('definition').notNull(),
+    engine: text('engine').notNull(),
+    savedBy: uuid('saved_by').references(() => users.id, { onDelete: 'set null' }),
+    savedAt: timestamp('saved_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('lab_saved_event_run_uq').on(t.runId),
+    index('lab_saved_event_family_idx').using('btree', sql`md5(${t.family})`),
+  ],
+);
+
+/** The ML host's counts of a saved event's lockbox events, kept as sent (N974). */
+export const labEventLockboxCounts = pgTable(
+  'lab_event_lockbox_count',
+  {
+    id: id(),
+    savedEventId: uuid('saved_event_id')
+      .notNull()
+      .references(() => labSavedEvents.id, { onDelete: 'restrict' }),
+    events: integer('events').notNull(),
+    apart: integer('apart').notNull(),
+    years: integer('years').notNull(),
+    engine: text('engine').notNull(),
+    madeAt: timestamp('made_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('lab_event_lockbox_count_idx').on(t.savedEventId, t.madeAt)],
+);
+
+/**
+ * The lockbox opening of a family of events (v3 §6, N974): once per family, recorded once and
+ * answered once.
+ */
+export const labEventLockboxes = pgTable(
+  'lab_event_lockbox',
+  {
+    id: id(),
+    savedEventId: uuid('saved_event_id')
+      .notNull()
+      .references(() => labSavedEvents.id, { onDelete: 'restrict' }),
+    family: text('family').notNull(),
+    /** The lockbox's count when it was opened. */
+    events: integer('events').notNull(),
+    openedBy: uuid('opened_by').references(() => users.id, { onDelete: 'set null' }),
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
+    status: text('status').notNull().default('requested'),
+    result: jsonb('result'),
+    error: text('error'),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('lab_event_lockbox_family_uq').using('btree', sql`md5(${t.family})`),
+    check('lab_event_lockbox_status', sql`${t.status} in ('requested', 'done', 'failed')`),
+  ],
+);
+
+/**
+ * A saved event's forward record (v3 §7, N974): each night's events on the new bars, as first
+ * seen, their outcome once known, and any later correction, each line kept as sent with the code
+ * that worked it out.
+ */
+export const labEventForward = pgTable(
+  'lab_event_forward',
+  {
+    id: id(),
+    savedEventId: uuid('saved_event_id')
+      .notNull()
+      .references(() => labSavedEvents.id, { onDelete: 'restrict' }),
+    symbol: text('symbol').notNull(),
+    day: text('day').notNull(),
+    /** seen, outcome or gone. */
+    kind: text('kind').notNull(),
+    move: doublePrecision('move'),
+    engine: text('engine').notNull(),
+    madeAt: timestamp('made_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('lab_event_forward_idx').on(t.savedEventId, t.day),
+    check('lab_event_forward_kind', sql`${t.kind} in ('seen', 'outcome', 'gone')`),
+  ],
+);
+
+/** When each saved event's forward record was last brought up to date, and on which bars. */
+export const labEventForwardPasses = pgTable(
+  'lab_event_forward_pass',
+  {
+    id: id(),
+    savedEventId: uuid('saved_event_id')
+      .notNull()
+      .references(() => labSavedEvents.id, { onDelete: 'restrict' }),
+    fromDay: text('from_day').notNull(),
+    toDay: text('to_day').notNull(),
+    rows: integer('rows').notNull(),
+    engine: text('engine').notNull(),
+    madeAt: timestamp('made_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('lab_event_forward_pass_idx').on(t.savedEventId, t.madeAt)],
 );
 
 /**

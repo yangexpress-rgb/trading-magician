@@ -2,6 +2,7 @@ import {
   labEventBacktestEntries,
   markLabEvents,
   type InstrumentRef,
+  type LabEventInterval,
   type LabEventMarkInput,
 } from '@tm/backtest';
 import {
@@ -11,9 +12,12 @@ import {
   LAB_EVENT_LIST_MAX,
   LAB_SVXY_FROM,
   labEventInstrumentIds,
+  labEventRungs,
+  labLadderTries,
   labEventMinimum,
   labEventWithIds,
   labEventWatchWords,
+  LAB_LIBRARY_VERSION,
   labWinBars,
   longGapsAhead,
   type LabWin,
@@ -38,6 +42,8 @@ import {
   watchedFigures,
   type LabEachStock,
 } from './lab-event-score';
+import { intradayTable, unpackRow } from './lab-hourly';
+import { LAB_WHY_SAMPLE, scoreWhySigns, scoreWhySplits, type LabWhyRows } from './lab-event-why';
 import type { LabRunReporter } from './lab-runs';
 
 /**
@@ -48,7 +54,7 @@ import type { LabRunReporter } from './lab-runs';
  * What happened after the events comes with step 2.
  */
 
-export const LAB_EVENT_ENGINE = 'lab-event 2';
+export const LAB_EVENT_ENGINE = 'lab-event 3';
 
 interface LabInstrument {
   id: string;
@@ -102,22 +108,36 @@ async function barsOf(sql: postgres.Sql, inst: LabInstrument, to: string): Promi
   return out;
 }
 
-export type LabEventPeriod = 'day' | '1h';
+export type LabEventPeriod = 'day' | '1h' | '5m' | '1m';
 
-/** Hourly bars of one series through `to` (lab.bar_1h): 9:30 to 10:00, then on the hour (N971). */
-async function hoursOf(sql: postgres.Sql, inst: LabInstrument, to: string): Promise<Bar[]> {
+/** The bar interval an event of the period reads (the VIX keeps its daily values). */
+const intervalOf = (period: LabEventPeriod) => (period === 'day' ? '1d' : period);
+
+/**
+ * Intraday bars of one series through `to`: hours (lab.bar_1h, 9:30 to 10:00, then on the hour,
+ * N971), or 5- and 1-minute bars (lab.bar_5m and lab.bar_1m, N976).
+ */
+async function intradayOf(
+  sql: postgres.Sql,
+  inst: LabInstrument,
+  to: string,
+  period: Exclude<LabEventPeriod, 'day'>,
+): Promise<Bar[]> {
+  const table = sql.unsafe(intradayTable({ period }, 'bar'));
   const rows = await sql<
     { ts: Date; slot: number; o: number; h: number; l: number; c: number; v: number }[]
   >`
     select ts, slot, open as o, high as h, low as l, close as c, volume as v
-      from lab.bar_1h where instrument_id = ${inst.id}::uuid and day <= ${to}::date order by ts`.catch(
+      from ${table} where instrument_id = ${inst.id}::uuid and day <= ${to}::date order by ts`.catch(
     () => [],
   );
+  const minutes = (slot: number) =>
+    period === '1h' ? (slot === 0 ? 30 : 60) : period === '5m' ? 5 : 1;
   return rows.map((r) => {
     const start = new Date(r.ts).getTime();
     return {
       start: new Date(start).toISOString(),
-      end: new Date(start + (r.slot === 0 ? 30 : 60) * 60_000).toISOString(),
+      end: new Date(start + minutes(r.slot) * 60_000).toISOString(),
       open: new Decimal(r.o),
       high: new Decimal(r.h),
       low: new Decimal(r.l),
@@ -134,8 +154,8 @@ function barsAt(
   to: string,
   period: LabEventPeriod,
 ): Promise<Bar[]> {
-  return period === '1h' && inst.symbol !== LAB_EVENT_INDEX
-    ? hoursOf(sql, inst, to)
+  return period !== 'day' && inst.symbol !== LAB_EVENT_INDEX
+    ? intradayOf(sql, inst, to, period)
     : barsOf(sql, inst, to);
 }
 
@@ -323,12 +343,17 @@ export async function* labEventInputs(
   };
   const shared = new Map<string, Bar[]>();
   const refs = new Map<string, InstrumentRef>();
-  const intervals = new Map<string, '1d' | '1h'>();
+  const intervals = new Map<string, LabEventInterval>();
   const hourly = (id: string, inst: LabInstrument) => {
-    if (period === '1h' && inst.symbol !== LAB_EVENT_INDEX) intervals.set(id, '1h');
+    if (period !== 'day' && inst.symbol !== LAB_EVENT_INDEX) intervals.set(id, intervalOf(period));
   };
   for (const inst of named.values()) {
-    shared.set(inst.id, await barsAt(sql, inst, to, period));
+    const own = await barsAt(sql, inst, to, period);
+    if (own.length === 0 && period !== 'day' && inst.symbol !== LAB_EVENT_INDEX)
+      throw new Error(
+        `Pattern Lab holds no ${period === '1h' ? 'hourly' : period === '5m' ? '5-minute' : '1-minute'} bars for ${inst.symbol} yet.`,
+      );
+    shared.set(inst.id, own);
     refs.set(inst.id, { symbol: inst.symbol, assetClass: inst.assetClass, lotSize: '1' });
     hourly(inst.id, inst);
   }
@@ -361,7 +386,7 @@ export async function* labEventInputs(
     const bars = new Map(shared);
     bars.set(m.inst.id, own);
     const mine = new Map(intervals);
-    if (period === '1h') mine.set(m.inst.id, '1h');
+    if (period !== 'day') mine.set(m.inst.id, intervalOf(period));
     const instruments = new Map(refs);
     instruments.set(m.inst.id, { symbol: m.inst.symbol, assetClass: 'stock', lotSize: '1' });
     yield {
@@ -395,22 +420,37 @@ function namedSymbols(source: LabEventSource): string[] {
 const member = (day: string, periods?: { from: string; to: string | null }[]) =>
   !periods || periods.some((p) => p.from <= day && (p.to === null || day < p.to));
 
+/** How a saved event's lockbox and forward record use the run (step 4, N974). */
+export interface LabEventRunOptions {
+  /** In place of the design's minimum for a verdict (the lockbox opens at 30 events). */
+  minimum?: { events: number; years: number };
+  /** Only the count: nothing after the events is worked out. */
+  countOnly?: boolean;
+  /** Leaves section E out (the lockbox is judged on the first screen only). */
+  noWhy?: boolean;
+  /** Each event, with the move over its window on what is watched (NaN while unknown). */
+  onEvent?: (symbol: string, key: string, move: number, instrumentId: string) => void;
+}
+
 /** Runs an event run and returns its result (step 1: the count and the list). */
 export async function runLabEvent(
   sql: postgres.Sql,
   spec: LabRunSpec,
   report: LabRunReporter,
   now: () => number = Date.now,
+  options: LabEventRunOptions = {},
 ): Promise<LabEventRunResult> {
   const started = now();
   const source = spec.objective.source;
   if (source?.kind !== 'event') throw new Error('Not an event run');
   const { searchFrom: from, searchTo: to } = spec.objective;
-  const period: LabEventPeriod = spec.objective.period === '1h' ? '1h' : 'day';
+  const p = spec.objective.period;
+  const period: LabEventPeriod = p === '1h' || p === '5m' || p === '1m' ? p : 'day';
   await report.stage('labelling', 'Working the event out with the app’s condition code');
   const marked: LabEventCountInput['marked'] = [];
   // Each stock's prices and event bars, kept for the scorer (numbers only).
   const kept: {
+    id: string;
     symbol: string;
     series: Numbers;
     events: number[];
@@ -426,6 +466,7 @@ export async function runLabEvent(
     const series = numbersOf(input.bars.get(input.target) ?? [], period);
     const at = new Map(series.ends.map((e, i) => [e, i]));
     kept.push({
+      id: input.target,
       symbol: input.symbol,
       series,
       events: marks.map((t) => at.get(t)).filter((i): i is number => i !== undefined),
@@ -438,10 +479,23 @@ export async function runLabEvent(
   const { count, list, listedAll } = countLabEvents({
     marked,
     window,
-    minimum: labEventMinimum(source.on),
+    minimum: options.minimum ?? labEventMinimum(source.on),
     keyOf: keyFor(period),
   });
+  // "Every bar it is true" on minute bars: refused for an event true on more than 10% of bars
+  // (v3 §3.4), with the share shown.
+  if ((period === '5m' || period === '1m') && source.count === 'every' && count.bars > 0) {
+    const share = count.trueBars / count.bars;
+    if (share > 0.1)
+      throw new Error(
+        `"Every bar it is true" is refused on ${period === '5m' ? '5-minute' : '1-minute'} bars for an event true on more than 10% of bars: this one is true on ${(share * 100).toFixed(1)}%. Count the first bar instead.`,
+      );
+  }
   const notes = notesOf(source, symbols, count, listedAll);
+  if (period === '1m')
+    notes.push(
+      'On 1-minute bars Pattern Lab holds each year’s 100 most traded members (by the year before), SPY, QQQ and the ETFs: a member has minutes only in its years among them.',
+    );
   const base = {
     kind: 'event' as const,
     runId: spec.id,
@@ -453,7 +507,7 @@ export async function runLabEvent(
     load: Math.round(((loaded as number) - started) / 100) / 10,
     total: Math.round((now() - started) / 100) / 10,
   });
-  if (!count.enough) {
+  if (!count.enough || options.countOnly || count.apart === 0) {
     await report.stage('reporting', 'Counting the events');
     return {
       ...base,
@@ -506,31 +560,35 @@ export async function runLabEvent(
       }),
       events: k.events,
     }));
+    const owners = kept.map((k) => ({ id: k.id, keys: k.series.keys, starts: k.series.starts }));
+    if (options.onEvent)
+      kept.forEach((k, i) => {
+        const f = (stocks[i] as LabEachStock).f;
+        for (const t of k.events)
+          options.onEvent?.(k.symbol, k.series.keys[t] as string, f.move[t] as number, k.id);
+      });
     kept.length = 0;
-    screen = scoreEachStock({
-      stocks,
-      days: keys,
-      thirds: groups({ keys, days: dates }),
-      window,
-      seed: seedOf(spec.id),
-    });
+    const thirds = groups({ keys, days: dates });
+    screen = scoreEachStock({ stocks, days: keys, thirds, window, seed: seedOf(spec.id) });
+    if (!options.noWhy) {
+      await report.stage('validating', 'Looking for what set the good cases apart');
+      const rows = await whyRowsEach(sql, period, stocks, owners, keys, thirds, report);
+      if (rows.columns.length > 0)
+        screen.why = scoreWhySigns({ rows, question: 'each', window, seed: seedOf(spec.id) });
+    }
   } else {
     const on = kept[0] as (typeof kept)[number];
     const onKeys = on.events.map((i) => on.series.keys[i] as string);
     let series: Pick<Numbers, 'keys' | 'days'>;
     let f;
+    let everyOne: BasketMember[] | undefined;
     if (source.watch.kind === 'every') {
       watched = 'the average S&P 500 stock';
-      ({ series, f } = await basketOf(
-        sql,
-        from,
-        to,
-        window,
-        spikeOf(win),
-        slippage,
-        period,
-        report,
-      ));
+      ({
+        series,
+        f,
+        members: everyOne,
+      } = await basketOf(sql, from, to, window, spikeOf(win), slippage, period, report));
     } else {
       const symbol = source.watch.kind === 'named' ? source.watch.symbol : source.on.symbol;
       watched = symbol;
@@ -550,14 +608,43 @@ export async function runLabEvent(
       onKeys.map((d) => index.get(d)).filter((i): i is number => i !== undefined),
       window,
     );
-    screen = scoreSeries({
-      f,
-      days: series.keys,
-      thirds: groups(series),
-      events,
-      window,
-      seed: seedOf(spec.id),
-    });
+    for (const t of events)
+      options.onEvent?.(on.symbol, series.keys[t] as string, f.move[t] as number, on.id);
+    const thirds = groups(series);
+    screen = scoreSeries({ f, days: series.keys, thirds, events, window, seed: seedOf(spec.id) });
+    if (options.noWhy) everyOne = undefined;
+    else if (everyOne) {
+      await report.stage('validating', 'Looking for which stocks did best after the events');
+      const rows = await whyRowsEvery(
+        sql,
+        period,
+        everyOne,
+        series.keys,
+        f.move,
+        events,
+        thirds,
+        report,
+      );
+      everyOne = undefined;
+      if (rows.columns.length > 0)
+        screen.why = scoreWhySigns({ rows, question: 'every', window, seed: seedOf(spec.id) });
+    } else if (
+      source.watch.kind === 'same' &&
+      source.on.kind === 'named' &&
+      source.on.symbol !== LAB_EVENT_INDEX
+    ) {
+      const spy = await spyAbove(sql, to);
+      screen.why = scoreWhySplits({
+        move: f.move,
+        events,
+        window,
+        third: Int8Array.from(thirds, (g) =>
+          g < 0 ? -1 : period === 'day' ? g : Math.floor(g / 3),
+        ),
+        spy: Int8Array.from(series.days, (d) => spy(d, period !== 'day')),
+        ...(period === 'day' ? {} : { part: Int8Array.from(thirds, (g) => (g < 0 ? -1 : g % 3)) }),
+      });
+    }
   }
   const paths =
     source.watch.kind === 'named'
@@ -566,6 +653,39 @@ export async function runLabEvent(
         source.on.symbol === LAB_EVENT_INDEX &&
         source.watch.kind === 'same';
   const verdict = screenVerdict(screen, watched, paths);
+  // The ladder (step 4, N975): the same event at neighbouring settings, worked out the same way.
+  let ladder: LabEventRunResult['ladder'];
+  if (source.ladder) {
+    const rungOf = (
+      setting: string,
+      r: Pick<LabEventRunResult, 'count' | 'verdict' | 'screen'>,
+    ) => ({
+      setting,
+      events: r.count.events,
+      apart: r.count.apart,
+      verdict: r.verdict.code,
+      move: r.screen?.numbers.move ?? null,
+      yardsticks: (r.screen?.yardsticks ?? []).map((y) => ({
+        key: y.key,
+        diff: y.diff,
+        pass: y.pass,
+      })),
+      passRate: r.screen?.control.passRate ?? null,
+    });
+    const rungs = [rungOf('As run', { count, verdict, screen })];
+    for (const rung of labEventRungs(source)) {
+      await report.stage('validating', `The ladder: ${rung.setting}`);
+      const r = await runLabEvent(
+        sql,
+        { ...spec, objective: { ...spec.objective, source: rung.source } },
+        report,
+        now,
+        { noWhy: true },
+      );
+      rungs.push(rungOf(rung.setting, r));
+    }
+    ladder = { tries: labLadderTries(rungs.length), rungs };
+  }
   await report.stage('reporting', 'Writing the first screen');
   const nightNote =
     period === 'day'
@@ -585,6 +705,7 @@ export async function runLabEvent(
       `Judged on the move over the window, from the next bar's open to the close of its ${window}${window === 1 ? 'st' : 'th'} bar, ${words}; costs cancel in a difference. The average trade after costs (the app's hold of the window, ${slippage} bps a side) is shown on its own.`,
     ].slice(0, 20),
     screen,
+    ...(ladder ? { ladder } : {}),
   };
 }
 
@@ -596,6 +717,8 @@ interface Numbers {
   keys: string[];
   days: string[];
   ends: number[];
+  /** Each bar's start (the intraday tables' key). */
+  starts: number[];
   open: Float64Array;
   high: Float64Array;
   low: Float64Array;
@@ -610,6 +733,7 @@ function numbersOf(bars: readonly Bar[], period: LabEventPeriod = 'day'): Number
     keys: period === 'day' ? days : ends.map(hourOf),
     days,
     ends,
+    starts: bars.map((b) => Date.parse(b.start)),
     open: Float64Array.from(bars, (b) => b.open.toNumber()),
     high: Float64Array.from(bars, (b) => b.high.toNumber()),
     low: Float64Array.from(bars, (b) => b.low.toNumber()),
@@ -647,7 +771,19 @@ function groupsOf(
   return Int8Array.from(thirds, (t, i) => {
     if (t < 0) return -1;
     const time = (n.keys[i] as string).slice(11);
-    const part = time <= '11:00' ? 0 : time >= '16:00' ? 2 : 1;
+    // On minute bars the first hour ends 10:30 and the last starts 15:00 (N976).
+    const part =
+      period === '1h'
+        ? time <= '11:00'
+          ? 0
+          : time >= '16:00'
+            ? 2
+            : 1
+        : time <= '10:30'
+          ? 0
+          : time > '15:00'
+            ? 2
+            : 1;
     return t * 3 + part;
   });
 }
@@ -687,12 +823,17 @@ async function basketOf(
   slippage: number,
   period: LabEventPeriod,
   report: Pick<LabRunReporter, 'progress' | 'signal'>,
-): Promise<{ series: Pick<Numbers, 'keys' | 'days'>; f: ReturnType<LabBasket['figures']> }> {
+): Promise<{
+  series: Pick<Numbers, 'keys' | 'days'>;
+  f: ReturnType<LabBasket['figures']>;
+  members: BasketMember[];
+}> {
   const members = await membersOf(sql, from, to);
   const keySet = new Set<string>();
   let done = 0;
   // The calendar needs every stock's bars first, so each stock's figures are kept until then.
   const figures: {
+    id: string;
     f: ReturnType<typeof watchedFigures>;
     n: Numbers;
     periods: { from: string; to: string | null }[];
@@ -707,20 +848,38 @@ async function basketOf(
     s.keys.forEach((k, i) => {
       if (inPeriod(s.days[i], from, to)) keySet.add(k);
     });
-    figures.push({ f: watchedFigures(s, window, spike, slippage), n: s, periods: m.periods });
+    figures.push({
+      id: m.inst.id,
+      f: watchedFigures(s, window, spike, slippage),
+      n: s,
+      periods: m.periods,
+    });
   }
   const keys = [...keySet].sort();
   const index = new Map(keys.map((d, i) => [d, i]));
   const basket = new LabBasket(keys, window);
+  const kept: BasketMember[] = [];
   for (const x of figures.splice(0)) {
-    basket.add(x.f, (t) => {
+    const at = (t: number) => {
       const d = x.n.days[t] as string;
       return inPeriod(d, from, to) && member(d, x.periods)
         ? (index.get(x.n.keys[t] as string) ?? -1)
         : -1;
+    };
+    basket.add(x.f, at);
+    kept.push({
+      id: x.id,
+      dayIndex: Int32Array.from(x.n.keys, (_, t) => at(t)),
+      move: x.f.move,
+      keys: x.n.keys,
+      starts: x.n.starts,
     });
   }
-  return { series: { keys, days: keys.map((k) => k.slice(0, 10)) }, f: basket.figures() };
+  return {
+    series: { keys, days: keys.map((k) => k.slice(0, 10)) },
+    f: basket.figures(),
+    members: kept,
+  };
 }
 
 /**
@@ -781,7 +940,7 @@ export function retimed(source: LabEventSource, period: LabEventPeriod): LabEven
     const o: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v)) o[k] = walk(x);
     if (typeof o.instrumentId === 'string' && typeof o.interval === 'string')
-      o.interval = vix.has(o.instrumentId) ? '1d' : '1h';
+      o.interval = vix.has(o.instrumentId) ? '1d' : intervalOf(period);
     return o;
   };
   return { ...source, event: walk(source.event) as LabEventSource['event'] };
@@ -904,3 +1063,323 @@ export const LAB_EVENT_PARITY_EVENTS: Record<string, LabEventSource> = {
       cooldown: 0,
     },
 };
+
+// ---------------------------------------------------------------------------------------------
+// Section E (step 3, N972): the rows the signs are judged on, with their feature values.
+
+/** A member's moves on the basket's calendar, kept for section E. */
+interface BasketMember {
+  id: string;
+  /** Calendar index of each of its bars (-1 outside the period or its membership). */
+  dayIndex: Int32Array;
+  move: ArrayLike<number>;
+  keys: string[];
+  starts: number[];
+}
+
+/** An even, fixed sample: a bar is in it when its hash falls in the first of `every` buckets. */
+function sampled(text: string, every: number): boolean {
+  return every <= 1 || seedOf(text) % every === 0;
+}
+
+/** The feature list's own and rank columns (market-wide ones are left out), with their labels. */
+async function whyColumns(
+  sql: postgres.Sql,
+  period: LabEventPeriod,
+): Promise<{ labels: string[]; own: number[]; rank: number[] }> {
+  const table =
+    period === 'day' ? 'lab.column_manifest' : intradayTable({ period: '1h' }, 'column_manifest');
+  // No feature list yet (a new store): section E is left out.
+  const rows = await sql<{ kind: string; label: string }[]>`
+    select kind, label from ${sql.unsafe(table)} where version = ${LAB_LIBRARY_VERSION} order by idx`.catch(
+    () => [],
+  );
+  const own: number[] = [];
+  const rank: number[] = [];
+  const labels: string[] = [];
+  let o = 0;
+  let r = 0;
+  for (const x of rows) {
+    if (x.kind === 'own') {
+      own.push(o++);
+      labels.push(x.label);
+    } else if (x.kind === 'rank') {
+      rank.push(r++);
+      labels.push(`${x.label} (rank among members)`);
+    }
+  }
+  return { labels, own, rank };
+}
+
+/**
+ * One stock's feature values on the bars asked for: own values then ranks, as `whyColumns` lists
+ * them; a bar without stored values is left out of the map.
+ */
+async function featuresAt(
+  sql: postgres.Sql,
+  period: LabEventPeriod,
+  id: string,
+  bars: { key: string; start: number }[],
+  cols: { own: number[]; rank: number[] },
+): Promise<Map<string, Float32Array>> {
+  const out = new Map<string, Float32Array>();
+  if (bars.length === 0) return out;
+  const C = cols.own.length + cols.rank.length;
+  const put = (
+    key: string,
+    own: ArrayLike<number | null> | null,
+    rank: ArrayLike<number | null> | null,
+  ) => {
+    const v = new Float32Array(C).fill(NaN);
+    cols.own.forEach((i, c) => {
+      const x = own?.[i];
+      v[c] = x === null || x === undefined ? NaN : Number(x);
+    });
+    cols.rank.forEach((i, c) => {
+      const x = rank?.[i];
+      v[cols.own.length + c] = x === null || x === undefined ? NaN : Number(x);
+    });
+    out.set(key, v);
+  };
+  if (period === 'day') {
+    const rows = await sql<{ day: string; f: (number | null)[]; r: (number | null)[] | null }[]>`
+      select f.day::text as day, f.v as f, r.v as r
+        from lab.feature f
+        left join lab.feature_rank r on r.instrument_id = f.instrument_id and r.bar_size = '1d'
+             and r.version = f.version and r.day = f.day
+       where f.instrument_id = ${id}::uuid and f.bar_size = '1d' and f.version = ${LAB_LIBRARY_VERSION}
+         and f.day = any(${bars.map((b) => b.key)}::date[])`;
+    for (const x of rows) put(x.day, x.f, x.r);
+    return out;
+  }
+  const byStart = new Map(bars.map((b) => [b.start, b.key]));
+  const ft = sql.unsafe(intradayTable({ period: '1h' }, 'feature'));
+  const rt = sql.unsafe(intradayTable({ period: '1h' }, 'feature_rank'));
+  const rows = await sql<{ ts: Date; f: Uint8Array; r: Uint8Array | null }[]>`
+    select f.ts, f.v as f, r.v as r
+      from ${ft} f
+      left join ${rt} r on r.instrument_id = f.instrument_id and r.version = f.version and r.ts = f.ts
+     where f.instrument_id = ${id}::uuid and f.version = ${LAB_LIBRARY_VERSION}
+       and f.ts = any(${bars.map((b) => new Date(b.start).toISOString())}::timestamptz[])`;
+  for (const x of rows) {
+    const key = byStart.get(new Date(x.ts).getTime());
+    if (key !== undefined) put(key, unpackRow(x.f), x.r ? unpackRow(x.r) : null);
+  }
+  return out;
+}
+
+interface WhyRow {
+  day: number;
+  excess: number;
+  event: number;
+  sample: number;
+  pool: number;
+  x: Float32Array;
+}
+
+function packWhy(
+  labels: string[],
+  list: WhyRow[],
+  days: string[],
+  dayPool?: Int32Array,
+): LabWhyRows {
+  list.sort((a, b) => a.day - b.day);
+  const C = labels.length;
+  const X = new Float32Array(list.length * C);
+  list.forEach((r, i) => X.set(r.x, i * C));
+  return {
+    columns: labels,
+    X,
+    excess: Float64Array.from(list, (r) => r.excess),
+    event: Uint8Array.from(list, (r) => r.event),
+    day: Int32Array.from(list, (r) => r.day),
+    sample: Uint8Array.from(list, (r) => r.sample),
+    pool: Int32Array.from(list, (r) => r.pool),
+    days,
+    ...(dayPool ? { dayPool } : {}),
+  };
+}
+
+/** Each stock: its event bars and an even sample of all member bars, with their excess moves. */
+async function whyRowsEach(
+  sql: postgres.Sql,
+  period: LabEventPeriod,
+  stocks: readonly LabEachStock[],
+  owners: readonly { id: string; keys: string[]; starts: number[] }[],
+  days: string[],
+  thirds: Int8Array,
+  report: Pick<LabRunReporter, 'progress' | 'signal'>,
+): Promise<LabWhyRows> {
+  const cols = await whyColumns(sql, period);
+  const D = days.length;
+  const sum = new Float64Array(D);
+  const cnt = new Float64Array(D);
+  let total = 0;
+  for (const s of stocks)
+    for (let t = 0; t < s.dayIndex.length; t++) {
+      const m = s.f.move[t] as number;
+      if (!s.member[t] || !Number.isFinite(m)) continue;
+      const d = s.dayIndex[t] as number;
+      sum[d] = (sum[d] as number) + m;
+      cnt[d] = (cnt[d] as number) + 1;
+      total++;
+    }
+  const every = Math.max(1, Math.ceil(total / LAB_WHY_SAMPLE));
+  // A run counting every bar can hold very many events: past twice the sample, an even share.
+  const allEvents = stocks.reduce((k, s) => k + s.events.length, 0);
+  const evEvery = Math.max(1, Math.ceil(allEvents / (2 * LAB_WHY_SAMPLE)));
+  const pools = new Map<string, number>();
+  const list: WhyRow[] = [];
+  for (let si = 0; si < stocks.length; si++) {
+    if (report.signal.aborted) throw report.signal.reason ?? new Error('cancelled');
+    if (si % 25 === 0)
+      await report.progress(
+        si,
+        stocks.length,
+        'Reading the signs on the events and a sample of other bars',
+      );
+    const s = stocks[si] as LabEachStock;
+    const o = owners[si] as (typeof owners)[number];
+    const all = new Set(s.events);
+    const ev = new Set(s.events.filter((t) => sampled(`event|${o.id}|${o.keys[t]}`, evEvery)));
+    const want: { t: number; inSample: boolean }[] = [];
+    for (let t = 0; t < s.dayIndex.length; t++) {
+      if (!s.member[t] || !Number.isFinite(s.f.move[t] as number)) continue;
+      if (all.has(t) && !ev.has(t)) continue; // an event left out of the share, not an other bar
+      const inSample = sampled(`${o.id}|${o.keys[t]}`, every);
+      if (inSample || ev.has(t)) want.push({ t, inSample });
+    }
+    const values = await featuresAt(
+      sql,
+      period,
+      o.id,
+      want.map((w) => ({ key: o.keys[w.t] as string, start: o.starts[w.t] as number })),
+      cols,
+    );
+    for (const w of want) {
+      const x = values.get(o.keys[w.t] as string);
+      if (!x) continue;
+      const d = s.dayIndex[w.t] as number;
+      const key = `${si}:${(days[d] as string).slice(0, 4)}:${thirds[d]}`;
+      let pool = pools.get(key);
+      if (pool === undefined) {
+        pool = pools.size;
+        pools.set(key, pool);
+      }
+      list.push({
+        day: d,
+        excess: (s.f.move[w.t] as number) - (sum[d] as number) / (cnt[d] as number),
+        event: ev.has(w.t) ? 1 : 0,
+        sample: w.inSample ? 1 : 0,
+        pool: (thirds[d] as number) < 0 ? -1 : pool,
+        x,
+      });
+    }
+  }
+  return packWhy(cols.labels, list, days);
+}
+
+/** Every stock: all members on the event bars and on an even sample of other bars. */
+async function whyRowsEvery(
+  sql: postgres.Sql,
+  period: LabEventPeriod,
+  members: readonly BasketMember[],
+  days: string[],
+  basket: ArrayLike<number>,
+  events: readonly number[],
+  thirds: Int8Array,
+  report: Pick<LabRunReporter, 'progress' | 'signal'>,
+): Promise<LabWhyRows> {
+  const cols = await whyColumns(sql, period);
+  const D = days.length;
+  const isEvent = new Uint8Array(D);
+  for (const d of events) isEvent[d] = 1;
+  let total = 0;
+  for (const m of members) for (const d of m.dayIndex) if (d >= 0) total++;
+  const every = Math.max(1, Math.ceil(total / LAB_WHY_SAMPLE));
+  const inSample = Uint8Array.from(days, (k) => (sampled(k, every) ? 1 : 0));
+  const dayPool = Int32Array.from(days, (k, d) =>
+    (thirds[d] as number) < 0 ? -1 : Number(k.slice(0, 4)) * 10 + (thirds[d] as number),
+  );
+  const list: WhyRow[] = [];
+  for (let i = 0; i < members.length; i++) {
+    if (report.signal.aborted) throw report.signal.reason ?? new Error('cancelled');
+    if (i % 25 === 0)
+      await report.progress(
+        i,
+        members.length,
+        'Reading the signs of every stock on the event bars',
+      );
+    const m = members[i] as BasketMember;
+    const want: number[] = [];
+    for (let t = 0; t < m.dayIndex.length; t++) {
+      const d = m.dayIndex[t] as number;
+      if (d < 0 || !Number.isFinite(m.move[t] as number) || !Number.isFinite(basket[d] as number))
+        continue;
+      if (isEvent[d] || inSample[d]) want.push(t);
+    }
+    const values = await featuresAt(
+      sql,
+      period,
+      m.id,
+      want.map((t) => ({ key: m.keys[t] as string, start: m.starts[t] as number })),
+      cols,
+    );
+    for (const t of want) {
+      const x = values.get(m.keys[t] as string);
+      if (!x) continue;
+      const d = m.dayIndex[t] as number;
+      list.push({
+        day: d,
+        excess: (m.move[t] as number) - (basket[d] as number),
+        event: isEvent[d] as number,
+        sample: inSample[d] as number,
+        pool: -1,
+        x,
+      });
+    }
+  }
+  return packWhy(cols.labels, list, days, dayPool);
+}
+
+/**
+ * SPY's close against its 200-day average, by day: 1 above, 0 below, -1 not known. On intraday
+ * bars the day before's, the last one known.
+ */
+async function spyAbove(
+  sql: postgres.Sql,
+  to: string,
+): Promise<(day: string, before: boolean) => number> {
+  const inst = await labInstrumentFor(sql, 'SPY');
+  const days: string[] = [];
+  const flag: number[] = [];
+  if (inst) {
+    const bars = await barsOf(sql, inst, to);
+    let s = 0;
+    const closes: number[] = [];
+    for (const b of bars) {
+      const c = b.close.toNumber();
+      closes.push(c);
+      s += c;
+      if (closes.length > 200) s -= closes[closes.length - 201] as number;
+      days.push(dayOf(Date.parse(b.end)));
+      flag.push(closes.length >= 200 ? (c > s / 200 ? 1 : 0) : -1);
+    }
+  }
+  return (day, before) => {
+    let lo = 0;
+    let hi = days.length - 1;
+    let at = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const d = days[mid] as string;
+      if (before ? d < day : d <= day) {
+        at = mid;
+        lo = mid + 1;
+      } else hi = mid - 1;
+    }
+    if (at < 0) return -1;
+    if (!before && days[at] !== day) return -1;
+    return flag[at] as number;
+  };
+}

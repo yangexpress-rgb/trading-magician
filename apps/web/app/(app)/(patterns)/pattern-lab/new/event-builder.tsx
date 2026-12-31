@@ -27,7 +27,7 @@ import {
  * The event at the run's bar: every price an event reads is on the run's own bars, but the VIX,
  * which is read for its daily values only (N971).
  */
-function retime<T>(node: T, interval: '1d' | '1h', vixId: string | undefined): T {
+function retime<T>(node: T, interval: '1d' | '1h' | '5m' | '1m', vixId: string | undefined): T {
   if (Array.isArray(node)) return node.map((n) => retime(n, interval, vixId)) as T;
   if (!node || typeof node !== 'object') return node;
   const out: Record<string, unknown> = {};
@@ -80,8 +80,8 @@ export function EventBuilder({
   /** SPY, QQQ, the VIX, the six ETFs and the S&P 500's members, as the app registers them. */
   instruments: readonly InstrumentOption[];
   error?: string | undefined;
-  /** The run's bar: daily or hourly (N971). */
-  period?: 'day' | '1h';
+  /** The run's bar: daily, hourly (N971), or 5- and 1-minute bars (N976). */
+  period?: 'day' | '1h' | '5m' | '1m';
 }) {
   const bySymbol = useMemo(() => new Map(instruments.map((i) => [i.symbol, i])), [instruments]);
   const named = LAB_EVENT_NAMED.filter((s) => bySymbol.has(s));
@@ -93,7 +93,7 @@ export function EventBuilder({
   const [watch, setWatch] = useState<'same' | 'every' | string>('same');
   const [count, setCount] = useState<'first' | 'every'>('first');
   const target = where === 'each' ? CONTEXT_INSTRUMENT_ID : (bySymbol.get(where)?.id ?? '');
-  const interval = period === '1h' ? '1h' : '1d';
+  const interval = period === 'day' ? '1d' : period;
   const vixId = bySymbol.get(LAB_EVENT_INDEX)?.id;
   const [tree, setRoot] = useState<ConditionGroup>(() => lowerThree(target));
   const root = useMemo(() => retime(tree, interval, vixId), [tree, interval, vixId]);
@@ -155,7 +155,7 @@ export function EventBuilder({
           on,
           watch: watched,
           count,
-          ...(period === '1h' ? { sessionOnly } : {}),
+          ...(period !== 'day' ? { sessionOnly } : {}),
         })}
       />
       <div className="grid gap-3 sm:grid-cols-3">
@@ -209,14 +209,14 @@ export function EventBuilder({
           hint={
             where === 'each'
               ? 'For each stock, the first bar it becomes true.'
-              : 'The first bar it becomes true, and no new event until the last one’s window has passed.'
+              : `The first bar it becomes true, and no new event until the last one’s window has passed.${period === '5m' || period === '1m' ? ' “Every bar” is refused on minute bars for an event true on more than 10% of bars.' : ''}`
           }
         >
           <option value="first">The first bar it becomes true</option>
           <option value="every">Every bar it is true</option>
         </SelectField>
       </div>
-      {period === '1h' && (
+      {period !== 'day' && (
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -237,10 +237,17 @@ export function EventBuilder({
       </EditorContext.Provider>
       <p className="text-xs text-ink-muted">
         Worked out by the app’s own condition code on Pattern Lab’s{' '}
-        {period === '1h' ? 'hourly' : 'daily'} bars, from {labDay('2016-01-04')}: prices and volume,
-        and the VIX on its daily values. A buy fills at the next bar’s open after the event bar. The
-        run counts the events first and stops at once, with the count, when there are too few.
+        {{ day: 'daily', '1h': 'hourly', '5m': '5-minute', '1m': '1-minute' }[period]} bars, from{' '}
+        {labDay('2016-01-04')}: prices and volume, and the VIX on its daily values. A buy fills at
+        the next bar’s open after the event bar. The run counts the events first and stops at once,
+        with the count, when there are too few.
       </p>
+      {period === '1m' && (
+        <p className="text-xs text-ink-muted">
+          On 1-minute bars a spike’s 60-bar limit is one hour. A member has minutes only in its
+          years among the 100 most traded.
+        </p>
+      )}
       {notes.map((n) => (
         <p key={n} className="text-xs text-ink-muted">
           {n}

@@ -86,11 +86,8 @@ export function RunForm({
             onChange={(e) => {
               const next = e.target.value as LabSourceKind;
               setSource(next);
-              // An event's win is a spike by default (v3 §3.5), on daily or hourly bars.
-              if (next === 'event') {
-                setKind('spike');
-                if (period !== '1h') setPeriod('day');
-              }
+              // An event's win is a spike by default (v3 §3.5), on any bar (N976).
+              if (next === 'event') setKind('spike');
             }}
             error={f.source}
           >
@@ -117,19 +114,9 @@ export function RunForm({
             }
           >
             {LAB_PERIODS.map((p) => (
-              <option
-                key={p}
-                value={p}
-                disabled={
-                  !LAB_RUNNING_PERIODS.includes(p) ||
-                  (source === 'event' && p !== 'day' && p !== '1h')
-                }
-              >
+              <option key={p} value={p} disabled={!LAB_RUNNING_PERIODS.includes(p)}>
                 {LAB_PERIOD_WORDS[p]}
-                {!LAB_RUNNING_PERIODS.includes(p) ||
-                (source === 'event' && p !== 'day' && p !== '1h')
-                  ? ' (not available yet)'
-                  : ''}
+                {!LAB_RUNNING_PERIODS.includes(p) ? ' (not available yet)' : ''}
               </option>
             ))}
           </SelectField>
@@ -140,7 +127,7 @@ export function RunForm({
             key={period}
             instruments={eventInstruments}
             error={f.event ?? f.cooldown}
-            period={period === '1h' ? '1h' : 'day'}
+            period={period}
           />
         )}
         {source === 'precursor' && (

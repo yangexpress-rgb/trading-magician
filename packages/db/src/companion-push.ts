@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import {
+  LabEventUpdatePush,
   LabLockboxResultPush,
   LabRunResultPush,
   LabRunStatePush,
@@ -29,6 +30,7 @@ import {
   applyLabStatus,
   LabRefused,
 } from './lab';
+import { applyLabEventUpdate } from './lab-events-saved';
 import {
   agentConnections,
   companionPushes,
@@ -73,6 +75,8 @@ export const COMPANION_PUSH_KINDS = [
   'index_outlook_outcome',
   /** The Mac Studio market-data store's coverage summary (ADR 0223, spec rule L4, N816). */
   'market_store_coverage',
+  /** A saved event's lockbox count and answer, and its forward record (N974, ADR 0248). */
+  'lab_event_update',
 ] as const;
 export type CompanionPushKind = (typeof COMPANION_PUSH_KINDS)[number];
 
@@ -270,6 +274,7 @@ export const PUSH_SCHEMAS = {
   index_outlook_snapshot: OutlookSnapshotPush,
   index_outlook_outcome: OutlookOutcomePush,
   market_store_coverage: MarketStoreCoveragePush,
+  lab_event_update: LabEventUpdatePush,
 } as const;
 
 export interface PushSummary {
@@ -880,6 +885,11 @@ export async function applyCompanionPushes(options: {
             });
           } else if (push.kind === 'lab_lockbox_result') {
             applied = await applyLabLockboxResult(sp, {
+              connectionId: push.connectionId,
+              payload: push.payload,
+            });
+          } else if (push.kind === 'lab_event_update') {
+            applied = await applyLabEventUpdate(sp, {
               connectionId: push.connectionId,
               payload: push.payload,
             });
