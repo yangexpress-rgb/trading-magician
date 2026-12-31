@@ -127,7 +127,9 @@ export async function linkedSends(
         ...(brokerOrderIds ? [inArray(brokerSends.brokerOrderId, [...brokerOrderIds, ''])] : []),
       ),
     );
-  return new Map(rows.map((r) => [r.brokerOrderId!, r.clientOrderId]));
+  const linked = new Map<string, string>();
+  for (const r of rows) if (r.brokerOrderId) linked.set(r.brokerOrderId, r.clientOrderId);
+  return linked;
 }
 
 /**
