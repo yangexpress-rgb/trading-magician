@@ -2036,8 +2036,11 @@ async function labBarsMembers(args: string[], home: string): Promise<number> {
  * compared firing by firing. Reads only; prints one line per event and `exact: yes|no`.
  */
 async function labEvent(args: string[], home: string): Promise<number> {
-  if (args[0] !== 'parity') {
-    err('Usage: tm-companion lab-event parity [--stocks N] [--from DAY] [--to DAY]');
+  if (args[0] !== 'parity' && args[0] !== 'next') {
+    err(
+      'Usage: tm-companion lab-event parity [--stocks N] [--from DAY] [--to DAY]\n' +
+        '       tm-companion lab-event next [--bar 1d|1h] [--all]',
+    );
     return 2;
   }
   const config = await readConfig(home);
@@ -2055,6 +2058,23 @@ async function labEvent(args: string[], home: string): Promise<number> {
     return 3;
   }
   try {
+    if (args[0] === 'next') {
+      // N969: the "what happened next" tables, built or brought up to date by hand.
+      const { refreshLabNext, LAB_NEXT_BAR_SIZES } = await import('./lab-next');
+      const bar = flag(args, 'bar');
+      if (bar && !(LAB_NEXT_BAR_SIZES as readonly string[]).includes(bar)) {
+        err('--bar is 1d or 1h');
+        return 2;
+      }
+      for (const b of bar ? [bar as '1d' | '1h'] : LAB_NEXT_BAR_SIZES) {
+        const r = await refreshLabNext(store.sql, b, {
+          all: args.includes('--all'),
+          log: (line) => out(line),
+        });
+        out(JSON.stringify(r));
+      }
+      return 0;
+    }
     const { labEventParity, LAB_EVENT_PARITY_EVENTS } = await import('./lab-events');
     const from = flag(args, 'from') ?? '2016-01-04';
     const to = flag(args, 'to') ?? '2024-12-31';

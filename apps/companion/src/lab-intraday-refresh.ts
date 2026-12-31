@@ -28,6 +28,7 @@ import {
   type IntradayBar,
 } from './lab-hourly';
 import { inNightWindow, LAB_LIBRARY_VERSION } from '@tm/domain';
+import { labNextDue, refreshLabNext } from './lab-next';
 
 export const INTRADAY_REFRESH_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS lab.intraday_refresh (
@@ -315,6 +316,8 @@ export interface IntradayRefreshJob {
   window?: () => RefreshWindow;
   /** Whether a discovery run on these bars is working: their refresh then waits (N951). */
   runBusy?: (period: '1h' | '5m' | '1m') => boolean;
+  /** Whether an event run is working: the "what happened next" tables then wait (N969). */
+  eventBusy?: () => boolean;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -345,7 +348,9 @@ export function intradayRefresher(
       else why[p] = due.why;
       if (due.due && !job.runBusy?.(p)) owed.push(bars[p]);
     }
-    if (owed.length === 0) return { due: why };
+    // N969: the "what happened next" tables follow the bars they are worked out from.
+    const nextOwed = await labNextDue(sql).catch(() => []);
+    if (owed.length === 0 && nextOwed.length === 0) return { due: why };
     running = (async () => {
       const store = await job.openStore();
       try {
@@ -374,6 +379,24 @@ export function intradayRefresher(
           };
           job.log?.(`lab ${bar.words} refresh: ${JSON.stringify(r)}`);
         }
+        for (const bar of await labNextDue(sql)) {
+          const stop = mayStartRefresh(
+            (job.now ?? (() => new Date()))(),
+            job.blocked,
+            job.window?.(),
+          );
+          if (stop) {
+            job.log?.(`lab next ${bar}: left for later, ${stop}`);
+            break;
+          }
+          if (job.eventBusy?.()) {
+            job.log?.(`lab next ${bar}: left for later, an event run reads these rows`);
+            break;
+          }
+          const r = await refreshLabNext(sql, bar, job.log ? { log: job.log } : {});
+          last = { ...last, [`next${bar}`]: { seconds: r.seconds, rows: r.rows } };
+          job.log?.(`lab next ${bar} refresh: ${JSON.stringify(r)}`);
+        }
       } catch (error) {
         job.log?.(
           `lab intraday refresh failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -383,6 +406,9 @@ export function intradayRefresher(
         running = null;
       }
     })();
-    return { started: owed.map((b) => b.period), due: why };
+    return {
+      started: [...owed.map((b) => b.period), ...nextOwed.map((b) => `next ${b}`)],
+      due: why,
+    };
   };
 }

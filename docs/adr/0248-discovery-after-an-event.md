@@ -22,3 +22,9 @@ The owner wants a fourth type of discovery run: the owner names an exact event (
 - What happened after the events (the shared tables, the scorers, both yardsticks, the control, the first screen and the tally) comes with step 2; a step 1 run ends at the count and the list.
 - The four ETFs also reach the ML feature store's instrument list as context rows; no existing row changes.
 - The editor context gains an optional `contextName`, so "This instrument" reads "Each stock" on the run form.
+
+## Step 2, part 1: the "what happened next" tables (N969, 2026-12-31)
+
+7. **One table per bar size.** `lab.next_1d` and `lab.next_1h` hold one row per instrument and bar (@tm/domain `labNextRow`): the moves after 1, 2, 3, 5, 10 and 20 bars, the largest rise and fall within 10 and 20 bars, and the bars until ±2, 3, 5 and 10% were first reached, all from the next bar's open (the entry). Every row carries `window_end`, the day of its 20th bar: a search run reads only rows whose window ends inside its search period. A bar has no row while its 20 bars aren't in, when a long gap falls inside the window, or when a price it needs is missing.
+8. **The basket.** `lab.next_basket_1d` and `lab.next_basket_1h` hold the S&P 500 members' average per bar (and the share that reached each level within 20 bars), for runs watched on every stock and for the average-stock yardstick.
+9. **The refresh.** An instrument is worked out again from the first year whose bars changed, starting 21 bars before it: daily bars by a print of each instrument-year in `lab.bar`, hourly ones by when their stock-year was laid out (`lab.bar_state_1h`). The basket follows from the first changed day, or in full when the member list changed. It runs in the nightly intraday job after the intraday tables, inside the night window and never while a day run is loading; `tm-companion lab-event next [--bar 1d|1h] [--all]` does it by hand. A refresh equals a full build (CI).
