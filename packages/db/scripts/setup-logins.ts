@@ -16,7 +16,11 @@ const env = parseEnv({
   DB_APP_LOGIN_PASSWORD: z.string().min(12),
   DB_AUTH_LOGIN_PASSWORD: z.string().min(12),
   DB_WORKER_LOGIN_PASSWORD: z.string().min(12),
-  DB_LIVE_LOGIN_PASSWORD: z.string().min(12).optional(),
+  // Blank (a shared variable not added yet) counts as unset.
+  DB_LIVE_LOGIN_PASSWORD: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.string().min(12).optional(),
+  ),
 });
 
 // The same logins on the Research Store (ADR 0115), when it has its own database.
