@@ -290,3 +290,92 @@ describe('marketTrades', () => {
     ]);
   });
 });
+
+describe('the edge sheet (N982)', () => {
+  // Two years, 2021 and 2022: SPY flat at 100, so a trade's difference is its own return.
+  const days = tradingDays('2021-01-04', '2022-12-30');
+  const at = (i: number) => regularSession(days[i] as string)!;
+  const spy: MarketBar[] = days.map((_, i) => ({
+    start: at(i).open,
+    end: at(i).close,
+    open: 100,
+    close: 100,
+  }));
+  let n = 1_000;
+  const leg = (a: number, b: number, returnPct: number) => {
+    n += 1;
+    const f = (time: string, side: string, price: number) =>
+      ({
+        time,
+        cycle: n,
+        legId: 'l',
+        legLabel: 'L1',
+        phase: 'entry',
+        instrumentId: 'KO',
+        symbol: 'KO',
+        side,
+        quantity: '10',
+        price: String(price),
+        commission: '0',
+        slippage: '0',
+      }) as BacktestFill;
+    return {
+      trade: {
+        cycle: n,
+        status: 'closed',
+        entryTime: at(a).open,
+        exitTime: at(b).open,
+        legs: [],
+        grossPnl: '0',
+        costs: '0',
+        netPnl: String(10 * returnPct),
+        returnPct: String(returnPct),
+      } as BacktestTrade,
+      fills: [f(at(a).open, 'buy', 100), f(at(b).open, 'sell', 100 * (1 + returnPct / 100))],
+    };
+  };
+  // 2021: eight trades of +1 and one of +10; 2022 (from index 260): three of −2 and one of +4.
+  const trips = [
+    ...Array.from({ length: 8 }, (_, k) => leg(k * 20, k * 20 + 5, 1)),
+    leg(200, 205, 10),
+    ...[0, 1, 2].map((k) => leg(260 + k * 20, 265 + k * 20, -2)),
+    leg(340, 345, 4),
+  ];
+  const c = run(trips, spy, {
+    from: '2021-01-01',
+    to: '2022-12-31',
+    netReturnPct: 12,
+    maxDrawdownPct: 4,
+  });
+
+  it('gives each year its trades, average and difference', () => {
+    expect(c.edge?.years).toEqual([
+      { year: '2021', trades: 9, averageReturnPct: 2, differencePct: 2 },
+      { year: '2022', trades: 4, averageReturnPct: -0.5, differencePct: -0.5 },
+    ]);
+  });
+
+  it('says how much the five best trades carry, and return per point of drawdown', () => {
+    // Best five: 10 + 4 + 1 + 1 + 1 = 17 of 8 + 10 − 6 + 4 = 16.
+    expect(c.edge).toMatchObject({
+      bestFivePct: 17,
+      allTradesPct: 16,
+      bestFiveSharePct: 106.3,
+      returnPerDrawdown: 3,
+      spyReturnPerDrawdown: null,
+    });
+  });
+
+  it('keeps 2016–2021 as its own block', () => {
+    expect(c.edge?.early).toMatchObject({ trades: 9, averageReturnPct: 2, tooFew: true });
+  });
+
+  it('gives no share when the trades sum to a loss', () => {
+    const lost = run([leg(0, 5, -3), leg(30, 35, 1)], spy, {
+      from: '2021-01-01',
+      to: '2021-12-31',
+    });
+    expect(lost.edge?.bestFiveSharePct).toBeNull();
+    expect(lost.edge?.allTradesPct).toBe(-2);
+  });
+});

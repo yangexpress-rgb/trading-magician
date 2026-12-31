@@ -252,3 +252,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0249](0249-patterns-read-tools-for-ai.md)                          | Read tools for Pattern Lab, discovery and the Patterns pages, on N964's line (N979)                                                             |
 | [0250](0250-discovery-rise-fall-either.md)                          | Discovery tests a rise, a fall or either; search and named runs give each rule a fall verdict too (N980)                                        |
 | [0251](0251-discovery-events-standings-calendar-earnings.md)        | Discovery events read standings across the universe (tenths), the trading day of the month and earnings reactions (N981)                        |
+| [0252](0252-edge-sheet-year-by-year.md)                             | The edge sheet: year by year, the five best trades, return per point of drawdown, 2016–2021 block; read tools get the month-grouped t (N982)    |

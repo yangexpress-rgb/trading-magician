@@ -105,8 +105,8 @@ describe('back test results for AI tools (N964)', () => {
     for (const a of AMOUNTS) expect(JSON.stringify(out)).not.toContain(a);
   });
 
-  it('gives the run against SPY as one difference in %', () => {
-    expect(agentVsSpy(vsMarket)).toEqual({ differencePct: 0.31, trades: 19 });
+  it('gives the run against SPY as one difference in %, with its t grouped by month (N982)', () => {
+    expect(agentVsSpy(vsMarket)).toEqual({ differencePct: 0.31, t: 1.4, trades: 19 });
     expect(agentVsSpy(null)).toBeNull();
   });
 
