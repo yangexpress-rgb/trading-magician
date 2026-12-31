@@ -94,16 +94,17 @@ export async function jobStates(sql: postgres.Sql): Promise<JobState[]> {
   const rows = await sql<
     {
       job: string;
-      ok_at: Date | null;
-      tried_at: Date;
+      ok_at: Date | string | null;
+      tried_at: Date | string;
       error: string | null;
       detail: Record<string, unknown>;
     }[]
   >`select job, ok_at, tried_at, error, detail from companion.sync_state order by job`;
   return rows.map((r) => ({
     job: r.job,
-    okAt: r.ok_at,
-    triedAt: r.tried_at,
+    // Text on the connection drizzle has wrapped (localDatabase).
+    okAt: r.ok_at === null ? null : new Date(r.ok_at),
+    triedAt: new Date(r.tried_at),
     error: r.error,
     detail: r.detail,
   }));
