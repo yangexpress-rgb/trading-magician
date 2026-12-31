@@ -5584,3 +5584,41 @@ export const liveSwitch = pgTable('live_switch', {
   enabled: boolean('enabled').notNull(),
   changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * N965 (ADR 0247): one run of the simulator test checklist (v5 section 6,
+ * item 2) on a TradeStation SIM platform. The owner asks for it; the worker
+ * runs it in the regular session with one-share orders on SIM accounts only,
+ * ends flat, and stores what TradeStation did for each item.
+ *
+ * state: waiting, running, done (every item ran), failed (stopped early; the
+ * message says why). results: [{ item, outcome, detail }].
+ */
+export const simChecklistRuns = pgTable(
+  'sim_checklist_run',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    platformId: uuid('platform_id').notNull(),
+    state: text('state').notNull().default('waiting'),
+    results: jsonb('results').notNull().default([]),
+    message: text('message'),
+    leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'sim_checklist_run_platform_fk',
+      columns: [t.platformId, t.userId],
+      foreignColumns: [brokerConnections.id, brokerConnections.userId],
+    }).onDelete('cascade'),
+    uniqueIndex('sim_checklist_run_open_uq')
+      .on(t.platformId)
+      .where(sql`${t.state} in ('waiting', 'running')`),
+    check('sim_checklist_run_state', sql`${t.state} in ('waiting', 'running', 'done', 'failed')`),
+  ],
+);

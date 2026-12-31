@@ -169,3 +169,35 @@ export function filledSoFar(order: TradeStationOrder): { quantity: string; price
 export function orderedQuantity(order: TradeStationOrder): string {
   return order.Legs?.[0]?.QuantityOrdered ?? '0';
 }
+
+export type ReplaceResult =
+  { replaced: true; orderId: string } | { replaced: false; message: string };
+
+/**
+ * Changes a working limit order's price (N965: the SIM checklist asks whether
+ * the OrderID survives a replace). The answer's OrderID is returned as given.
+ */
+export async function replaceLimitPrice(
+  client: TradeStationClient,
+  orderId: string,
+  limitPrice: string,
+): Promise<ReplaceResult> {
+  assertOrderId(orderId);
+  if (!/^\d+(\.\d{1,4})?$/.test(limitPrice)) throw new Error('Not a price');
+  const { status, body } = await client.answer<PlaceAnswer & { OrderID?: string }>(
+    'PUT',
+    `/orderexecution/orders/${orderId}`,
+    { LimitPrice: limitPrice },
+  );
+  const id = body?.OrderID ?? body?.Orders?.find((o) => o.OrderID && !o.Error)?.OrderID;
+  if (status < 300 && id) return { replaced: true, orderId: id };
+  const error = body?.Errors?.[0] ?? body?.Orders?.find((o) => o.Error);
+  return {
+    replaced: false,
+    message: (
+      error?.Message ??
+      body?.Message ??
+      `TradeStation refused the replace (${status})`
+    ).slice(0, 300),
+  };
+}

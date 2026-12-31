@@ -51,6 +51,8 @@ import type {
   PlatformDto,
   PlatformListDto,
   HeldSendListDto,
+  SimChecklistListDto,
+  SimChecklistRunDto,
   LiveHoldDto,
   ReleaseSendRequest,
   SetPlatformActiveRequest,
@@ -404,6 +406,11 @@ export function createApiClient(
       signIn: (id: string) => call<{ url: string }>('POST', `/brokers/${enc(id)}/sign-in`),
       accounts: (id: string) => call<AccountDto[]>('GET', `/brokers/${enc(id)}/accounts`),
       remove: (id: string) => call<undefined>('DELETE', `/brokers/${enc(id)}`),
+      /** N965: the SIM test checklist on a TradeStation SIM platform. */
+      simChecklists: (id: string) =>
+        call<SimChecklistListDto>('GET', `/brokers/${enc(id)}/sim-checklist`),
+      runSimChecklist: (id: string) =>
+        call<SimChecklistRunDto>('POST', `/brokers/${enc(id)}/sim-checklist`),
       /** N960: TradeStation orders whose answer was lost, for the owner to settle. */
       heldSends: () => call<HeldSendListDto>('GET', '/broker-sends'),
       /** N962: the hold on live orders after new code, and its release. */

@@ -131,6 +131,7 @@ import { startPriceRangeLoop, type PriceRangeLoop } from './price-ranges';
 import { backtestRunner } from './runner-name';
 import { claimForStudio } from './studio-backtests';
 import { tradeStationBrokerProvider, TradeStationSessions } from './tradestation';
+import { startSimChecklistLoop } from './sim-checklist';
 
 const env = loadWorkerEnv();
 const reporter = createErrorReporter({
@@ -167,6 +168,7 @@ let corporateActionsLoop: CorporateActionLoop | undefined;
 let companies: CompanyReportLoop | undefined;
 let news: NewsReportLoop | undefined;
 let brokerChecks: BrokerCheckLoop | undefined;
+let simChecklists: { stop: () => Promise<void> } | undefined;
 let valuations: ValuationLoop | undefined;
 let optionsLoop: OptionsLoop | undefined;
 let liveChains: LiveChainLoop | undefined;
@@ -455,6 +457,8 @@ if (databaseUrl) {
     signIns,
     pollMs: env.FEED_CHECK_POLL_MS,
   });
+  // N965 (ADR 0246): the SIM test checklist, when an owner asks for it on a TradeStation SIM platform.
+  simChecklists = startSimChecklistLoop({ db, privateKey: credentialKey, signIns, logger });
   valuations = startValuationLoop({
     ...(now ? { now } : {}),
     db,
@@ -1133,6 +1137,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
         companies?.stop(),
         news?.stop(),
         brokerChecks?.stop(),
+        simChecklists?.stop(),
         valuations?.stop(),
         optionsLoop?.stop(),
         liveChains?.stop(),

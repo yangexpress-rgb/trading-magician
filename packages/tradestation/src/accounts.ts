@@ -122,3 +122,33 @@ export async function readPositions(
   );
   return body.Positions ?? [];
 }
+
+/**
+ * Every account the sign-in reaches at this client's address, unfiltered.
+ * Only the SIM checklist uses it (N965), to see whether a SIM sign-in also
+ * opens the live address; nothing is kept from it but counts.
+ */
+export async function listAllAccounts(client: TradeStationClient): Promise<TradeStationAccount[]> {
+  const body = await client.get<{ Accounts?: TradeStationAccount[] }>('/brokerage/accounts');
+  return body.Accounts ?? [];
+}
+
+export interface TradeStationQuote {
+  Symbol: string;
+  Last?: string;
+  Bid?: string;
+  Ask?: string;
+}
+
+/** One stock's quote from TradeStation's own market data. */
+export async function readQuote(
+  client: TradeStationClient,
+  symbol: string,
+): Promise<TradeStationQuote | undefined> {
+  if (!/^[A-Z][A-Z0-9.]{0,9}$/.test(symbol)) throw new Error('Not a stock symbol');
+  const body = await client.get<{ Quotes?: TradeStationQuote[] }>(
+    `/marketdata/quotes/${symbol}`,
+    'quotes',
+  );
+  return body.Quotes?.find((q) => q.Symbol === symbol);
+}
