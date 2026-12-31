@@ -740,3 +740,19 @@ export async function ruleStrategiesLive(
   }
   return out;
 }
+
+/**
+ * The tally line of "After an event I choose" (v3 §4.3, N970): event runs judged so far (paths
+ * only, too few and step 1 runs aside) and how many would pass by chance, the sum of each run's
+ * measured pass rate of shuffled copies.
+ */
+export async function labEventTally(research: Db): Promise<{ tested: number; chance: number }> {
+  const rows = await research.execute<{ tested: number; chance: number | null }>(sql`
+    select count(*)::int as tested,
+           coalesce(sum((p->'result'->'screen'->'control'->>'passRate')::float), 0)::float as chance
+      from (select distinct on (payload->>'runId') payload as p from lab_artifact
+             where kind = 'run_result' and payload->'result'->>'kind' = 'event'
+             order by payload->>'runId', made_at desc) x
+     where p->'result' ? 'screen' and p->'result'->'verdict'->>'code' <> 'paths'`);
+  return { tested: rows[0]?.tested ?? 0, chance: rows[0]?.chance ?? 0 };
+}

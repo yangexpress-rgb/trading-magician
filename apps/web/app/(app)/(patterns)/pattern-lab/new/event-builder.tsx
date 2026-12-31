@@ -86,7 +86,7 @@ export function EventBuilder({
     const s = instruments.find((i) => i.id === id)?.symbol;
     if (s) symbols[id] = s;
   }
-  const problem = labEventProblem({ event: root, symbols, on }, 'day');
+  const problem = labEventProblem({ event: root, symbols, on, watch: watched }, 'day');
   const notes = [
     ...new Set([
       ...Object.values(symbols),
@@ -120,6 +120,7 @@ export function EventBuilder({
     const now = JSON.stringify(root.children[0] ?? {}).replace(/"id":"[^"]+",?/g, '');
     if (root.children.length === 1 && was === now) setRoot(lowerThree(to));
     setWhere(next);
+    if (next === 'each') setWatch('same');
   };
 
   return (
@@ -163,9 +164,9 @@ export function EventBuilder({
           }
         >
           <option value="same">{where === 'each' ? 'The same stock' : `${where} itself`}</option>
-          <option value="every">Every S&amp;P 500 stock</option>
+          {where !== 'each' && <option value="every">Every S&amp;P 500 stock</option>}
           {named
-            .filter((s) => s !== where)
+            .filter((s) => s !== where && where !== 'each')
             .map((s) => (
               <option key={s} value={s}>
                 {s}

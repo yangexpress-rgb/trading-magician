@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import {
+  apartEvents,
+  LabBasket,
+  matchEvents,
+  rng,
+  scoreEachStock,
+  scoreSeries,
+  screenVerdict,
+  vixThirds,
+  watchedFigures,
+  type LabEachStock,
+} from './lab-event-score';
+
+/** Weekdays from 2016 for `n` bars. */
+const calendar = (n: number) => {
+  const out: string[] = [];
+  for (let d = Date.UTC(2016, 0, 4); out.length < n; d += 86_400_000) {
+    const w = new Date(d).getUTCDay();
+    if (w !== 0 && w !== 6) out.push(new Date(d).toISOString().slice(0, 10));
+  }
+  return out;
+};
+
+/** A random walk; `lift` adds a drift of `pct` over the `bars` bars after each listed bar. */
+function walk(n: number, seed: number, lift: number[] = [], pct = 0, bars = 10) {
+  const r = rng(seed);
+  const close = new Float64Array(n);
+  const open = new Float64Array(n);
+  const high = new Float64Array(n);
+  const low = new Float64Array(n);
+  const drift = new Float64Array(n);
+  for (const t of lift)
+    for (let k = 1; k <= bars; k++) if (t + k < n) drift[t + k] = drift[t + k]! + pct / 100 / bars;
+  let p = 100;
+  for (let t = 0; t < n; t++) {
+    open[t] = p * (1 + (r() - 0.5) * 0.004);
+    p = open[t]! * (1 + (r() - 0.5) * 0.03 + drift[t]!);
+    close[t] = p;
+    high[t] = Math.max(open[t]!, close[t]!) * 1.005;
+    low[t] = Math.min(open[t]!, close[t]!) * 0.995;
+  }
+  return { open, high, low, close };
+}
+
+describe('the figures of a watched series (N970)', () => {
+  it('measures the window from the next open, and the app’s hold after costs', () => {
+    const n = 30;
+    const open = new Float64Array(n).fill(100);
+    const close = new Float64Array(n).fill(100);
+    const high = new Float64Array(n).fill(101);
+    const low = new Float64Array(n).fill(99);
+    close[3] = 104;
+    low[2] = 95;
+    close[5] = 110;
+    open[6] = 110;
+    const f = watchedFigures({ open, high, low, close }, 5, 3, 5);
+    expect(f.move[0]).toBeCloseTo(0.1, 12);
+    expect(f.cost[0]).toBeCloseTo((110 * 0.9995) / (100 * 1.0005) - 1, 12);
+    expect(f.fall[0]).toBeCloseTo(-0.05, 12);
+    expect(f.spike[0]).toBe(1);
+    expect(f.spikeBars[0]).toBe(3);
+    expect(f.spikeFall[0]).toBeCloseTo(-0.05, 12);
+    expect(f.path[0 * 5 + 2]).toBeCloseTo(0.04, 6);
+    // The window's last bar needs the open after it: the end of the series is not figured.
+    expect(f.move[n - 6]).toBeNaN();
+  });
+});
+
+describe('matching (v3 §5)', () => {
+  it('takes the 5 nearest by volatility in the same year and VIX third, outside the windows', () => {
+    const n = 300;
+    const s = walk(n, 3);
+    const f = watchedFigures(s, 5, null, 0);
+    const days = calendar(n);
+    const years = Int32Array.from(days, (d) => Number(d.slice(0, 4)));
+    const thirds = new Int8Array(n).fill(0);
+    const events = [100, 150];
+    const [m] = matchEvents(f, years, thirds, events, 5);
+    expect(m).toHaveLength(5);
+    for (const t of m!) {
+      expect(years[t]).toBe(years[100]);
+      expect(t >= 100 && t <= 105).toBe(false);
+      expect(t >= 150 && t <= 155).toBe(false);
+    }
+    const others = Array.from({ length: n }, (_, t) => t).filter(
+      (t) =>
+        Number.isFinite(f.move[t]!) &&
+        Number.isFinite(f.vol[t]!) &&
+        years[t] === years[100] &&
+        !(t >= 100 && t <= 105) &&
+        !(t >= 150 && t <= 155),
+    );
+    const worst = Math.max(...m!.map((t) => Math.abs(f.vol[t]! - f.vol[100]!)));
+    const closer = others.filter((t) => Math.abs(f.vol[t]! - f.vol[100]!) < worst);
+    expect(closer.length).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('the time-series scorer (N970)', () => {
+  const n = 2_000;
+  const days = calendar(n);
+  const r = rng(7);
+  const raw = Array.from({ length: 70 }, () => 40 + Math.floor(r() * (n - 80)));
+  const events = apartEvents(
+    [...new Set(raw)].sort((a, b) => a - b),
+    10,
+  );
+  const thirds = vixThirds(Array.from({ length: n }, () => 12 + r() * 20));
+
+  it('holds up when an effect follows the events, against both yardsticks', () => {
+    const f = watchedFigures(walk(n, 11, events, 6), 10, 3, 5);
+    const s = scoreSeries({ f, days, thirds, events, window: 10, shuffles: 200 });
+    expect(s.events).toBe(events.length);
+    expect(s.yardsticks.map((y) => y.pass)).toEqual([true, true]);
+    expect(screenVerdict(s, 'QQQ', false).code).toBe('holds');
+    expect(s.path.event[0]).toBe(0);
+    expect(s.path.event).toHaveLength(11);
+  });
+  it('sees no difference without one', () => {
+    const f = watchedFigures(walk(n, 11), 10, 3, 5);
+    const s = scoreSeries({ f, days, thirds, events, window: 10, shuffles: 200 });
+    expect(screenVerdict(s, 'QQQ', false).code).not.toBe('holds');
+    expect(s.control.passRate).toBeLessThan(0.15);
+  });
+});
+
+describe('each stock watched on itself (N970)', () => {
+  const n = 800;
+  const days = calendar(n);
+  const r = rng(5);
+  const thirds = vixThirds(Array.from({ length: n }, () => 12 + r() * 20));
+  const make = (pct: number): LabEachStock[] =>
+    Array.from({ length: 30 }, (_, i) => {
+      const ev = apartEvents(
+        Array.from({ length: 25 }, () => 30 + Math.floor(r() * (n - 50))).sort((a, b) => a - b),
+        10,
+      );
+      return {
+        f: watchedFigures(walk(n, 100 + i, ev, pct), 10, 3, 5),
+        dayIndex: Int32Array.from({ length: n }, (_, t) => t),
+        member: new Uint8Array(n).fill(1),
+        events: ev,
+      };
+    });
+
+  it('holds up when the stocks rise after their events', () => {
+    const s = scoreEachStock({ stocks: make(5), days, thirds, window: 10, shuffles: 100 });
+    expect(s.scorer).toBe('each');
+    expect(s.yardsticks.map((y) => y.pass)).toEqual([true, true]);
+    expect(s.horizons.find((h) => h.bars === 10)?.tested).toBe(true);
+    expect(s.years.length).toBeGreaterThan(1);
+  });
+  it('does not without an effect', () => {
+    const s = scoreEachStock({ stocks: make(0), days, thirds, window: 10, shuffles: 100 });
+    expect(s.yardsticks.every((y) => y.pass)).toBe(false);
+  });
+});
+
+describe('the basket of every stock', () => {
+  it('averages the members on each day', () => {
+    const n = 60;
+    const days = calendar(n);
+    const b = new LabBasket(days, 5);
+    const a = watchedFigures(walk(n, 1), 5, 3, 0);
+    const c = watchedFigures(walk(n, 2), 5, 3, 0);
+    b.add(a, (t) => t);
+    b.add(c, (t) => (t < 30 ? -1 : t));
+    const f = b.figures();
+    expect(f.move[10]).toBeCloseTo(a.move[10]!, 12);
+    expect(f.move[40]).toBeCloseTo((a.move[40]! + c.move[40]!) / 2, 12);
+  });
+});

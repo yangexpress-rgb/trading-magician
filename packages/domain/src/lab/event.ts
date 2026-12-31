@@ -186,7 +186,7 @@ function vixProblem(
  * (v3 §3.1): measures that prices and volume answer, on the run's own bar, and the VIX daily.
  */
 export function labEventProblem(
-  source: Pick<LabEventSource, 'event' | 'symbols' | 'on'>,
+  source: Pick<LabEventSource, 'event' | 'symbols' | 'on'> & { watch?: LabEventWatch },
   period: keyof typeof LAB_EVENT_INTERVAL,
 ): string | undefined {
   const interval = LAB_EVENT_INTERVAL[period];
@@ -212,6 +212,8 @@ export function labEventProblem(
   const problem = walk(source.event);
   if (problem) return problem;
   if (comparisons === 0) return 'Add at least one condition to the event';
+  if (source.on.kind === 'each' && source.watch && source.watch.kind !== 'same')
+    return 'For each stock, what is watched after it is the same stock';
   if (source.on.kind === 'each' && !usesContext(source.event))
     return 'For each stock, the event needs a value of “Each stock”; otherwise it is the same on every stock';
   return undefined;

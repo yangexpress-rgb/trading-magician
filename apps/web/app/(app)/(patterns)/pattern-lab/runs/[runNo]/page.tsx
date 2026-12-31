@@ -1,4 +1,4 @@
-import { labLockboxOpenings, labRunByNo, labRunResult, withTenant } from '@tm/db';
+import { labEventTally, labLockboxOpenings, labRunByNo, labRunResult, withTenant } from '@tm/db';
 import {
   formatDateTime,
   LAB_RUN_STATUS_WORDS,
@@ -75,6 +75,9 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
   // An event run's result (N968) has its own page section.
   const eventResult = stored && isLabEventResult(stored.result) ? stored.result : undefined;
   const runResult = stored && !isLabEventResult(stored.result) ? stored.result : undefined;
+  const tally = eventResult?.screen
+    ? await readResearch(() => researchFor(tenant)((tx) => labEventTally(tx)))
+    : undefined;
   return (
     <div className="space-y-4">
       <PageHeader
@@ -146,7 +149,12 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
       </Card>
 
       {eventResult ? (
-        <EventResults result={eventResult} />
+        <EventResults
+          result={eventResult}
+          {...(tally
+            ? { tally: { ...tally, searchFrom: o.searchFrom, searchTo: o.searchTo } }
+            : {})}
+        />
       ) : runResult ? (
         <RunResults
           result={runResult}

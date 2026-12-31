@@ -1,17 +1,272 @@
-import type { LabEventRunResult } from '@tm/domain';
-import { labDay } from '@tm/domain';
+import type { LabEventRunResult, LabEventScreen } from '@tm/domain';
+import { LAB_LOCKBOX_FIRST_DAY, labDay } from '@tm/domain';
 import { Badge, Card, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
 
 const n = (x: number) => x.toLocaleString('en-US');
+const pct = (x: number | null | undefined, digits = 2) =>
+  x === null || x === undefined
+    ? '–'
+    : `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(digits)}%`;
+const share = (x: number | null | undefined) =>
+  x === null || x === undefined ? '–' : `${Math.round(x * 100)}%`;
+const fig = (x: number | null | undefined) => (x === null || x === undefined ? '–' : x.toFixed(2));
+
+/** The tally line's figures (v3 §4.3): events tested so far and how many would pass by chance. */
+export interface EventTally {
+  tested: number;
+  chance: number;
+  searchFrom: string;
+  searchTo: string;
+}
+
+const COLORS = { event: 'currentColor', first: '#8a8f98', second: '#c08a3e' } as const;
+
+/** The average path after the event beside both yardsticks, the window marked (v3 §4.4). */
+function PathChart({ screen }: { screen: LabEventScreen }) {
+  const lines = [
+    { key: 'event', label: 'After the event', values: screen.path.event },
+    { key: 'first', label: screen.yardsticks[0]?.words ?? '', values: screen.path.first },
+    { key: 'second', label: screen.yardsticks[1]?.words ?? '', values: screen.path.second },
+  ] as const;
+  const all = lines.flatMap((l) => l.values).filter((v): v is number => v !== null);
+  const lo = Math.min(0, ...all);
+  const hi = Math.max(0, ...all);
+  const span = hi - lo || 1;
+  const last = Math.max(1, screen.path.event.length - 1);
+  const x = (k: number) => (k / last) * 600;
+  const y = (v: number) => 150 - ((v - lo) / span) * 140;
+  const d = (vs: readonly (number | null)[]) =>
+    vs
+      .map((v, k) => (v === null ? null : `${x(k).toFixed(1)},${y(v).toFixed(1)}`))
+      .filter(Boolean)
+      .map((p, i) => `${i ? 'L' : 'M'}${p}`)
+      .join(' ');
+  return (
+    <figure className="rounded-md border border-line p-3" data-testid="lab-event-path">
+      <figcaption className="mb-1 text-sm font-medium">
+        Average path after the event, from the entry (the next bar’s open), {screen.window} bars
+      </figcaption>
+      <div className="flex gap-2">
+        <div className="flex flex-col justify-between text-right text-xs text-ink-muted tabular-nums">
+          <span>{pct(hi, 1)}</span>
+          <span>{pct(lo, 1)}</span>
+        </div>
+        <svg
+          role="img"
+          aria-label={`After the event: ${pct(screen.path.event.at(-1))} after ${screen.window} bars; ${lines[1].label}: ${pct(screen.path.first.at(-1))}; ${lines[2].label}: ${pct(screen.path.second.at(-1))}`}
+          viewBox="0 0 600 160"
+          preserveAspectRatio="none"
+          className="h-40 w-full text-accent"
+        >
+          <line x1="0" x2="600" y1={y(0)} y2={y(0)} stroke="#d0d4da" strokeDasharray="4 4" />
+          <line x1={x(last)} x2={x(last)} y1="0" y2="160" stroke="#d0d4da" />
+          {lines.map((l) => (
+            <path
+              key={l.key}
+              d={d(l.values)}
+              fill="none"
+              stroke={COLORS[l.key]}
+              strokeWidth={l.key === 'event' ? 2.5 : 1.5}
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+        </svg>
+      </div>
+      <ul className="mt-2 flex flex-wrap gap-4 text-xs text-ink-muted">
+        {lines.map((l) => (
+          <li key={l.key}>
+            <span
+              aria-hidden
+              className="mr-1 inline-block w-4 border-t-2 align-middle"
+              style={{ borderColor: l.key === 'event' ? undefined : COLORS[l.key] }}
+            />
+            {l.label}
+          </li>
+        ))}
+      </ul>
+    </figure>
+  );
+}
+
+/** The first screen's lower part and the closed sections A to D (v3 §4). */
+function Screen({ screen }: { screen: LabEventScreen }) {
+  const s = screen;
+  return (
+    <>
+      <PathChart screen={s} />
+      <dl className="grid gap-3 sm:grid-cols-3" data-testid="lab-event-numbers">
+        <div>
+          <dt className="text-xs text-ink-muted">Move over the window</dt>
+          <dd className="text-lg font-semibold tabular-nums">{pct(s.numbers.move)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-ink-muted">Share that reached the spike</dt>
+          <dd className="text-lg font-semibold tabular-nums">{share(s.numbers.spikeShare)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-ink-muted">Typical largest fall before the window’s end</dt>
+          <dd className="text-lg font-semibold tabular-nums">{pct(s.numbers.fall)}</dd>
+        </div>
+      </dl>
+      <p className="text-xs text-ink-muted">
+        Average trade after costs (the app’s hold of the window): {pct(s.numbers.afterCosts)}.
+      </p>
+    </>
+  );
+}
+
+function Sections({ screen }: { screen: LabEventScreen }) {
+  const s = screen;
+  const [a] = s.yardsticks;
+  return (
+    <>
+      <details className="rounded-lg border border-line bg-surface p-4" data-testid="lab-event-a">
+        <summary className="cursor-pointer text-sm font-semibold">
+          A. The move after each number of bars
+        </summary>
+        <Table label="Moves after the event">
+          <thead>
+            <tr>
+              <Th>Bars</Th>
+              <Th>After the event</Th>
+              <Th>{s.scorer === 'each' ? 'Average stock, same days' : 'Other days'}</Th>
+              {s.scorer === 'series' && <Th>Matched days</Th>}
+            </tr>
+          </thead>
+          <tbody>
+            {s.horizons.map((h) => (
+              <tr key={h.bars} className={h.tested ? 'font-semibold' : 'text-ink-muted'}>
+                <Td>
+                  {h.bars}
+                  {h.tested ? ' (tested)' : ''}
+                </Td>
+                <Td>{pct(h.event)}</Td>
+                <Td>{pct(h.first)}</Td>
+                {s.scorer === 'series' && <Td>{pct(h.second)}</Td>}
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+        <p className="mt-2 text-xs text-ink-muted">
+          Only the window’s own number of bars is tested; the others are shown, not tested.
+        </p>
+      </details>
+      <details className="rounded-lg border border-line bg-surface p-4" data-testid="lab-event-b">
+        <summary className="cursor-pointer text-sm font-semibold">
+          B. How long until a move, and a fall
+        </summary>
+        <Table label="Bars until a move">
+          <thead>
+            <tr>
+              <Th>Size</Th>
+              <Th>Never up within 20 bars</Th>
+              <Th>Median bars up</Th>
+              <Th>Never down within 20 bars</Th>
+              <Th>Median bars down</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {s.reach.map((r) => (
+              <tr key={r.level}>
+                <Td>±{r.level}%</Td>
+                <Td>
+                  {share(r.up.never)}{' '}
+                  <span className="text-ink-muted">(otherwise {share(r.up.firstNever)})</span>
+                </Td>
+                <Td>{fig(r.up.median)}</Td>
+                <Td>
+                  {share(r.down.never)}{' '}
+                  <span className="text-ink-muted">(otherwise {share(r.down.firstNever)})</span>
+                </Td>
+                <Td>{fig(r.down.median)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </details>
+      <details className="rounded-lg border border-line bg-surface p-4" data-testid="lab-event-c">
+        <summary className="cursor-pointer text-sm font-semibold">
+          C. The way there, and the worst fall before the spike
+        </summary>
+        <p className="mt-2 text-sm">
+          {n(s.way.winners)} event{s.way.winners === 1 ? '' : 's'} reached the spike; median bars to
+          get there {fig(s.way.medianBars)}; median worst fall before it {pct(s.way.medianFall)}.
+        </p>
+      </details>
+      <details className="rounded-lg border border-line bg-surface p-4" data-testid="lab-event-d">
+        <summary className="cursor-pointer text-sm font-semibold">D. Year by year</summary>
+        <Table label="Year by year">
+          <thead>
+            <tr>
+              <Th>Year</Th>
+              <Th>Events</Th>
+              <Th>Move</Th>
+              <Th>Against {a?.key === 'average' ? 'the average stock' : 'other days'}</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {s.years.map((y) => (
+              <tr key={y.year}>
+                <Td>{y.year}</Td>
+                <Td>{n(y.events)}</Td>
+                <Td>{pct(y.move)}</Td>
+                <Td>{pct(y.diff)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+        <p className="mt-2 text-sm">
+          Without 2020: {n(s.without2020.events)} events, {pct(s.without2020.diff)} against{' '}
+          {a?.words}
+          {s.scorer === 'each' ? ` (t ${fig(s.without2020.stat)})` : ''}. Share of the difference
+          from the five largest events: {share(s.topFiveShare)}.
+        </p>
+      </details>
+      <details
+        className="rounded-lg border border-line bg-surface p-4"
+        data-testid="lab-event-judged"
+      >
+        <summary className="cursor-pointer text-sm font-semibold">How this was judged</summary>
+        <div className="mt-2 space-y-2 text-sm">
+          {s.yardsticks.map((y) => (
+            <p key={y.key}>
+              Against {y.words}: {pct(y.diff)} (
+              {s.scorer === 'each' ? `t ${fig(y.stat)}` : `difference ${pct(y.stat)}`}
+              ); the {n(s.control.shuffles)} shuffled copies’ 95th percentile is{' '}
+              {s.scorer === 'each' ? fig(y.bar) : pct(y.bar)}.{' '}
+              {!y.judged ? (
+                <Badge tone="warn">Can’t be judged</Badge>
+              ) : y.pass ? (
+                <Badge tone="ok">Passes</Badge>
+              ) : (
+                <Badge tone="neutral">Does not pass</Badge>
+              )}
+              {y.unmatched ? ` ${n(y.unmatched)} events found no match and were left out.` : ''}
+            </p>
+          ))}
+          {s.monthT !== undefined && (
+            <p>Month-block check: t {fig(s.monthT ?? null)} across months.</p>
+          )}
+          <p>
+            The shuffled copies move each event to another day of the same year in the same VIX
+            third{s.scorer === 'series' ? ', kept a window apart' : ''}. To hold up, the event must
+            pass against both yardsticks.
+          </p>
+        </div>
+      </details>
+    </>
+  );
+}
 
 /**
  * An "After an event I choose" run's result (design v3 §4, step 1, N968): the verdict sentence,
- * the count line and the event list with chart links. The paths, both yardsticks and the tally
- * come with step 2.
+ * the count line, the tally line, the path beside both yardsticks, the three numbers, sections
+ * A to D (step 2, N970) and the event list with chart links.
  */
-export function EventResults({ result }: { result: LabEventRunResult }) {
+export function EventResults({ result, tally }: { result: LabEventRunResult; tally?: EventTally }) {
   const c = result.count;
+  const screen = result.screen;
   return (
     <>
       <Card className="space-y-3" data-testid="lab-event-result">
@@ -27,7 +282,18 @@ export function EventResults({ result }: { result: LabEventRunResult }) {
           {n(c.minimum.events)} in at least {c.minimum.years} years.{' '}
           {c.enough ? <Badge tone="ok">Enough</Badge> : <Badge tone="warn">Too few</Badge>}
         </p>
+        {tally && (
+          <p className="text-sm" data-testid="lab-event-tally">
+            {n(tally.tested)} event{tally.tested === 1 ? '' : 's'} tested so far; about{' '}
+            {tally.chance.toFixed(1)} of them would pass by chance (from the pass rate of shuffled
+            copies). You chose this event knowing the years {labDay(tally.searchFrom)} to{' '}
+            {labDay(tally.searchTo)}. The lockbox, from {labDay(LAB_LOCKBOX_FIRST_DAY)}, stays
+            sealed.
+          </p>
+        )}
+        {screen && <Screen screen={screen} />}
       </Card>
+      {screen && <Sections screen={screen} />}
       <details
         className="rounded-lg border border-line bg-surface p-4"
         data-testid="lab-event-list"
