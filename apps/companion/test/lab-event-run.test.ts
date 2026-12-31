@@ -20,6 +20,7 @@ import {
   ONE_MINUTE_BARS,
 } from '../src/lab-hourly';
 import { LAB_COPY_SCHEMA } from '../src/lab-copy';
+import { labEventKnownAnswer } from '../src/lab-event-known';
 import { labForwardChanges, labSavedEvents } from '../src/lab-event-saved';
 import { LAB_EVENT_PARITY_EVENTS, runLabEvent } from '../src/lab-events';
 import { COMPANION_SCHEMA, startLocalStore, type LocalStore } from '../src/store';
@@ -219,6 +220,32 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
     // Section E: three fixed splits, exploratory (SPY isn't in this store: its groups are empty).
     expect(r.screen?.why?.kind).toBe('splits');
   }, 120_000);
+
+  it.skipIf(!url)(
+    'the known-answer check: a planted effect is found, and not on other days (N977)',
+    async () => {
+      const lines: string[] = [];
+      const trials = await labEventKnownAnswer(
+        sql,
+        url!.replace(/\/[^/]*$/, '/tm_lab_event_run_test'),
+        {
+          log: (l) => lines.push(l),
+        },
+      );
+      expect(trials).toHaveLength(4);
+      for (const t of trials)
+        expect({ name: t.name, planted: t.planted, found: t.found }).toEqual({
+          name: t.name,
+          planted: t.planted,
+          found: t.expected,
+        });
+      // The copy is gone afterwards.
+      const [left] = await sql<{ n: number }[]>`
+      select count(*)::int as n from pg_database where datname like 'tm_lab_known_%'`;
+      expect(left?.n).toBe(0);
+    },
+    300_000,
+  );
 
   it('the ladder: the same event at neighbouring settings, side by side (N975)', async () => {
     const plain = await runLabEvent(sql, spec(qqq), report);

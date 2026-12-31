@@ -429,7 +429,7 @@ export interface LabEventRunOptions {
   /** Leaves section E out (the lockbox is judged on the first screen only). */
   noWhy?: boolean;
   /** Each event, with the move over its window on what is watched (NaN while unknown). */
-  onEvent?: (symbol: string, key: string, move: number) => void;
+  onEvent?: (symbol: string, key: string, move: number, instrumentId: string) => void;
 }
 
 /** Runs an event run and returns its result (step 1: the count and the list). */
@@ -565,7 +565,7 @@ export async function runLabEvent(
       kept.forEach((k, i) => {
         const f = (stocks[i] as LabEachStock).f;
         for (const t of k.events)
-          options.onEvent?.(k.symbol, k.series.keys[t] as string, f.move[t] as number);
+          options.onEvent?.(k.symbol, k.series.keys[t] as string, f.move[t] as number, k.id);
       });
     kept.length = 0;
     const thirds = groups({ keys, days: dates });
@@ -609,7 +609,7 @@ export async function runLabEvent(
       window,
     );
     for (const t of events)
-      options.onEvent?.(on.symbol, series.keys[t] as string, f.move[t] as number);
+      options.onEvent?.(on.symbol, series.keys[t] as string, f.move[t] as number, on.id);
     const thirds = groups(series);
     screen = scoreSeries({ f, days: series.keys, thirds, events, window, seed: seedOf(spec.id) });
     if (options.noWhy) everyOne = undefined;
