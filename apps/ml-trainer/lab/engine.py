@@ -877,6 +877,9 @@ def run_discovery(
     # Pooled control bar: every shuffle's candidates together.
     ctrl_t = np.array([c["t"] for c in ctrl]) if ctrl else np.zeros(1)
     control_p95 = float(np.percentile(ctrl_t, CONTROL_PERCENTILE))
+    # A fall (N980): the control's other tail, for the same rules read the other way, and never
+    # easier than the rise's bar mirrored.
+    control_p05 = min(float(np.percentile(ctrl_t, 100.0 - CONTROL_PERCENTILE)), -control_p95)
     control_p95_each = [
         float(np.percentile([c["t"] for c in cs], CONTROL_PERCENTILE)) if cs else 0.0 for cs in ctrls
     ]
@@ -893,6 +896,8 @@ def run_discovery(
     # O315 bias bound: member-days the lake has no prices for, at the priced events' rate.
     priced_by_year = {int(y): int((ds.year == y).sum()) for y in folds}
     worst = float(np.percentile(ds.excess, 1)) if len(ds.excess) else 0.0
+    # For a fall the worst case for the missing events is the best 1% of excess moves (N980).
+    best = float(np.percentile(ds.excess, 99)) if len(ds.excess) else 0.0
     left = ds.left_index if ds.left_index is not None else np.zeros(len(ds.day), bool)
     departed = float(ds.excess[left].mean()) if left.any() else 0.0
 
@@ -922,6 +927,19 @@ def run_discovery(
         c["oosYears"] = sum(1 for yr in c["years"] if yr["outOfSample"])
         c["yearsPositive"] = sum(1 for yr in c["years"] if yr["outOfSample"] and yr["events"] > 0 and yr["mean"] > 0)
         c["verdict"] = verdict(c, control_p95)
+        # The same rule read as a fall (N980), its own verdict beside the rise's, which is
+        # unchanged. The second reading is a second test of each rule, so its deflated Sharpe
+        # counts twice the out-of-sample tries.
+        wf = with_missing(s, has, c["events"], missing, best)
+        fall = {
+            "t": -c["t"],
+            "dsrEffective": deflated_sharpe(-s, 2 * oos_effective, oos_var_sharpe, lag),
+            "yearsNegative": sum(1 for yr in c["years"] if yr["outOfSample"] and yr["events"] > 0 and yr["mean"] < 0),
+            "worstMean": float(wf.mean()) if len(wf) else 0.0,
+            "worstDsrEffective": deflated_sharpe(-wf, 2 * oos_effective, oos_var_sharpe, lag),
+        }
+        fall["verdict"] = fall_verdict(c, fall, control_p05)
+        c["fall"] = fall
     ledger.tested = real
     for c in ctrl:
         c.pop("_series", None)
@@ -958,6 +976,7 @@ def run_discovery(
         "control": {
             "candidates": len(ctrl),
             "p95": control_p95,
+            "p05": control_p05,
             "best": ctrl[0]["t"] if ctrl else 0.0,
             "runs": control_runs,
             "p95Each": control_p95_each,
@@ -974,6 +993,25 @@ def run_discovery(
     if kind != "search":  # a search's result keeps its exact shape (its digest is compared)
         result["source"] = kind
     return result, ledger
+
+
+def fall_verdict(c: dict[str, Any], f: dict[str, Any], control_p05: float) -> dict[str, str]:
+    """A rule read as a fall (N980): the rise's bars mirrored. Too few is the rise's own."""
+    if c["verdict"]["code"] == "too_few":
+        return c["verdict"]
+    if f["dsrEffective"] < MIN_DSR:
+        return {"code": "not_significant", "text": "As a fall: not significant after correction"}
+    if c["t"] >= control_p05:
+        return {"code": "control", "text": "As a fall: no worse than the control"}
+    need_years = years_needed(c["oosYears"])
+    if f["yearsNegative"] < need_years:
+        return {
+            "code": "unsteady",
+            "text": f"As a fall: negative in {f['yearsNegative']} of {c['oosYears']} out-of-sample years; needs {need_years}",
+        }
+    if f["worstDsrEffective"] < MIN_DSR or f["worstMean"] >= 0:
+        return {"code": "bias", "text": "As a fall: not trusted, missing former-member prices"}
+    return {"code": "holds_up", "text": "Holds up as a fall"}
 
 
 def years_needed(oos_years: int) -> int:

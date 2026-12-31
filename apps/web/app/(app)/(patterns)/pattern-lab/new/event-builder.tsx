@@ -12,6 +12,7 @@ import {
   randomId,
   type ConditionGroup,
   type LabEventOn,
+  type LabEventSide,
   type LabEventWatch,
 } from '@tm/domain';
 import { Alert, SelectField } from '@tm/ui';
@@ -92,6 +93,7 @@ export function EventBuilder({
   const [where, setWhere] = useState<'each' | string>('QQQ');
   const [watch, setWatch] = useState<'same' | 'every' | string>('same');
   const [count, setCount] = useState<'first' | 'every'>('first');
+  const [side, setSide] = useState<LabEventSide>('rise');
   const target = where === 'each' ? CONTEXT_INSTRUMENT_ID : (bySymbol.get(where)?.id ?? '');
   const interval = period === 'day' ? '1d' : period;
   const vixId = bySymbol.get(LAB_EVENT_INDEX)?.id;
@@ -155,10 +157,11 @@ export function EventBuilder({
           on,
           watch: watched,
           count,
+          side,
           ...(period !== 'day' ? { sessionOnly } : {}),
         })}
       />
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <SelectField
           label="Where it is looked for"
           name="eventOn"
@@ -214,6 +217,23 @@ export function EventBuilder({
         >
           <option value="first">The first bar it becomes true</option>
           <option value="every">Every bar it is true</option>
+        </SelectField>
+        <SelectField
+          label="Tested for"
+          name="eventSide"
+          value={side}
+          onChange={(e) => setSide(e.target.value as LabEventSide)}
+          hint={
+            side === 'either'
+              ? 'Holds up on whichever side passes both yardsticks; counts as 2 tries in the tally.'
+              : side === 'fall'
+                ? 'A fall: the figure must be below the shuffled copies’ 5th percentile and below zero, against both yardsticks.'
+                : 'A rise: the figure must be above the shuffled copies’ 95th percentile and above zero, against both yardsticks.'
+          }
+        >
+          <option value="rise">A rise</option>
+          <option value="fall">A fall</option>
+          <option value="either">Either (2 tries)</option>
         </SelectField>
       </div>
       {period !== 'day' && (

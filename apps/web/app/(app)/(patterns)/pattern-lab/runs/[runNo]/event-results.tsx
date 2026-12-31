@@ -347,22 +347,44 @@ function Sections({ screen }: { screen: LabEventScreen }) {
       >
         <summary className="cursor-pointer text-sm font-semibold">How this was judged</summary>
         <div className="mt-2 space-y-2 text-sm">
-          {s.yardsticks.map((y) => (
-            <p key={y.key}>
-              Against {y.words}: {pct(y.diff)} (
-              {s.scorer === 'each' ? `t ${fig(y.stat)}` : `difference ${pct(y.stat)}`}
-              ); the {n(s.control.shuffles)} shuffled copies’ 95th percentile is{' '}
-              {s.scorer === 'each' ? fig(y.bar) : pct(y.bar)}.{' '}
-              {!y.judged ? (
-                <Badge tone="warn">Can’t be judged</Badge>
-              ) : y.pass ? (
-                <Badge tone="ok">Passes</Badge>
-              ) : (
-                <Badge tone="neutral">Does not pass</Badge>
-              )}
-              {y.unmatched ? ` ${n(y.unmatched)} events found no match and were left out.` : ''}
+          {s.side && s.side !== 'rise' && (
+            <p data-testid="lab-event-side">
+              Tested for {s.side === 'fall' ? 'a fall' : 'a rise or a fall (2 tries)'}
+              {s.heldAs ? `; held up as a ${s.heldAs}` : ''}.
             </p>
-          ))}
+          )}
+          {s.yardsticks.map((y) => {
+            const side = s.side ?? 'rise';
+            const v = (x: number | null) => (s.scorer === 'each' ? fig(x) : pct(x));
+            const passes = (side !== 'fall' && y.pass) || (side !== 'rise' && y.passFall === true);
+            return (
+              <p key={y.key}>
+                Against {y.words}: {pct(y.diff)} (
+                {s.scorer === 'each' ? `t ${fig(y.stat)}` : `difference ${pct(y.stat)}`}
+                ); the {n(s.control.shuffles)} shuffled copies’{' '}
+                {side === 'rise'
+                  ? `95th percentile is ${v(y.bar)}`
+                  : side === 'fall'
+                    ? `5th percentile is ${v(y.barLow ?? null)}`
+                    : `5th and 95th percentiles are ${v(y.barLow ?? null)} and ${v(y.bar)}`}
+                .{' '}
+                {!y.judged ? (
+                  <Badge tone="warn">Can’t be judged</Badge>
+                ) : passes ? (
+                  <Badge tone="ok">
+                    {side === 'either'
+                      ? y.pass
+                        ? 'Passes as a rise'
+                        : 'Passes as a fall'
+                      : 'Passes'}
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">Does not pass</Badge>
+                )}
+                {y.unmatched ? ` ${n(y.unmatched)} events found no match and were left out.` : ''}
+              </p>
+            );
+          })}
           {s.monthT !== undefined && (
             <p>Month-block check: t {fig(s.monthT ?? null)} across months.</p>
           )}

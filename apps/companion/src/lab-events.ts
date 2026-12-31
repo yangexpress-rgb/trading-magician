@@ -18,6 +18,7 @@ import {
   labEventWithIds,
   labEventWatchWords,
   LAB_LIBRARY_VERSION,
+  labEventSide,
   labWinBars,
   longGapsAhead,
   type LabWin,
@@ -577,7 +578,14 @@ export async function runLabEvent(
       });
     kept.length = 0;
     const thirds = groups({ keys, days: dates });
-    screen = scoreEachStock({ stocks, days: keys, thirds, window, seed: seedOf(spec.id) });
+    screen = scoreEachStock({
+      stocks,
+      days: keys,
+      thirds,
+      window,
+      seed: seedOf(spec.id),
+      side: labEventSide(source),
+    });
     if (!options.noWhy) {
       await report.stage('validating', 'Looking for what set the good cases apart');
       const rows = await whyRowsEach(sql, period, stocks, owners, keys, thirds, report);
@@ -619,7 +627,15 @@ export async function runLabEvent(
     for (const t of events)
       options.onEvent?.(on.symbol, series.keys[t] as string, f.move[t] as number, on.id);
     const thirds = groups(series);
-    screen = scoreSeries({ f, days: series.keys, thirds, events, window, seed: seedOf(spec.id) });
+    screen = scoreSeries({
+      f,
+      days: series.keys,
+      thirds,
+      events,
+      window,
+      seed: seedOf(spec.id),
+      side: labEventSide(source),
+    });
     if (options.noWhy) everyOne = undefined;
     else if (everyOne) {
       await report.stage('validating', 'Looking for which stocks did best after the events');
