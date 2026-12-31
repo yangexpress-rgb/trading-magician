@@ -219,7 +219,7 @@ export const SCOPE_TEXT = {
   read: {
     label: 'Can view',
     detail:
-      'Looks up your theories, strategies, back tests, the stock screener and paper account balances.',
+      'Looks up your theories, strategies and back tests (whole-run percentages and counts) and your paper accounts. Never sees prices, positions, orders or fills: those come from Alpaca market data, which is not shared with AI tools.',
   },
   operate: {
     label: 'Can view and make changes',

@@ -14,11 +14,9 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
   get_strategy: 'read',
   list_backtests: 'read',
   get_backtest: 'read',
-  screen_stocks: 'read',
+  // N964 (ADR 0246): screen_stocks, get_positions, list_orders and list_fills are gone: they
+  // return Alpaca market data or what the person holds, which AI tools may not read.
   get_paper_accounts: 'read',
-  get_positions: 'read',
-  list_orders: 'read',
-  list_fills: 'read',
   get_strategy_performance: 'read',
   get_reconciliation: 'read',
   get_screen_context: 'read',
@@ -34,16 +32,10 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
 /**
  * Names that match FORBIDDEN on a word but act on no order, execution or account:
  * canceling a back test stops a simulation (N774, spec Dec 18 Q4; ADR 0092 amended);
- * list_orders only reads a strategy's orders (N778, spec Dec 18 P1-1; read scope);
  * archive_strategy and unarchive_strategy hide and restore a strategy that isn't running and
  * delete nothing (N784, spec Dec 18 P2-5).
  */
-const ALLOWED = new Set([
-  'cancel_backtest',
-  'list_orders',
-  'archive_strategy',
-  'unarchive_strategy',
-]);
+const ALLOWED = new Set(['cancel_backtest', 'archive_strategy', 'unarchive_strategy']);
 
 /** What no agent tool may ever do, at any scope (brief §4). */
 const FORBIDDEN =

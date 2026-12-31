@@ -263,9 +263,11 @@ async function handleMessage(
         },
         instructions:
           "Trading Magician is a paper-trading planning app. These tools act in one person's account. " +
-          `This connection's scope is "${cred.scope}". Read tools look up theories, strategies, back tests, ` +
-          'the stock screener and paper accounts. Operate tools create and change strategies and theories ' +
-          'and run back tests. Nothing here starts strategies, places orders, shares or deletes.',
+          `This connection's scope is "${cred.scope}". Read tools look up theories, strategies, back tests ` +
+          'and paper accounts. Operate tools create and change strategies and theories and run back tests. ' +
+          'Nothing here starts strategies, places orders, shares or deletes. Prices, quotes, charts, ' +
+          'positions, orders and fills come from Alpaca market data, which AI tools may not read, so no ' +
+          'tool returns them: back tests give whole-run percentages and counts only (N964).',
       });
     }
     case 'ping':

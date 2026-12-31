@@ -246,3 +246,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0243](0243-tradestation-own-holdings-and-cash.md)                  | TradeStation: the owner's own holdings are held outside the app, buys spend cash only, held sends settled by the owner (N960)                   |
 | [0244](0244-live-send-guards-and-password.md)                       | Last checks before a live send (start-up matching, runaway breaker, price check, Studio freshness) and the password for live actions (N961)     |
 | [0245](0245-live-hold-after-new-code.md)                            | Live orders held after new code until a SIM order went through and, early on, the owner releases them (N962)                                    |
+| [0246](0246-no-alpaca-market-data-for-ai-tools.md)                  | No Alpaca market data for AI tools: back tests in whole-run % only, no positions, orders, fills or screener (N964)                              |

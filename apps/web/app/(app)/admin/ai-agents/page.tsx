@@ -39,8 +39,9 @@ export default async function AiAgentsPage() {
           Your agent for Ask AI
         </h2>
         <p className="mt-1 mb-4 text-sm text-ink-muted">
-          The one AI agent you chat with in the Ask AI panel, beside any screen. It sees what the
-          screen shows and can look things up in your account the same way connected agents can.
+          The one AI agent you chat with in the Ask AI panel. It can look things up in your account
+          the same way connected agents can, with no prices, positions, orders or fills: those come
+          from Alpaca market data, which is not shared with AI tools.
         </p>
         <AskAiAgentForm current={askAgent} />
       </Card>

@@ -11,8 +11,6 @@ import {
   focusFromUrl,
   MAX_CHAT_MESSAGE,
   MAX_CHAT_TURNS,
-  MAX_PAGE_TEXT,
-  tidyText,
   type ScreenContent,
 } from '@/lib/ask-ai';
 
@@ -20,8 +18,6 @@ import {
 export const ASK_AI_EVENT = 'tm:ask-ai';
 const OPEN_KEY = 'tm.askAi.open';
 const CHAT_KEY = 'tm.askAi.chat';
-/** Page text that goes into a prefill link, to keep the link a sensible length. */
-const LINK_TEXT_MAX = 2500;
 
 /**
  * The person's Ask AI agent, as the panel needs it: one it chats with (N274),
@@ -60,7 +56,7 @@ function storage(kind: 'local' | 'session') {
 const local = storage('local');
 const session = storage('session');
 
-/** What the page shows now: its address, title, main heading and text. */
+/** Where the person is: the page's address, title and main heading, no page text (N964). */
 function captureScreen(): ScreenContent {
   const main = document.getElementById('main');
   const heading = main?.querySelector('h1')?.textContent?.trim() || undefined;
@@ -72,7 +68,6 @@ function captureScreen(): ScreenContent {
     url: window.location.href.slice(0, 2000),
     focus,
     filters: Object.keys(filters).length ? filters : undefined,
-    text: main ? tidyText(main.innerText, MAX_PAGE_TEXT) : undefined,
     capturedAt: new Date().toISOString(),
   };
 }
@@ -84,11 +79,7 @@ const TOOL_WORDS: Record<string, string> = {
   get_strategy: 'read a strategy',
   list_backtests: 'listed back tests',
   get_backtest: 'read a back test',
-  screen_stocks: 'ran the screener',
   get_paper_accounts: 'read paper accounts',
-  get_positions: 'read positions',
-  list_orders: 'listed orders',
-  list_fills: 'listed fills',
   get_strategy_performance: 'read live results',
   get_reconciliation: 'read a reconciliation',
   get_screen_context: 'read your screen',
@@ -119,7 +110,6 @@ export function AskAiPanel({
 }) {
   const [open, setOpen] = useState(embedded);
   const [screen, setScreen] = useState<ScreenContent | null>(null);
-  const [includeText, setIncludeText] = useState(true);
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
@@ -177,12 +167,8 @@ export function AskAiPanel({
 
   const shared = (): ScreenContent => {
     const now = captureScreen();
-    // Keeps the person's trimmed text when the page has not changed.
-    const text =
-      screen && screen.path === now.path && screen.text !== undefined ? screen.text : now.text;
-    const s = { ...now, text };
-    setScreen(s);
-    return { ...s, text: includeText && !embedded ? s.text : undefined };
+    setScreen(now);
+    return now;
   };
 
   async function send() {
@@ -245,7 +231,7 @@ export function AskAiPanel({
       }
       const url = askLink(
         { id: agent.name, label: agent.name, askUrl: agent.askUrl, connected: agent.connected },
-        buildPrompt({ question, content, code, inlineTextMax: LINK_TEXT_MAX }),
+        buildPrompt({ question, content, code }),
       );
       if (win) {
         win.opener = null;
@@ -262,7 +248,6 @@ export function AskAiPanel({
   }
 
   if (!open) return null;
-  const textLength = screen?.text?.length ?? 0;
   const label = agent.kind === 'chat' ? agent.label : agent.kind === 'link' ? agent.name : 'AI';
 
   const Box = embedded ? 'section' : 'aside';
@@ -332,13 +317,15 @@ export function AskAiPanel({
               <p className="text-sm text-ink-muted">
                 {embedded ? (
                   <>
-                    Ask {agent.label} about your strategies, back tests, theories or the screener.
-                    It can look things up in your account.
+                    Ask {agent.label} about your strategies, back tests and theories. It can look
+                    things up in your account, but not prices, positions, orders or fills: those
+                    come from Alpaca and are not shared with AI tools.
                   </>
                 ) : (
                   <>
-                    Ask {agent.label} about this screen: a strategy, a back test, a theory or the
-                    screener. It sees the page and can look things up in your account.
+                    Ask {agent.label} about this screen: a strategy, a back test or a theory. It
+                    sees which page you are on, not its text, and can look things up in your
+                    account, but not prices, positions, orders or fills.
                   </>
                 )}
               </p>
@@ -346,16 +333,16 @@ export function AskAiPanel({
             {agent.kind === 'link' && (
               <p className="text-sm text-ink-muted">
                 Ask {agent.name} opens {agent.name} in a new tab with your question
-                {embedded ? '' : ' and this screen'} filled in, and the answer appears there.
+                {embedded ? '' : ' and this page'} filled in, and the answer appears there.
                 {agent.connected ? (
-                  <> {agent.name} reads the whole screen through your Trading Magician connector.</>
+                  <> {agent.name} looks things up through your Trading Magician connector.</>
                 ) : (
                   <>
                     {' '}
                     <Link href="/admin/ai-agents" className="underline">
                       Connect {agent.name}
                     </Link>{' '}
-                    so it can read the whole screen.
+                    so it can look things up in your account.
                   </>
                 )}
               </p>
@@ -411,14 +398,6 @@ export function AskAiPanel({
                     </span>
                   ))}
                 </div>
-                <label className="flex items-center gap-2 text-xs text-ink-muted">
-                  <input
-                    type="checkbox"
-                    checked={includeText}
-                    onChange={(e) => setIncludeText(e.target.checked)}
-                  />
-                  Include the text on this page ({textLength.toLocaleString()} characters)
-                </label>
               </>
             )}
             <textarea
