@@ -457,6 +457,28 @@ export interface HeldSendDto {
   createdAt: string;
 }
 
+/** N965 (ADR 0247): one run of the SIM test checklist on a TradeStation SIM platform. */
+export interface SimChecklistItemDto {
+  item: string;
+  question: string;
+  outcome: 'pass' | 'fail' | 'answered' | 'skipped';
+  detail: string;
+}
+
+export interface SimChecklistRunDto {
+  id: string;
+  state: 'waiting' | 'running' | 'done' | 'failed';
+  results: SimChecklistItemDto[];
+  message: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface SimChecklistListDto {
+  runs: SimChecklistRunDto[];
+}
+
 export interface HeldSendListDto {
   held: HeldSendDto[];
 }

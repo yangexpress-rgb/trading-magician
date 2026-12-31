@@ -36,6 +36,7 @@ import { ASSET_CLASS_LABELS, HEALTH_LABELS, providerName } from '@/lib/integrati
 import { subscribeLive } from '@/lib/live-events';
 import { CredentialFields } from './credential-fields';
 import { HeldSends } from './held-sends';
+import { SimChecklist } from './sim-checklist';
 import { LiveHold } from './live-hold';
 
 /** Platforms that can be added: real brokers signed in with a paper key. */
@@ -351,6 +352,9 @@ export function PlatformsView({
                     )}
                   </div>
                 </div>
+                {p.provider === 'tradestation' &&
+                  p.environment === 'paper' &&
+                  p.signIn?.status === 'signed_in' && <SimChecklist platformId={p.id} />}
                 {p.accounts.length === 0 ? (
                   <p className="mt-3 text-sm text-ink-muted">
                     {p.checking ? 'Looking for accounts…' : 'No accounts found yet.'}

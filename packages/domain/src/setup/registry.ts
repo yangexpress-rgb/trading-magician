@@ -573,6 +573,14 @@ export const SETUP_JOBS: readonly SetupJob[] = [
     { kind: 'worker', start: 'startBrokerCheckLoop' },
   ),
   railway(
+    'railway.sim-checklist',
+    'checks',
+    'SIM test checklist',
+    'Runs the TradeStation SIM checklist when its owner asks, in the regular session (N965).',
+    { kind: 'always', seconds: 60 },
+    { kind: 'worker', start: 'startSimChecklistLoop' },
+  ),
+  railway(
     'railway.storage',
     'checks',
     'Storage check',

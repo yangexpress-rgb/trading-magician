@@ -191,6 +191,7 @@ describe('account purge (design v1.1 D1)', () => {
       'audit_event',
       'order_intent',
       'broker_send', // what was sent to TradeStation, like the orders (N959)
+      'sim_checklist_run', // SIM test answers: masked numbers, nothing personal (N965)
       'broker_order',
       'order_event',
       'fill',

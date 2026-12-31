@@ -1499,6 +1499,13 @@
       "when": 1798681836339,
       "tag": "0214_live_deploy_hold",
       "breakpoints": true
+    },
+    {
+      "idx": 214,
+      "version": "7",
+      "when": 1798686360700,
+      "tag": "0215_sim_checklist",
+      "breakpoints": true
     }
   ]
 }
