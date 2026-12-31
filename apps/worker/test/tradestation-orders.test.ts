@@ -2,12 +2,23 @@ import {
   createCredential,
   createPlatform,
   generateCredentialKeyPair,
+  deployHoldState,
+  heldSends,
   listPlatforms,
+  liveSwitchOnSince,
+  openDeployHold,
   loadAccountRouting,
   provisionWorkspace,
+  recordLiveSwitch,
+  reconcileAccount,
+  releaseDeployHold,
+  releaseHeldSend,
   receiveSignInCode,
   registerInstrument,
   schema,
+  sendCounts,
+  spendableCash,
+  spendsCashOnly,
   startSignIn,
   withTenant,
   type Transaction,
@@ -15,6 +26,7 @@ import {
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import { BrokerRejectedError, BrokerUnavailableError, type BrokerAdapter } from '@tm/domain';
 import type { FetchLike } from '@tm/tradestation';
+import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { accountResolver } from '../src/account-router';
 import { runBrokerChecks } from '../src/broker-checks';
@@ -356,6 +368,111 @@ describe('TradeStation orders', () => {
     expect(positions).toEqual([
       expect.objectContaining({ symbol: 'ZTSO', quantity: '5', averageCost: '100' }),
     ]);
+  });
+});
+
+describe('TradeStation safeguards (N960)', () => {
+  const later = () => new Date(Date.now() + 5 * 60_000);
+
+  it('treats shares the app did not buy as held outside the app, not a mismatch', async () => {
+    // The fake holds 5 ZTSO that no run bought; the only gap reconciliation finds is the lost send.
+    const result = await as(async (tx) =>
+      reconcileAccount(tx, await adapter(), { userId, accountId, now: later() }),
+    );
+    expect(result.mismatches).toEqual([
+      { kind: 'held_send', clientOrderId: 'c-3', symbol: 'ZTSO' },
+    ]);
+    expect(result.incidentId).toBeDefined();
+  });
+
+  it('lists a held send for the owner, and lets the owner settle it', async () => {
+    const held = await as((tx) => heldSends(tx, later()));
+    expect(held.map((h) => h.clientOrderId)).toEqual(['c-3']);
+    // An order number already linked to another send is refused.
+    await expect(
+      as((tx) =>
+        releaseHeldSend(tx, {
+          userId,
+          sendId: held[0]!.id,
+          outcome: 'placed',
+          brokerOrderId: '900',
+          now: new Date(),
+        }),
+      ),
+    ).rejects.toThrow(/already linked/);
+    await as((tx) =>
+      releaseHeldSend(tx, { userId, sendId: held[0]!.id, outcome: 'not_placed', now: new Date() }),
+    );
+    expect((await sendOf('c-3'))[0]?.state).toBe('not_sent');
+    await expect(
+      as((tx) =>
+        releaseHeldSend(tx, {
+          userId,
+          sendId: held[0]!.id,
+          outcome: 'not_placed',
+          now: new Date(),
+        }),
+      ),
+    ).rejects.toThrow(/already settled/);
+    const result = await as(async (tx) =>
+      reconcileAccount(tx, await adapter(), { userId, accountId, now: later() }),
+    );
+    expect(result.mismatches).toEqual([]);
+  });
+
+  it('counts the orders that left, for the runaway breaker', async () => {
+    // c-1, c-2, c-3 and c-4 left (c-4 was refused); c-3 is now not_sent and does not count.
+    expect(await as((tx) => sendCounts(tx, accountId, new Date()))).toEqual({
+      tenMinutes: 3,
+      day: 3,
+    });
+  });
+
+  it('holds live orders after new code until a SIM order went through and the owner releases', async () => {
+    // Code started before this file's SIM orders: the simulator check has passed.
+    await openDeployHold(t.app.db, 'commit-old', new Date(Date.now() - 3_600_000));
+    let hold = await as((tx) => deployHoldState(tx, 'commit-old'));
+    expect(hold).toMatchObject({ simChecked: true, needsOwner: true, released: false, held: true });
+    expect(hold?.reason).toMatch(/release them in Settings/);
+    await as((tx) => releaseDeployHold(tx, { userId, commit: 'commit-old', now: new Date() }));
+    hold = await as((tx) => deployHoldState(tx, 'commit-old'));
+    expect(hold?.held).toBe(false);
+    // Code that started after them waits for a simulator order on it.
+    await openDeployHold(t.app.db, 'commit-new', new Date(Date.now() + 1_000));
+    hold = await as((tx) => deployHoldState(tx, 'commit-new'));
+    expect(hold).toMatchObject({ simChecked: false, held: true });
+    expect(hold?.reason).toMatch(/simulator order/);
+    expect(await as((tx) => deployHoldState(tx, 'no-such-commit'))).toBeUndefined();
+  });
+
+  it('keeps the time the live switch went from off to on', async () => {
+    const t1 = new Date('2027-01-19T13:00:00Z');
+    const t2 = new Date('2027-01-19T14:00:00Z');
+    await recordLiveSwitch(t.app.db, false, t1);
+    expect(await as(liveSwitchOnSince)).toBeUndefined();
+    await recordLiveSwitch(t.app.db, true, t1);
+    // A restart with the switch still on keeps the first time.
+    await recordLiveSwitch(t.app.db, true, t2);
+    expect((await as(liveSwitchOnSince))?.toISOString()).toBe(t1.toISOString());
+    await recordLiveSwitch(t.app.db, false, t2);
+    expect(await as(liveSwitchOnSince)).toBeUndefined();
+  });
+
+  it('spends cash only on TradeStation: cash less uncleared deposits and working buys', async () => {
+    expect(await as((tx) => spendsCashOnly(tx, accountId))).toBe(true);
+    const spendable = spendableCash({
+      cash: new Decimal('10000'),
+      uncleared: new Decimal('2500'),
+      workingBuys: new Decimal('7000'),
+    });
+    expect(spendable.toFixed(2)).toBe('500.00');
+    expect(
+      spendableCash({
+        cash: new Decimal('100'),
+        uncleared: new Decimal('0'),
+        workingBuys: new Decimal('300'),
+      }).isNegative(),
+    ).toBe(true);
   });
 });
 

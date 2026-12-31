@@ -34,6 +34,7 @@ import {
 import { generateCredentialKeyPair } from '../src/sealed';
 import { createStrategy, startStrategy, StrategyError, updateStrategy } from '../src/strategies';
 import { withTenant } from '../src/tenant';
+import { dryRunTwinReport } from '../src/twin';
 import { createTestDatabase, type TestDatabase } from './harness';
 
 /**
@@ -523,6 +524,12 @@ describe('a TradeStation live account (N958, ADR 0241)', () => {
       .from(strategyRuntimes)
       .where(eq(strategyRuntimes.strategyId, s.id));
     expect(run).toMatchObject({ mode: 'live', dryRun: true });
+    // N963: its report against a paper twin; no twin runs yet, so it is not ready.
+    const report = await as(admin, (tx) =>
+      dryRunTwinReport(tx, run!.id, new Date(run!.startedAt.getTime() + 3 * 86_400_000)),
+    );
+    expect(report).toMatchObject({ twinRuntimeId: null, cleanDays: 0, ready: false });
+    expect(report!.days.length).toBeGreaterThan(0);
     // A dry run is live in the database only: a paper run cannot be marked one.
     await expect(
       t.ownerSql`update strategy_runtime set mode = 'paper' where id = ${run!.id}`,

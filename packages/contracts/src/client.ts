@@ -50,6 +50,9 @@ import type {
   CreatePlatformRequest,
   PlatformDto,
   PlatformListDto,
+  HeldSendListDto,
+  LiveHoldDto,
+  ReleaseSendRequest,
   SetPlatformActiveRequest,
   UpdateAccountRequest,
   UpdatePlatformRequest,
@@ -303,8 +306,9 @@ export function createApiClient(
         call<StoppedRunsDto>('GET', `/execution/stopped${query(q)}`),
       killSwitch: (body: KillSwitchRequest) =>
         call<ExecutionStatusDto>('POST', '/execution/kill-switch', body),
-      resume: (runtimeId: string) =>
-        call<ExecutionStatusDto>('POST', `/execution/runtimes/${enc(runtimeId)}/resume`),
+      /** N961: a live run's resume carries the owner's password. */
+      resume: (runtimeId: string, body?: { password?: string | undefined }) =>
+        call<ExecutionStatusDto>('POST', `/execution/runtimes/${enc(runtimeId)}/resume`, body),
       /** N671: what a Pause would cancel on the run. */
       pauseInfo: (runtimeId: string) =>
         call<{ workingOrders: number }>('GET', `/execution/runtimes/${enc(runtimeId)}/pause`),
@@ -400,6 +404,14 @@ export function createApiClient(
       signIn: (id: string) => call<{ url: string }>('POST', `/brokers/${enc(id)}/sign-in`),
       accounts: (id: string) => call<AccountDto[]>('GET', `/brokers/${enc(id)}/accounts`),
       remove: (id: string) => call<undefined>('DELETE', `/brokers/${enc(id)}`),
+      /** N960: TradeStation orders whose answer was lost, for the owner to settle. */
+      heldSends: () => call<HeldSendListDto>('GET', '/broker-sends'),
+      /** N962: the hold on live orders after new code, and its release. */
+      liveHold: () => call<LiveHoldDto>('GET', '/live-hold'),
+      releaseLiveHold: (body: { commit: string; password?: string | undefined }) =>
+        call<{ ok: true }>('POST', '/live-hold', body),
+      releaseSend: (id: string, body: ReleaseSendRequest) =>
+        call<{ ok: true }>('POST', `/broker-sends/${enc(id)}/release`, body),
     },
     accounts: {
       update: (id: string, body: UpdateAccountRequest) =>

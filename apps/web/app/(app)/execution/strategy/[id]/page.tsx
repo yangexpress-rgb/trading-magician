@@ -10,6 +10,7 @@ import {
   listWheelSales,
   loadTradeRecords,
   cycleHeads,
+  dryRunTwinReport,
   runRejectedToday,
   runDecisionStates,
   retainedRuns,
@@ -51,6 +52,7 @@ import { StrategyRunStatsCard } from '@/components/execution/strategy-run-stats'
 import { EntryChecksSection } from '@/components/execution/entry-checks';
 import { RejectedToday } from '@/components/execution/rejected-today';
 import { RetainedPositions } from '@/components/execution/retained-positions';
+import { DryRunTwin } from '@/components/execution/dry-run-twin';
 import { RunStrip } from '@/components/execution/run-strip';
 import { StrategyStatusBadge } from '@/components/strategy-status-badge';
 import { PositionsSection, type PositionsRun } from '@/components/strategy/positions-section';
@@ -131,8 +133,13 @@ export default async function StrategyExecutionPage({
         : ((await listBacktests(tx, strategy.id, 50)).find(
             (r) => r.status === 'completed' && r.metrics && r.versionNo === runningVersion,
           ) ?? null);
+    // N963: each live dry run's comparison with its paper twin.
+    const twins = (
+      await Promise.all(strategy.runs.map((r) => dryRunTwinReport(tx, r.runtimeId, new Date())))
+    ).filter((r) => r !== undefined);
     return {
       strategy,
+      twins,
       backtest:
         latestBacktest?.metrics && runningVersion !== null
           ? {
@@ -213,7 +220,7 @@ export default async function StrategyExecutionPage({
     if (e instanceof StrategyError && e.code === 'not_found') notFound();
     throw e;
   });
-  const { strategy, trades } = loaded;
+  const { strategy, trades, twins } = loaded;
   const stats = strategyRunStats(trades);
   const machine = strategy.form === 'state_machine' ? strategy.machine : null;
   const title = strategy.labNumber ? `${strategy.labNumber} ${strategy.name}` : strategy.name;
@@ -274,6 +281,9 @@ export default async function StrategyExecutionPage({
           autoResumes: !!r.autoResume && r.autoResume.kind !== 'gave_up',
         }))}
       />
+      {twins.map((r) => (
+        <DryRunTwin key={r.runtimeId} report={r} />
+      ))}
       {!machine && (
         <RejectedToday
           runs={strategy.runs.map((r) => ({

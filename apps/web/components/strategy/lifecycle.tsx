@@ -45,6 +45,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useDisplayPrefs } from '@/components/display-prefs';
+import { withLivePassword } from '@/components/live-password';
 import { apiClient } from '@/lib/api-client';
 import { pauseNextLine } from '@/lib/pause-resume';
 import { startPositions, type StartPositions } from '@/lib/start-positions';
@@ -985,7 +986,9 @@ function PausedPanel({ strategyId, run }: { strategyId: string; run: StrategyRun
             onClick={() => {
               setBusy(true);
               setError(null);
-              apiClient.execution.resume(run.runtimeId).then(
+              withLivePassword((password) =>
+                apiClient.execution.resume(run.runtimeId, { password }),
+              ).then(
                 () => router.refresh(),
                 (e: unknown) => {
                   setError(errorMessage(e, 'Could not resume it. Try again from Orders.'));
@@ -1427,17 +1430,20 @@ export function ExecutionSection({
           error={error}
           onConfirm={(acknowledgements, account, startingCapital, limits) =>
             act('start', () =>
-              apiClient.strategies.start(strategyId, {
-                rowVersion,
-                mode: account.mode,
-                confirmed: true,
-                acknowledgements,
-                accountId: account.id,
-                startingCapital,
-                runUntil: limits.runUntil,
-                stopAfterFirstCycle: limits.stopAfterFirstCycle,
-                ...(account.mode === 'live' ? { liveConfirmed: true as const } : {}),
-              }),
+              withLivePassword((password) =>
+                apiClient.strategies.start(strategyId, {
+                  password,
+                  rowVersion,
+                  mode: account.mode,
+                  confirmed: true,
+                  acknowledgements,
+                  accountId: account.id,
+                  startingCapital,
+                  runUntil: limits.runUntil,
+                  stopAfterFirstCycle: limits.stopAfterFirstCycle,
+                  ...(account.mode === 'live' ? { liveConfirmed: true as const } : {}),
+                }),
+              ),
             )
           }
         />

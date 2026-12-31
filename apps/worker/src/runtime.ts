@@ -83,6 +83,18 @@ import {
   openIncidentOf,
   entryHoldRefusal,
   stopRunAtLimit,
+  buyCost,
+  deployHoldState,
+  liveSwitchOnSince,
+  pauseRuntime,
+  intentForLiveCheck,
+  labHostSilentMin,
+  runtimeSendsLive,
+  sendCounts,
+  setAccountKillSwitch,
+  spendableCash,
+  spendsCashOnly,
+  workingBuyValue,
 } from '@tm/db';
 import { RuntimeBarCache, RuntimeSideData, RuntimeUniverses } from './runtime-cache';
 import {
@@ -211,6 +223,13 @@ import {
 } from '@tm/domain';
 import { randomUUID } from 'node:crypto';
 import Decimal from 'decimal.js';
+import {
+  livePriceCheck,
+  readsStudio,
+  runawayReason,
+  studioStaleReason,
+  type PriceCheck,
+} from './live-guards';
 import type { Logger } from 'pino';
 import { demoProvider, type ProviderRegistry } from './providers';
 import { decisionCloseOf } from './decision-close';
@@ -800,6 +819,12 @@ function markUnavailable(health: PassHealth, e: unknown) {
   else health.brokerDown = true;
 }
 
+/**
+ * N961 (ADR 0244): accounts this process has matched against the broker since it
+ * started. A live order waits until its account is in here (start-up matching).
+ */
+const MATCHED_SINCE_START = new Set<string>();
+
 /** Reconciles each account that is due, or at once when the stream showed unknown orders. */
 async function reconcile(
   tx: Transaction,
@@ -814,7 +839,11 @@ async function reconcile(
   for (const accountId of work.accounts) {
     const last = await getReconciledAt(tx, accountId);
     const strangers = [...new Set(unknown.get(accountId) ?? [])];
-    const due = !last || now.getTime() - last.getTime() >= SAFETY.reconcileEveryMs;
+    // N961: this process matches each account against the broker once before its first live send.
+    const due =
+      !last ||
+      !MATCHED_SINCE_START.has(accountId) ||
+      now.getTime() - last.getTime() >= SAFETY.reconcileEveryMs;
     if (!due && strangers.length === 0) continue;
     try {
       // Options lifecycle first (§5.8, ADR 0123): what it explains is no mismatch.
@@ -825,6 +854,7 @@ async function reconcile(
         now,
         unknownClientOrderIds: strangers,
       });
+      MATCHED_SINCE_START.add(accountId);
       healed += r.healed + (r.incidentId ? 1 : 0);
     } catch (e) {
       if (!(e instanceof BrokerUnavailableError)) throw e;
@@ -3662,6 +3692,94 @@ export function crossAccountRefusal(runAccountId: string, orderAccountId: string
  * again, for up to WASH_WAIT_MS. Anything else, or a wait that ran out, fails
  * them; an Entry that ends this way notes its cycle and opens an incident.
  */
+/**
+ * The refusal text when a buy would spend more than the account's cash, or
+ * `unknown` when the cash cannot be read just now. Only accounts that spend
+ * cash only (TradeStation) are checked.
+ */
+async function cashShortfall(
+  tx: Transaction,
+  ctx: Pick<PassContext, 'broker'>,
+  intentId: string,
+  accountId: string,
+): Promise<string | 'unknown' | undefined> {
+  if (!(await spendsCashOnly(tx, accountId))) return undefined;
+  let balance;
+  try {
+    balance = ctx.broker.account ? await ctx.broker.account(accountId) : undefined;
+  } catch (e) {
+    if (e instanceof BrokerUnavailableError) return 'unknown';
+    throw e;
+  }
+  if (!balance) return 'unknown';
+  const [cost, working] = await Promise.all([
+    buyCost(tx, intentId),
+    workingBuyValue(tx, accountId, intentId),
+  ]);
+  const spendable = spendableCash({
+    cash: new Decimal(balance.cash),
+    uncleared: new Decimal(balance.unclearedDeposits ?? 0),
+    workingBuys: working,
+  });
+  if (cost === undefined || cost.lte(spendable)) return undefined;
+  const dollars = (d: Decimal) => `$${Decimal.max(d, 0).toFixed(2)}`;
+  return `Not enough cash: this buy needs ${dollars(cost)} and ${dollars(spendable)} can be spent (cash less uncleared deposits and the app's working buys; buying power is never used)`;
+}
+
+/** N962: why a live run waits after the live switch came on. */
+export const LIVE_SWITCH_HOLD =
+  'The live switch was turned on: resume this run with your password to let it send';
+
+/**
+ * N961 (ADR 0244): the runaway breaker (too many live orders on the account
+ * engages its kill switch) and the price check (the order's price against the
+ * market's price now) for a live order about to leave.
+ */
+async function liveGuard(
+  tx: Transaction,
+  ctx: Pick<PassContext, 'work' | 'now'> & Partial<Pick<PassContext, 'quotes'>>,
+  intentId: string,
+  request: Parameters<BrokerAdapter['submitOrder']>[0],
+): Promise<PriceCheck> {
+  // N962 (v5 decision 10): a run started or resumed before the live switch came on waits
+  // for the owner's resume with his password; it pauses here, saying so.
+  const switchedOn = await liveSwitchOnSince(tx);
+  if (switchedOn && ctx.work.activeSince < switchedOn) {
+    await pauseRuntime(tx, ctx.work.id, LIVE_SWITCH_HOLD);
+    return { kind: 'wait', reason: LIVE_SWITCH_HOLD };
+  }
+  if (!MATCHED_SINCE_START.has(request.accountId))
+    return { kind: 'wait', reason: 'start-up matching with the broker not done yet' };
+  // N962: after new code, live orders wait for the simulator check and the owner's release.
+  const commit = process.env.RAILWAY_GIT_COMMIT_SHA;
+  if (commit) {
+    const hold = await deployHoldState(tx, commit);
+    if (hold?.held) return { kind: 'wait', reason: hold.reason ?? 'held after new code' };
+  }
+  const runaway = runawayReason(await sendCounts(tx, request.accountId, ctx.now));
+  if (runaway) {
+    await setAccountKillSwitch(tx, ctx.work.userId, request.accountId, true, runaway);
+    return { kind: 'refuse', reason: runaway };
+  }
+  if (!ctx.quotes) return { kind: 'wait', reason: 'no market price feed in this pass' };
+  const ref = { instrumentId: request.instrumentId, symbol: request.symbol };
+  const quote = ctx.quotes.freshQuote
+    ? await ctx.quotes.freshQuote(ref)
+    : await ctx.quotes.latestQuote(ref);
+  const intent = await intentForLiveCheck(tx, intentId);
+  // Only this strategy waits: its entries stop while the Studio it reads is silent.
+  if (intent.phase === 'entry' && readsStudio(ctx.work.definition)) {
+    const stale = studioStaleReason(await labHostSilentMin(tx, ctx.now));
+    if (stale) return { kind: 'refuse', reason: stale };
+  }
+  const price = request.limitPrice ?? intent.referencePrice;
+  return livePriceCheck({
+    orderPrice: price ? new Decimal(price) : undefined,
+    quote,
+    now: ctx.now,
+  });
+}
+
 async function refusedAtSend(
   tx: Transaction,
   ctx: Pick<PassContext, 'work' | 'logger' | 'now'> & { health?: PassHealth | undefined },
@@ -3696,7 +3814,8 @@ async function refusedAtSend(
 
 async function submit(
   tx: Transaction,
-  ctx: Pick<PassContext, 'broker' | 'work' | 'logger' | 'health' | 'now'>,
+  ctx: Pick<PassContext, 'broker' | 'work' | 'logger' | 'health' | 'now'> &
+    Partial<Pick<PassContext, 'quotes'>>,
   intentId: string,
   request: Parameters<BrokerAdapter['submitOrder']>[0],
 ): Promise<boolean> {
@@ -3722,6 +3841,31 @@ async function submit(
   if (held) {
     await markOrderFailed(tx, intentId, held, { by: 'app' });
     return false;
+  }
+  // N960 (ADR 0243): a buy on a TradeStation account spends cash only, never buying power.
+  // A dry run's buys go to the simulator and spend nothing real.
+  if (request.direction === 'buy' && !request.short && !ctx.work.dryRun) {
+    const short = await cashShortfall(tx, ctx, intentId, request.accountId);
+    if (short === 'unknown') {
+      ctx.logger.warn({ intentId }, 'cash not known yet; will retry');
+      return false;
+    }
+    if (short) {
+      await refusedAtSend(tx, ctx, [intentId], short);
+      return false;
+    }
+  }
+  // N961 (ADR 0244): a real-money order passes the runaway breaker and the price check last.
+  if (!ctx.work.dryRun && (await runtimeSendsLive(tx, ctx.work.id))) {
+    const guard = await liveGuard(tx, ctx, intentId, request);
+    if (guard.kind === 'wait') {
+      ctx.logger.warn({ intentId, reason: guard.reason }, 'live order waits');
+      return false;
+    }
+    if (guard.kind === 'refuse') {
+      await refusedAtSend(tx, ctx, [intentId], guard.reason);
+      return false;
+    }
   }
   try {
     const { brokerOrderId } = await ctx.broker.submitOrder(request);
