@@ -430,6 +430,11 @@ export interface LabEventRunOptions {
   noWhy?: boolean;
   /** Each event, with the move over its window on what is watched (NaN while unknown). */
   onEvent?: (symbol: string, key: string, move: number, instrumentId: string) => void;
+  /**
+   * The event bars to use in place of the marks, by instrument id and bar key: the known-answer
+   * check scores the events it planted after, as marked before the planting moved any close.
+   */
+  fixedEvents?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /** Runs an event run and returns its result (step 1: the count and the list). */
@@ -460,10 +465,13 @@ export async function runLabEvent(
   for await (const input of labEventInputs(sql, source, from, to, report, period)) {
     loaded ??= now();
     const m = markLabEvents(input);
-    // For each stock, only days it was a member count (the engine's rows are member days).
-    const marks = m.marks.filter((t) => member(dayOf(t), input.periods));
-    marked.push({ symbol: input.symbol, ...m, marks });
     const series = numbersOf(input.bars.get(input.target) ?? [], period);
+    const fixed = options.fixedEvents?.get(input.target);
+    // For each stock, only days it was a member count (the engine's rows are member days).
+    const marks = (
+      fixed ? series.ends.filter((_, i) => fixed.has(series.keys[i] as string)) : m.marks
+    ).filter((t) => member(dayOf(t), input.periods));
+    marked.push({ symbol: input.symbol, ...m, marks });
     const at = new Map(series.ends.map((e, i) => [e, i]));
     kept.push({
       id: input.target,
