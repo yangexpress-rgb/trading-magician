@@ -272,6 +272,24 @@ export async function instrumentForSymbol(
 }
 
 /**
+ * Registered real stocks, ETFs and indices by symbol, the first listing of each (N968): what the
+ * event builder of Pattern Lab's run form offers.
+ */
+export async function instrumentsForSymbols(
+  tx: Transaction,
+  symbols: readonly string[],
+): Promise<InstrumentOptionRow[]> {
+  if (symbols.length === 0) return [];
+  const rows = await tx
+    .select(optionColumns)
+    .from(instruments)
+    .where(and(inArray(instruments.symbol, [...symbols]), realListing))
+    .orderBy(asc(instruments.symbol), asc(instruments.createdAt));
+  const seen = new Set<string>();
+  return rows.filter((r) => !seen.has(r.symbol) && seen.add(r.symbol));
+}
+
+/**
  * An instrument a member may chart by id (ADR 0029, N659): any registered
  * real stock, ETF or index, or one of the tenant's own (demo ones in tests).
  */

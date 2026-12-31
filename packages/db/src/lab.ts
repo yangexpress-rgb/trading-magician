@@ -9,6 +9,7 @@ import {
   type LabCandidate,
   labResultLine,
   LabRunStatePush,
+  type LabEventRunResult,
   type LabRunResult,
   LabMlSummary,
   LabStatusPush,
@@ -675,7 +676,9 @@ export async function applyLabRunResult(
 export async function labRunResult(
   research: Db,
   runId: string,
-): Promise<{ madeAt: string; receivedAt: string; result: LabRunResult } | undefined> {
+): Promise<
+  { madeAt: string; receivedAt: string; result: LabRunResult | LabEventRunResult } | undefined
+> {
   const rows = await research.execute<{
     made_at: Date | string;
     received_at: Date | string;

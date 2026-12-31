@@ -20,3 +20,4 @@ export * from './outcome';
 export * from './provenance';
 export * from './superseded';
 export * from './work-package';
+export * from './lab-events';

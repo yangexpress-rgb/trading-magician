@@ -46,7 +46,7 @@ export function InstrumentSelect({
   /** A leg's picker: indicator-only instruments are left out. */
   tradableOnly?: boolean;
 }) {
-  const { instruments: all, slotMode, addInstrument, editable } = useEditor();
+  const { instruments: all, slotMode, addInstrument, editable, contextName } = useEditor();
   const [typing, setTyping] = useState(false);
   const canType = !!addInstrument && editable;
   const instruments = tradableOnly ? all.filter((i) => !isIndicatorOnlyClass(i.assetClass)) : all;
@@ -69,7 +69,9 @@ export function InstrumentSelect({
         }}
       >
         {!known && <option value={value}>Choose an instrument</option>}
-        {offerContext && <option value={CONTEXT_INSTRUMENT_ID}>{contextLabel(slotMode)}</option>}
+        {offerContext && (
+          <option value={CONTEXT_INSTRUMENT_ID}>{contextName ?? contextLabel(slotMode)}</option>
+        )}
         {instruments.map((i) => (
           <option key={i.id} value={i.id}>
             {format(i)}

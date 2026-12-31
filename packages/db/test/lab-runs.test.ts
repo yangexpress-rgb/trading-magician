@@ -296,7 +296,9 @@ describe('Pattern Lab runs (N744)', () => {
     expect(done.message).toBe('1 of 1 combinations hold up (1,200 tries).');
     expect(done.finishedAt).toBe('2026-12-17T06:10:00.000Z');
     const stored = await labRunResult(t.research!.app.db, runId);
-    expect(stored?.result.candidates[0]?.verdict.code).toBe('holds_up');
+    expect((stored?.result as LabRunResult | undefined)?.candidates[0]?.verdict.code).toBe(
+      'holds_up',
+    );
 
     // A second result for a finished run is ignored; the first stays as sent.
     const again = await push(host, '2026-12-17T06:20:00.000Z');
@@ -309,7 +311,7 @@ describe('Pattern Lab runs (N744)', () => {
   it('opens the lockbox once per candidate, for admins only, and keeps the host’s answer once (N748)', async () => {
     const run = (await asUser(admin, (tx) => listLabRuns(tx))).find((r) => r.status === 'done')!;
     const stored = (await labRunResult(t.research!.app.db, run.id))!;
-    const candidate = stored.result.candidates[0]!;
+    const candidate = (stored.result as LabRunResult).candidates[0]!;
     await expect(
       asUser(member, (tx) => openLabLockbox(tx, { runId: run.id, candidate })),
     ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/only an admin/) } });
@@ -521,5 +523,110 @@ describe('New types of run wait for a host that knows them (N898, N899)', () => 
       })
     ).find((r) => r.id === runId);
     expect(spec?.objective.source).toEqual(objective.source);
+  });
+
+  it('hands an event run only to a host that knows events, and keeps its count (N968)', async () => {
+    const QQQ = '00000000-0000-4000-8000-00000000e001';
+    const objective = {
+      ...LAB_DEFAULT_OBJECTIVE,
+      win: { kind: 'spike' as const, movePct: 3, bars: 10 },
+      source: {
+        kind: 'event' as const,
+        event: {
+          kind: 'group' as const,
+          id: 'g',
+          op: 'and' as const,
+          negate: false,
+          children: [
+            {
+              kind: 'comparison' as const,
+              id: 'c',
+              left: {
+                kind: 'indicator' as const,
+                id: 'e',
+                name: 'STREAK',
+                params: { direction: 'down', minPct: 0 },
+                field: 'close' as const,
+                offset: 0,
+                instrumentId: QQQ,
+                interval: '1d' as const,
+                adjustment: 'split_and_dividend' as const,
+                session: 'regular' as const,
+              },
+              operator: 'gte' as const,
+              right: { kind: 'constant' as const, id: 'k', value: '3' },
+            },
+          ],
+        },
+        symbols: { [QQQ]: 'QQQ' },
+        on: { kind: 'named' as const, symbol: 'QQQ' },
+        watch: { kind: 'same' as const },
+        count: 'first' as const,
+        cooldown: 10,
+      },
+    };
+    const { runId } = await asUser(admin, (tx) =>
+      requestLabRun(tx, {
+        objective,
+        lockbox: { from: '2025-01-02', to: '2026-12-16' },
+        seed: 7,
+        trialCap: 50_000,
+        maxConditions: 3,
+      }),
+    );
+    const knows = (sources: string[]) => ({
+      periods: ['day'],
+      sources,
+      wins: ['triple_barrier', 'forward_return', 'spike'],
+    });
+    const ids = async (sources: string[]) =>
+      (await labRunsForHost(t.worker.db, host, { benchmarks: true, knows: knows(sources) })).runs;
+    // Today's companion doesn't know events: it never gets the run.
+    expect((await ids(['search', 'precursor', 'named'])).map((r) => r.id)).not.toContain(runId);
+    const spec = (await ids(['search', 'precursor', 'named', 'event'])).find((r) => r.id === runId);
+    expect(spec?.objective.source).toEqual(objective.source);
+
+    const result = {
+      kind: 'event' as const,
+      runId,
+      engine: 'lab-event 1',
+      seconds: { load: 0.4, total: 0.9 },
+      count: {
+        events: 41,
+        apart: 41,
+        years: 9,
+        firstDay: '2016-01-12',
+        lastDay: '2024-12-18',
+        instruments: 1,
+        bars: 2264,
+        trueBars: 120,
+        unknownBars: 0,
+        minimum: { events: 30, years: 3 },
+        enough: true,
+      },
+      list: [{ symbol: 'QQQ', day: '2016-01-12', entryDay: '2016-01-13' }],
+      verdict: {
+        code: 'counted' as const,
+        text: 'Counted: 41 separate events in 9 years. What happened after them is worked out from the next step of the build.',
+      },
+      notes: [],
+    };
+    seq += 1;
+    await asUser(admin, (tx) =>
+      queueCompanionPush(
+        tx,
+        { connectionId: host, userId: admin },
+        {
+          kind: 'lab_run_result',
+          clientKey: `lab_run_result:${seq}`,
+          payload: { runId, madeAt: '2026-12-31T12:00:00.000Z', result },
+        },
+      ),
+    );
+    await apply();
+    const done = (await asUser(member, (tx) => listLabRuns(tx))).find((r) => r.id === runId)!;
+    expect(done.status).toBe('done');
+    expect(done.message).toBe(result.verdict.text);
+    expect((await labRunResult(t.research!.app.db, runId))?.result).toEqual(result);
   });
 });

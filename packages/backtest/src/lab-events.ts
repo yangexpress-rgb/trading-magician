@@ -1,0 +1,185 @@
+import {
+  createDefinition,
+  evaluateCondition,
+  holdingCondition,
+  labEventWithIds,
+  parseDefinition,
+  sequentialIds,
+  initialTriggerState,
+  nyDate,
+  stepTrigger,
+  withContext,
+  type Bar,
+  type ConditionGroup,
+  type Trigger,
+} from '@tm/domain';
+import { realSeries } from './carried-bars';
+import { seriesKey, watchOnlyInstruments, type InstrumentRef } from './data';
+import { simulate } from './engine';
+import { DEFAULT_BACKTEST_INPUTS } from './inputs';
+import { MarketView } from './market';
+
+/**
+ * Event marks for Pattern Lab's "After an event I choose" runs (design v3 step 1, N968).
+ *
+ * The event is worked out by the app's own condition code exactly as a back test reads an
+ * Entry condition: the same market view over the same bars (carried bars left out, indices only
+ * watched), the same clock (every bar end of the instruments the event reads, inside the
+ * period), and the same trigger code. "The first bar it becomes true" is the trigger "as soon
+ * as it becomes true"; "every bar it is true" is "while it is true"; a named instrument's wait
+ * until the window has passed is the trigger's cooldown. The gate (v3 §9) is that these marks
+ * equal a back test's entries on the same bars: `lab-events.test.ts`, and the companion's
+ * `lab-event parity` on the ML host's own bars.
+ */
+
+export interface LabEventMarkInput {
+  /** The event, with the builder's ids already pointed at the bars' ids. */
+  event: ConditionGroup;
+  /** The instrument "this stock" means, and whose events these are. */
+  target: string;
+  /** Daily bars by instrument id, oldest first. */
+  bars: ReadonlyMap<string, Bar[]>;
+  /** Every instrument of `bars`: indices (the VIX) are only watched, as in back tests. */
+  instruments: ReadonlyMap<string, InstrumentRef>;
+  /** The first and last day the event is looked for (New York dates, both included). */
+  from: string;
+  to: string;
+  count: 'first' | 'every';
+  /** Bars after an event in which no new one is counted. */
+  cooldown: number;
+}
+
+export interface LabEventMarks {
+  /** Bar ends (epoch ms) of the bars the event was counted on. */
+  marks: number[];
+  /** Bars the event was worked out on, true on, and unknown on (too little history, a gap). */
+  steps: number;
+  trueSteps: number;
+  unknownSteps: number;
+  /** Every step's end, so a mark's next bar can be found. */
+  clock: number[];
+}
+
+const KEY = (instrumentId: string) =>
+  seriesKey({ instrumentId, interval: '1d', adjustment: 'split_and_dividend', session: 'regular' });
+
+/** The back-test trigger a run's counting is: the same code decides both (N968). */
+export function labEventTrigger(count: 'first' | 'every', cooldown: number): Trigger {
+  return {
+    mode: count === 'first' ? 'on_transition' : 'while_true',
+    // A cooldown of N lets the trigger fire again N evaluations later: a window of W bars after
+    // the event bar is W + 1.
+    cooldownBars: cooldown > 0 ? cooldown + 1 : 0,
+    confirmationBars: 0,
+  };
+}
+
+export function markLabEvents(input: LabEventMarkInput): LabEventMarks {
+  const watchOnly = watchOnlyInstruments(input.instruments);
+  const series = new Map<string, Bar[]>();
+  for (const [id, bars] of input.bars) series.set(KEY(id), bars);
+  const real = realSeries(series, input.instruments, watchOnly);
+  const view = new MarketView(real, watchOnly);
+  const r = withContext(view, input.target);
+  // The clock as the engine sets it: the bar ends of every instrument the run reads, indices aside.
+  const ends = new Set<number>();
+  const used = new Set([input.target, ...readIds(input.event)]);
+  for (const id of used) {
+    if (watchOnly.has(id)) continue;
+    for (const b of real.get(KEY(id)) ?? []) {
+      const day = nyDate(b.start);
+      if (day >= input.from && day <= input.to) ends.add(Date.parse(b.end));
+    }
+  }
+  const clock = [...ends].sort((a, b) => a - b);
+  const trigger = labEventTrigger(input.count, input.cooldown);
+  const state = initialTriggerState();
+  const marks: number[] = [];
+  let trueSteps = 0;
+  let unknownSteps = 0;
+  for (const now of clock) {
+    view.advance(now);
+    const truth = evaluateCondition(input.event, r);
+    if (truth === true) trueSteps += 1;
+    if (truth === undefined) unknownSteps += 1;
+    if (stepTrigger(state, truth, now, trigger)) marks.push(now);
+  }
+  return { marks, steps: clock.length, trueSteps, unknownSteps, clock };
+}
+
+/** The instrument ids an event reads. */
+function readIds(node: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (!v || typeof v !== 'object') return;
+    for (const [k, x] of Object.entries(v)) {
+      if (k === 'instrumentId' && typeof x === 'string') out.push(x);
+      else walk(x);
+    }
+  };
+  walk(node);
+  return out;
+}
+
+/**
+ * The gate's other side (v3 §9): the same event as an app strategy's Enter when, back tested on
+ * the same bars. Each firing opens its own cycle ("independent cycles"), buys one share at the
+ * next bar's open and sells at the open after a day held, so no holding hides a firing. Returns
+ * the bar end (epoch ms) of every Entry firing that opened a cycle, with the run's counts of the
+ * bars its Entry was checked on, true on and unknown on.
+ */
+export function labEventBacktestEntries(input: LabEventMarkInput): {
+  entries: number[];
+  evaluated: number;
+  trueBars: number;
+  unknownBars: number;
+} {
+  const account = '00000000-0000-4000-8000-0000000000e1';
+  const def = createDefinition(sequentialIds('lab-event'));
+  delete def.risk.trailingStopPct;
+  def.entry.condition = labEventWithIds(input.event, (id) => id, input.target);
+  def.entry.trigger = labEventTrigger(input.count, input.cooldown);
+  def.execution.reentry = { ...def.execution.reentry, mode: 'independent_cycles' };
+  const order = {
+    id: 'buy',
+    legLabel: 'buy',
+    instrumentId: input.target,
+    accountId: account,
+    side: 'buy' as const,
+    quantity: { type: 'units' as const, value: '1', rounding: 'down' as const },
+    orderType: 'market' as const,
+    timeInForce: 'day' as const,
+    timing: { mode: 'immediate' as const },
+  };
+  def.entry.orders = [order];
+  def.exit.condition.children = [
+    holdingCondition('held', input.target, 'days_held', 'gte', '1') as never,
+  ];
+  def.exit.trigger = { mode: 'while_true', cooldownBars: 0, confirmationBars: 0 };
+  def.exit.orders = [{ ...order, id: 'sell', legLabel: 'sell', side: 'close' as never }];
+  const series = new Map<string, Bar[]>();
+  for (const [id, bars] of input.bars) series.set(KEY(id), bars);
+  const result = simulate({
+    definition: parseDefinition(def),
+    instruments: input.instruments,
+    inputs: {
+      ...DEFAULT_BACKTEST_INPUTS,
+      from: input.from,
+      to: input.to,
+      slippageBps: '0',
+      initialCapital: '100000000',
+    },
+    data: { series, dataVersions: ['lab-event-parity'], warnings: [] },
+  });
+  const entry = result.conditions?.entry;
+  if (!entry) throw new Error('The back test did not report its Entry checks');
+  return {
+    entries: entry.bars
+      .filter((b) => b.outcome === 'fired' && b.cycle !== undefined)
+      .map((b) => Date.parse(b.time)),
+    evaluated: entry.evaluated,
+    trueBars: entry.trueBars,
+    unknownBars: entry.unknownBars,
+  };
+}

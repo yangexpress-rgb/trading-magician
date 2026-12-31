@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import { CONTEXT_INSTRUMENT_ID } from '../strategy/evaluate';
+import { labEventProblem, labEventWithIds } from './event';
+import {
+  LAB_DEFAULT_OBJECTIVE,
+  LAB_ENGINE_KNOWS,
+  LabObjective,
+  labObjectiveLine,
+} from './objective';
+
+/** After an event I choose (design v3, N968): the objective's event and what the form refuses. */
+
+const QQQ = '00000000-0000-4000-8000-00000000e001';
+const VIX = '00000000-0000-4000-8000-00000000e003';
+const src = (instrumentId: string, interval = '1d') => ({
+  instrumentId,
+  interval,
+  adjustment: 'split_and_dividend',
+  session: 'regular',
+});
+const streak = (instrumentId: string) => ({
+  kind: 'comparison',
+  id: 'c1',
+  left: {
+    kind: 'indicator',
+    id: 'e1',
+    name: 'STREAK',
+    params: { direction: 'down', minPct: 0 },
+    field: 'close',
+    offset: 0,
+    ...src(instrumentId),
+  },
+  operator: 'gte',
+  right: { kind: 'constant', id: 'k1', value: '3' },
+});
+const group = (...children: unknown[]) => ({
+  kind: 'group',
+  id: 'g',
+  op: 'and',
+  negate: false,
+  children,
+});
+
+function objective(source: Record<string, unknown>) {
+  return {
+    ...LAB_DEFAULT_OBJECTIVE,
+    win: { kind: 'spike', movePct: 3, bars: 10 },
+    source: {
+      kind: 'event',
+      event: group(streak(QQQ)),
+      symbols: { [QQQ]: 'QQQ' },
+      on: { kind: 'named', symbol: 'QQQ' },
+      watch: { kind: 'same' },
+      count: 'first',
+      cooldown: 10,
+      ...source,
+    },
+  };
+}
+
+describe('an event run’s objective', () => {
+  it('QQQ lower three sessions in a row, watched on QQQ, parses and reads in words', () => {
+    const o = LabObjective.parse(objective({}));
+    expect(labObjectiveLine(o)).toBe(
+      'After the event on QQQ, watched on QQQ: a close at least 3% up within 10 sessions of buying',
+    );
+    expect(LAB_ENGINE_KNOWS.sources).toContain('event');
+  });
+
+  it('each stock needs a value of each stock, and no cooldown', () => {
+    const each = objective({ on: { kind: 'each' }, cooldown: 0 });
+    expect(LabObjective.safeParse(each).success).toBe(false);
+    const ok = objective({
+      on: { kind: 'each' },
+      cooldown: 0,
+      event: group(streak(CONTEXT_INSTRUMENT_ID)),
+      symbols: {},
+    });
+    expect(LabObjective.safeParse(ok).success).toBe(true);
+    expect(LabObjective.safeParse({ ...ok, source: { ...ok.source, cooldown: 10 } }).success).toBe(
+      false,
+    );
+  });
+
+  it('a named instrument waits the window: the cooldown is the win’s bars', () => {
+    expect(LabObjective.safeParse(objective({ cooldown: 3 })).success).toBe(false);
+  });
+
+  it('refuses what Pattern Lab’s bars can’t answer, in plain words', () => {
+    const refused = (
+      event: unknown,
+      symbols: Record<string, string> = { [QQQ]: 'QQQ', [VIX]: 'VIX' },
+    ) =>
+      labEventProblem(
+        { event: event as never, symbols, on: { kind: 'named', symbol: 'QQQ' } },
+        'day',
+      );
+    const vwap = streak(QQQ);
+    (vwap.left as { field: string }).field = 'vwap';
+    expect(refused(group(vwap))).toMatch(/open, high, low, close and volume only/);
+    const hourly = streak(QQQ);
+    Object.assign(hourly.left, { interval: '1h' });
+    expect(refused(group(hourly))).toMatch(/run’s own bars/);
+    const vix = streak(VIX);
+    Object.assign(vix.left, { interval: '1h' });
+    expect(refused(group(vix))).toMatch(/VIX is read on its daily values only/);
+    expect(
+      refused(
+        group({
+          kind: 'comparison',
+          id: 'p',
+          left: { kind: 'position', id: 'x', field: 'days_held', ...src(QQQ) },
+          operator: 'gte',
+          right: { kind: 'constant', id: 'k', value: '1' },
+        }),
+      ),
+    ).toMatch(/Position values/);
+    expect(refused(group())).toMatch(/at least one condition/);
+    expect(refused(group(streak(QQQ)), {})).toMatch(/does not know/);
+    expect(refused(group(streak(QQQ)))).toBeUndefined();
+  });
+
+  it('events run on daily bars at first', () => {
+    expect(LabObjective.safeParse({ ...objective({}), period: '1h' }).success).toBe(false);
+  });
+
+  it('points the builder’s ids at other ids and binds “this stock”', () => {
+    const e = labEventWithIds(
+      group(streak(QQQ), streak(CONTEXT_INSTRUMENT_ID)) as never,
+      (id) => `lab:${id}`,
+      'stock-1',
+    );
+    const ids = e.children.map((c) => (c as { left: { instrumentId: string } }).left.instrumentId);
+    expect(ids).toEqual([`lab:${QQQ}`, 'stock-1']);
+  });
+});
