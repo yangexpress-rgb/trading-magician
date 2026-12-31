@@ -70,7 +70,7 @@ const providers: ProviderRegistry = {
 const brokers: BrokerRegistry = {
   alpaca: alpacaBrokerProvider({}),
   // Its own share of the owner's TradeStation limits; the worker keeps the other half.
-  tradestation: tradeStationBrokerProvider({ budgetShare: 0.5 }),
+  tradestation: tradeStationBrokerProvider({ budgetShare: 0.5, db }),
 };
 const signIns = new TradeStationSessions({
   db,
@@ -94,6 +94,7 @@ const runtimes: RuntimeLoop = startRuntimeLoop({
   providers,
   brokers,
   privateKey: credentialKey,
+  signIns,
   logger,
   pollMs: env.RUNTIME_POLL_MS,
   passEveryMs: env.RUNTIME_PASS_EVERY_MS,

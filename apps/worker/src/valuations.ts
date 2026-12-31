@@ -1,3 +1,4 @@
+import type { TradeStationSessions } from './tradestation';
 import { PaperBroker } from '@tm/broker';
 import {
   checkAccountDailyLoss,
@@ -74,6 +75,8 @@ export interface ValuationOptions {
   providers: ProviderRegistry;
   brokers: BrokerRegistry | undefined;
   privateKey: CredentialKey | undefined;
+  /** N959: TradeStation sign-ins, for accounts there (ADR 0242). */
+  signIns?: TradeStationSessions | undefined;
   logger: Pick<Logger, 'info' | 'warn'>;
   now?: () => Date;
   everySeconds?: number;
@@ -197,6 +200,7 @@ export async function valueAccount(
         paper,
         brokers: options.brokers,
         privateKey: options.privateKey,
+        signIns: options.signIns,
         now: () => now,
       })(accountId);
       const asked = adapter;

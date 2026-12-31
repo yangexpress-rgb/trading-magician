@@ -190,6 +190,7 @@ describe('account purge (design v1.1 D1)', () => {
       // Kept: order, execution and audit records (§20 #14), or holding nothing personal.
       'audit_event',
       'order_intent',
+      'broker_send', // what was sent to TradeStation, like the orders (N959)
       'broker_order',
       'order_event',
       'fill',

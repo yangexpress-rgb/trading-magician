@@ -11,11 +11,13 @@ import {
   BrokerUnavailableError,
   NO_OPTIONS_REASON,
   liveTradingEnabled,
+  signsInWithOAuth,
   type BrokerAdapter,
   type BrokerCapabilities,
   type BrokerOrderRequest,
 } from '@tm/domain';
 import type { BrokerRegistry } from './brokers';
+import type { TradeStationSessions } from './tradestation';
 
 /**
  * One broker adapter over several accounts (ADR 0018): each call goes to the
@@ -126,6 +128,8 @@ export function accountResolver(options: {
   brokers: BrokerRegistry | undefined;
   privateKey: CredentialKey | undefined;
   now: () => Date;
+  /** N959: sign-ins for platforms the owner signs in to (TradeStation). */
+  signIns?: TradeStationSessions | undefined;
 }): (accountId: string) => Promise<BrokerAdapter> {
   const { tx, userId, accounts, paper } = options;
   return async (accountId) => {
@@ -163,8 +167,33 @@ export function accountResolver(options: {
         `${account.nickname}'s API key is for ${credential.environment}, not ${account.environment}`,
       );
     }
+    let accessToken: (() => Promise<string>) | undefined;
+    if (credential && signsInWithOAuth(account.provider)) {
+      if (!options.signIns) {
+        throw new AccountUnavailableError(`${account.nickname} cannot be signed in from here`);
+      }
+      try {
+        accessToken = await options.signIns.prepare(tx, {
+          userId,
+          platformId: account.platformId,
+          credential,
+        });
+      } catch (error) {
+        throw new AccountUnavailableError(
+          error instanceof Error && error.name === 'NotSignedInError'
+            ? `${account.nickname} needs signing in again on TradeStation`
+            : `${account.nickname} could not be signed in just now`,
+        );
+      }
+    }
     return provider.adapter(
-      { now: options.now, credential, environment: account.environment },
+      {
+        now: options.now,
+        credential,
+        environment: account.environment,
+        userId,
+        ...(accessToken ? { accessToken, signInKey: userId } : {}),
+      },
       account,
       (symbol) => instrumentIdForSymbol(tx, symbol),
     );

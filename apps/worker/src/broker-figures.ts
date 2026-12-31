@@ -1,3 +1,4 @@
+import type { TradeStationSessions } from './tradestation';
 import {
   brokerFiguresAt,
   claimBrokerFigures,
@@ -42,6 +43,8 @@ export interface BrokerFiguresOptions {
   db: Database;
   brokers: BrokerRegistry | undefined;
   privateKey: CredentialKey | undefined;
+  /** N959: TradeStation sign-ins, for accounts there (ADR 0242). */
+  signIns?: TradeStationSessions | undefined;
   logger: Pick<Logger, 'info' | 'warn'>;
   now?: () => Date;
 }
@@ -101,6 +104,7 @@ export async function pollAccount(
         paper: NO_PAPER,
         brokers: options.brokers,
         privateKey: options.privateKey,
+        signIns: options.signIns,
         now: () => now,
       })(accountId);
       // In session the valuation's figures are fresh: no second /v2/account call.
