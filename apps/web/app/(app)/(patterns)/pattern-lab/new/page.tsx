@@ -1,5 +1,7 @@
-import { labHostCandidates, sharedFeedOwner, withTenant } from '@tm/db';
+import { instrumentsForSymbols, labHostCandidates, sharedFeedOwner, withTenant } from '@tm/db';
 import {
+  LAB_EVENT_NAMED,
+  SP500_SECTORS,
   LAB_LOCKBOX_FIRST_DAY,
   labHostState,
   LAB_MAX_CONDITIONS,
@@ -21,9 +23,14 @@ export const dynamic = 'force-dynamic';
 /** Pattern Lab › New discovery run (U3, N744): admins only at first (O318). */
 export default async function NewRunPage() {
   const tenant = await requireAdmin();
-  const hosts = await withTenant(appDb(), tenant, async (tx) =>
-    labHostCandidates(tx, await sharedFeedOwner(tx)),
-  );
+  const { hosts, eventInstruments } = await withTenant(appDb(), tenant, async (tx) => ({
+    hosts: await labHostCandidates(tx, await sharedFeedOwner(tx)),
+    // The event builder's instruments (N968): the named nine and the S&P 500's members.
+    eventInstruments: await instrumentsForSymbols(tx, [
+      ...LAB_EVENT_NAMED,
+      ...SP500_SECTORS.keys(),
+    ]),
+  }));
   const host = hosts.find((h) => h.chosen);
   const online = labHostState(host ? new Date(host.seenAt) : null, new Date()) === 'online';
   const lockboxTo = lastClosedDay(Date.now());
@@ -42,6 +49,10 @@ export default async function NewRunPage() {
       <Card className="space-y-4">
         <RunForm
           lockboxLine={lockboxLine}
+          eventInstruments={eventInstruments.map((i) => ({
+            ...i,
+            kind: i.kind === 'indicator_only' ? 'indicator_only' : 'tradable',
+          }))}
           blocked={
             online
               ? null

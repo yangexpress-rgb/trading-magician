@@ -23,6 +23,8 @@ import {
 import { Alert, Button, SelectField, TextField } from '@tm/ui';
 import { useActionState, useState } from 'react';
 import { requestRunAction, type RequestRunState } from '../actions';
+import type { InstrumentOption } from '@/components/strategy/editor-context';
+import { EventBuilder } from './event-builder';
 import { NamedRules } from './named-rules';
 
 const d = LAB_DEFAULT_OBJECTIVE;
@@ -37,10 +39,13 @@ const sp = LAB_DEFAULT_SPIKE;
 export function RunForm({
   lockboxLine,
   blocked,
+  eventInstruments = [],
 }: {
   lockboxLine: string;
   /** Why Discover is off (the ML host is offline, U6), or null. */
   blocked: string | null;
+  /** What the event builder offers (N968). */
+  eventInstruments?: readonly InstrumentOption[];
 }) {
   const [state, action, pending] = useActionState<RequestRunState, FormData>(requestRunAction, {});
   const [kind, setKind] = useState<'triple_barrier' | 'forward_return' | 'spike'>('triple_barrier');
@@ -78,7 +83,15 @@ export function RunForm({
             label="Type"
             name="sourceKind"
             value={source}
-            onChange={(e) => setSource(e.target.value as LabSourceKind)}
+            onChange={(e) => {
+              const next = e.target.value as LabSourceKind;
+              setSource(next);
+              // An event's win is a spike by default (v3 §3.5), on daily bars at first.
+              if (next === 'event') {
+                setKind('spike');
+                setPeriod('day');
+              }
+            }}
             error={f.source}
           >
             {(Object.keys(LAB_SOURCE_WORDS) as LabSourceKind[]).map((k) => (
@@ -104,14 +117,23 @@ export function RunForm({
             }
           >
             {LAB_PERIODS.map((p) => (
-              <option key={p} value={p} disabled={!LAB_RUNNING_PERIODS.includes(p)}>
+              <option
+                key={p}
+                value={p}
+                disabled={!LAB_RUNNING_PERIODS.includes(p) || (source === 'event' && p !== 'day')}
+              >
                 {LAB_PERIOD_WORDS[p]}
-                {LAB_RUNNING_PERIODS.includes(p) ? '' : ' (not available yet)'}
+                {!LAB_RUNNING_PERIODS.includes(p) || (source === 'event' && p !== 'day')
+                  ? ' (not available yet)'
+                  : ''}
               </option>
             ))}
           </SelectField>
         </div>
         {source === 'named' && <NamedRules key={period} period={period} error={f.rules} />}
+        {source === 'event' && (
+          <EventBuilder instruments={eventInstruments} error={f.event ?? f.cooldown} />
+        )}
         {source === 'precursor' && (
           <TextField
             label="Signs to keep each year"
@@ -192,7 +214,7 @@ export function RunForm({
                 max="60"
                 defaultValue={within}
                 error={f.bars}
-                hint={`The buy's own ${hourly ? 'bar' : 'session'} counts as the first. No stop.`}
+                hint={`The buy's own ${hourly ? 'bar' : 'session'} counts as the first. No stop. At most 60 bars: on 1-minute bars that is one hour.`}
               />
             </>
           ) : (

@@ -18,6 +18,7 @@ import {
   LAB_LOCKBOX_FIRST_DAY,
   LAB_MAX_CONDITIONS,
   LAB_TRIAL_CAP,
+  isLabEventResult,
   LabObjective,
   labHostState,
   lastClosedDay,
@@ -84,8 +85,19 @@ const hostOnline = (tenant: Awaited<ReturnType<typeof requireAdmin>>): Promise<b
  * closed session now.
  */
 /** The form's type of run as the objective's `source` (N898, N899). */
-function sourceFrom(form: FormData): unknown {
+function sourceFrom(form: FormData, window: number): unknown {
   const kind = String(form.get('sourceKind') ?? 'search');
+  if (kind === 'event') {
+    // The builder's event (N968); the cooldown follows from where it is looked for (v3 §3.4).
+    let event: Record<string, unknown> = {};
+    try {
+      event = JSON.parse(String(form.get('eventSource') ?? '{}')) as Record<string, unknown>;
+    } catch {
+      // Left empty: the objective's check names what is missing.
+    }
+    const named = (event.on as { kind?: string } | undefined)?.kind === 'named';
+    return { ...event, kind, cooldown: named ? window : 0 };
+  }
   if (kind === 'precursor') return { kind, keep: num(form.get('keep')) };
   if (kind !== 'named') return { kind };
   let rules: unknown = [];
@@ -124,7 +136,7 @@ export async function requestRunAction(
     searchTo: String(form.get('searchTo') ?? ''),
     // The run record carries its bar and its type (N898).
     period: String(form.get('period') ?? 'day'),
-    source: sourceFrom(form),
+    source: sourceFrom(form, kind === 'spike' ? num(form.get('bars')) : sessions),
   };
   const parsed = LabObjective.safeParse(candidate);
   if (!parsed.success) {
@@ -132,7 +144,14 @@ export async function requestRunAction(
     for (const issue of parsed.error.issues) {
       // A named rule's problem is shown above the rules, with the rule it is in.
       const r = issue.path.indexOf('rules');
-      const key = r >= 0 ? 'rules' : String(issue.path.at(-1) ?? 'form');
+      // An event's problem is shown under the event builder (N968).
+      const ev =
+        issue.path[0] === 'source' && String(form.get('sourceKind')) === 'event'
+          ? issue.path.includes('cooldown')
+            ? 'cooldown'
+            : 'event'
+          : undefined;
+      const key = ev ?? (r >= 0 ? 'rules' : String(issue.path.at(-1) ?? 'form'));
       const at = r >= 0 && typeof issue.path[r + 1] === 'number' ? Number(issue.path[r + 1]) : -1;
       fields[key] ??= at >= 0 ? `Rule ${at + 1}: ${issue.message}` : issue.message;
     }
@@ -226,7 +245,11 @@ export async function openLockboxAction(
   if (!id.success || !runNo.success || !key.success)
     return { error: 'That candidate could not be found.' };
   const stored = await readResearch(() => researchFor(tenant)((tx) => labRunResult(tx, id.data)));
-  const candidate = stored?.result.candidates.find((c) => c.key === key.data);
+  const result = stored?.result;
+  const candidate =
+    result && !isLabEventResult(result)
+      ? result.candidates.find((c) => c.key === key.data)
+      : undefined;
   if (!candidate) return { error: 'That candidate could not be found.' };
   try {
     await withTenant(appDb(), tenant, (tx) => openLabLockbox(tx, { runId: id.data, candidate }));

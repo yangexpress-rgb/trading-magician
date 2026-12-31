@@ -1,0 +1,212 @@
+'use client';
+
+import {
+  CONTEXT_INSTRUMENT_ID,
+  LAB_EVENT_INDEX,
+  LAB_EVENT_LEVERAGED,
+  LAB_EVENT_NAMED,
+  LAB_SVXY_FROM,
+  labDay,
+  labEventInstrumentIds,
+  labEventProblem,
+  randomId,
+  type ConditionGroup,
+  type LabEventOn,
+  type LabEventWatch,
+} from '@tm/domain';
+import { Alert, SelectField } from '@tm/ui';
+import { useMemo, useState } from 'react';
+import { ConditionTreeEditor } from '@/components/strategy/condition-editor';
+import {
+  EditorContext,
+  type EditorContextValue,
+  type InstrumentOption,
+} from '@/components/strategy/editor-context';
+
+/** "Lower three sessions in a row" on the instrument: the design's first event, as a start. */
+function lowerThree(instrumentId: string): ConditionGroup {
+  return {
+    kind: 'group',
+    id: randomId(),
+    op: 'and',
+    negate: false,
+    children: [
+      {
+        kind: 'comparison',
+        id: randomId(),
+        left: {
+          kind: 'indicator',
+          id: randomId(),
+          name: 'STREAK',
+          params: { direction: 'down', minPct: 0 },
+          field: 'close',
+          offset: 0,
+          instrumentId,
+          interval: '1d',
+          adjustment: 'split_and_dividend',
+          session: 'regular',
+        },
+        operator: 'gte',
+        right: { kind: 'constant', id: randomId(), value: '3' },
+      },
+    ],
+  };
+}
+
+/**
+ * The event of an "After an event I choose" run (design v3 §3, N968): built with the strategy
+ * condition builder, then where it is looked for, what is watched after it, and when it counts.
+ * The form refuses what Pattern Lab's bars can't answer, with the reason.
+ */
+export function EventBuilder({
+  instruments,
+  error,
+}: {
+  /** SPY, QQQ, the VIX, the six ETFs and the S&P 500's members, as the app registers them. */
+  instruments: readonly InstrumentOption[];
+  error?: string | undefined;
+}) {
+  const bySymbol = useMemo(() => new Map(instruments.map((i) => [i.symbol, i])), [instruments]);
+  const named = LAB_EVENT_NAMED.filter((s) => bySymbol.has(s));
+  const members = instruments
+    .filter((i) => !(LAB_EVENT_NAMED as readonly string[]).includes(i.symbol))
+    .map((i) => i.symbol)
+    .sort();
+  const [where, setWhere] = useState<'each' | string>('QQQ');
+  const [watch, setWatch] = useState<'same' | 'every' | string>('same');
+  const [count, setCount] = useState<'first' | 'every'>('first');
+  const target = where === 'each' ? CONTEXT_INSTRUMENT_ID : (bySymbol.get(where)?.id ?? '');
+  const [root, setRoot] = useState<ConditionGroup>(() => lowerThree(target));
+
+  const on: LabEventOn = where === 'each' ? { kind: 'each' } : { kind: 'named', symbol: where };
+  const watched: LabEventWatch =
+    watch === 'same' || watch === 'every' ? { kind: watch } : { kind: 'named', symbol: watch };
+  const symbols: Record<string, string> = {};
+  for (const id of labEventInstrumentIds(root)) {
+    const s = instruments.find((i) => i.id === id)?.symbol;
+    if (s) symbols[id] = s;
+  }
+  const problem = labEventProblem({ event: root, symbols, on }, 'day');
+  const notes = [
+    ...new Set([
+      ...Object.values(symbols),
+      ...(on.kind === 'named' ? [on.symbol] : []),
+      ...(watched.kind === 'named' ? [watched.symbol] : []),
+    ]),
+  ].flatMap((s) => [
+    ...(LAB_EVENT_LEVERAGED[s] ? [LAB_EVENT_LEVERAGED[s]] : []),
+    ...(s === 'SVXY'
+      ? [`SVXY is read from ${labDay(LAB_SVXY_FROM)}: its leverage changed in February 2018.`]
+      : []),
+  ]);
+
+  const ctx: EditorContextValue = {
+    instruments,
+    defaultInstrumentId: target || undefined,
+    accounts: [],
+    timeZone: 'America/New_York',
+    baseCurrency: 'USD',
+    issueAt: () => undefined,
+    editable: true,
+    // "Each stock" is the stock being looked at, as "this instrument" is in a group strategy.
+    slotMode: where === 'each' ? 'selection' : 'none',
+    contextName: 'Each stock',
+    universeClasses: ['stock'],
+  };
+  const move = (next: string) => {
+    // The starting event follows the instrument until it is changed.
+    const to = next === 'each' ? CONTEXT_INSTRUMENT_ID : (bySymbol.get(next)?.id ?? '');
+    const was = JSON.stringify(lowerThree(target).children[0]).replace(/"id":"[^"]+",?/g, '');
+    const now = JSON.stringify(root.children[0] ?? {}).replace(/"id":"[^"]+",?/g, '');
+    if (root.children.length === 1 && was === now) setRoot(lowerThree(to));
+    setWhere(next);
+  };
+
+  return (
+    <div className="space-y-3" data-testid="lab-event-builder">
+      <input
+        type="hidden"
+        name="eventSource"
+        value={JSON.stringify({ event: root, symbols, on, watch: watched, count })}
+      />
+      <div className="grid gap-3 sm:grid-cols-3">
+        <SelectField
+          label="Where it is looked for"
+          name="eventOn"
+          value={where}
+          onChange={(e) => move(e.target.value)}
+        >
+          <option value="each">Each S&amp;P 500 stock, by itself</option>
+          {named.map((s) => (
+            <option key={s} value={s}>
+              {s}
+              {s === LAB_EVENT_INDEX ? ' (daily values)' : ''}
+            </option>
+          ))}
+          <optgroup label="An index member">
+            {members.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </optgroup>
+        </SelectField>
+        <SelectField
+          label="What is watched after it"
+          name="eventWatch"
+          value={watch}
+          onChange={(e) => setWatch(e.target.value)}
+          hint={
+            watch === LAB_EVENT_INDEX
+              ? 'The VIX can be watched for its path only, with no verdict: it can’t be bought.'
+              : undefined
+          }
+        >
+          <option value="same">{where === 'each' ? 'The same stock' : `${where} itself`}</option>
+          <option value="every">Every S&amp;P 500 stock</option>
+          {named
+            .filter((s) => s !== where)
+            .map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+        </SelectField>
+        <SelectField
+          label="When it counts"
+          name="eventCount"
+          value={count}
+          onChange={(e) => setCount(e.target.value as 'first' | 'every')}
+          hint={
+            where === 'each'
+              ? 'For each stock, the first bar it becomes true.'
+              : 'The first bar it becomes true, and no new event until the last one’s window has passed.'
+          }
+        >
+          <option value="first">The first bar it becomes true</option>
+          <option value="every">Every bar it is true</option>
+        </SelectField>
+      </div>
+      <EditorContext.Provider value={ctx}>
+        <ConditionTreeEditor
+          root={root}
+          onChange={setRoot}
+          label="The event"
+          path={['source', 'event']}
+        />
+      </EditorContext.Provider>
+      <p className="text-xs text-ink-muted">
+        Worked out by the app’s own condition code on Pattern Lab’s daily bars, from{' '}
+        {labDay('2016-01-04')}: prices and volume, and the VIX on its daily values. A buy fills at
+        the next session’s open after the event bar. The run counts the events first and stops at
+        once, with the count, when there are too few.
+      </p>
+      {notes.map((n) => (
+        <p key={n} className="text-xs text-ink-muted">
+          {n}
+        </p>
+      ))}
+      {(problem ?? error) && <Alert tone="warn">{problem ?? error}</Alert>}
+    </div>
+  );
+}

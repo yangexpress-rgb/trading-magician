@@ -11,6 +11,7 @@ import {
 import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import { LAB_LABEL_SCHEMA, labelRun, type LabLabelSummary } from './lab-labels';
+import { runLabEvent } from './lab-events';
 import { LAB_WAIT_EXIT, labNotReady, LabRunWaits, WAIT_UNKNOWN } from './lab-ready';
 import type { LabLockboxScorer, LabRunExecutor } from './lab-runs';
 import { pushOnce } from './ml';
@@ -84,6 +85,19 @@ export function labEngine(options: LabEngineOptions): LabRunExecutor {
   const runner = pythonRunner(options);
 
   return async (spec, { sql, report }) => {
+    // After an event I choose (N968): worked out here with the app's condition code, no Python.
+    if (spec.objective.source?.kind === 'event') {
+      const result = await runLabEvent(sql, spec, report);
+      await pushOnce(sql, options.client, 'lab_run_result', `lab_run_result:${spec.id}`, {
+        runId: spec.id,
+        madeAt: now().toISOString(),
+        result,
+      });
+      log(
+        `lab run ${spec.runNo}: ${result.count.events} events counted (${result.seconds.total}s)`,
+      );
+      return;
+    }
     let gap: LabLabelSummary['gap'];
     if (spec.benchmarkOf) {
       await report.stage('labelling', `Using run ${spec.benchmarkOf.runNo}'s own labels`);

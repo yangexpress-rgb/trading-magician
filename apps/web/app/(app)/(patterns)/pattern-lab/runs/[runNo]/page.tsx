@@ -6,6 +6,7 @@ import {
   labDay,
   labConditionLine,
   labObjectiveLine,
+  isLabEventResult,
   labObjectivePeriod,
   labRunTypeLine,
   labRunStateLine,
@@ -18,6 +19,7 @@ import { notFound } from 'next/navigation';
 import { isAdmin } from '@/lib/server/admin';
 import { readResearch } from '@/components/research/research-unavailable';
 import { appDb, researchFor } from '@/lib/server/db';
+import { EventAdvanced, EventResults } from './event-results';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { BenchmarkRunButton } from './benchmark-run';
@@ -70,6 +72,9 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
   const prefs: DisplayPreferences = { timeZone: profile.timezone, locale: profile.locale };
   const o = run.objective;
   const open = run.status === 'requested' || run.status === 'received' || run.status === 'running';
+  // An event run's result (N968) has its own page section.
+  const eventResult = stored && isLabEventResult(stored.result) ? stored.result : undefined;
+  const runResult = stored && !isLabEventResult(stored.result) ? stored.result : undefined;
   return (
     <div className="space-y-4">
       <PageHeader
@@ -140,9 +145,11 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
         </ul>
       </Card>
 
-      {stored ? (
+      {eventResult ? (
+        <EventResults result={eventResult} />
+      ) : runResult ? (
         <RunResults
-          result={stored.result}
+          result={runResult}
           period={labObjectivePeriod(o)}
           lockbox={benchmark ? null : { runId: run.id, runNo: run.runNo, admin, openings }}
         />
@@ -184,7 +191,8 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
           <dd>{run.finishedAt ? formatDateTime(run.finishedAt, prefs) : '—'}</dd>
           <dt className="text-ink-muted">Host</dt>
           <dd className="font-mono">{run.hostConnectionId ?? '—'}</dd>
-          {stored && <ResultAdvanced result={stored.result} />}
+          {eventResult && <EventAdvanced result={eventResult} />}
+          {runResult && <ResultAdvanced result={runResult} />}
         </dl>
       </details>
     </div>

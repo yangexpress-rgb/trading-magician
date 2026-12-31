@@ -248,3 +248,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0245](0245-live-hold-after-new-code.md)                            | Live orders held after new code until a SIM order went through and, early on, the owner releases them (N962)                                    |
 | [0246](0246-no-alpaca-market-data-for-ai-tools.md)                  | No Alpaca market data for AI tools: back tests in whole-run % only, no positions, orders, fills or screener (N964)                              |
 | [0247](0247-sim-test-checklist.md)                                  | The SIM test checklist: a button on a TradeStation SIM platform; the worker runs one-share orders in the session and ends flat (N965)           |
+| [0248](0248-discovery-after-an-event.md)                            | Discovery "After an event I choose", step 1: event marks by the app's condition code, equal to a back test's entries (N968)                     |

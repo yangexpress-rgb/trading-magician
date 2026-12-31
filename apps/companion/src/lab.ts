@@ -12,6 +12,7 @@ import {
   LAB_CHECK_DETAIL_MAX,
   LAB_LIBRARY_VERSION,
   LAB_MARKET,
+  LAB_EVENT_ETFS,
   LAB_MARKET_SYMBOLS,
   ML_CONTEXT_SYMBOLS,
   ML_FEATURE_VERSION,
@@ -1874,7 +1875,12 @@ export async function runLabPass(
   )
     .map((r) => r.id)
     // Context tickers are read by ticker only, so only where the host can ask for that.
-    .concat(options.symbolBars ? await ensureContextSymbols(sql, ML_CONTEXT_SYMBOLS) : []);
+    // The event runs' ETFs (N968) join the sector and cross-asset ETFs, read the same way.
+    .concat(
+      options.symbolBars
+        ? await ensureContextSymbols(sql, [...ML_CONTEXT_SYMBOLS, ...LAB_EVENT_ETFS])
+        : [],
+    );
   const before = await vetListings(sql, LAB_LAKE_GROUPS, LAB_FROM, expected, marketIds, BAR);
   if (before.cleaned.length || before.changed)
     options.log?.(

@@ -2030,6 +2030,58 @@ async function labBarsMembers(args: string[], home: string): Promise<number> {
  * Pattern Lab's hourly bars (N912): `build` lays them out from the Studio's market store,
  * `status` says what is laid out. The companion must be running (its store is written).
  */
+/**
+ * The step 1 gate of "After an event I choose" on this computer's own bars (design v3 §9, N968):
+ * a few fixed events, worked out by the run's code and by an app back test on the same bars,
+ * compared firing by firing. Reads only; prints one line per event and `exact: yes|no`.
+ */
+async function labEvent(args: string[], home: string): Promise<number> {
+  if (args[0] !== 'parity') {
+    err('Usage: tm-companion lab-event parity [--stocks N] [--from DAY] [--to DAY]');
+    return 2;
+  }
+  const config = await readConfig(home);
+  if (!config) {
+    err('Not paired yet. Run: tm-companion pair --api https://your-trading-magician-site');
+    return 2;
+  }
+  const store = await connectRunningStore({
+    home,
+    port: config.pgPort,
+    password: config.pgPassword,
+  });
+  if (!store) {
+    err('The companion is not running, so its store cannot be read. Nothing was started.');
+    return 3;
+  }
+  try {
+    const { labEventParity, LAB_EVENT_PARITY_EVENTS } = await import('./lab-events');
+    const from = flag(args, 'from') ?? '2016-01-04';
+    const to = flag(args, 'to') ?? '2024-12-31';
+    const stocks = Number(flag(args, 'stocks') ?? '50');
+    let exact = true;
+    for (const [name, source] of Object.entries(LAB_EVENT_PARITY_EVENTS)) {
+      const started = Date.now();
+      const r = await labEventParity(store.sql, source, from, to, stocks);
+      if (r.differ.length > 0) exact = false;
+      out(
+        `${name}: ${r.instruments} instruments, ${r.marks} events, ${r.differ.length} differ` +
+          (r.differ.length
+            ? ` (${r.differ
+                .slice(0, 5)
+                .map((d) => `${d.symbol} ${d.ours} vs ${d.app}`)
+                .join('; ')})`
+            : '') +
+          ` (${Math.round((Date.now() - started) / 1000)} s)`,
+      );
+    }
+    out(`exact: ${exact ? 'yes' : 'no'}`);
+    return exact ? 0 : 1;
+  } finally {
+    await store.stop();
+  }
+}
+
 async function labHourly(args: string[], home: string): Promise<number> {
   const what = args[0] ?? '';
   if (what !== 'build' && what !== 'status' && what !== 'features' && what !== 'refresh') {
@@ -2240,11 +2292,13 @@ async function main(argv: string[]): Promise<number> {
       return labCorrections(args, home);
     case 'lab-hourly':
       return labHourly(args, home);
+    case 'lab-event':
+      return labEvent(args, home);
     case 'ml-features':
       return mlFeatures(args, home);
     default:
       err(
-        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|backtest-slots|store-read|lab-features|ml-features|lab-corrections|lab-bars>',
+        'Usage: tm-companion <pair|run|status|agent|forget|move-data|mark-cloud-copies|flow-report|flow-status|flow-eval|trackb-plan|trackb-ingest|trackb-report|exthours-fetch|exthours-run|exthours-study|study-register|study-results|lab-delisted-probe|lab-premarket|lab-afterhours|lab-shares|lab-index|lab-vx|lab-earnings|ml-model|ml-meta|ml-outlook|ml-backup|backtest-store|backtest-slots|store-read|lab-features|ml-features|lab-corrections|lab-bars|lab-hourly|lab-event>',
       );
       return 2;
   }

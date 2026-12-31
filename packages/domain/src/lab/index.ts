@@ -15,3 +15,4 @@ export * from './foreign-earnings';
 export * from './index-outlook';
 export * from './host-watch';
 export * from './hourly';
+export * from './event';

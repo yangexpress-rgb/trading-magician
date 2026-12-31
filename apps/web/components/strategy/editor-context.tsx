@@ -92,6 +92,8 @@ export interface EditorContextValue {
    * "This instrument", the member or leg being evaluated.
    */
   slotMode: SlotMode;
+  /** What "This instrument" is called where the editor sits outside a strategy (N968: "Each stock"). */
+  contextName?: string | undefined;
   /** Asset classes of the instruments a Selection group can hold, for the metric picker. */
   universeClasses: readonly string[];
   /** Underlyings in the options recording (options brief v2 §6); none outside the editor page. */

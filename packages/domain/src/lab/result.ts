@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { LabPeriod } from './objective';
+import { LAB_EVENT_LIST_MAX } from './event';
 
 /**
  * A discovery run's result as the ML host pushes it (P1c/P1d, N747, N748):
@@ -197,15 +198,64 @@ export const LabRunResult = z.object({
 });
 export type LabRunResult = z.infer<typeof LabRunResult>;
 
+/**
+ * An "After an event I choose" run's result (design v3, step 1, N968): the events the app's
+ * condition code found on Pattern Lab's bars, counted at the run's start, and their list. Only
+ * dates and tickers go up, never a price. What happened after them comes with step 2.
+ */
+export const LabEventRunResult = z.object({
+  kind: z.literal('event'),
+  runId: z.string(),
+  engine: z.string().max(60),
+  seconds: z.object({ load: num, total: num }),
+  count: z.object({
+    /** Events as the run counts them: the first bar, or every bar, with the cooldown. */
+    events: z.number().int(),
+    /** Of those, events at least a window apart on the same instrument. */
+    apart: z.number().int(),
+    years: z.number().int(),
+    firstDay: z.string().nullable(),
+    lastDay: z.string().nullable(),
+    /** Instruments the event was looked for on. */
+    instruments: z.number().int(),
+    /** Bars it was worked out on, bars it was true on, and bars it could not be worked out on. */
+    bars: z.number().int(),
+    trueBars: z.number().int(),
+    unknownBars: z.number().int(),
+    minimum: z.object({ events: z.number().int(), years: z.number().int() }),
+    enough: z.boolean(),
+  }),
+  /** The events, oldest first; `count.events` counts them all. */
+  list: z
+    .array(
+      z.object({
+        symbol: z.string().max(12),
+        /** The bar the event became true on. */
+        day: z.string(),
+        /** The bar whose open a buy would fill at; null on the search period's last bar. */
+        entryDay: z.string().nullable(),
+      }),
+    )
+    .max(LAB_EVENT_LIST_MAX),
+  verdict: z.object({ code: z.enum(['too_few', 'counted']), text: z.string().max(300) }),
+  notes: z.array(z.string().max(300)).max(20),
+});
+export type LabEventRunResult = z.infer<typeof LabEventRunResult>;
+
 export const LabRunResultPush = z.object({
   runId: z.uuid(),
   madeAt: z.iso.datetime(),
-  result: LabRunResult,
+  result: z.union([LabRunResult, LabEventRunResult]),
 });
 export type LabRunResultPush = z.infer<typeof LabRunResultPush>;
 
+/** Whether a run's result is an event run's (N968). */
+export const isLabEventResult = (r: LabRunResult | LabEventRunResult): r is LabEventRunResult =>
+  'kind' in r && r.kind === 'event';
+
 /** The run's outcome in one line, e.g. "2 of 20 combinations hold up (41,200 tries)". */
-export function labResultLine(r: LabRunResult): string {
+export function labResultLine(r: LabRunResult | LabEventRunResult): string {
+  if (isLabEventResult(r)) return r.verdict.text.slice(0, 200);
   const held = r.candidates.filter((c) => c.verdict.code === 'holds_up').length;
   const tries = r.trials.search.toLocaleString('en-US');
   if (r.candidates.length === 0) return `No combination had enough events (${tries} tries).`;

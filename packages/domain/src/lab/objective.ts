@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { labHourlyColumns, labIntradayColumns } from './hourly';
 import { labColumns } from './library';
 import { labDay } from './status';
+import { labEventOnWords, labEventProblem, LabEventSource, labEventWatchWords } from './event';
 
 /**
  * Pattern Lab discovery runs (requirements v0.1 §5 L1–L3, §7 V2, §8 U3; P1
@@ -172,6 +173,11 @@ export const LabSource = z.discriminatedUnion('kind', [
     kind: z.literal('precursor'),
     keep: z.number().int().min(1).max(LAB_MAX_PRECURSOR_KEEP),
   }),
+  /**
+   * After an event I choose (design v3, N968): an exact event from the strategy condition
+   * builder, worked out by the app's condition code on Pattern Lab's bars; what came after it.
+   */
+  LabEventSource,
 ]);
 export type LabSource = z.infer<typeof LabSource>;
 export type LabSourceKind = LabSource['kind'];
@@ -179,6 +185,7 @@ export const LAB_SOURCE_WORDS: Record<LabSourceKind, string> = {
   search: 'Search combinations',
   precursor: 'What came before the winners',
   named: 'Test rules I name',
+  event: 'After an event I choose',
 };
 
 export const LabObjective = z
@@ -207,6 +214,27 @@ export const LabObjective = z
       o.source.rules.every((r) => r.every((c) => labPeriodHasColumn(o.period ?? 'day', c.column))),
     { message: "A rule names a feature the run's bar does not have", path: ['source'] },
   )
+  // Step 1 of the event build works events out on daily bars; hours come with step 2 (v3 §9).
+  .refine((o) => o.source?.kind !== 'event' || (o.period ?? 'day') === 'day', {
+    message: 'Events run on daily bars for now; hourly and minute bars come later',
+    path: ['period'],
+  })
+  .superRefine((o, ctx) => {
+    if (o.source?.kind !== 'event') return;
+    const problem = labEventProblem(o.source, o.period ?? 'day');
+    if (problem) ctx.addIssue({ code: 'custom', message: problem, path: ['source', 'event'] });
+    const window = labWinBars(o.win);
+    const want = o.source.on.kind === 'named' ? window : 0;
+    if (o.source.cooldown !== want)
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          o.source.on.kind === 'named'
+            ? `A named instrument counts no new event until the window has passed: ${window} bars`
+            : 'Each stock counts the first bar the event becomes true, with no wait',
+        path: ['source', 'cooldown'],
+      });
+  })
   .refine((o) => o.searchFrom >= LAB_SEARCH_FIRST_DAY, {
     message: `The search can't start before ${labDay(LAB_SEARCH_FIRST_DAY)}`,
     path: ['searchFrom'],
@@ -300,10 +328,22 @@ const FILL_BAR: Record<LabPeriod, string> = {
 };
 
 /** "S&P 500 stocks that gain 6% before they lose 4%, within 10 sessions" (bars on intraday runs). */
-export function labObjectiveLine(o: Pick<LabObjective, 'universe' | 'win' | 'period'>): string {
+export function labObjectiveLine(
+  o: Pick<LabObjective, 'universe' | 'win' | 'period'> & Partial<Pick<LabObjective, 'source'>>,
+): string {
   const u = UNIVERSE_WORDS[o.universe];
   const w = o.win;
   const unit = HOLD_UNIT[labObjectivePeriod(o)];
+  // The event form (v3 §3.5): "After the event on QQQ, watched on QQQ: a close at least 3% up …".
+  if (o.source?.kind === 'event') {
+    const s = o.source;
+    const head = `After the event on ${labEventOnWords(s.on)}, ${labEventWatchWords(s.on, s.watch)}`;
+    if (w.kind === 'spike')
+      return `${head}: a close at least ${num(w.movePct)}% up within ${w.bars} ${unit} of buying`;
+    if (w.kind === 'triple_barrier')
+      return `${head}: a gain of ${num(w.targetPct)}% before a loss of ${num(w.stopPct)}%, within ${w.sessions} ${unit}`;
+    return `${head}: the return over the next ${w.sessions} ${unit}`;
+  }
   if (w.kind === 'spike')
     return `${u} stocks that close at least ${num(w.movePct)}% up within ${w.bars} ${unit} of buying`;
   if (w.kind === 'triple_barrier')

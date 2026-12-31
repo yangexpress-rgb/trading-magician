@@ -91,7 +91,7 @@ describe('named rules (N899)', () => {
     expect(labConditionLine({ ...top, side: 'le', q: 0.1 })).toBe(
       'Return over n bars (n 1) in the bottom 10%',
     );
-    expect(LAB_ENGINE_KNOWS.sources).toEqual(['search', 'precursor', 'named']);
+    expect(LAB_ENGINE_KNOWS.sources).toEqual(['search', 'precursor', 'named', 'event']);
     expect(labRunTypeLine(named([[top]]) as LabObjective)).toBe('Test rules I name, daily bars');
   });
 });
