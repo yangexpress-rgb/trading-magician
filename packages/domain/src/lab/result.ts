@@ -119,6 +119,12 @@ export const LabCandidate = z.object({
       verdict: z.object({ code: z.enum(LAB_VERDICT_CODES), text: z.string().max(200) }),
     })
     .optional(),
+  /**
+   * Size and reach (N984): the smallest mean a day of excess this rule's out-of-sample series
+   * could have had and still cleared both significance bars (deflated Sharpe at the effective
+   * tries, and t above the control), holding its spread; and the t that means. Absent before.
+   */
+  smallest: z.object({ mean: num, t: num }).optional(),
 });
 export type LabCandidate = z.infer<typeof LabCandidate>;
 
@@ -160,6 +166,23 @@ export const LabRunResult = z.object({
     )
     .max(20),
   candidates: z.array(LabCandidate).max(20),
+  /**
+   * Size and reach for a search run (design v2 B5, N984): from its effective out-of-sample tries
+   * and its candidates' out-of-sample events, the smallest effect it could have confirmed (the
+   * candidates' median and lowest smallest mean a day). Absent on runs before N984.
+   */
+  reach: z
+    .object({
+      effectiveTries: num,
+      controlP95: num,
+      expectedBestSharpe: num,
+      candidates: z.number().int(),
+      medianMean: num.nullable(),
+      lowestMean: num.nullable(),
+      medianT: num.nullable(),
+      medianEvents: num.nullable(),
+    })
+    .optional(),
   /** Where the rules came from, when not a search (N898): searches leave it out. */
   source: z.string().max(20).optional(),
   /**

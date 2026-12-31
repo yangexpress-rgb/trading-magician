@@ -145,6 +145,12 @@ function CandidateCard({
           {pooled ? 'Control runs' : 'Control run'}: {c.t > controlP95 ? 'above' : 'not above'}{' '}
           {pooled ? 'their pooled' : 'its'} 95th percentile (t {controlP95.toFixed(2)}).
         </li>
+        {c.smallest && (
+          <li data-testid="lab-candidate-smallest">
+            The smallest effect this rule could have confirmed: {labGainPct(c.smallest.mean)} on
+            average over all test {many} (t {c.smallest.t.toFixed(2)}); it had {labGainPct(c.mean)}.
+          </li>
+        )}
         <li>
           Missing former-member prices could lower the average over all test {many} to{' '}
           {labGainPct(c.bias.worstMean)} (worst case, {n(c.bias.missingEvents)} events they might
@@ -250,6 +256,19 @@ export function RunResults({
                 .map((f) => label(f.column))
                 .join(', ')}.`}
           </li>
+          {result.reach && result.reach.medianMean !== null && (
+            <li data-testid="lab-reach">
+              The smallest effect this run could have confirmed, from{' '}
+              {result.reach.effectiveTries.toFixed(1)} effective tries out of sample: about{' '}
+              {labGainPct(result.reach.medianMean)} on average over all test days for its typical
+              candidate
+              {result.reach.medianEvents !== null
+                ? ` (${n(Math.round(result.reach.medianEvents))} events out of sample)`
+                : ''}
+              , {labGainPct(result.reach.lowestMean ?? result.reach.medianMean)} for its best-placed
+              one (t {result.reach.medianT?.toFixed(2) ?? '–'} typical).
+            </li>
+          )}
           {result.stability && (
             <li data-testid="lab-stability">{labStabilityLine(result.stability)}</li>
           )}
