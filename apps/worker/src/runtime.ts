@@ -1,3 +1,4 @@
+import type { TradeStationSessions } from './tradestation';
 import {
   loadData,
   MarketView,
@@ -296,6 +297,8 @@ export interface RuntimeWorkerOptions {
   brokers?: BrokerRegistry;
   /** Opens stored provider credentials; only the worker has it (ADR 0015). */
   privateKey?: CredentialKey | undefined;
+  /** N959: TradeStation sign-ins, for accounts there (ADR 0242). */
+  signIns?: TradeStationSessions | undefined;
   now?: () => Date;
   logger: Pick<Logger, 'info' | 'warn' | 'error'>;
   leaseSeconds?: number;
@@ -545,6 +548,7 @@ export async function runRuntimePass(
             paper,
             brokers: options.brokers,
             privateKey: options.privateKey,
+            signIns: options.signIns,
             now: at,
           }),
     });

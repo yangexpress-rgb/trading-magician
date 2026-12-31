@@ -19,6 +19,7 @@ import {
   type FetchLike,
 } from '@tm/tradestation';
 import type { BrokerContext, BrokerProvider } from './brokers';
+import { createTradeStationAdapter } from './tradestation-orders';
 
 /**
  * TradeStation as a trading platform (N957, ADR 0240). Step 1 connects:
@@ -217,7 +218,7 @@ export class TradeStationSessions {
   }
 }
 
-/** The stock and ETF capabilities of a TradeStation Cash or Margin account (step 1: no orders yet). */
+/** The stock and ETF capabilities of a TradeStation Cash or Margin account. */
 export function tradeStationCapabilities(): AccountCapabilities {
   return {
     assetClasses: ['stock', 'etf'],
@@ -238,6 +239,11 @@ export interface TradeStationProviderOptions {
   /** This process's share of each per-user TradeStation limit (v5: the live service has its own). */
   budgetShare?: number;
   fetch?: FetchLike;
+  /**
+   * N959 (ADR 0242): the connection send records are written on, in their own
+   * transactions. Without it no TradeStation account takes orders.
+   */
+  db?: Database | undefined;
 }
 
 export function tradeStationBrokerProvider(
@@ -267,10 +273,19 @@ export function tradeStationBrokerProvider(
         capabilities: tradeStationCapabilities(),
       }));
     },
-    adapter(_ctx, account) {
-      throw new BrokerUnavailableError(
-        `${account.nickname} cannot take orders yet: TradeStation orders arrive with the SIM step`,
-      );
+    adapter(ctx, account, instrumentIdFor) {
+      if (!options.db) {
+        throw new BrokerUnavailableError(`${account.nickname} cannot take orders in this process`);
+      }
+      if (!ctx.userId) throw new BrokerUnavailableError(`${account.nickname} has no owner here`);
+      return createTradeStationAdapter({
+        client: clientFor(ctx),
+        db: options.db,
+        userId: ctx.userId,
+        account,
+        instrumentIdFor,
+        now: ctx.now,
+      });
     },
   };
 }

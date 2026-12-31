@@ -909,6 +909,8 @@ export interface AccountRouting {
   accountId: string;
   nickname: string;
   provider: string;
+  /** Its platform (broker_connection), for a sign-in (ADR 0240). */
+  platformId: string;
   /** The account's environment, which alone decides the broker endpoint (ADR 0109). */
   environment: 'paper' | 'live';
   platformActive: boolean;
@@ -928,6 +930,7 @@ export async function loadAccountRouting(
       accountId: tradingAccounts.id,
       nickname: tradingAccounts.nickname,
       provider: brokerConnections.provider,
+      platformId: brokerConnections.id,
       environment: tradingAccounts.mode,
       platformActive: brokerConnections.isActive,
       credentialRef: brokerConnections.credentialRef,

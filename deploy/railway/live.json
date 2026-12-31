@@ -6,6 +6,7 @@
     "watchPatterns": [
       "/packages/tradestation/**",
       "/apps/worker/src/tradestation.ts",
+      "/apps/worker/src/tradestation-orders.ts",
       "/apps/worker/src/broker-checks.ts",
       "/apps/worker/src/account-router.ts",
       "/apps/worker/src/brokers.ts",
@@ -18,6 +19,7 @@
       "/deploy/live-path.txt",
       "/packages/db/src/live-gate.ts",
       "/packages/db/src/broker-sign-in.ts",
+      "/packages/db/src/broker-sends.ts",
       "/packages/db/src/credentials.ts",
       "/packages/db/src/sealed.ts",
       "/packages/db/src/reconcile.ts",

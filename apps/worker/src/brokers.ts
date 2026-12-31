@@ -19,6 +19,8 @@ export interface BrokerContext {
    */
   accessToken?: (() => Promise<string>) | undefined;
   signInKey?: string | undefined;
+  /** Whose account this is, for adapters that keep their own records (TradeStation sends, ADR 0242). */
+  userId?: string | undefined;
 }
 
 export interface BrokerProvider {

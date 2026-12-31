@@ -22,6 +22,8 @@ export class TradeStationRequestError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** An order call's parsed answer, for its refusal message. */
+    public readonly body?: unknown,
   ) {
     super(message);
   }

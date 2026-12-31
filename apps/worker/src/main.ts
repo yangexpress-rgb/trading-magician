@@ -250,7 +250,8 @@ if (databaseUrl) {
   const brokers = {
     alpaca: alpacaBrokerProvider({ ...alpacaOptions, onOrderSeen: orderStatusLog(logger) }),
     // N957 (ADR 0240): SIM sign-in and account discovery; orders come with the SIM step.
-    tradestation: tradeStationBrokerProvider(),
+    // N959 (ADR 0242): SIM orders; send records on the worker's own connection.
+    tradestation: tradeStationBrokerProvider({ db: handle.db }),
   };
   const signIns = new TradeStationSessions({
     db: handle.db,
@@ -373,6 +374,7 @@ if (databaseUrl) {
     providers,
     brokers,
     privateKey: credentialKey,
+    signIns,
     fundamentals: companyFilings,
     // Bars, group members and side data stay loaded between passes (ADR 0087).
     caches: createRuntimeCaches(
@@ -459,6 +461,7 @@ if (databaseUrl) {
     providers,
     brokers,
     privateKey: credentialKey,
+    signIns,
     logger,
     pollMs: env.FEED_CHECK_POLL_MS,
     everySeconds: env.VALUATION_EVERY_SEC,

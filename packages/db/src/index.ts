@@ -126,6 +126,7 @@ export * from './company-reports';
 export * from './news-reports';
 export * from './brokers';
 export * from './broker-sign-in';
+export * from './broker-sends';
 export * from './performance';
 export * from './valuations';
 export * from './performance-views';

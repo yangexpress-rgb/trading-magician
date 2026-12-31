@@ -1201,6 +1201,48 @@ export const tradingAccounts = pgTable(
 );
 
 /**
+ * N959 (ADR 0242): one row per order sent to a broker that keeps no client
+ * order id (TradeStation). It is written and committed before the order goes,
+ * and TradeStation's OrderID is linked to it after, so a send whose answer was
+ * lost is known, and is never sent twice.
+ *
+ * state: sending (on its way, or its answer was lost), sent (OrderID linked),
+ * refused (TradeStation said no), not_sent (it never left the app).
+ */
+export const brokerSends = pgTable(
+  'broker_send',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id').notNull(),
+    clientOrderId: text('client_order_id').notNull(),
+    brokerOrderId: text('broker_order_id'),
+    state: text('state').notNull().default('sending'),
+    symbol: text('symbol').notNull(),
+    side: text('side').notNull(),
+    quantity: numeric('quantity').notNull(),
+    message: text('message'),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'broker_send_account_fk',
+      columns: [t.accountId, t.userId],
+      foreignColumns: [tradingAccounts.id, tradingAccounts.userId],
+    }).onDelete('cascade'),
+    unique('broker_send_client_uq').on(t.accountId, t.clientOrderId),
+    uniqueIndex('broker_send_broker_uq')
+      .on(t.accountId, t.brokerOrderId)
+      .where(sql`${t.brokerOrderId} is not null`),
+    check('broker_send_state', sql`${t.state} in ('sending', 'sent', 'refused', 'not_sent')`),
+    check('broker_send_linked', sql`(${t.state} = 'sent') = (${t.brokerOrderId} is not null)`),
+  ],
+);
+
+/**
  * An account's own data feeds, in order (Phase 7 P2, ADR 0108): position 0 is
  * its primary, the rest its fallbacks. An account without any prices through
  * the data routes, as before.

@@ -34,6 +34,27 @@ export class TradeStationClient {
     return this.request<T>('GET', path, undefined, requestClass);
   }
 
+  /**
+   * For order calls: TradeStation's own answer to a refused order (4xx) comes
+   * back as data, not an error, so its message can be shown. Sign-in and rate
+   * errors still throw. A 5xx or a lost connection throws as well: the order's
+   * outcome is then unknown, and the caller decides what that means.
+   */
+  async answer<T>(
+    method: 'POST' | 'PUT' | 'DELETE',
+    path: string,
+    body: unknown,
+  ): Promise<{ status: number; body: T | undefined }> {
+    try {
+      return { status: 200, body: await this.request<T>(method, path, body, 'orders') };
+    } catch (error) {
+      if (error instanceof TradeStationRequestError && error.status >= 400 && error.status < 500) {
+        return { status: error.status, body: error.body as T | undefined };
+      }
+      throw error;
+    }
+  }
+
   async request<T>(
     method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
@@ -62,9 +83,13 @@ export class TradeStationClient {
       );
     }
     if (!response.ok) {
+      // An order call's refusal says why; keep the parsed answer (no tokens in it), never log it whole.
+      let answer: unknown;
+      if (requestClass === 'orders') answer = await response.json().catch(() => undefined);
       throw new TradeStationRequestError(
         response.status,
         `TradeStation answered ${response.status} for ${method} ${path.split('?')[0]}`,
+        answer,
       );
     }
     return (await response.json()) as T;
