@@ -94,7 +94,8 @@ async function restore(copy: postgres.Sql) {
 
 /**
  * Raises each instrument's prices after the given bars: a ramp of `effect` over the window from
- * the next bar, kept after it (the bars' own moves are unchanged outside the windows).
+ * the next bar, given back after the bar whose open fills the window's exit (the bars' own moves are unchanged
+ * elsewhere, and the event bar's own closes are not touched).
  */
 async function plant(
   copy: postgres.Sql,
@@ -111,7 +112,10 @@ async function plant(
     for (const d of days) {
       const t = index.get(d);
       if (t === undefined) continue;
-      for (let i = t + 1; i < rows.length; i++)
+      // Inside the window only, through the bar whose open fills its exit (t + window + 1), then
+      // given back: a step kept for good lifts every later window that overlaps it, and on one
+      // series those are the yardstick's own bars (the QQQ miss of Dec 31).
+      for (let i = t + 1; i <= Math.min(t + window + 1, rows.length - 1); i++)
         add[i] = (add[i] as number) + effect * Math.min(1, (i - t) / window);
     }
     const factors = rows
