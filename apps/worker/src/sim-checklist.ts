@@ -29,6 +29,7 @@ import {
 } from '@tm/tradestation';
 import Decimal from 'decimal.js';
 import type { Logger } from 'pino';
+import { setupRuns } from './setup-runs';
 import type { TradeStationSessions } from './tradestation';
 
 /**
@@ -486,7 +487,7 @@ export function startSimChecklistLoop(options: SimChecklistLoopOptions): {
   const done = (async () => {
     while (running) {
       try {
-        await runOneSimChecklist(options);
+        await setupRuns.time('railway.sim-checklist', () => runOneSimChecklist(options));
       } catch (error) {
         options.logger.warn({ err: { name: (error as Error).name } }, 'SIM checklist unavailable');
       }
