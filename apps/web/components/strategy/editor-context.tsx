@@ -67,6 +67,8 @@ export interface AccountOption {
 }
 
 export interface EditorContextValue {
+  /** A discovery event (N981): metrics read only in Pattern Lab are offered too. */
+  labEvent?: boolean;
   instruments: readonly InstrumentOption[];
   /**
    * The instrument new conditions, values and legs start on (N273): the

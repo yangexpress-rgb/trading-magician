@@ -6,6 +6,7 @@ import {
   metricExprRef,
   populationStdDev,
   sampleStdDev,
+  type EarningsReleaseSession,
   type MlPoint,
   type OptionPoint,
 } from './metrics';
@@ -127,6 +128,8 @@ export interface SeriesResolver {
   ml?(instrumentId: string, modelKey: string, barsBack: number): MlPoint | undefined;
   /** When the bar `value` reads ended (ms), for explaining a check (N224). */
   barEnd?(expr: SeriesExpr, barsBack: number): number | undefined;
+  /** Pattern Lab's earnings releases, in discovery events only (N981). */
+  earningsOn?(instrumentId: string, day: string): EarningsReleaseSession | undefined;
   /** Today's completed regular-session bars, for session values (N254). */
   session?(instrumentId: string, barsBack: number): SessionBars | undefined;
   /**
@@ -183,6 +186,9 @@ export function withContext(r: SeriesResolver, instrumentId: string): SeriesReso
     ...(r.valueAt ? { valueAt: (expr: SeriesExpr, t: number) => r.valueAt?.(bind(expr), t) } : {}),
     ...(r.barEnd
       ? { barEnd: (expr: SeriesExpr, barsBack: number) => r.barEnd?.(bind(expr), barsBack) }
+      : {}),
+    ...(r.earningsOn
+      ? { earningsOn: (id: string, day: string) => r.earningsOn?.(bindId(id), day) }
       : {}),
     ...(r.option
       ? {

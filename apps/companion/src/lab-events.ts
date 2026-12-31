@@ -24,6 +24,7 @@ import {
   labEventSide,
   labEventHasCross,
   type CrossRead,
+  type EarningsReleaseSession,
   labWinBars,
   longGapsAhead,
   type LabWin,
@@ -423,6 +424,46 @@ function namedSymbols(source: LabEventSource): string[] {
   return [...out];
 }
 
+/** Whether an event reads a metric (N981). */
+function labEventReadsMetric(node: unknown, metric: string): boolean {
+  if (Array.isArray(node)) return node.some((x) => labEventReadsMetric(x, metric));
+  if (!node || typeof node !== 'object') return false;
+  const o = node as Record<string, unknown>;
+  if (o.kind === 'metric' && o.metric === metric) return true;
+  return Object.values(o).some((x) => labEventReadsMetric(x, metric));
+}
+
+/**
+ * Pattern Lab's earnings releases (lab-earnings, from 2016) by instrument and New York trading
+ * day, a few days either side of the period (N981). Days are read as text: a date column through
+ * this connection can come back a day early (N977's fix).
+ */
+async function earningsReleases(
+  sql: postgres.Sql,
+  from: string,
+  to: string,
+): Promise<Map<string, Map<string, EarningsReleaseSession>>> {
+  const [have] = await sql<{ ok: boolean }[]>`
+    select to_regclass('lab.earnings_release') is not null as ok`;
+  if (!have?.ok)
+    throw new Error(
+      'Pattern Lab holds no earnings releases yet: run `tm-companion lab-earnings fetch` first.',
+    );
+  const rows = await sql<{ id: string; day: string; session: EarningsReleaseSession }[]>`
+    select instrument_id::text as id, day::text as day, session from lab.earnings_release
+     where day between (${from}::date - 10) and (${to}::date + 10)`;
+  if (rows.length === 0)
+    throw new Error(`Pattern Lab holds no earnings releases from ${from} to ${to}.`);
+  const out = new Map<string, Map<string, EarningsReleaseSession>>();
+  for (const r of rows) {
+    let m = out.get(r.id);
+    if (!m) out.set(r.id, (m = new Map()));
+    // Two sources on one day (EDGAR and the foreign table) agree on the day; keep the first.
+    if (!m.has(r.day)) m.set(r.day, r.session);
+  }
+  return out;
+}
+
 const member = (day: string, periods?: { from: string; to: string | null }[]) =>
   !periods || periods.some((p) => p.from <= day && (p.to === null || day < p.to));
 
@@ -485,9 +526,17 @@ export async function runLabEvent(
     }
     crossOf = labEventCrossReads(stocks);
   }
+  // Earnings as events (N981): Pattern Lab's releases, read once.
+  const releases = labEventReadsMetric(source.event, 'earnings_reaction')
+    ? await earningsReleases(sql, from, to)
+    : undefined;
   for await (const raw of labEventInputs(sql, source, from, to, report, period)) {
     loaded ??= now();
-    const input = crossOf ? { ...raw, cross: crossOf(raw.target) } : raw;
+    const input = {
+      ...raw,
+      ...(crossOf ? { cross: crossOf(raw.target) } : {}),
+      ...(releases ? { earnings: releases.get(raw.target) ?? new Map() } : {}),
+    };
     const m = markLabEvents(input);
     const series = numbersOf(input.bars.get(input.target) ?? [], period);
     const fixed = options.fixedEvents?.get(input.target);

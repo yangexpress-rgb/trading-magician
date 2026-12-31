@@ -483,6 +483,10 @@ export async function labRunsForHost(
        and not (o.definition->'source'->>'kind' = 'event'
                 and (o.definition->'source'->'event')::text ~ '"operator": ?"(top|bottom)_(quintile|tenth)"'
                 and not ('event-cross' = any(${sql.param(knows.features ?? [])}::text[])))
+       -- The calendar and earnings metrics (N981): an older host does not know them.
+       and not (o.definition->'source'->>'kind' = 'event'
+                and (o.definition->'source'->'event')::text ~ '"metric": ?"(trading_day_of_month|earnings_reaction)"'
+                and not ('event-calendar' = any(${sql.param(knows.features ?? [])}::text[])))
      order by r.run_no limit 5`);
   const runs = rows.flatMap((r) => {
     const run = toRun(r);

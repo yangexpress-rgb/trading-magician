@@ -27,3 +27,34 @@ describe('trading day of the month (N981)', () => {
     expect(computeMetric(ref, 'x', r, 1)).toBeUndefined();
   });
 });
+
+describe('earnings reaction (N981)', () => {
+  // Closes on four days: 2019-07-29 Mon .. 2019-08-01 Thu, the latest first.
+  const days = ['2019-08-01', '2019-07-31', '2019-07-30', '2019-07-29'];
+  const closes = [110, 100, 104, 100];
+  const reader = (releases: Record<string, 'before_open' | 'during_session' | 'after_close'>) =>
+    ({
+      value: (_e, barsBack) =>
+        closes[barsBack] === undefined ? undefined : new Decimal(closes[barsBack]!),
+      barEnd: (_e, barsBack) =>
+        days[barsBack] ? Date.parse(regularSession(days[barsBack]!)!.close) : undefined,
+      earningsOn: (_id, day) => releases[day],
+    }) satisfies MetricReader;
+  const ref = { metric: 'earnings_reaction', params: {} };
+  it('reads the release day for a release before the open or during the session', () => {
+    const r = reader({ '2019-07-30': 'before_open' });
+    expect(computeMetric(ref, 'x', r, 2)?.toNumber()).toBeCloseTo(0.04);
+    expect(computeMetric(ref, 'x', r, 1)?.toNumber()).toBe(0);
+    expect(computeMetric(ref, 'x', r, 0)?.toNumber()).toBe(0);
+  });
+  it('reads the next day for a release after the close', () => {
+    const r = reader({ '2019-07-31': 'after_close' });
+    expect(computeMetric(ref, 'x', r, 1)?.toNumber()).toBe(0);
+    expect(computeMetric(ref, 'x', r, 0)?.toNumber()).toBeCloseTo(0.1);
+  });
+  it('is 0 without a release, and unknown without the releases', () => {
+    expect(computeMetric(ref, 'x', reader({}), 0)?.toNumber()).toBe(0);
+    const { earningsOn: _drop, ...plain } = reader({});
+    expect(computeMetric(ref, 'x', plain, 0)).toBeUndefined();
+  });
+});

@@ -925,10 +925,12 @@ export function MetricRefFields({
   category?: MetricCategoryFilter | undefined;
   onChange: (ref: MetricRef) => void;
 }) {
-  const { instruments, mlModels = [] } = useEditor();
+  const { instruments, mlModels = [], labEvent = false } = useEditor();
   const spec = getMetric(value.metric);
-  const offered = metricsForClasses(classes).filter((m) =>
-    category ? categoryOf(m.id) === category : isRankingMetric(m.id),
+  const offered = metricsForClasses(classes).filter(
+    (m) =>
+      (!m.labOnly || labEvent) &&
+      (category ? categoryOf(m.id) === category : isRankingMetric(m.id)),
   );
   const groups = [
     { label: 'Price-based', metrics: offered.filter((m) => categoryOf(m.id) === 'price') },

@@ -176,3 +176,49 @@ describe('an event run’s objective', () => {
     expect(ids).toEqual([`lab:${QQQ}`, 'stock-1']);
   });
 });
+
+describe('standings, the calendar and earnings in events (N981)', () => {
+  const metric = (metric: string, instrumentId: string, params: Record<string, unknown> = {}) => ({
+    kind: 'metric',
+    id: 'm1',
+    metric,
+    params,
+    instrumentId,
+  });
+  const cmp = (left: unknown, operator: string, value?: string) => ({
+    kind: 'comparison',
+    id: 'c',
+    left,
+    operator,
+    ...(value === undefined ? {} : { right: { kind: 'constant', id: 'k', value } }),
+  });
+  const problem = (event: unknown, on: 'each' | 'named') =>
+    labEventProblem(
+      {
+        event: group(event) as never,
+        symbols: on === 'named' ? { [QQQ]: 'QQQ' } : {},
+        on: on === 'named' ? { kind: 'named', symbol: 'QQQ' } : { kind: 'each' },
+      },
+      'day',
+    );
+  const ret = (id: string) => metric('return_days', id, { lookbackDays: 1, skipDays: 0 });
+
+  it('a tenth among the members fits each stock only, on its own metric', () => {
+    expect(problem(cmp(ret(CONTEXT_INSTRUMENT_ID), 'top_tenth'), 'each')).toBeUndefined();
+    expect(problem(cmp(ret(CONTEXT_INSTRUMENT_ID), 'bottom_quintile'), 'each')).toBeUndefined();
+    expect(problem(cmp(ret(QQQ), 'top_tenth'), 'named')).toMatch(/standing across the universe/);
+  });
+
+  it('the trading day of the month fits any daily event', () => {
+    const day = metric('trading_day_of_month', QQQ, { from: 'end' });
+    expect(problem(cmp(day, 'eq', '2'), 'named')).toBeUndefined();
+  });
+
+  it('an earnings reaction is read on each stock’s own releases only', () => {
+    const each = metric('earnings_reaction', CONTEXT_INSTRUMENT_ID);
+    expect(problem(cmp(each, 'gte', '0.05'), 'each')).toBeUndefined();
+    expect(problem(cmp(metric('earnings_reaction', QQQ), 'gte', '0.05'), 'named')).toMatch(
+      /each S&P 500 stock/,
+    );
+  });
+});

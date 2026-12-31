@@ -18,6 +18,7 @@ import {
   type ConditionGroup,
   type ConditionNode,
   type CrossRead,
+  type EarningsReleaseSession,
   type LabEventSource,
   type MetricExpr,
   type StrategyDefinition,
@@ -64,6 +65,8 @@ export interface LabEventMarkInput {
    * `crossKey` and New York day; absent when the event reads no standing across the universe.
    */
   cross?: (key: string, day: string) => CrossRead | undefined;
+  /** The target's earnings releases by New York trading day (N981), for the earnings metric. */
+  earnings?: ReadonlyMap<string, EarningsReleaseSession>;
 }
 
 export interface LabEventMarks {
@@ -108,9 +111,17 @@ export function markLabEvents(input: LabEventMarkInput): LabEventMarks {
   const bound = withContext(view, input.target);
   let today = '';
   const cross = input.cross;
-  const r = cross
-    ? { ...bound, crossStanding: (e: MetricExpr) => cross(crossKey(e), today) }
-    : bound;
+  const earnings = input.earnings;
+  const r = {
+    ...bound,
+    ...(cross ? { crossStanding: (e: MetricExpr) => cross(crossKey(e), today) } : {}),
+    ...(earnings
+      ? {
+          earningsOn: (id: string, day: string) =>
+            id === input.target || id === CONTEXT_INSTRUMENT_ID ? earnings.get(day) : undefined,
+        }
+      : {}),
+  };
   // The clock as the engine sets it: the bar ends of every instrument the run reads, indices aside.
   const ends = new Set<number>();
   const used = new Set([input.target, ...readIds(input.event)]);

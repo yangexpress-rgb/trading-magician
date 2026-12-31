@@ -305,7 +305,7 @@ export const LAB_ENGINE_KNOWS = {
    * Newer parts of a type of run: events on minute bars (N976), the ladder (N975), and an
    * event's side, rise, fall or either (N980), and standings across the universe (N981).
    */
-  features: ['event-minutes', 'event-ladder', 'event-side', 'event-cross'],
+  features: ['event-minutes', 'event-ladder', 'event-side', 'event-cross', 'event-calendar'],
 };
 
 const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, ''));

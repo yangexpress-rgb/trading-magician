@@ -138,6 +138,8 @@ export const LAB_EVENT_METRICS: ReadonlySet<string> = new Set([
   'days_since_high',
   // The calendar (N981): the NYSE calendar, read on the day's bar.
   'trading_day_of_month',
+  // Earnings as events (N981): Pattern Lab's releases, each stock only.
+  'earnings_reaction',
 ]);
 const INDICATOR_NAMES = new Set(INDICATORS.map((i) => i.name));
 const REFUSED_OPERATORS: Readonly<Record<string, string>> = {
@@ -191,6 +193,11 @@ function exprProblem(
       if (!LAB_EVENT_METRICS.has(e.metric))
         return 'That metric needs data Pattern Lab does not hold; use one worked out from prices and volume';
       if (interval !== '1d') return 'Metrics read daily bars, so they fit daily events only';
+      if (
+        e.metric === 'earnings_reaction' &&
+        (on.kind !== 'each' || e.instrumentId !== CONTEXT_INSTRUMENT_ID)
+      )
+        return 'Earnings reactions are read on each S&P 500 stock, on the stock’s own releases';
       if (e.instrumentId === CONTEXT_INSTRUMENT_ID && on.kind === 'named') return undefined;
       return instrument(e.instrumentId) ?? vixProblem(e.instrumentId, '1d', symbols);
     }

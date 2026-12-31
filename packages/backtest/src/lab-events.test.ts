@@ -447,11 +447,7 @@ describe('standings across the universe in an event (N981)', () => {
   );
 
   it('places each stock as the group strategies’ standings pass does, on every day', () => {
-    const view = new MarketView(
-      new Map(
-        ids.map((s) => [seriesKey({ instrumentId: s, ...src(s), interval: '1d' }), bars.get(s)!]),
-      ),
-    );
+    const view = new MarketView(new Map(ids.map((s) => [seriesKey(src(s)), bars.get(s)!])));
     const key = crossKey(ret1);
     let checked = 0;
     for (const b of bars.get(ids[0]!)!) {
@@ -483,5 +479,74 @@ describe('standings across the universe in an event (N981)', () => {
       expect(marks).toBeGreaterThan(800);
       expect(marks).toBeLessThan(1_300);
     }
+  });
+});
+
+describe('earnings as events (N981)', () => {
+  const s = '00000000-0000-4000-8000-000000000901';
+  const bars = walk(4_242, '2018-01-02', 200, 80);
+  const event = (op: 'gte' | 'lte', v: string): ConditionGroup =>
+    all({
+      kind: 'comparison',
+      id: id(),
+      left: { kind: 'metric', id: id(), metric: 'earnings_reaction', params: {}, instrumentId: C },
+      operator: op,
+      right: { kind: 'constant', id: id(), value: v },
+    } as ConditionNode);
+  const close = (day: string) => Number(bars.find((b) => nyDate(b.start) === day)!.close);
+  const days = bars.map((b) => nyDate(b.start));
+  // Releases on four days; the reaction day and its move against the close before.
+  const releases = new Map([
+    [days[30]!, 'before_open'],
+    [days[60]!, 'after_close'],
+    [days[90]!, 'during_session'],
+    [days[120]!, 'after_close'],
+  ] as const);
+  const reactions = [
+    [days[30]!, close(days[30]!) / close(days[29]!) - 1],
+    [days[61]!, close(days[61]!) / close(days[60]!) - 1],
+    [days[90]!, close(days[90]!) / close(days[89]!) - 1],
+    [days[121]!, close(days[121]!) / close(days[120]!) - 1],
+  ] as const;
+  const input = (e: ConditionGroup): LabEventMarkInput => ({
+    event: e,
+    target: s,
+    bars: new Map([[s, bars]]),
+    instruments: new Map([
+      [s, { symbol: 'E1', assetClass: 'stock', lotSize: '1' } as InstrumentRef],
+    ]),
+    from: '2018-01-02',
+    to: '2018-12-31',
+    count: 'first',
+    cooldown: 0,
+    earnings: releases,
+  });
+
+  it('marks the first close after each release whose move passes, on the first bar', () => {
+    // 0 on other days: "≥ a small rise" or "≤ a small fall" is false there.
+    for (const [op, v] of [
+      ['gte', '0.000001'],
+      ['lte', '-0.000001'],
+    ] as const) {
+      const want = reactions
+        .filter(([, r]) => (op === 'gte' ? r >= Number(v) : r <= Number(v)))
+        .map(([d]) => d);
+      const got = markLabEvents(input(event(op, v))).marks.map((t) => nyDate(new Date(t)));
+      expect(got).toEqual(want);
+    }
+    // Each release reacts once: the four moves split between the two sides.
+    const both = ['gte', 'lte'].map(
+      (op) =>
+        markLabEvents(input(event(op as 'gte', op === 'gte' ? '0.000001' : '-0.000001'))).marks
+          .length,
+    );
+    expect(both[0]! + both[1]!).toBe(4);
+  });
+
+  it('reads nothing without the releases', () => {
+    const { earnings: _drop, ...plain } = input(event('gte', '0.05'));
+    const m = markLabEvents(plain);
+    expect(m.marks).toEqual([]);
+    expect(m.unknownSteps).toBe(m.steps);
   });
 });

@@ -71,6 +71,11 @@ export interface MetricReader {
   ): FundamentalPoint | undefined;
   /** A series' value at an instant (its latest bar ending at or before it). */
   valueAt?(expr: MarketExpr | IndicatorExpr, timeMs: number): Decimal | undefined;
+  /**
+   * Pattern Lab's earnings releases (N981): the session of a release on that New York trading
+   * day, or undefined when there was none. Absent outside discovery events.
+   */
+  earningsOn?(instrumentId: string, day: string): EarningsReleaseSession | undefined;
   /** When the bar `value` reads ended (ms); the calendar metric reads its day (N981). */
   barEnd?(expr: MarketExpr | IndicatorExpr, barsBack: number): number | undefined;
   /** An underlying's end-of-day options signal as known at that bar; absent without options data. */
@@ -136,6 +141,8 @@ export interface MetricSpec {
     | 'short'
     | 'ml'
     | 'session';
+  /** Read only in discovery events (N981): the metric picker leaves it out elsewhere. */
+  labOnly?: true;
   /** How a value reads: a fraction (0.12 is 12%), a plain number, or US dollars. */
   unit: 'fraction' | 'number' | 'usd';
   params: readonly MetricParamSpec[];
@@ -169,6 +176,9 @@ export type DailySeries = MarketExpr | IndicatorExpr;
 const PRICE_CLASSES = ['stock', 'etf', 'index'] as const;
 /** Indices come as daily closes only, without lows and highs. */
 const YEAR_RANGE_CLASSES = ['stock', 'etf'] as const;
+
+/** When a release came: before the open, during the session or after the close. */
+export type EarningsReleaseSession = 'before_open' | 'during_session' | 'after_close';
 
 /** The daily close series of an instrument, `offset` bars back. */
 export function dailyClose(
@@ -436,6 +446,34 @@ const PRICE_METRICS: readonly MetricSpec[] = [
     requirements: (id, p) => [dailyClose(id, returnDaysWindow(p).from)],
     describe: describeReturnDays,
     compute: (id, p, r, barsBack) => windowReturn(id, p, r, barsBack, returnDaysWindow),
+  },
+  {
+    // Earnings as events (discovery value v2 B1, N981): Pattern Lab's releases from 2016.
+    id: 'earnings_reaction',
+    label: 'Earnings reaction',
+    help: 'On the first close after an earnings release: that close / the close before the release − 1 (a release before the open or during the session reacts that day, after the close the next day). 0 on other days. 0.05 is 5% up. Read in discovery events only, from Pattern Lab’s releases.',
+    category: 'earnings',
+    unit: 'fraction',
+    params: [],
+    assetClasses: ['stock'],
+    labOnly: true,
+    requirements: (id) => [dailyClose(id, 1)],
+    compute: (id, _p, r, barsBack) => {
+      const on = r.earningsOn;
+      if (!on || !r.barEnd) return undefined;
+      const today = r.barEnd(dailyClose(id), barsBack);
+      const before = r.barEnd(dailyClose(id), barsBack + 1);
+      if (today === undefined || before === undefined) return undefined;
+      const d = on(id, nyDate(new Date(today)));
+      const reacts =
+        (d !== undefined && d !== 'after_close') ||
+        on(id, nyDate(new Date(before))) === 'after_close';
+      if (!reacts) return new Decimal(0);
+      const c = r.value(dailyClose(id), barsBack);
+      const c1 = r.value(dailyClose(id), barsBack + 1);
+      if (!c || !c1 || c1.lte(0)) return undefined;
+      return c.div(c1).minus(1);
+    },
   },
   {
     // The calendar (discovery value v2 B1, N981): from the NYSE calendar, never from prices.
