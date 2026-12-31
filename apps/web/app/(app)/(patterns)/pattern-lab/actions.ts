@@ -11,8 +11,10 @@ import {
   chooseLabHost,
   labHostCandidates,
   labRunResult,
+  openLabEventLockbox,
   openLabLockbox,
   OutlookCallRefused,
+  saveLabEvent,
   recordOutlookCall,
   requestLabBenchmark,
   requestLabRun,
@@ -25,6 +27,7 @@ import {
   LAB_TRIAL_CAP,
   isLabEventResult,
   LabObjective,
+  labEventFamily,
   labEventOnWords,
   labEventWatchWords,
   labWinBars,
@@ -375,4 +378,80 @@ export async function makeEventStrategyAction(
     return { error: 'The strategy could not be made.' };
   }
   redirect(`/strategy-lab/${id}`);
+}
+
+export type SavedEventState = { error?: string; done?: boolean };
+
+/**
+ * Saves a finished event run's event (design v3 §7, step 4, N974): frozen with the server's time,
+ * its definition and the code version that judged it, once. The definition comes from the run,
+ * never from the form.
+ */
+export async function saveEventAction(
+  _prev: SavedEventState,
+  form: FormData,
+): Promise<SavedEventState> {
+  const tenant = await requireAdmin();
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!runNo.success) return { error: 'That run could not be found.' };
+  try {
+    const run = await withTenant(appDb(), tenant, (tx) => labRunByNo(tx, runNo.data));
+    const o = run?.objective;
+    const source = o?.source;
+    if (!run || !o || source?.kind !== 'event' || run.status !== 'done')
+      return { error: 'Only a finished event run can be saved.' };
+    const stored = await readResearch(() => researchFor(tenant)((tx) => labRunResult(tx, run.id)));
+    const result = stored?.result;
+    if (!result || !isLabEventResult(result))
+      return { error: 'The run’s result could not be read.' };
+    const period = o.period === '1h' ? '1h' : 'day';
+    await withTenant(appDb(), tenant, (tx) =>
+      saveLabEvent(tx, {
+        runId: run.id,
+        family: labEventFamily(source, period),
+        engine: result.engine,
+        definition: {
+          source,
+          period,
+          win: o.win,
+          costs: o.costs,
+          searchFrom: o.searchFrom,
+          searchTo: o.searchTo,
+          lockbox: { from: run.lockbox.from, to: run.lockbox.to },
+        },
+      }),
+    );
+  } catch {
+    return { error: 'The event could not be saved.' };
+  }
+  revalidatePath(`/pattern-lab/runs/${runNo.data}`);
+  return { done: true };
+}
+
+/**
+ * Opens the lockbox for a saved event's family, once (v3 §6): the database refuses while the
+ * lockbox holds fewer than 30 events, and a second opening for the same family.
+ */
+export async function openEventLockboxAction(
+  _prev: SavedEventState,
+  form: FormData,
+): Promise<SavedEventState> {
+  const tenant = await requireAdmin();
+  const id = z.uuid().safeParse(form.get('savedEventId'));
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!id.success || !runNo.success) return { error: 'That saved event could not be found.' };
+  try {
+    await withTenant(appDb(), tenant, (tx) => openLabEventLockbox(tx, id.data));
+  } catch (e) {
+    const message = (e as { cause?: { message?: string } }).cause?.message ?? '';
+    return {
+      error: /already been opened/.test(message)
+        ? 'This family’s lockbox has already been opened.'
+        : /fewer than 30/.test(message)
+          ? 'The lockbox stays closed while it holds fewer than 30 events.'
+          : 'The lockbox could not be opened.',
+    };
+  }
+  revalidatePath(`/pattern-lab/runs/${runNo.data}`);
+  return { done: true };
 }

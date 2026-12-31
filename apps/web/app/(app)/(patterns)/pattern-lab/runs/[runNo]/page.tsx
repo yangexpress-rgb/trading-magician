@@ -1,4 +1,11 @@
-import { labEventTally, labLockboxOpenings, labRunByNo, labRunResult, withTenant } from '@tm/db';
+import {
+  labEventTally,
+  labLockboxOpenings,
+  labRunByNo,
+  labRunResult,
+  labSavedEventOf,
+  withTenant,
+} from '@tm/db';
 import {
   formatDateTime,
   LAB_RUN_STATUS_WORDS,
@@ -75,6 +82,9 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
   // An event run's result (N968) has its own page section.
   const eventResult = stored && isLabEventResult(stored.result) ? stored.result : undefined;
   const runResult = stored && !isLabEventResult(stored.result) ? stored.result : undefined;
+  const saved = eventResult
+    ? ((await withTenant(appDb(), tenant, (tx) => labSavedEventOf(tx, run.id))) ?? null)
+    : null;
   const tally = eventResult?.screen
     ? await readResearch(() => researchFor(tenant)((tx) => labEventTally(tx)))
     : undefined;
@@ -152,6 +162,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
         <EventResults
           result={eventResult}
           {...(admin ? { runNo: run.runNo } : {})}
+          saved={saved}
           {...(tally
             ? { tally: { ...tally, searchFrom: o.searchFrom, searchTo: o.searchTo } }
             : {})}

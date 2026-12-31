@@ -107,7 +107,8 @@ export type PushKind =
   | 'index_outlook_snapshot'
   | 'index_outlook_outcome'
   /** The Studio market-data store's coverage summary (N816). */
-  | 'market_store_coverage';
+  | 'market_store_coverage'
+  | 'lab_event_update';
 
 export type FetchKind =
   | 'members'

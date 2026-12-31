@@ -1,8 +1,10 @@
+import type { LabSavedEventView } from '@tm/db';
 import type { LabEventRunResult, LabEventScreen, LabEventSign, LabEventWhy } from '@tm/domain';
-import { LAB_LOCKBOX_FIRST_DAY, labDay } from '@tm/domain';
+import { LAB_EVENT_LOCKBOX_MIN, LAB_LOCKBOX_FIRST_DAY, labDay } from '@tm/domain';
 import { Badge, Card, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
 import { MakeEventStrategyButton } from './make-strategy';
+import { OpenEventLockboxButton, SaveEventButton } from './saved-event';
 
 const n = (x: number) => x.toLocaleString('en-US');
 const pct = (x: number | null | undefined, digits = 2) =>
@@ -384,11 +386,14 @@ export function EventResults({
   result,
   tally,
   runNo,
+  saved,
 }: {
   result: LabEventRunResult;
   tally?: EventTally;
   /** Set for an admin: the buttons under the first screen (v3 §4.6). */
   runNo?: number;
+  /** The run's saved event (N974), with its lockbox and forward record. */
+  saved?: LabSavedEventView | null;
 }) {
   const c = result.count;
   const screen = result.screen;
@@ -420,9 +425,11 @@ export function EventResults({
         {screen && runNo !== undefined && (
           <div className="flex flex-wrap gap-4" data-testid="lab-event-buttons">
             <MakeEventStrategyButton runNo={runNo} />
+            {!saved && <SaveEventButton runNo={runNo} />}
           </div>
         )}
       </Card>
+      {saved && <SavedEvent saved={saved} engine={result.engine} runNo={runNo} />}
       {screen && <Sections screen={screen} />}
       <details
         className="rounded-lg border border-line bg-surface p-4"
@@ -495,5 +502,113 @@ export function EventAdvanced({ result }: { result: LabEventRunResult }) {
         {result.seconds.total} s (reading bars {result.seconds.load} s)
       </dd>
     </>
+  );
+}
+
+/** The saved event (v3 §6 and §7, N974): when it was frozen, its lockbox, its forward record. */
+function SavedEvent({
+  saved,
+  engine,
+  runNo,
+}: {
+  saved: LabSavedEventView;
+  engine: string;
+  runNo?: number | undefined;
+}) {
+  const count = saved.lockboxCount?.events;
+  const o = saved.opening;
+  const mine = o?.savedEventId === saved.id;
+  const rows = saved.forward.rows;
+  const changed = rows.some((r) => r.engine !== saved.engine) || engine !== saved.engine;
+  const outcomes = rows.filter((r) => r.kind === 'outcome' && r.move !== null);
+  const mean = outcomes.length
+    ? outcomes.reduce((a, r) => a + (r.move as number), 0) / outcomes.length
+    : null;
+  return (
+    <Card className="space-y-3" data-testid="lab-saved-event">
+      <h2 className="section-title">Saved event</h2>
+      <p className="text-sm">
+        Saved {saved.savedAt.slice(0, 16).replace('T', ' ')} UTC, frozen with code {saved.engine}.
+        Lockbox {labDay(saved.definition.lockbox.from)} to {labDay(saved.definition.lockbox.to)}.
+      </p>
+      <div className="space-y-1 text-sm" data-testid="lab-saved-event-lockbox">
+        <p>
+          {count === undefined
+            ? 'The lockbox has not been counted yet; the ML host counts it on its next pass.'
+            : `The lockbox holds ${n(count)} event${count === 1 ? '' : 's'}; it opens at ${LAB_EVENT_LOCKBOX_MIN}.`}{' '}
+          Event lockbox openings so far: {n(saved.openings)}.
+        </p>
+        {o ? (
+          <p>
+            {mine ? 'Opened' : 'This family’s lockbox was opened from another saved event'}{' '}
+            {o.openedAt.slice(0, 16).replace('T', ' ')} UTC with {n(o.events)} events.{' '}
+            {o.status === 'requested'
+              ? 'Waiting for the ML host’s answer.'
+              : o.status === 'failed'
+                ? `It could not be worked out: ${o.error ?? 'no reason given'}.`
+                : o.result
+                  ? `${o.result.verdict.text} Average move ${pct(o.result.move)}; ${o.result.yardsticks
+                      .map((y) => `against ${y.words}: ${pct(y.diff)}${y.pass ? ' (passes)' : ''}`)
+                      .join('; ')}.`
+                  : ''}
+          </p>
+        ) : (
+          runNo !== undefined &&
+          count !== undefined &&
+          count >= LAB_EVENT_LOCKBOX_MIN && (
+            <OpenEventLockboxButton savedEventId={saved.id} runNo={runNo} />
+          )
+        )}
+      </div>
+      <div className="space-y-2" data-testid="lab-saved-event-forward">
+        <h3 className="text-sm font-semibold">Forward record</h3>
+        <p className="text-xs text-ink-muted">
+          Worked out each night on the new bars with the frozen definition. It is not a new try and
+          does not add to the tally.
+          {saved.forward.lastPass
+            ? ` Last brought up to date ${saved.forward.lastPass.at.slice(0, 16).replace('T', ' ')} UTC, bars to ${labDay(saved.forward.lastPass.to)}.`
+            : ' Not worked out yet.'}
+        </p>
+        {changed && (
+          <p className="text-xs text-danger" data-testid="lab-saved-event-code-changed">
+            The code that works it out is no longer the frozen version ({saved.engine}).
+          </p>
+        )}
+        {rows.length === 0 ? (
+          <p className="text-sm text-ink-muted">No events since the save.</p>
+        ) : (
+          <>
+            <p className="text-sm">
+              {n(rows.length)} event{rows.length === 1 ? '' : 's'}, {n(outcomes.length)} with the
+              window complete{mean !== null ? `, average move ${pct(mean)}` : ''}.
+            </p>
+            <Table label="Forward record">
+              <thead>
+                <tr>
+                  <Th>Event bar</Th>
+                  <Th>Symbol</Th>
+                  <Th>Move over the window</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.slice(-200).map((r) => (
+                  <tr key={`${r.symbol}|${r.day}`}>
+                    <Td>{r.day}</Td>
+                    <Td>{r.symbol}</Td>
+                    <Td>
+                      {r.kind === 'gone'
+                        ? 'No longer an event (data corrected)'
+                        : r.kind === 'seen'
+                          ? 'Window not complete yet'
+                          : pct(r.move)}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </>
+        )}
+      </div>
+    </Card>
   );
 }

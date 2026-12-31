@@ -4,6 +4,7 @@ import {
   LabRunSpec,
   LabRunResultPush,
   LabLockboxTask,
+  type LabSavedEventTask,
   LabLockboxFigures,
   LabLockboxResultPush,
   type LabCandidate,
@@ -430,6 +431,8 @@ export interface LabRunsAnswer {
   cancelled: string[];
   /** Lockbox openings waiting for the host's answer (V2, N748). */
   openings: LabLockboxTask[];
+  /** Saved events, with what the host owes for each (N974); absent from older clouds. */
+  events?: LabSavedEventTask[];
 }
 
 /**
@@ -512,7 +515,9 @@ export async function labRunsForHost(
     });
     return parsed.success ? [parsed.data] : [];
   });
-  return { host: true, runs, cancelled: cancelled.map((r) => r.id), openings };
+  const { labSavedEventTasks } = await import('./lab-events-saved');
+  const events = await labSavedEventTasks(db);
+  return { host: true, runs, cancelled: cancelled.map((r) => r.id), openings, events };
 }
 
 /**

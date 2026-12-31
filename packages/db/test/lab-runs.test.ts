@@ -1,5 +1,10 @@
 import { sql } from 'drizzle-orm';
-import { LAB_DEFAULT_OBJECTIVE, type LabRunResult, type LabRunStatePush } from '@tm/domain';
+import {
+  LAB_DEFAULT_OBJECTIVE,
+  labEventFamily,
+  type LabRunResult,
+  type LabRunStatePush,
+} from '@tm/domain';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Transaction } from '../src/client';
 import { companionHello, pairCompanion } from '../src/companion';
@@ -21,6 +26,7 @@ import {
   requestLabBenchmark,
   requestLabRun,
 } from '../src/lab';
+import { labSavedEventOf, openLabEventLockbox, saveLabEvent } from '../src/lab-events-saved';
 import { users } from '../src/schema';
 import { withTenant } from '../src/tenant';
 import { createTestDatabase, type TestDatabase } from './harness';
@@ -628,5 +634,135 @@ describe('New types of run wait for a host that knows them (N898, N899)', () => 
     expect(done.status).toBe('done');
     expect(done.message).toBe(result.verdict.text);
     expect((await labRunResult(t.research!.app.db, runId))?.result).toEqual(result);
+
+    // Step 4 (N974): the event is saved once, frozen; the lockbox opens once per family at 30.
+    const family = labEventFamily(objective.source, 'day');
+    const definition = {
+      source: objective.source,
+      period: 'day' as const,
+      win: objective.win,
+      costs: { slippageBps: 5 },
+      searchFrom: '2016-01-04',
+      searchTo: '2024-12-31',
+      lockbox: { from: '2025-01-02', to: '2026-12-16' },
+    };
+    await expect(
+      asUser(member, (tx) =>
+        saveLabEvent(tx, { runId, family, definition, engine: 'lab-event 3' }),
+      ),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/only an admin/) } });
+    const savedId = await asUser(admin, (tx) =>
+      saveLabEvent(tx, { runId, family, definition, engine: 'lab-event 3' }),
+    );
+    expect(
+      await asUser(admin, (tx) => saveLabEvent(tx, { runId, family, definition, engine: 'x' })),
+    ).toBe(savedId);
+    await expect(
+      t.owner.db.execute(sql`update lab_saved_event set engine = 'x' where id = ${savedId}::uuid`),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/never changed/) } });
+
+    const update = async (conn: string, madeAt: string, u: unknown) => {
+      seq += 1;
+      await asUser(admin, (tx) =>
+        queueCompanionPush(
+          tx,
+          { connectionId: conn, userId: admin },
+          {
+            kind: 'lab_event_update',
+            clientKey: `lab_event_update:${seq}`,
+            payload: { savedEventId: savedId, madeAt, engine: 'lab-event 3', update: u },
+          },
+        ),
+      );
+      const [out] = await apply();
+      return out!;
+    };
+    const task = () =>
+      labRunsForHost(t.worker.db, host).then((a) => a.events?.find((e) => e.id === savedId));
+    expect((await task())?.lockboxCount).toBeNull();
+    expect(
+      (
+        await update(other, '2026-12-31T13:00:00.000Z', {
+          kind: 'lockbox_count',
+          events: 40,
+          apart: 40,
+          years: 2,
+        })
+      ).error,
+    ).toMatch(/Only the ML host/);
+    await update(host, '2026-12-31T13:00:00.000Z', {
+      kind: 'lockbox_count',
+      events: 12,
+      apart: 12,
+      years: 2,
+    });
+    await expect(asUser(admin, (tx) => openLabEventLockbox(tx, savedId))).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/fewer than 30/) },
+    });
+    await update(host, '2026-12-31T13:01:00.000Z', {
+      kind: 'lockbox_count',
+      events: 31,
+      apart: 31,
+      years: 2,
+    });
+    await expect(asUser(member, (tx) => openLabEventLockbox(tx, savedId))).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/only an admin/) },
+    });
+    const openingId = await asUser(admin, (tx) => openLabEventLockbox(tx, savedId));
+    await expect(asUser(admin, (tx) => openLabEventLockbox(tx, savedId))).rejects.toMatchObject({
+      cause: { message: expect.stringMatching(/already been opened/) },
+    });
+    expect((await task())?.opening).toEqual({ id: openingId });
+    const lockboxResult = {
+      from: '2025-01-02',
+      to: '2026-12-16',
+      count: { ...result.count, events: 31, apart: 31, years: 2 },
+      verdict: { code: 'counted' as const, text: 'Counted.' },
+      yardsticks: [],
+      move: 0.004,
+      spikeShare: 0.2,
+      engine: 'lab-event 3',
+    };
+    await update(host, '2026-12-31T13:05:00.000Z', {
+      kind: 'lockbox_result',
+      openingId,
+      result: lockboxResult,
+      error: null,
+    });
+    // An answer is kept once.
+    await update(host, '2026-12-31T13:06:00.000Z', {
+      kind: 'lockbox_result',
+      openingId,
+      result: null,
+      error: 'again',
+    });
+    expect((await task())?.opening).toBeNull();
+
+    await update(host, '2026-12-31T13:10:00.000Z', {
+      kind: 'forward',
+      from: '2026-12-17',
+      to: '2026-12-30',
+      rows: [{ symbol: 'QQQ', day: '2026-12-18', kind: 'seen', move: null }],
+    });
+    await update(host, '2026-12-31T13:11:00.000Z', {
+      kind: 'forward',
+      from: '2026-12-17',
+      to: '2026-12-31',
+      rows: [{ symbol: 'QQQ', day: '2026-12-18', kind: 'outcome', move: 0.01 }],
+    });
+    const view = (await asUser(member, (tx) => labSavedEventOf(tx, runId)))!;
+    expect(view.lockboxCount?.events).toBe(31);
+    expect(view.opening).toMatchObject({ status: 'done', events: 31, result: lockboxResult });
+    expect(view.openings).toBe(1);
+    expect(view.forward.rows).toMatchObject([{ day: '2026-12-18', kind: 'outcome', move: 0.01 }]);
+    expect(view.forward.lastPass?.to).toBe('2026-12-31');
+    expect((await task())?.forward.events).toEqual([
+      { symbol: 'QQQ', day: '2026-12-18', kind: 'outcome', move: 0.01 },
+    ]);
+    // Both lines stay: what was first seen and the later one.
+    const [n] = await t.owner.db.execute<{ n: number }>(
+      sql`select count(*)::int as n from lab_event_forward where saved_event_id = ${savedId}::uuid`,
+    );
+    expect(n?.n).toBe(2);
   });
 });

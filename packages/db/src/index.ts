@@ -198,6 +198,7 @@ export * from './process-runs';
 export * from './incident-log';
 export * from './rule-settings';
 export * from './lab';
+export * from './lab-events-saved';
 export * from './lab-host-watch';
 export * from './alpaca-key-watch';
 export * from './index-outlook';

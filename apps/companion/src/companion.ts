@@ -1,3 +1,4 @@
+import { labSavedEvents } from './lab-event-saved';
 import { backupMlStore, mlBackupDir, type MlBackupResult } from './ml-backup';
 import type { LabSymbolBarsAnswer } from '@tm/db';
 import { arch, platform } from 'node:os';
@@ -534,6 +535,9 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
       log: options.log,
       slots: timing.current().discoverySlots,
       ...(options.labExecutor || options.trainer ? {} : { lockbox: labLockbox(engineOptions) }),
+      ...(options.labExecutor || options.trainer
+        ? {}
+        : { savedEvents: labSavedEvents({ client, log: options.log }) }),
     });
     // The index outlook's clock (reading 30) runs beside the job loop: a long job there must
     // not hold a snapshot past its hour. Its requests give up after three minutes, so one

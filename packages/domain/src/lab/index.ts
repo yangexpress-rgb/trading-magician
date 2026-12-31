@@ -17,3 +17,4 @@ export * from './host-watch';
 export * from './hourly';
 export * from './event';
 export * from './next';
+export * from './event-saved';

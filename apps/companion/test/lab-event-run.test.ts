@@ -7,11 +7,15 @@ import {
   LabObjective,
   type LabEventSource,
   type LabRunSpec,
+  type LabSavedEventTask,
 } from '@tm/domain';
 import postgres from 'postgres';
+import type { CompanionClient } from '../src/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LAB_SCHEMA } from '../src/lab';
 import { LAB_HOURLY_SCHEMA } from '../src/lab-hourly';
+import { LAB_COPY_SCHEMA } from '../src/lab-copy';
+import { labForwardChanges, labSavedEvents } from '../src/lab-event-saved';
 import { LAB_EVENT_PARITY_EVENTS, runLabEvent } from '../src/lab-events';
 import { COMPANION_SCHEMA, startLocalStore, type LocalStore } from '../src/store';
 import { rng } from '../src/lab-event-score';
@@ -258,4 +262,99 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
     expect(why.rows.sample).toBe(why.rows.every);
     expect(why.looked).toBeGreaterThan(0);
   }, 180_000);
+
+  it('a saved event: the lockbox count, its answer, then the forward record (N974)', async () => {
+    for (const ddl of LAB_COPY_SCHEMA) await sql.unsafe(ddl);
+    const pushed: { kind: string; key: string; payload: { update: Record<string, unknown> } }[] =
+      [];
+    let n = 0;
+    const client = {
+      push: async (kind: string, key: string, payload: unknown) => {
+        pushed.push({ kind, key, payload: payload as (typeof pushed)[number]['payload'] });
+        n += 1;
+        return { pushId: id(70_000 + n) };
+      },
+    } as unknown as CompanionClient;
+    const work = labSavedEvents({ client, now: () => new Date('2019-12-31T22:00:00Z') });
+    const task: LabSavedEventTask = {
+      id: id(8001),
+      runId: id(8002),
+      runNo: 7,
+      engine: 'lab-event 3',
+      savedAt: '2019-06-28T15:00:00.000Z',
+      definition: {
+        source: qqq,
+        period: 'day',
+        win: { kind: 'spike', movePct: 3, bars: 10 },
+        costs: { slippageBps: 5 },
+        searchFrom: '2016-01-04',
+        searchTo: '2017-12-29',
+        lockbox: { from: '2018-01-02', to: '2018-12-31' },
+      },
+      lockboxCount: null,
+      opening: null,
+      forward: { at: null, events: [] },
+    };
+    expect(await work(task, sql)).toBe('lockbox count');
+    const count = pushed.at(-1)!.payload.update;
+    expect(count.kind).toBe('lockbox_count');
+    const alone = await runLabEvent(
+      sql,
+      {
+        ...spec(qqq),
+        objective: { ...spec(qqq).objective, searchFrom: '2018-01-02', searchTo: '2018-12-31' },
+      },
+      report,
+    );
+    expect(count.apart).toBe(alone.count.apart);
+
+    const counted = { ...task, lockboxCount: { events: 40, at: '2019-07-01T00:00:00.000Z' } };
+    const opened = { ...counted, opening: { id: id(8003) } };
+    expect(await work(opened, sql)).toBe('lockbox result');
+    const answer = pushed.at(-1)!.payload.update as { result: { count: { apart: number } } };
+    expect(answer.result.count.apart).toBe(alone.count.apart);
+    // Answered once: the opening is not worked out again.
+    expect(await work(opened, sql)).toBeNull();
+
+    await sql`
+      insert into lab.bar_copy (store_version, data_through, counts, applied_at)
+      values (1, '2019-12-31', '{}'::jsonb, '2019-12-31T07:00:00Z')`;
+    expect(await work(counted, sql)).toBe('forward');
+    const forward = pushed.at(-1)!.payload.update as {
+      from: string;
+      to: string;
+      rows: { day: string; kind: string; move: number | null }[];
+    };
+    expect(forward.from).toBe('2019-06-29');
+    expect(forward.to).toBe('2019-12-31');
+    expect(forward.rows.length).toBeGreaterThan(0);
+    expect(forward.rows.every((r) => r.day >= '2019-06-29' && r.day <= '2019-12-31')).toBe(true);
+    // The last events' windows run past today: seen, their outcome not known yet.
+    expect(forward.rows.some((r) => r.kind === 'outcome')).toBe(true);
+    // Nothing new after the same copy.
+    expect(
+      await work({ ...counted, forward: { at: '2019-12-31T08:00:00.000Z', events: [] } }, sql),
+    ).toBeNull();
+  }, 180_000);
+});
+
+describe('A forward record keeps what changed (N974)', () => {
+  it('adds new events, outcomes once known, corrections, and events gone', () => {
+    const before = [
+      { symbol: 'QQQ', day: '2027-01-04', kind: 'seen' as const, move: null },
+      { symbol: 'QQQ', day: '2027-01-05', kind: 'outcome' as const, move: 0.01 },
+      { symbol: 'QQQ', day: '2027-01-06', kind: 'outcome' as const, move: 0.02 },
+    ];
+    expect(
+      labForwardChanges(before, [
+        { symbol: 'QQQ', day: '2027-01-04', move: 0.03 },
+        { symbol: 'QQQ', day: '2027-01-05', move: 0.01 },
+        { symbol: 'QQQ', day: '2027-01-08', move: NaN },
+      ]),
+    ).toEqual([
+      { symbol: 'QQQ', day: '2027-01-04', kind: 'outcome', move: 0.03 },
+      { symbol: 'QQQ', day: '2027-01-06', kind: 'gone', move: null },
+      { symbol: 'QQQ', day: '2027-01-08', kind: 'seen', move: null },
+    ]);
+  });
 });

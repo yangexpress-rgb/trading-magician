@@ -398,12 +398,25 @@ function namedSymbols(source: LabEventSource): string[] {
 const member = (day: string, periods?: { from: string; to: string | null }[]) =>
   !periods || periods.some((p) => p.from <= day && (p.to === null || day < p.to));
 
+/** How a saved event's lockbox and forward record use the run (step 4, N974). */
+export interface LabEventRunOptions {
+  /** In place of the design's minimum for a verdict (the lockbox opens at 30 events). */
+  minimum?: { events: number; years: number };
+  /** Only the count: nothing after the events is worked out. */
+  countOnly?: boolean;
+  /** Leaves section E out (the lockbox is judged on the first screen only). */
+  noWhy?: boolean;
+  /** Each event, with the move over its window on what is watched (NaN while unknown). */
+  onEvent?: (symbol: string, key: string, move: number) => void;
+}
+
 /** Runs an event run and returns its result (step 1: the count and the list). */
 export async function runLabEvent(
   sql: postgres.Sql,
   spec: LabRunSpec,
   report: LabRunReporter,
   now: () => number = Date.now,
+  options: LabEventRunOptions = {},
 ): Promise<LabEventRunResult> {
   const started = now();
   const source = spec.objective.source;
@@ -443,7 +456,7 @@ export async function runLabEvent(
   const { count, list, listedAll } = countLabEvents({
     marked,
     window,
-    minimum: labEventMinimum(source.on),
+    minimum: options.minimum ?? labEventMinimum(source.on),
     keyOf: keyFor(period),
   });
   const notes = notesOf(source, symbols, count, listedAll);
@@ -458,7 +471,7 @@ export async function runLabEvent(
     load: Math.round(((loaded as number) - started) / 100) / 10,
     total: Math.round((now() - started) / 100) / 10,
   });
-  if (!count.enough) {
+  if (!count.enough || options.countOnly || count.apart === 0) {
     await report.stage('reporting', 'Counting the events');
     return {
       ...base,
@@ -512,13 +525,21 @@ export async function runLabEvent(
       events: k.events,
     }));
     const owners = kept.map((k) => ({ id: k.id, keys: k.series.keys, starts: k.series.starts }));
+    if (options.onEvent)
+      kept.forEach((k, i) => {
+        const f = (stocks[i] as LabEachStock).f;
+        for (const t of k.events)
+          options.onEvent?.(k.symbol, k.series.keys[t] as string, f.move[t] as number);
+      });
     kept.length = 0;
     const thirds = groups({ keys, days: dates });
     screen = scoreEachStock({ stocks, days: keys, thirds, window, seed: seedOf(spec.id) });
-    await report.stage('validating', 'Looking for what set the good cases apart');
-    const rows = await whyRowsEach(sql, period, stocks, owners, keys, thirds, report);
-    if (rows.columns.length > 0)
-      screen.why = scoreWhySigns({ rows, question: 'each', window, seed: seedOf(spec.id) });
+    if (!options.noWhy) {
+      await report.stage('validating', 'Looking for what set the good cases apart');
+      const rows = await whyRowsEach(sql, period, stocks, owners, keys, thirds, report);
+      if (rows.columns.length > 0)
+        screen.why = scoreWhySigns({ rows, question: 'each', window, seed: seedOf(spec.id) });
+    }
   } else {
     const on = kept[0] as (typeof kept)[number];
     const onKeys = on.events.map((i) => on.series.keys[i] as string);
@@ -551,9 +572,12 @@ export async function runLabEvent(
       onKeys.map((d) => index.get(d)).filter((i): i is number => i !== undefined),
       window,
     );
+    for (const t of events)
+      options.onEvent?.(on.symbol, series.keys[t] as string, f.move[t] as number);
     const thirds = groups(series);
     screen = scoreSeries({ f, days: series.keys, thirds, events, window, seed: seedOf(spec.id) });
-    if (everyOne) {
+    if (options.noWhy) everyOne = undefined;
+    else if (everyOne) {
       await report.stage('validating', 'Looking for which stocks did best after the events');
       const rows = await whyRowsEvery(
         sql,

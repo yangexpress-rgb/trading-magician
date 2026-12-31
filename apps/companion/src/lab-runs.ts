@@ -3,6 +3,7 @@ import {
   LAB_ENGINE_KNOWS,
   labObjectivePeriod,
   LabLockboxTask,
+  LabSavedEventTask,
   type LabPeriod,
   LabRunSpec,
   type LabRunStage,
@@ -13,6 +14,7 @@ import type postgres from 'postgres';
 import type { CompanionClient } from './api';
 import type { CloudData } from './cloud-data';
 import { intradayRefreshing } from './lab-intraday-refresh';
+import type { LabSavedEventWorker } from './lab-event-saved';
 import { labNotReady, labRunBlocked, LabRunWaits } from './lab-ready';
 import { pushOnce } from './ml';
 
@@ -108,6 +110,8 @@ export interface LabRunsOptions {
   lockbox?: LabLockboxScorer;
   /** Runs side by side (N906); 1 when absent, as before. */
   slots?: number;
+  /** Works out saved events' lockbox and forward record (N974); without one they wait. */
+  savedEvents?: LabSavedEventWorker;
 }
 
 /**
@@ -135,6 +139,7 @@ export class LabRuns {
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
   private readonly lockbox: LabLockboxScorer | undefined;
+  private readonly savedEvents: LabSavedEventWorker | undefined;
 
   constructor(
     private readonly sql: postgres.Sql,
@@ -146,6 +151,7 @@ export class LabRuns {
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? (() => undefined);
     this.lockbox = options.lockbox;
+    this.savedEvents = options.savedEvents;
     this.slots = Math.max(1, options.slots ?? 1);
   }
 
@@ -245,6 +251,31 @@ export class LabRuns {
         }
         lockboxes += 1;
       }
+    // Saved events (N974): like a lockbox, on a finished store and never alongside a run; one
+    // piece of work a pass, so a run waiting in the queue is not held up for long.
+    let savedEvent: string | null = null;
+    if (
+      this.savedEvents &&
+      !busy &&
+      !unfinished &&
+      (this.lockbox || (await labNotReady(this.sql)) === null)
+    )
+      for (const raw of answer.events ?? []) {
+        const task = LabSavedEventTask.safeParse(raw);
+        if (!task.success) continue;
+        try {
+          const did = await this.savedEvents(task.data, this.sql);
+          if (did) {
+            savedEvent = `${task.data.runNo}: ${did}`;
+            break;
+          }
+        } catch (error) {
+          this.log(
+            `lab saved event ${task.data.runNo}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          break;
+        }
+      }
     const started: string[] = [];
     while (this.current.size < this.slots) {
       const id = await this.startNext(waiting);
@@ -257,6 +288,7 @@ export class LabRuns {
       received,
       cancelled,
       lockboxes,
+      ...(savedEvent ? { savedEvent } : {}),
       running: ids[0] ?? null,
       started: started[0] ?? null,
       ...(ids.length > 1 ? { alongside: ids.slice(1) } : {}),
