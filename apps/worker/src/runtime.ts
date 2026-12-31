@@ -532,17 +532,21 @@ export async function runRuntimePass(
 
     // Each account's orders go to its own platform: the demo one to the simulator (ADR 0018).
     const accounts = await loadAccountRouting(tx, work.accounts);
+    // N958 (ADR 0241): a dry run's orders go to the simulator, whatever its account: the
+    // decisions are real, the fills simulated, and the broker never sees an order.
     const router = createAccountRouter({
       paper,
-      resolve: accountResolver({
-        tx,
-        userId,
-        accounts,
-        paper,
-        brokers: options.brokers,
-        privateKey: options.privateKey,
-        now: at,
-      }),
+      resolve: work.dryRun
+        ? () => Promise.resolve(paper)
+        : accountResolver({
+            tx,
+            userId,
+            accounts,
+            paper,
+            brokers: options.brokers,
+            privateKey: options.privateKey,
+            now: at,
+          }),
     });
     const broker = options.wrapBroker ? options.wrapBroker(router) : router;
     if (optionQuotes) {
@@ -3869,7 +3873,12 @@ const SLOW_PASS_MS = 5_000;
 
 /** Leases due runtimes and runs a pass over each, every `pollMs`. */
 export function startRuntimeLoop(
-  options: RuntimeWorkerOptions & { pollMs: number; batch?: number },
+  options: RuntimeWorkerOptions & {
+    pollMs: number;
+    batch?: number;
+    /** N958 (ADR 0241): the worker passes paper runs; the live service passes live ones. */
+    mode?: 'paper' | 'live';
+  },
 ): RuntimeLoop {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
@@ -3878,6 +3887,7 @@ export function startRuntimeLoop(
     const claimed = await claimRuntimes(options.db, options.workerId, {
       leaseSeconds: options.leaseSeconds ?? 60,
       limit: options.batch ?? 10,
+      mode: options.mode ?? 'paper',
     });
     for (const { runtimeId, userId } of claimed) {
       if (stopped) return;

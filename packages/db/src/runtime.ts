@@ -509,6 +509,8 @@ export async function createRuntime(
     runUntil: null,
     stopAfterFirstCycle: false,
   },
+  /** N958 (ADR 0241): a live run whose orders go to the simulator, not the broker. */
+  dryRun = false,
 ): Promise<string> {
   const state: RuntimeState = { trigger: newRuntimeTriggerState() };
   const [row] = await tx
@@ -519,6 +521,7 @@ export async function createRuntime(
       versionId,
       accountId,
       mode,
+      dryRun: mode === 'live' && dryRun,
       startedBy: userId,
       state,
       ...(tradesOptions ? { tradesOptions } : {}),
@@ -749,6 +752,15 @@ export async function runtimeMode(
   return row?.mode;
 }
 
+/** N958 (ADR 0241): whether the run sends real orders: live and past its dry run. */
+export async function runtimeSendsLive(tx: Transaction, runtimeId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ mode: strategyRuntimes.mode, dryRun: strategyRuntimes.dryRun })
+    .from(strategyRuntimes)
+    .where(eq(strategyRuntimes.id, runtimeId));
+  return row?.mode === 'live' && !row.dryRun;
+}
+
 /**
  * Resumes a paused runtime, unless the kill switch is still engaged. A pause a
  * person made by hand (N671) lifts only when `byPerson` is set: the worker's
@@ -766,7 +778,7 @@ export async function resumeRuntime(
   // A run on a halted account stays paused until the halt ends (ADR 0107).
   if (await runtimeAccountHalt(tx, runtimeId)) return false;
   // A live run resumes only while the server's live-trading flag is on (ADR 0109).
-  if (!liveTradingEnabled() && (await runtimeMode(tx, runtimeId)) === 'live') return false;
+  if (!liveTradingEnabled() && (await runtimeSendsLive(tx, runtimeId))) return false;
   const now = options.now ?? new Date();
   const rows = await tx
     .update(strategyRuntimes)
@@ -837,10 +849,19 @@ export async function pauseRuntimeByHand(
 export async function claimRuntimes(
   db: Database,
   workerId: string,
-  options: { leaseSeconds: number; limit: number },
+  options: {
+    leaseSeconds: number;
+    limit: number;
+    /**
+     * N958 (ADR 0241): the worker leases paper runs only; only the live
+     * service leases live ones.
+     */
+    mode?: 'paper' | 'live' | undefined;
+  },
 ): Promise<{ runtimeId: string; userId: string }[]> {
+  const mode = options.mode ?? 'paper';
   const rows = await db.execute<{ claimed_id: string; claimed_user: string }>(
-    sql`select * from claim_strategy_runtimes(${workerId}, ${options.leaseSeconds}, ${options.limit})`,
+    sql`select * from claim_strategy_runtimes(${workerId}, ${options.leaseSeconds}, ${options.limit}, ${mode}::trading_mode)`,
   );
   return rows.map((r) => ({ runtimeId: r.claimed_id, userId: r.claimed_user }));
 }
@@ -908,6 +929,11 @@ export interface RuntimeWork {
   instruments: Map<string, InstrumentRef>;
   /** The run's own account (N308): every new order goes here, and only here. */
   accountId: string;
+  /**
+   * N958 (ADR 0241): a live run in its dry run. Every order goes to the app's
+   * simulator, never to the broker.
+   */
+  dryRun: boolean;
   /** Accounts to read broker updates from: the run's account, and any older order's. */
   accounts: string[];
   /** The run's account's maximum total exposure, if it has one (ADR 0107). */
@@ -1196,6 +1222,7 @@ export async function loadRuntimeWork(
     strategyId: rt.runtime.strategyId,
     strategyName: rt.strategyName ?? 'A strategy',
     versionId: rt.runtime.versionId,
+    dryRun: rt.runtime.dryRun,
     status: rt.runtime.status,
     pausedByHand: rt.runtime.status === 'paused' && rt.runtime.pausedBy !== null,
     activeSince: rt.runtime.resumedAt ?? rt.runtime.startedAt,

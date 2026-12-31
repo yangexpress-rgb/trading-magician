@@ -1,6 +1,7 @@
 import { TWO_DECIMALS } from '@tm/domain';
 import {
   liveTradingEnabled,
+  signsInWithOAuth,
   parseOptionsLevel,
   PDT_EQUITY,
   PDT_WARNING,
@@ -16,6 +17,7 @@ import { IntegrationError } from './feeds';
 import { notify } from './notifications';
 import {
   accountFeeds,
+  brokerConnections,
   dataFeedConnections,
   dataRoutes,
   instruments,
@@ -71,14 +73,21 @@ export async function assertLivePlatformAllowed(
   provider: string,
   acknowledged: boolean,
 ): Promise<void> {
-  if (!liveTradingEnabled()) {
+  // N958 (ADR 0241): a live TradeStation platform may be added with the switch off. It is
+  // checked and read only by the live service, its runs start as dry runs, and nothing is sent
+  // until the live service runs with the switch on.
+  const tradestation = signsInWithOAuth(provider);
+  if (!tradestation && !liveTradingEnabled()) {
     throw new IntegrationError(
       'invalid_state',
       `${LIVE_OFF_TEXT} Only paper platforms can be added.`,
     );
   }
-  if (provider !== 'alpaca') {
-    throw new IntegrationError('bad_request', 'Live trading is available with Alpaca only');
+  if (provider !== 'alpaca' && !tradestation) {
+    throw new IntegrationError(
+      'bad_request',
+      'Live trading is available with Alpaca and TradeStation only',
+    );
   }
   if (!(await isPlatformAdmin(tx))) {
     throw new IntegrationError('invalid_state', 'Live trading is not open to members yet');
@@ -191,8 +200,12 @@ export async function liveStartProblem(
   tx: Transaction,
   accountId: string,
   strategyId: string,
+  /** N958 (ADR 0241): a dry run sends nothing, so it needs no live switch. */
+  options: { dryRun?: boolean } = {},
 ): Promise<{ reason: 'live_disabled' | 'live_feed_delayed'; message: string } | null> {
-  if (!liveTradingEnabled()) return { reason: 'live_disabled', message: LIVE_OFF_TEXT };
+  if (!options.dryRun && !liveTradingEnabled()) {
+    return { reason: 'live_disabled', message: LIVE_OFF_TEXT };
+  }
   const chain = await tx
     .select({ realtime: dataFeedConnections.isRealtime, active: dataFeedConnections.isActive })
     .from(accountFeeds)
@@ -293,4 +306,14 @@ export async function recordBrokerFigures(
         : {}),
     })
     .where(eq(tradingAccounts.id, accountId));
+}
+
+/** Whether a trading account's platform signs in with OAuth (TradeStation, ADR 0240). */
+export async function accountSignsInWithOAuth(tx: Transaction, accountId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ provider: brokerConnections.provider })
+    .from(tradingAccounts)
+    .innerJoin(brokerConnections, eq(brokerConnections.id, tradingAccounts.brokerConnectionId))
+    .where(eq(tradingAccounts.id, accountId));
+  return row ? signsInWithOAuth(row.provider) : false;
 }

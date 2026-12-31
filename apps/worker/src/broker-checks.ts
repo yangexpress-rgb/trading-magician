@@ -9,7 +9,7 @@ import {
   type DiscoveredAccountInput,
   type CredentialKey,
 } from '@tm/db';
-import { liveTradingEnabled, signsInWithOAuth } from '@tm/domain';
+import { isLiveService, liveTradingEnabled, signsInWithOAuth } from '@tm/domain';
 import { TradeStationAuthError, TradeStationRateLimitError } from '@tm/tradestation';
 import type { Logger } from 'pino';
 import type { BrokerRegistry } from './brokers';
@@ -35,6 +35,11 @@ export interface BrokerCheckOptions {
   brokers: BrokerRegistry;
   privateKey: CredentialKey | undefined;
   logger: Pick<Logger, 'info' | 'warn'>;
+  /**
+   * N958 (ADR 0241): which platforms this process checks. The worker checks
+   * paper ones; only the live service checks live ones.
+   */
+  environment?: 'paper' | 'live';
   /** Sign-ins for platforms the owner signs in to (OAuth, ADR 0240). */
   signIns?: TradeStationSessions | undefined;
   now?: () => Date;
@@ -62,6 +67,7 @@ export async function runBrokerChecks(options: BrokerCheckOptions): Promise<numb
     leaseSeconds: BROKER_CHECKS.leaseSeconds,
     everySeconds: BROKER_CHECKS.everySeconds,
     limit: BROKER_CHECKS.batch,
+    environment: options.environment ?? 'paper',
   });
   for (const { platformId, userId } of claimed) {
     await withTenant(options.db, { userId }, async (tx) => {
@@ -87,8 +93,13 @@ export async function runBrokerChecks(options: BrokerCheckOptions): Promise<numb
         });
         return;
       }
-      // A live platform is checked only while the server's live-trading flag is on (ADR 0109).
-      if (platform.environment === 'live' && !liveTradingEnabled()) {
+      // A live platform is checked only by the live service (N958, ADR 0241), or, for Alpaca,
+      // while the server's live-trading flag is on (ADR 0109). A check only reads.
+      if (
+        platform.environment === 'live' &&
+        !isLiveService() &&
+        !(liveTradingEnabled() && !signsInWithOAuth(platform.provider))
+      ) {
         await recordPlatformCheck(tx, {
           userId,
           platform,

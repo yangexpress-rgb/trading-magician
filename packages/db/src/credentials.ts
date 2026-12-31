@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { inspect } from 'node:util';
-import { isProviderId, liveTradingEnabled, PROVIDERS } from '@tm/domain';
+import {
+  isLiveService,
+  isProviderId,
+  liveTradingEnabled,
+  PROVIDERS,
+  signsInWithOAuth,
+} from '@tm/domain';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Transaction } from './client';
@@ -92,7 +98,9 @@ export async function createCredential(
   },
 ): Promise<CredentialSummary> {
   const environment = input.environment ?? 'paper';
-  if (environment === 'live' && !liveTradingEnabled()) {
+  // N958 (ADR 0241): a live TradeStation key may be stored with the switch off; only the
+  // live service opens it, and nothing is sent until that service runs with the switch on.
+  if (environment === 'live' && !liveTradingEnabled() && !signsInWithOAuth(input.provider)) {
     throw new CredentialError(
       'bad_request',
       'Live trading is turned off on this server, so live keys cannot be added',
@@ -303,8 +311,9 @@ export async function openCredential(
     .from(credentials)
     .where(and(eq(credentials.id, input.id), eq(credentials.userId, input.userId)));
   if (!row) throw new CredentialError('not_found', 'Credential not found');
-  // A live key opens only while the server's live-trading flag is on (ADR 0109).
-  if (row.environment === 'live' && !liveTradingEnabled()) {
+  // A live key opens only while the server's live-trading flag is on (ADR 0109), or in the
+  // live service, which reads with it and sends only with the flag on (N958, ADR 0241).
+  if (row.environment === 'live' && !liveTradingEnabled() && !isLiveService()) {
     throw new CredentialError('unavailable', 'Live trading is turned off on this server');
   }
   const plaintext = await openSecretWith(

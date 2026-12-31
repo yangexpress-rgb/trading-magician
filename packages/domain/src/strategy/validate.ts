@@ -123,6 +123,8 @@ export interface AccountInfo {
   mode: string;
   isActive: boolean;
   capabilities: AccountCapabilities;
+  /** N958 (ADR 0241): a live account whose runs are dry runs (TradeStation), allowed with the switch off. */
+  dryRunOnly?: boolean;
 }
 
 export interface ValidationContext {
@@ -1678,7 +1680,7 @@ function checkAccountForLeg(
   add: Add,
 ) {
   try {
-    assertAllowedTradingMode(account.mode);
+    if (!account.dryRunOnly) assertAllowedTradingMode(account.mode);
   } catch {
     add(
       'error',

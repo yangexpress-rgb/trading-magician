@@ -13,6 +13,7 @@ import {
   isMarketDataProvider,
   PROVIDER_IDS,
   PROVIDERS,
+  signsInWithOAuth,
   providerDataTypes,
   type DisplayPreferences,
 } from '@tm/domain';
@@ -779,7 +780,8 @@ function AddPlatformDialog({
             </option>
           ))}
         </SelectField>
-        {liveEnabled && (
+        {/* N958: a TradeStation live platform is added with the switch off; its runs are dry runs. */}
+        {(liveEnabled || signsInWithOAuth(provider)) && (
           <SelectField
             name="platform-environment"
             label="Paper or live"
@@ -791,7 +793,11 @@ function AddPlatformDialog({
             }}
           >
             <option value="paper">Paper (simulated orders, no real money)</option>
-            <option value="live">LIVE (real money)</option>
+            <option value="live">
+              {liveEnabled
+                ? 'LIVE (real money)'
+                : 'LIVE (real money account; dry runs only, nothing is sent)'}
+            </option>
           </SelectField>
         )}
         <TextField

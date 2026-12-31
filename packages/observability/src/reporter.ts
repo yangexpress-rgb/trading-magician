@@ -65,7 +65,7 @@ export function parseStack(stack: string | undefined): Frame[] {
 
 export interface ReporterOptions {
   dsn?: string | undefined;
-  service: 'web' | 'worker';
+  service: 'web' | 'worker' | 'live';
   environment?: string | undefined;
   release?: string | undefined;
   fetch?: typeof fetch;

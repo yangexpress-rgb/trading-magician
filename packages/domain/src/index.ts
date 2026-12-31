@@ -1,6 +1,7 @@
 export {
   assertAllowedTradingMode,
   isTradingMode,
+  isLiveService,
   liveTradingEnabled,
   LiveTradingDisabledError,
   TRADING_MODES,

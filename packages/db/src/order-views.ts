@@ -57,7 +57,7 @@ import {
   pauseRuntimeByHand,
   requestCancel,
   resumeRuntime,
-  runtimeMode,
+  runtimeSendsLive,
   setKillSwitch,
   WORKING_STATES,
   type RuntimeState,
@@ -2264,7 +2264,7 @@ export async function resumeRuntimeByUser(
   // A run on a halted account waits for the halt to end (ADR 0107).
   const halt = await runtimeAccountHalt(tx, runtimeId);
   if (halt) throw new OrderError('invalid_state', haltText(halt.nickname, halt));
-  if (!liveTradingEnabled() && (await runtimeMode(tx, runtimeId)) === 'live') {
+  if (!liveTradingEnabled() && (await runtimeSendsLive(tx, runtimeId))) {
     throw new OrderError('invalid_state', LIVE_OFF_TEXT);
   }
   await assertCanResume(tx, runtimeId);
