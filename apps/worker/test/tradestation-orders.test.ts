@@ -5,9 +5,11 @@ import {
   deployHoldState,
   heldSends,
   listPlatforms,
+  liveSwitchOnSince,
   openDeployHold,
   loadAccountRouting,
   provisionWorkspace,
+  recordLiveSwitch,
   reconcileAccount,
   releaseDeployHold,
   releaseHeldSend,
@@ -441,6 +443,19 @@ describe('TradeStation safeguards (N960)', () => {
     expect(hold).toMatchObject({ simChecked: false, held: true });
     expect(hold?.reason).toMatch(/simulator order/);
     expect(await as((tx) => deployHoldState(tx, 'no-such-commit'))).toBeUndefined();
+  });
+
+  it('keeps the time the live switch went from off to on', async () => {
+    const t1 = new Date('2027-01-19T13:00:00Z');
+    const t2 = new Date('2027-01-19T14:00:00Z');
+    await recordLiveSwitch(t.app.db, false, t1);
+    expect(await as(liveSwitchOnSince)).toBeUndefined();
+    await recordLiveSwitch(t.app.db, true, t1);
+    // A restart with the switch still on keeps the first time.
+    await recordLiveSwitch(t.app.db, true, t2);
+    expect((await as(liveSwitchOnSince))?.toISOString()).toBe(t1.toISOString());
+    await recordLiveSwitch(t.app.db, false, t2);
+    expect(await as(liveSwitchOnSince)).toBeUndefined();
   });
 
   it('spends cash only on TradeStation: cash less uncleared deposits and working buys', async () => {

@@ -85,6 +85,8 @@ import {
   stopRunAtLimit,
   buyCost,
   deployHoldState,
+  liveSwitchOnSince,
+  pauseRuntime,
   intentForLiveCheck,
   labHostSilentMin,
   runtimeSendsLive,
@@ -3724,6 +3726,10 @@ async function cashShortfall(
   return `Not enough cash: this buy needs ${dollars(cost)} and ${dollars(spendable)} can be spent (cash less uncleared deposits and the app's working buys; buying power is never used)`;
 }
 
+/** N962: why a live run waits after the live switch came on. */
+export const LIVE_SWITCH_HOLD =
+  'The live switch was turned on: resume this run with your password to let it send';
+
 /**
  * N961 (ADR 0244): the runaway breaker (too many live orders on the account
  * engages its kill switch) and the price check (the order's price against the
@@ -3735,6 +3741,13 @@ async function liveGuard(
   intentId: string,
   request: Parameters<BrokerAdapter['submitOrder']>[0],
 ): Promise<PriceCheck> {
+  // N962 (v5 decision 10): a run started or resumed before the live switch came on waits
+  // for the owner's resume with his password; it pauses here, saying so.
+  const switchedOn = await liveSwitchOnSince(tx);
+  if (switchedOn && ctx.work.activeSince < switchedOn) {
+    await pauseRuntime(tx, ctx.work.id, LIVE_SWITCH_HOLD);
+    return { kind: 'wait', reason: LIVE_SWITCH_HOLD };
+  }
   if (!MATCHED_SINCE_START.has(request.accountId))
     return { kind: 'wait', reason: 'start-up matching with the broker not done yet' };
   // N962: after new code, live orders wait for the simulator check and the owner's release.

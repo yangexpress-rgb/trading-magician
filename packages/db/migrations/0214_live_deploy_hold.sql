@@ -12,3 +12,14 @@ ALTER TABLE "live_deploy_hold" ADD CONSTRAINT "live_deploy_hold_released_by_user
 ALTER TABLE "live_deploy_hold" ADD CONSTRAINT "live_deploy_hold_commit" CHECK (char_length("commit") between 1 and 64);
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE ON "live_deploy_hold" TO tm_app;
+
+--> statement-breakpoint
+CREATE TABLE "live_switch" (
+	"id" smallint PRIMARY KEY DEFAULT 1 NOT NULL,
+	"enabled" boolean NOT NULL,
+	"changed_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "live_switch" ADD CONSTRAINT "live_switch_one" CHECK ("id" = 1);
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE ON "live_switch" TO tm_app;

@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
-import { brokerSends, liveDeployHolds, tradingAccounts } from './schema';
+import { brokerSends, liveDeployHolds, liveSwitch, tradingAccounts } from './schema';
 
 /**
  * N962 (ADR 0245, v5 decision 8): live accounts are held after the live
@@ -100,4 +100,28 @@ export async function releaseDeployHold(
     resourceType: 'live_deploy_hold',
     context: { commit: input.commit },
   });
+}
+
+/**
+ * N962 (v5 decision 10): the live service records the switch at start. When it
+ * has gone from off to on, the time is kept: live runs started or resumed
+ * before it stay held until the owner resumes them with his password.
+ */
+export async function recordLiveSwitch(db: Database, enabled: boolean, now: Date): Promise<void> {
+  await db
+    .insert(liveSwitch)
+    .values({ id: 1, enabled, changedAt: now })
+    .onConflictDoUpdate({
+      target: liveSwitch.id,
+      set: {
+        enabled,
+        changedAt: sql`case when ${liveSwitch.enabled} = ${enabled} then ${liveSwitch.changedAt} else ${now.toISOString()}::timestamptz end`,
+      },
+    });
+}
+
+/** When the live switch was last turned on, or undefined while it is off. */
+export async function liveSwitchOnSince(tx: Transaction): Promise<Date | undefined> {
+  const [row] = await tx.select().from(liveSwitch).where(eq(liveSwitch.id, 1));
+  return row?.enabled ? row.changedAt : undefined;
 }

@@ -1,5 +1,5 @@
 {
-  "id": "022a75c4-9676-4253-a25a-aeb9384025b0",
+  "id": "8d733f28-afa7-43cd-af03-6532a25b0ee7",
   "prevId": "1750d7d3-2925-4c60-8097-04143aaed237",
   "version": "7",
   "dialect": "postgresql",
@@ -8770,6 +8770,39 @@
           "onUpdate": "no action"
         }
       },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.live_switch": {
+      "name": "live_switch",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "smallint",
+          "primaryKey": true,
+          "notNull": true,
+          "default": 1
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

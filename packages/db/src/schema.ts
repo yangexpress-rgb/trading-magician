@@ -5573,3 +5573,14 @@ export const liveDeployHolds = pgTable(
   },
   // char_length(commit) between 1 and 64: checked in migration 0214.
 );
+
+/**
+ * N962 (ADR 0245, v5 decision 10): the live switch as the live service last
+ * saw it. When it goes from off to on, live runs started or resumed before
+ * then stay held until the owner resumes them with his password.
+ */
+export const liveSwitch = pgTable('live_switch', {
+  id: smallint('id').primaryKey().default(1),
+  enabled: boolean('enabled').notNull(),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+});
