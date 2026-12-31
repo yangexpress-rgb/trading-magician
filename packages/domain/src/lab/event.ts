@@ -136,6 +136,8 @@ export const LAB_EVENT_METRICS: ReadonlySet<string> = new Set([
   'double_ema_slope',
   'stochastic_trend',
   'days_since_high',
+  // The calendar (N981): the NYSE calendar, read on the day's bar.
+  'trading_day_of_month',
 ]);
 const INDICATOR_NAMES = new Set(INDICATORS.map((i) => i.name));
 const REFUSED_OPERATORS: Readonly<Record<string, string>> = {
