@@ -45,3 +45,13 @@ On the Studio, every nightly pass from 22:05 NY on Dec 29 failed with `The "stri
 The first refresh after N952 worked through the hourly bars, features and ranks and then failed on its last statement, which marks the bar size done: it handed a `Date` to the same shared connection. So the hourly refresh stayed owed, the 5-minute and 1-minute ones never began, and each later pass would have done the hourly work again and failed the same way.
 
 The fault is the connection's, not the statement's: `localDatabase` lets drizzle replace the connection's date and json serializers with ones that pass a value on untouched. It now sets them to write a `Date` or an object as text and to pass text on, which is what drizzle hands over, so no query on the shared connection can fail this way again. Reading is unchanged: a timestamp comes back as text there, and code that needs a date makes one. A test runs a whole refresh of the three bar sizes on such a connection, from its first statement to its last.
+
+## Amendment 2026-12-31: months read by their index, and stock-years that left the 1-minute list (N975)
+
+Agreed with the owner on Dec 31 (design "Faster dividend nights", Steps 1 and 1b). That morning's 5-minute refresh took 2 hours 17 minutes and the 1-minute one 1 hour 28 minutes, with the disk busy and the processor nearly idle.
+
+- **Months.** The ranks are worked out again a month at a time from the first changed day, which on a dividend night is 2016. Each month's rows were asked for by `day`, which has no index, so every month read the whole feature table. They are now asked for by `ts` as well, which has one, a day wider on both sides. The rows, and so the ranks, are the same.
+- **Stock-years off the 1-minute list.** A corrected price can take a stock off a year's 100 most traded. Its 1-minute bars stayed, but the refresh laid out only stocks on the list, so such a stock-year counted as changed every night, was never laid out again, and had that year onwards ranked again each time. A refresh now lays out every stock-year the table already holds. This replaces "Not yet", first point: such a stock-year stays as chosen, and follows the daily bars.
+- **Times.** Each refresh notes how long its steps took (`stepSeconds` in `lab.intraday_refresh.result` and in the log).
+
+Still open, only if a dividend night takes more than an hour: ranking several months side by side, and the 5-minute and 1-minute refreshes side by side.

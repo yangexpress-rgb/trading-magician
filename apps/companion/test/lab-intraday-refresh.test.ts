@@ -7,7 +7,11 @@ import type { StudioBarStore } from '../src/backtest-store';
 import { localDatabase } from '../src/features';
 import { LAB_SCHEMA } from '../src/lab';
 import { INTRADAY_BARS, intradaySchema } from '../src/lab-hourly';
-import { INTRADAY_REFRESH_SCHEMA, intradayRefresher } from '../src/lab-intraday-refresh';
+import {
+  INTRADAY_REFRESH_SCHEMA,
+  intradayRefresher,
+  refreshIntraday,
+} from '../src/lab-intraday-refresh';
 import { startLocalStore, type LocalStore } from '../src/store';
 import { freePort } from './free-port';
 
@@ -37,7 +41,9 @@ function starts(day: string, period: (typeof PERIODS)[number]): string[] {
   if (period === '1h') return [0, 30, 90, 150, 210, 270, 330].map(at);
   return Array.from({ length: 390 / MINUTES[period] }, (_, i) => at(i * MINUTES[period]));
 }
-const within = (from: string, to: string) => DAYS.filter((d) => d >= from && d <= to);
+/** Sessions of the year before, for a stock-year that is laid out again. */
+const OLD = ['2025-09-29', '2025-09-30', '2025-10-01', '2025-10-31'];
+const within = (from: string, to: string) => [...OLD, ...DAYS].filter((d) => d >= from && d <= to);
 const num = (x: number) => ({ toNumber: () => x });
 
 const bars = {
@@ -162,5 +168,32 @@ describe.skipIf(isRoot)('The night’s intraday refresh on the shared connection
     expect(next?.d).toBe(2 * (DAYS.length - 20));
     expect(next?.h).toBeGreaterThan(0);
     expect(await pass()).toMatchObject({ due: { '1h': 'done for copy 1' } });
+  }, 90_000);
+
+  it('lays out a 1-minute stock-year again though the stock left the year’s list, once (N975)', async () => {
+    const sql = store.sql;
+    for (const instrument of [STOCK, SPY])
+      for (const day of OLD)
+        await sql`
+          insert into lab.bar (instrument_id, bar_size, day, open, high, low, close, volume, close_raw, volume_raw)
+          values (${instrument}, '1d', ${day}, 49.5, 50, 49, 49.5, 1000000, 99, 1000000)`;
+    // Held from an earlier copy; only SPY is on 2025's list now (no year before chooses AAA).
+    await sql`
+      insert into lab.bar_state_1m (instrument_id, year, store_version, days, bars, factors)
+      values (${STOCK}, 2025, '56', 4, 1560, 'an earlier print')`;
+    const first = await refreshIntraday(sql, bars, INTRADAY_BARS['1m']);
+    expect(first).toMatchObject({ changed: 1, older: { built: 1, skipped: 0, failed: [] } });
+    const [bar] = await sql<{ n: number; close: number }[]>`
+      select count(*)::int as n, max(close) as close from lab.bar_1m
+       where instrument_id = ${STOCK}::uuid and day < '2026-01-01'`;
+    expect(bar).toEqual({ n: 390 * OLD.length, close: 49.5 });
+    // Every bar of a member is ranked, the first and last sessions of a month included.
+    const missing = await sql`
+      select f.ts from lab.feature_1m f
+       where f.instrument_id = ${STOCK}::uuid
+         and not exists (select 1 from lab.feature_rank_1m r
+                          where r.instrument_id = f.instrument_id and r.ts = f.ts)`;
+    expect(missing.length).toBe(0);
+    expect((await refreshIntraday(sql, bars, INTRADAY_BARS['1m'])).changed).toBe(0);
   }, 90_000);
 });
