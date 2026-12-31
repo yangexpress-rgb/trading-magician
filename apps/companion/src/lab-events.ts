@@ -1,6 +1,9 @@
 import {
   labEventBacktestEntries,
   markLabEvents,
+  labEventCrossMetrics,
+  labEventCrossReads,
+  labEventMetricValues,
   type InstrumentRef,
   type LabEventInterval,
   type LabEventMarkInput,
@@ -19,6 +22,8 @@ import {
   labEventWatchWords,
   LAB_LIBRARY_VERSION,
   labEventSide,
+  labEventHasCross,
+  type CrossRead,
   labWinBars,
   longGapsAhead,
   type LabWin,
@@ -463,8 +468,26 @@ export async function runLabEvent(
     periods?: LabInput['periods'];
   }[] = [];
   let loaded: number | undefined;
-  for await (const input of labEventInputs(sql, source, from, to, report, period)) {
+  // A standing across the universe (N981): every stock's values first, then each stock's place
+  // among the day's members, read while its events are worked out.
+  let crossOf: ((id: string) => (key: string, day: string) => CrossRead | undefined) | undefined;
+  if (source.on.kind === 'each' && labEventHasCross(source.event)) {
+    await report.stage('labelling', 'Ranking each stock among the day’s members');
+    const metrics = labEventCrossMetrics(source.event);
+    const stocks: Parameters<typeof labEventCrossReads>[0][number][] = [];
+    for await (const input of labEventInputs(sql, source, from, to, report, period)) {
+      const periods = input.periods;
+      stocks.push({
+        id: input.target,
+        values: labEventMetricValues(input, metrics),
+        member: (day) => member(day, periods),
+      });
+    }
+    crossOf = labEventCrossReads(stocks);
+  }
+  for await (const raw of labEventInputs(sql, source, from, to, report, period)) {
     loaded ??= now();
+    const input = crossOf ? { ...raw, cross: crossOf(raw.target) } : raw;
     const m = markLabEvents(input);
     const series = numbersOf(input.bars.get(input.target) ?? [], period);
     const fixed = options.fixedEvents?.get(input.target);

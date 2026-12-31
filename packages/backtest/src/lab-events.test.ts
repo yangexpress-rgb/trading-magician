@@ -1,5 +1,7 @@
 import {
   CONTEXT_INSTRUMENT_ID,
+  computeCrossStandings,
+  crossKey,
   nyDate,
   regularSession,
   tradingDays,
@@ -17,10 +19,14 @@ import { simulate } from './engine';
 import { DEFAULT_BACKTEST_INPUTS } from './inputs';
 import {
   labEventBacktestEntries,
+  labEventCrossMetrics,
+  labEventCrossReads,
+  labEventMetricValues,
   labEventStrategy,
   markLabEvents,
   type LabEventMarkInput,
 } from './lab-events';
+import { MarketView } from './market';
 
 /**
  * The step 1 gate of "After an event I choose" (design v3 §9, N968), exact: the event marks
@@ -395,6 +401,87 @@ describe('"Make this a strategy" (N973): the event as the Entry, held for the wi
       expect(def.entry.orders[0]?.instrumentId).toBe(C);
       expect(JSON.stringify(def.exit.condition)).toContain('"minutes_held"');
       expect(JSON.stringify(def.exit.condition)).toContain('"300"');
+    }
+  });
+});
+
+describe('standings across the universe in an event (N981)', () => {
+  const ids = Array.from(
+    { length: 60 },
+    (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+  );
+  const bars = new Map(ids.map((s, i) => [s, walk(1_000 + i * 7, '2017-01-03', 220, 50 + i)]));
+  const refs = new Map(
+    ids.map((s, i) => [s, { symbol: `S${i}`, assetClass: 'stock', lotSize: '1' } as InstrumentRef]),
+  );
+  const ret1 = {
+    kind: 'metric',
+    id: id(),
+    metric: 'return_days',
+    params: { lookbackDays: 1, skipDays: 0 },
+    instrumentId: C,
+  } as const;
+  const tenth = (op: string): ConditionGroup =>
+    all({ kind: 'comparison', id: id(), left: ret1, operator: op } as ConditionNode);
+  const base = (target: string, event: ConditionGroup): LabEventMarkInput => ({
+    event,
+    target,
+    bars: new Map([[target, bars.get(target)!]]),
+    instruments: new Map([[target, refs.get(target)!]]),
+    from: '2017-03-01',
+    to: '2017-10-31',
+    count: 'every',
+    cooldown: 0,
+  });
+  // Stock 7 is not a member before July.
+  const member = (s: string) => (day: string) => s !== ids[7] || day >= '2017-07-01';
+  const reads = labEventCrossReads(
+    ids.map((s) => ({
+      id: s,
+      values: labEventMetricValues(
+        base(s, tenth('top_tenth')),
+        labEventCrossMetrics(tenth('top_tenth')),
+      ),
+      member: member(s),
+    })),
+  );
+
+  it('places each stock as the group strategies’ standings pass does, on every day', () => {
+    const view = new MarketView(
+      new Map(
+        ids.map((s) => [seriesKey({ instrumentId: s, ...src(s), interval: '1d' }), bars.get(s)!]),
+      ),
+    );
+    const key = crossKey(ret1);
+    let checked = 0;
+    for (const b of bars.get(ids[0]!)!) {
+      const day = nyDate(b.start);
+      if (day < '2017-03-01' || day > '2017-10-31') continue;
+      view.advance(Date.parse(b.end));
+      const members = ids.filter((s) => member(s)(day));
+      const app = computeCrossStandings([ret1], members, view).get(key)!;
+      for (const s of ids) expect(reads(s)(key, day)).toEqual(app.get(s));
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(150);
+  });
+
+  it('marks a stock on the days it is in the top or bottom tenth, and never when not a member', () => {
+    const key = crossKey(ret1);
+    for (const op of ['top_tenth', 'bottom_tenth'] as const) {
+      let marks = 0;
+      for (const s of ids) {
+        const m = markLabEvents({ ...base(s, tenth(op)), cross: reads(s) });
+        for (const t of m.marks) {
+          const p = reads(s)(key, nyDate(new Date(t)))!;
+          expect(op === 'top_tenth' ? p.fraction >= 0.9 : p.fraction < 0.1).toBe(true);
+          if (s === ids[7]) expect(nyDate(new Date(t)) >= '2017-07-01').toBe(true);
+        }
+        marks += m.marks.length;
+      }
+      // About a tenth of 60 stocks a day: 6 a day over ~170 days.
+      expect(marks).toBeGreaterThan(800);
+      expect(marks).toBeLessThan(1_300);
     }
   });
 });

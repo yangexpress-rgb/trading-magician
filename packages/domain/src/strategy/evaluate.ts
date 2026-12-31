@@ -482,6 +482,17 @@ export function evaluateComparison(c: Comparison, r: SeriesResolver): Truth {
         ? undefined
         : p.bucket === (c.operator === 'top_quintile' ? 'top' : 'bottom');
     }
+    // Tenths (N981): the same place in the day's cross-section, at 0.9 and 0.1.
+    case 'top_tenth':
+    case 'bottom_tenth': {
+      if (c.left.kind !== 'metric' || !r.crossStanding) return undefined;
+      const p = r.crossStanding(c.left);
+      return p === undefined
+        ? undefined
+        : c.operator === 'top_tenth'
+          ? p.fraction >= 0.9
+          : p.fraction < 0.1;
+    }
   }
   const left = evaluateExpr(c.left, r);
   switch (c.operator) {

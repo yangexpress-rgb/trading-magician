@@ -268,6 +268,9 @@ export const COMPARISON_OPERATORS = [
   'bottom_quintile',
   'own_high',
   'own_low',
+  // Tenths across the group's members that day (discovery value v2 B1, N981).
+  'top_tenth',
+  'bottom_tenth',
 ] as const;
 export type ComparisonOperator = (typeof COMPARISON_OPERATORS)[number];
 
@@ -277,10 +280,17 @@ export const STANDING_OPERATORS = [
   'bottom_quintile',
   'own_high',
   'own_low',
+  'top_tenth',
+  'bottom_tenth',
 ] as const;
 export type StandingOperator = (typeof STANDING_OPERATORS)[number];
 /** Ranked across the group's members that day: groups only (N441 in Phase 2). */
-export const CROSS_STANDINGS: readonly ComparisonOperator[] = ['top_quintile', 'bottom_quintile'];
+export const CROSS_STANDINGS: readonly ComparisonOperator[] = [
+  'top_quintile',
+  'bottom_quintile',
+  'top_tenth',
+  'bottom_tenth',
+];
 /** Ranked in the instrument's own previous known values: any strategy. */
 export const OWN_STANDINGS: readonly ComparisonOperator[] = ['own_high', 'own_low'];
 export const isStanding = (op: ComparisonOperator): op is StandingOperator =>

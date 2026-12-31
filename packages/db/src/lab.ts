@@ -479,6 +479,10 @@ export async function labRunsForHost(
        and not (o.definition->'source'->>'kind' = 'event'
                 and coalesce(o.definition->'source'->>'side', 'rise') <> 'rise'
                 and not ('event-side' = any(${sql.param(knows.features ?? [])}::text[])))
+       -- A standing across the universe (N981): an older host refuses or misreads it.
+       and not (o.definition->'source'->>'kind' = 'event'
+                and (o.definition->'source'->'event')::text ~ '"operator": ?"(top|bottom)_(quintile|tenth)"'
+                and not ('event-cross' = any(${sql.param(knows.features ?? [])}::text[])))
      order by r.run_no limit 5`);
   const runs = rows.flatMap((r) => {
     const run = toRun(r);

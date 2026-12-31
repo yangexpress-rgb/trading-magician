@@ -139,10 +139,23 @@ export const LAB_EVENT_METRICS: ReadonlySet<string> = new Set([
 ]);
 const INDICATOR_NAMES = new Set(INDICATORS.map((i) => i.name));
 const REFUSED_OPERATORS: Readonly<Record<string, string>> = {
-  top_quintile: 'A standing across the universe needs a group strategy; use a value instead',
-  bottom_quintile: 'A standing across the universe needs a group strategy; use a value instead',
   is_true: 'Yes/no metrics such as the earnings window come later; dates are not events yet',
 };
+/** A standing across the universe (N981): each stock among the day's members, on its own metric. */
+const CROSS_OPERATORS = new Set(['top_quintile', 'bottom_quintile', 'top_tenth', 'bottom_tenth']);
+export const LAB_EVENT_CROSS_REFUSED =
+  'A standing across the universe is looked for on each S&P 500 stock, on the stock’s own metric';
+
+/** Whether an event reads a standing across the universe (N981). */
+export function labEventHasCross(event: ConditionGroup): boolean {
+  let found = false;
+  const walk = (n: ConditionNode): void => {
+    if (n.kind === 'group') n.children.forEach(walk);
+    else if (CROSS_OPERATORS.has(n.operator)) found = true;
+  };
+  walk(event);
+  return found;
+}
 
 /** The bar interval an event of the run's period reads. Step 1 runs events on daily bars. */
 export const LAB_EVENT_INTERVAL = { day: '1d', '1h': '1h', '5m': '5m', '1m': '1m' } as const;
@@ -238,6 +251,13 @@ export function labEventProblem(
     comparisons += 1;
     const refused = REFUSED_OPERATORS[n.operator];
     if (refused) return refused;
+    if (
+      CROSS_OPERATORS.has(n.operator) &&
+      (source.on.kind !== 'each' ||
+        n.left.kind !== 'metric' ||
+        n.left.instrumentId !== CONTEXT_INSTRUMENT_ID)
+    )
+      return LAB_EVENT_CROSS_REFUSED;
     for (const e of [n.left, n.right, n.upper]) {
       if (!e) continue;
       const p = exprProblem(e, interval, source.symbols, source.on);

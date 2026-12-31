@@ -9,10 +9,17 @@ import {
   nyDate,
   stepTrigger,
   withContext,
+  crossKey,
+  crossSection,
+  evaluateExpr,
+  CROSS_STANDINGS,
   CONTEXT_INSTRUMENT_ID,
   type Bar,
   type ConditionGroup,
+  type ConditionNode,
+  type CrossRead,
   type LabEventSource,
+  type MetricExpr,
   type StrategyDefinition,
   type Trigger,
 } from '@tm/domain';
@@ -52,6 +59,11 @@ export interface LabEventMarkInput {
   count: 'first' | 'every';
   /** Bars after an event in which no new one is counted. */
   cooldown: number;
+  /**
+   * The target's place among the day's members for each standing metric (N981), by the metric's
+   * `crossKey` and New York day; absent when the event reads no standing across the universe.
+   */
+  cross?: (key: string, day: string) => CrossRead | undefined;
 }
 
 export interface LabEventMarks {
@@ -93,7 +105,12 @@ export function markLabEvents(input: LabEventMarkInput): LabEventMarks {
   const watchOnly = watchOnlyInstruments(input.instruments);
   const real = realSeries(seriesOf(input), input.instruments, watchOnly);
   const view = new MarketView(real, watchOnly);
-  const r = withContext(view, input.target);
+  const bound = withContext(view, input.target);
+  let today = '';
+  const cross = input.cross;
+  const r = cross
+    ? { ...bound, crossStanding: (e: MetricExpr) => cross(crossKey(e), today) }
+    : bound;
   // The clock as the engine sets it: the bar ends of every instrument the run reads, indices aside.
   const ends = new Set<number>();
   const used = new Set([input.target, ...readIds(input.event)]);
@@ -112,12 +129,99 @@ export function markLabEvents(input: LabEventMarkInput): LabEventMarks {
   let unknownSteps = 0;
   for (const now of clock) {
     view.advance(now);
+    if (cross) today = nyDate(new Date(now));
     const truth = evaluateCondition(input.event, r);
     if (truth === true) trueSteps += 1;
     if (truth === undefined) unknownSteps += 1;
     if (stepTrigger(state, truth, now, trigger)) marks.push(now);
   }
   return { marks, steps: clock.length, trueSteps, unknownSteps, clock };
+}
+
+/** The metrics an event ranks across the universe (N981), each once by its `crossKey`. */
+export function labEventCrossMetrics(event: ConditionGroup): MetricExpr[] {
+  const out = new Map<string, MetricExpr>();
+  const walk = (n: ConditionNode): void => {
+    if (n.kind === 'group') n.children.forEach(walk);
+    else if (CROSS_STANDINGS.includes(n.operator) && n.left.kind === 'metric')
+      out.set(crossKey(n.left), n.left);
+  };
+  walk(event);
+  return [...out.values()];
+}
+
+/**
+ * The standing metrics' values of one stock on each New York day of its clock inside the period,
+ * by `crossKey` (N981): the same metric code and market view the marking reads, so a stock's
+ * place among the day's members is formed from the values the group strategies' standings pass
+ * forms it from.
+ */
+export function labEventMetricValues(
+  input: Omit<LabEventMarkInput, 'cross'>,
+  metrics: readonly MetricExpr[],
+): Map<string, Map<string, number>> {
+  const out = new Map(metrics.map((m) => [crossKey(m), new Map<string, number>()]));
+  if (metrics.length === 0) return out;
+  const watchOnly = watchOnlyInstruments(input.instruments);
+  const real = realSeries(seriesOf(input), input.instruments, watchOnly);
+  const view = new MarketView(real, watchOnly);
+  const r = withContext(view, input.target);
+  for (const b of real.get(KEY(input.target, input.intervals?.get(input.target))) ?? []) {
+    const day = nyDate(b.start);
+    if (day < input.from || day > input.to) continue;
+    view.advance(Date.parse(b.end));
+    for (const m of metrics) {
+      const v = evaluateExpr({ ...m, instrumentId: CONTEXT_INSTRUMENT_ID }, r);
+      if (v !== undefined) out.get(crossKey(m))?.set(day, v.toNumber());
+    }
+  }
+  return out;
+}
+
+/**
+ * Each member's place among the day's members (N981), from every stock's values: on each day,
+ * the stocks that were members then and had a value, ranked by the same cross-section code as
+ * the group strategies' standings (at least 50 known values, ties share the lower rank).
+ * Returns the reader one stock's marking passes as `cross`.
+ */
+export function labEventCrossReads(
+  stocks: readonly {
+    id: string;
+    values: ReadonlyMap<string, ReadonlyMap<string, number>>;
+    member: (day: string) => boolean;
+  }[],
+): (id: string) => (key: string, day: string) => CrossRead | undefined {
+  // `${id}|${key}` -> day -> place.
+  const reads = new Map<string, Map<string, CrossRead>>();
+  const keys = new Set(stocks.flatMap((s) => [...s.values.keys()]));
+  for (const key of keys) {
+    const byDay = new Map<string, { id: string; v: number }[]>();
+    for (const s of stocks)
+      for (const [day, v] of s.values.get(key) ?? []) {
+        if (!Number.isFinite(v) || !s.member(day)) continue;
+        const row = byDay.get(day);
+        if (row) row.push({ id: s.id, v });
+        else byDay.set(day, [{ id: s.id, v }]);
+      }
+    for (const [day, row] of byDay) {
+      const section = crossSection(row.map((x) => x.v));
+      section.places.forEach((p, i) => {
+        if (!p) return;
+        const { id, v } = row[i] as { id: string; v: number };
+        const k = `${id}|${key}`;
+        let m = reads.get(k);
+        if (!m) reads.set(k, (m = new Map()));
+        m.set(day, {
+          ...p,
+          value: Math.fround(v),
+          known: section.known,
+          topFrom: section.topFrom ?? null,
+          bottomBelow: section.bottomBelow ?? null,
+        });
+      });
+    }
+  }
+  return (id) => (key, day) => reads.get(`${id}|${key}`)?.get(day);
 }
 
 /** The instrument ids an event reads. */
