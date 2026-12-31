@@ -279,7 +279,7 @@ async function nvdaRevision(sql: postgres.Sql, cloud: CloudData) {
       high_rel: number;
       low_rel: number;
       close_location: number | null;
-      created_at: Date;
+      created_at: Date | string;
     }[]
   >`
     select as_of::text, close_ret, high_rel, low_rel,
@@ -320,7 +320,7 @@ async function nvdaRevision(sql: postgres.Sql, cloud: CloudData) {
         : null;
     return {
       asOf: r.as_of,
-      storedAt: r.created_at.toISOString(),
+      storedAt: new Date(r.created_at).toISOString(),
       stored: {
         closeRet: r.close_ret,
         highRel: r.high_rel,

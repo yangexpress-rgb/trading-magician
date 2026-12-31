@@ -29,8 +29,25 @@ export interface FeaturePassOptions {
   log?: (line: string) => void;
 }
 
+/** Postgres type ids whose serializers drizzle replaces: dates and times, then json and jsonb. */
+const DATE_TYPES = [1082, 1083, 1114, 1115, 1182, 1184, 1185, 1231];
+const JSON_TYPES = [114, 3802];
+
+/**
+ * Drizzle over the companion's own connection. Drizzle swaps the connection's date and json
+ * serializers for ones that pass a value on untouched, as it writes its own values as text; every
+ * other query on the same connection then failed when it was handed a Date or an object (N952,
+ * N967). So those two are written as text here, and drizzle's text passes as before. Reading is
+ * drizzle's still: a timestamp comes back as text on this connection.
+ */
 export function localDatabase(sql: postgres.Sql): Database {
-  return drizzle(sql, { schema }) as unknown as Database;
+  const db = drizzle(sql, { schema }) as unknown as Database;
+  const serializers = sql.options.serializers as Record<number, (value: unknown) => unknown>;
+  for (const type of DATE_TYPES)
+    serializers[type] = (v) => (v instanceof Date ? v.toISOString() : v);
+  for (const type of JSON_TYPES)
+    serializers[type] = (v) => (typeof v === 'object' ? JSON.stringify(v) : v);
+  return db;
 }
 
 export async function runFeaturePass(

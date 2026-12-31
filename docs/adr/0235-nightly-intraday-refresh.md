@@ -39,3 +39,9 @@ A refresh rewrites a bar size's bars, features and ranks in place, and a discove
 ## Amendment 2026-12-30: owed stocks written as text (N952)
 
 On the Studio, every nightly pass from 22:05 NY on Dec 29 failed with `The "string" argument must be of type string…`. The companion's connection is shared with drizzle (`localDatabase`), which replaces postgres.js's JSON serializers, so `sql.json(...)` sent an unserialised object. `lab.intraday_refresh.owed` and `result` are now written as `JSON.stringify(...)::text::jsonb`, as the rest of the companion does. The test runs on a connection that has gone through drizzle.
+
+## Amendment 2026-12-31: dates too, fixed at the connection (N967)
+
+The first refresh after N952 worked through the hourly bars, features and ranks and then failed on its last statement, which marks the bar size done: it handed a `Date` to the same shared connection. So the hourly refresh stayed owed, the 5-minute and 1-minute ones never began, and each later pass would have done the hourly work again and failed the same way.
+
+The fault is the connection's, not the statement's: `localDatabase` lets drizzle replace the connection's date and json serializers with ones that pass a value on untouched. It now sets them to write a `Date` or an object as text and to pass text on, which is what drizzle hands over, so no query on the shared connection can fail this way again. Reading is unchanged: a timestamp comes back as text there, and code that needs a date makes one. A test runs a whole refresh of the three bar sizes on such a connection, from its first statement to its last.

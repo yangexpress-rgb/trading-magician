@@ -222,7 +222,7 @@ export async function refreshIntraday(
   await sql`
     insert into lab.intraday_refresh (period, copy_version, owed, result, started_at, done_at)
     values (${bar.period}, ${copyVersion}, '{}'::jsonb, ${JSON.stringify(result)}::text::jsonb,
-            ${new Date(started)}, now())
+            ${new Date(started).toISOString()}::timestamptz, now())
     on conflict (period) do update
        set copy_version = excluded.copy_version, owed = '{}'::jsonb, result = excluded.result,
            started_at = excluded.started_at, done_at = excluded.done_at`;
