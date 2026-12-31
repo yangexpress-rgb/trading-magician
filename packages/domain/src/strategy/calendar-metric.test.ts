@@ -54,7 +54,8 @@ describe('earnings reaction (N981)', () => {
   });
   it('is 0 without a release, and unknown without the releases', () => {
     expect(computeMetric(ref, 'x', reader({}), 0)?.toNumber()).toBe(0);
-    const { earningsOn: _drop, ...plain } = reader({});
+    const plain: MetricReader = { ...reader({}) };
+    delete plain.earningsOn;
     expect(computeMetric(ref, 'x', plain, 0)).toBeUndefined();
   });
 });

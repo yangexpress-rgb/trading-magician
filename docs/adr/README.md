@@ -253,3 +253,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0250](0250-discovery-rise-fall-either.md)                          | Discovery tests a rise, a fall or either; search and named runs give each rule a fall verdict too (N980)                                        |
 | [0251](0251-discovery-events-standings-calendar-earnings.md)        | Discovery events read standings across the universe (tenths), the trading day of the month and earnings reactions (N981)                        |
 | [0252](0252-edge-sheet-year-by-year.md)                             | The edge sheet: year by year, the five best trades, return per point of drawdown, 2016–2021 block; read tools get the month-grouped t (N982)    |
+| [0253](0253-discovery-size-reach-promising.md)                      | Event runs give the smallest difference they could have confirmed, and a "promising" label that saves the event by itself (N983)                |

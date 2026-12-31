@@ -43,6 +43,11 @@ function sideControl(c1: number[], c2: number[], side: LabEventSide) {
   const bar2 = percentile(c2, 95);
   const low1 = percentile(c1, 5);
   const low2 = percentile(c2, 5);
+  // "Promising" (N983) reads the 80th and 20th percentiles; never part of the verdict.
+  const hi1 = percentile(c1, 80);
+  const hi2 = percentile(c2, 80);
+  const lo1 = percentile(c1, 20);
+  const lo2 = percentile(c2, 20);
   const rise = (x: number, y: number) => x > bar1 && y > bar2;
   const fall = (x: number, y: number) => x < low1 && y < low2;
   const passes = (x: number, y: number) =>
@@ -50,7 +55,33 @@ function sideControl(c1: number[], c2: number[], side: LabEventSide) {
   const passRate = c1.length
     ? c1.filter((x, i) => passes(x, c2[i] as number)).length / c1.length
     : NaN;
-  return { bar1, bar2, low1, low2, passRate };
+  return { bar1, bar2, low1, low2, hi1, hi2, lo1, lo2, passRate };
+}
+
+/**
+ * The smallest difference a yardstick could have confirmed on each side (N983): the figure's bar
+ * (never past zero), in the difference's own units. Where the figure is a t value, its standard
+ * error (difference / t) turns the bar into a difference.
+ */
+function reachFields(
+  diff: number,
+  stat: number,
+  bar: number,
+  low: number,
+  hi: number,
+  lo: number,
+  isT: boolean,
+) {
+  const unit = isT ? Math.abs(diff / stat) : 1;
+  const ok = finite(unit) && unit > 0;
+  return {
+    bar80: fin(hi),
+    bar20: fin(lo),
+    smallest: {
+      rise: ok && finite(bar) ? fin(Math.max(bar, 0) * unit) : null,
+      fall: ok && finite(low) ? fin(Math.min(low, 0) * unit) : null,
+    },
+  };
 }
 
 /** A fall passes a yardstick below the 5th percentile and below zero. */
@@ -581,7 +612,7 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
     s2.push(tOf(moved, 'second'));
   }
   const side = input.side ?? 'rise';
-  const { bar1, bar2, low1, low2, passRate } = sideControl(s1, s2, side);
+  const { bar1, bar2, low1, low2, hi1, hi2, lo1, lo2, passRate } = sideControl(s1, s2, side);
   const rows: EventRow[] = evs.map((e) => {
     const f = (stocks[e.s] as LabEachStock).f;
     return {
@@ -607,6 +638,8 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
     stat: number,
     bar: number,
     low: number,
+    hi: number,
+    lo: number,
   ): LabEventYardstick => ({
     key,
     words,
@@ -617,6 +650,7 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
     pass: finite(stat) && finite(bar) && stat > bar && stat > 0,
     barLow: fin(low),
     passFall: fallPass(stat, low),
+    ...reachFields(evMove - move, stat, bar, low, hi, lo, true),
     judged: true,
   });
   // Paths: the events, the average stock and the same tenth on the event's day, per bar.
@@ -667,7 +701,7 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
   const without = evs.filter((e) => yearOf(e.d) !== 2020);
   const wRows = rows.filter((r) => yearOf(r.day) !== 2020);
   const yardsticks = [
-    yard('average', 'the average stock on the same day', firstMove, t1, bar1, low1),
+    yard('average', 'the average stock on the same day', firstMove, t1, bar1, low1, hi1, lo1),
     yard(
       'volatility',
       'stocks as volatile as the event’s stock on the same day (the same tenth of 20-day volatility)',
@@ -675,6 +709,8 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
       t2,
       bar2,
       low2,
+      hi2,
+      lo2,
     ),
   ];
   return {
@@ -946,7 +982,7 @@ export function scoreSeries(input: LabSeriesInput): LabEventScreen {
     c2.push(s.unmatched / Math.max(taken.length, 1) > LAB_EVENT_UNMATCHED_MAX ? NaN : s.d2);
   }
   const side = input.side ?? 'rise';
-  const { bar1, bar2, low1, low2, passRate } = sideControl(c1, c2, side);
+  const { bar1, bar2, low1, low2, hi1, hi2, lo1, lo2, passRate } = sideControl(c1, c2, side);
   const judged = events.length > 0 && real.unmatched / events.length <= LAB_EVENT_UNMATCHED_MAX;
   const rows: EventRow[] = events.map((e) => ({
     day: e,
@@ -993,6 +1029,7 @@ export function scoreSeries(input: LabSeriesInput): LabEventScreen {
       pass: pass1,
       barLow: fin(low1),
       passFall: fallPass(real.d1, low1),
+      ...reachFields(real.d1, real.d1, bar1, low1, hi1, lo1, false),
       judged: true,
     },
     {
@@ -1006,6 +1043,7 @@ export function scoreSeries(input: LabSeriesInput): LabEventScreen {
       pass: pass2,
       barLow: fin(low2),
       passFall: judged && fallPass(real.d2, low2),
+      ...reachFields(real.d2, real.d2, bar2, low2, hi2, lo2, false),
       judged,
       unmatched: real.unmatched,
     },

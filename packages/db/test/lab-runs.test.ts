@@ -787,4 +787,154 @@ describe('New types of run wait for a host that knows them (N898, N899)', () => 
     );
     expect(n?.n).toBe(2);
   });
+  it('saves a promising event run’s event by itself, as the owner who asked for it (N983)', async () => {
+    const QQQ = '00000000-0000-4000-8000-00000000e001';
+    const objective = {
+      ...LAB_DEFAULT_OBJECTIVE,
+      win: { kind: 'spike' as const, movePct: 3, bars: 5 },
+      source: {
+        kind: 'event' as const,
+        event: {
+          kind: 'group' as const,
+          id: 'g',
+          op: 'and' as const,
+          negate: false,
+          children: [
+            {
+              kind: 'comparison' as const,
+              id: 'c',
+              left: {
+                kind: 'indicator' as const,
+                id: 'e',
+                name: 'STREAK',
+                params: { direction: 'down', minPct: 0 },
+                field: 'close' as const,
+                offset: 0,
+                instrumentId: QQQ,
+                interval: '1d' as const,
+                adjustment: 'split_and_dividend' as const,
+                session: 'regular' as const,
+              },
+              operator: 'gte' as const,
+              right: { kind: 'constant' as const, id: 'k', value: '4' },
+            },
+          ],
+        },
+        symbols: { [QQQ]: 'QQQ' },
+        on: { kind: 'named' as const, symbol: 'QQQ' },
+        watch: { kind: 'same' as const },
+        count: 'first' as const,
+        cooldown: 5,
+      },
+    };
+    const { runId } = await asUser(admin, (tx) =>
+      requestLabRun(tx, {
+        objective,
+        lockbox: { from: '2025-01-02', to: '2026-12-16' },
+        seed: 9,
+        trialCap: 50_000,
+        maxConditions: 3,
+      }),
+    );
+    const yard = (key: 'other' | 'matched') => ({
+      key,
+      words: key,
+      move: 0.001,
+      diff: 0.004,
+      stat: 0.004,
+      bar: 0.006,
+      pass: false,
+      barLow: -0.006,
+      passFall: false,
+      bar80: 0.003,
+      bar20: -0.003,
+      smallest: { rise: 0.006, fall: -0.006 },
+      judged: true,
+    });
+    const screen = {
+      scorer: 'series' as const,
+      window: 5,
+      events: 60,
+      yardsticks: [yard('other'), yard('matched')],
+      control: { shuffles: 1000, passRate: 0.05 },
+      side: 'rise' as const,
+      tries: 1,
+      promising: 'rise' as const,
+      numbers: { move: 0.005, spikeShare: 0.2, fall: -0.01, afterCosts: 0.004 },
+      path: { event: [0], first: [0], second: [0] },
+      horizons: [],
+      reach: [],
+      way: { winners: 10, medianBars: 3, medianFall: -0.01 },
+      years: [],
+      without2020: { events: 55, diff: 0.004, stat: 0.004 },
+      topFiveShare: null,
+    };
+    const result = {
+      kind: 'event' as const,
+      runId,
+      engine: 'lab-event 4',
+      seconds: { load: 0.4, total: 0.9 },
+      count: {
+        events: 60,
+        apart: 60,
+        years: 9,
+        firstDay: '2016-01-12',
+        lastDay: '2024-12-18',
+        instruments: 1,
+        bars: 2264,
+        trueBars: 120,
+        unknownBars: 0,
+        minimum: { events: 30, years: 3 },
+        enough: true,
+      },
+      list: [],
+      verdict: { code: 'none' as const, text: 'No difference can be seen.' },
+      notes: [],
+      screen,
+    };
+    seq += 1;
+    await asUser(admin, (tx) =>
+      queueCompanionPush(
+        tx,
+        { connectionId: host, userId: admin },
+        {
+          kind: 'lab_run_result',
+          clientKey: `lab_run_result:${seq}`,
+          payload: { runId, madeAt: '2026-12-31T23:00:00.000Z', result },
+        },
+      ),
+    );
+    await apply();
+    const [row] = await t.owner.db.execute<{ saved_by: string; family: string; engine: string }>(
+      sql`select saved_by::text, family, engine from lab_saved_event where run_id = ${runId}::uuid`,
+    );
+    expect(row).toMatchObject({
+      saved_by: admin,
+      family: labEventFamily(objective.source, 'day'),
+      engine: 'lab-event 4',
+    });
+    // A save by hand later finds the same row.
+    const family = labEventFamily(objective.source, 'day');
+    const again = await asUser(admin, (tx) =>
+      saveLabEvent(tx, {
+        runId,
+        family,
+        definition: {
+          source: objective.source,
+          period: 'day',
+          win: objective.win,
+          costs: { slippageBps: 5 },
+          searchFrom: '2016-01-04',
+          searchTo: '2024-12-31',
+          lockbox: { from: '2025-01-02', to: '2026-12-16' },
+        },
+        engine: 'x',
+      }),
+    );
+    const [n] = await t.owner.db.execute<{ n: number }>(
+      sql`select count(*)::int as n from lab_saved_event where run_id = ${runId}::uuid`,
+    );
+    expect(n?.n).toBe(1);
+    expect(again).toBeTruthy();
+  });
 });

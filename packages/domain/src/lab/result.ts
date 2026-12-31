@@ -242,6 +242,14 @@ export const LabEventYardstick = z.object({
    */
   barLow: numOrNull.optional(),
   passFall: z.boolean().optional(),
+  /**
+   * Size and reach (N983): the 80th and 20th percentiles of the figure over the shuffled copies,
+   * and the smallest difference this run could have confirmed on each side (the bar, in the
+   * difference's units). Absent on runs before N983.
+   */
+  bar80: numOrNull.optional(),
+  bar20: numOrNull.optional(),
+  smallest: z.object({ rise: numOrNull, fall: numOrNull }).optional(),
   /** False when too many events found no match ("can't be judged"). */
   judged: z.boolean(),
   /** Events left out for want of a match (matched yardstick only). */
@@ -338,6 +346,12 @@ export const LabEventScreen = z.object({
   tries: z.number().int().min(1).max(2).optional(),
   /** The side both yardsticks passed on, where they did. */
   heldAs: z.enum(['rise', 'fall']).optional(),
+  /**
+   * "Promising" (design v2 decision 2, N983): a label on the run page only, never the verdict.
+   * The side it was promising on, where all three of `labEventPromising` hold and it does not
+   * hold up.
+   */
+  promising: z.enum(['rise', 'fall']).optional(),
   /** The three numbers (v3 §4.5), and the average trade after costs. */
   numbers: z.object({
     move: numOrNull,
@@ -396,6 +410,41 @@ export const LabEventScreen = z.object({
   why: LabEventWhy.optional(),
 });
 export type LabEventScreen = z.infer<typeof LabEventScreen>;
+
+/**
+ * "Promising" (design v2 B4, N983), fixed before any run: on the tested side (either side for
+ * "either"), (1) the difference is on that side of zero against both yardsticks, (2) both
+ * figures are beyond the shuffled copies' 80th percentile on that side (the 20th for a fall),
+ * and (3) the difference against the first yardstick was on that side in more than half of the
+ * event's years (Claude Code's reading of "the event's move"). Not for a run that holds up.
+ */
+export function labEventPromising(
+  screen: Pick<LabEventScreen, 'yardsticks' | 'side' | 'heldAs' | 'years'>,
+): 'rise' | 'fall' | undefined {
+  if (screen.heldAs) return undefined;
+  const [a, b] = screen.yardsticks;
+  if (!a || !b || !a.judged || !b.judged) return undefined;
+  const side = screen.side ?? 'rise';
+  const sides: ('rise' | 'fall')[] = side === 'either' ? ['rise', 'fall'] : [side];
+  for (const s of sides) {
+    const sign = s === 'rise' ? 1 : -1;
+    const beyond = (y: LabEventYardstick) => {
+      const p = s === 'rise' ? y.bar80 : y.bar20;
+      return (
+        y.diff !== null &&
+        y.stat !== null &&
+        p !== null &&
+        p !== undefined &&
+        sign * y.diff > 0 &&
+        sign * y.stat > sign * p
+      );
+    };
+    const years = screen.years.filter((y) => y.diff !== null);
+    const onSide = years.filter((y) => sign * (y.diff as number) > 0).length;
+    if (beyond(a) && beyond(b) && years.length > 0 && onSide * 2 > years.length) return s;
+  }
+  return undefined;
+}
 
 export const LabEventRunResult = z.object({
   kind: z.literal('event'),

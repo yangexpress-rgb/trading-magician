@@ -13,7 +13,10 @@ import {
   type LabEventRunResult,
   type LabRunResult,
   LabMlSummary,
+  LabSavedEventDefinition,
   LabStatusPush,
+  isLabEventResult,
+  labEventFamily,
   type LabRunStage,
   type LabRunStatus,
 } from '@tm/domain';
@@ -696,7 +699,49 @@ export async function applyLabRunResult(
       started_at = coalesce(started_at, ${push.madeAt}::timestamptz),
       finished_at = ${push.madeAt}::timestamptz, state_at = ${push.madeAt}::timestamptz
     where id = ${push.runId}::uuid`);
-  return { runId: push.runId, status: 'done', artifact: row?.id };
+  const saved =
+    isLabEventResult(push.result) && push.result.screen?.promising
+      ? await savePromisingEvent(core, push.runId, push.result.engine)
+      : undefined;
+  return { runId: push.runId, status: 'done', artifact: row?.id, ...(saved ? { saved } : {}) };
+}
+
+/**
+ * A promising event is saved for the forward record by itself (design v2 decision 2, N983): the
+ * definition comes from the run, as a save by hand does. A failure leaves the run's result in
+ * place; the owner can still save it by hand.
+ */
+async function savePromisingEvent(
+  core: Transaction,
+  runId: string,
+  engine: string,
+): Promise<string | undefined> {
+  const rows = await core.execute<RunDbRow>(sql`
+    select ${RUN_COLUMNS} from lab_run r join lab_objective o on o.id = r.objective_id
+     where r.id = ${runId}::uuid`);
+  const run = rows[0] ? toRun(rows[0]) : undefined;
+  const o = run?.objective;
+  if (!run || o?.source?.kind !== 'event') return undefined;
+  const period = o.period ?? 'day';
+  const definition = LabSavedEventDefinition.parse({
+    source: o.source,
+    period,
+    win: o.win,
+    costs: o.costs,
+    searchFrom: o.searchFrom,
+    searchTo: o.searchTo,
+    lockbox: { from: run.lockbox.from, to: run.lockbox.to },
+  });
+  try {
+    return await core.transaction(async (sp) => {
+      const [r] = await sp.execute<{ id: string }>(sql`
+        select lab_save_promising_event(${runId}::uuid, ${labEventFamily(definition.source, period)},
+          ${JSON.stringify(definition)}::text::jsonb, ${engine})::text as id`);
+      return r?.id;
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 /** A run's result, or undefined until the host sends it. */

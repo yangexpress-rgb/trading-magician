@@ -544,7 +544,8 @@ describe('earnings as events (N981)', () => {
   });
 
   it('reads nothing without the releases', () => {
-    const { earnings: _drop, ...plain } = input(event('gte', '0.05'));
+    const plain: LabEventMarkInput = { ...input(event('gte', '0.05')) };
+    delete plain.earnings;
     const m = markLabEvents(plain);
     expect(m.marks).toEqual([]);
     expect(m.unknownSteps).toBe(m.steps);

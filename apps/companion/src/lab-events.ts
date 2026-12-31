@@ -23,6 +23,7 @@ import {
   LAB_LIBRARY_VERSION,
   labEventSide,
   labEventHasCross,
+  labEventPromising,
   type CrossRead,
   type EarningsReleaseSession,
   labWinBars,
@@ -749,6 +750,9 @@ export async function runLabEvent(
         source.on.symbol === LAB_EVENT_INDEX &&
         source.watch.kind === 'same';
   const verdict = screenVerdict(screen, watched, paths);
+  // "Promising" (N983): a label only, set before the ladder reads the screen.
+  const promising = paths ? undefined : labEventPromising(screen);
+  if (promising) screen.promising = promising;
   // The ladder (step 4, N975): the same event at neighbouring settings, worked out the same way.
   let ladder: LabEventRunResult['ladder'];
   if (source.ladder) {

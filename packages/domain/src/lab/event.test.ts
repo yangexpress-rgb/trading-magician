@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CONTEXT_INSTRUMENT_ID } from '../strategy/evaluate';
 import { labEventProblem, labEventWithIds } from './event';
+import { labEventPromising } from './result';
 import {
   LAB_DEFAULT_OBJECTIVE,
   LAB_ENGINE_KNOWS,
@@ -220,5 +221,38 @@ describe('standings, the calendar and earnings in events (N981)', () => {
     expect(problem(cmp(metric('earnings_reaction', QQQ), 'gte', '0.05'), 'named')).toMatch(
       /each S&P 500 stock/,
     );
+  });
+});
+
+describe('"promising" (N983)', () => {
+  const yard = (diff: number, stat: number) => ({
+    key: 'other' as const,
+    words: 'x',
+    move: 0,
+    diff,
+    stat,
+    bar: 2,
+    pass: false,
+    barLow: -2,
+    passFall: false,
+    bar80: 1,
+    bar20: -1,
+    judged: true,
+  });
+  const years = (...d: number[]) =>
+    d.map((diff, i) => ({ year: 2016 + i, events: 5, move: 0, diff }));
+  it('needs both yardsticks past the 80th percentile on the side, and more than half the years', () => {
+    const ok = { yardsticks: [yard(0.01, 1.5), yard(0.008, 1.2)], years: years(1, 1, -1) };
+    expect(labEventPromising(ok)).toBe('rise');
+    expect(labEventPromising({ ...ok, years: years(1, -1) })).toBeUndefined();
+    expect(
+      labEventPromising({ ...ok, yardsticks: [yard(0.01, 1.5), yard(0.008, 0.9)] }),
+    ).toBeUndefined();
+    expect(labEventPromising({ ...ok, heldAs: 'rise' })).toBeUndefined();
+    // A fall is read only when a fall or either was tested.
+    const fall = { yardsticks: [yard(-0.01, -1.5), yard(-0.008, -1.2)], years: years(-1, -1, 1) };
+    expect(labEventPromising(fall)).toBeUndefined();
+    expect(labEventPromising({ ...fall, side: 'fall' })).toBe('fall');
+    expect(labEventPromising({ ...fall, side: 'either' })).toBe('fall');
   });
 });

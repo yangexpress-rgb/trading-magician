@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { labEventPromising } from '@tm/domain';
 import {
   apartEvents,
   LabBasket,
@@ -210,6 +211,12 @@ describe('the time-series scorer (N970)', () => {
     expect(either.control.passRate!).toBeGreaterThanOrEqual(fall.control.passRate!);
     expect(either.control.passRate!).toBeGreaterThanOrEqual(rise.control.passRate!);
   });
+  it('the smallest confirmable difference is the bar itself on a series (N983)', () => {
+    const f = watchedFigures(walk(n, 11, events, 2), 10, 3, 5);
+    const s = scoreSeries({ f, days, thirds, events, window: 10, shuffles: 200, side: 'either' });
+    const [a] = s.yardsticks;
+    expect(a!.smallest).toEqual({ rise: Math.max(a!.bar!, 0), fall: Math.min(a!.barLow!, 0) });
+  });
   it('a rise run reads as before N980: the same figures, bars and pass rate', () => {
     const f = watchedFigures(walk(n, 11, events, 6), 10, 3, 5);
     const a = scoreSeries({ f, days, thirds, events, window: 10, shuffles: 200 });
@@ -249,6 +256,19 @@ describe('each stock watched on itself (N970)', () => {
   it('does not without an effect', () => {
     const s = scoreEachStock({ stocks: make(0), days, thirds, window: 10, shuffles: 100 });
     expect(s.yardsticks.every((y) => y.pass)).toBe(false);
+  });
+  it('gives the smallest difference it could have confirmed, in the difference’s units (N983)', () => {
+    const s = scoreEachStock({ stocks: make(5), days, thirds, window: 10, shuffles: 100 });
+    for (const y of s.yardsticks) {
+      // The bar is a t value here: times the standard error (difference / t) it is a difference.
+      expect(y.smallest?.rise).toBeCloseTo(Math.max(y.bar!, 0) * Math.abs(y.diff! / y.stat!), 8);
+      expect(y.smallest!.rise!).toBeGreaterThan(0);
+      expect(y.smallest!.rise!).toBeLessThan(y.diff!);
+      expect(y.bar80!).toBeLessThan(y.bar!);
+      expect(y.bar20!).toBeGreaterThan(y.barLow!);
+    }
+    // It holds up, so it is not called promising.
+    expect(labEventPromising(s)).toBeUndefined();
   });
   it('holds up as a fall when the stocks fall after their events and a fall is tested (N980)', () => {
     const stocks = make(-5);

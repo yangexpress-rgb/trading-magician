@@ -229,6 +229,27 @@ function Screen({ screen }: { screen: LabEventScreen }) {
       <p className="text-xs text-ink-muted">
         Average trade after costs (the app’s hold of the window): {pct(s.numbers.afterCosts)}.
       </p>
+      {s.yardsticks.some((y) => y.smallest) && (
+        <ul className="list-disc space-y-1 pl-5 text-sm" data-testid="lab-event-smallest">
+          {s.yardsticks.map((y) => {
+            const side = s.side ?? 'rise';
+            const m = y.smallest;
+            if (!m) return null;
+            const bar =
+              side === 'rise'
+                ? pct(m.rise)
+                : side === 'fall'
+                  ? pct(m.fall)
+                  : `${pct(m.rise)} as a rise or ${pct(m.fall)} as a fall`;
+            return (
+              <li key={y.key}>
+                Against {y.words}: {pct(y.diff)}; the smallest difference this run could have
+                confirmed: {bar}.
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </>
   );
 }
@@ -426,6 +447,15 @@ export function EventResults({
         <p className="text-base font-semibold" data-testid="lab-event-verdict">
           {result.verdict.text}
         </p>
+        {screen?.promising && (
+          <p className="text-sm" data-testid="lab-event-promising">
+            <Badge tone="neutral">Promising</Badge> as a {screen.promising}: the difference is on
+            that side against both yardsticks, both figures are beyond the shuffled copies’{' '}
+            {screen.promising === 'rise' ? '80th' : '20th'} percentile, and it was on that side in
+            more than half of its years. A label only, not a verdict: the event is saved for the
+            forward record by itself.
+          </p>
+        )}
         <p className="text-sm" data-testid="lab-event-count">
           {n(c.events)} event{c.events === 1 ? '' : 's'}, {n(c.apart)} kept apart by the window,{' '}
           {c.years} year{c.years === 1 ? '' : 's'} covered
