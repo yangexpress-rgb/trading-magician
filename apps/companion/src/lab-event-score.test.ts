@@ -68,6 +68,65 @@ describe('the figures of a watched series (N970)', () => {
 });
 
 describe('matching (v3 §5)', () => {
+  it('matches exactly as sorting each whole pool, ties and widening included (N976)', () => {
+    const plain = (
+      f: ReturnType<typeof watchedFigures>,
+      years: Int32Array,
+      thirds: Int8Array,
+      events: readonly number[],
+      window: number,
+    ) => {
+      const n = f.move.length;
+      const out = new Uint8Array(n);
+      for (const e of events) for (let k = e; k <= Math.min(n - 1, e + window); k++) out[k] = 1;
+      const by = new Map<string, number[]>();
+      for (let t = 0; t < n; t++) {
+        if (out[t] || !Number.isFinite(f.move[t]!) || !Number.isFinite(f.vol[t]!)) continue;
+        const key = `${years[t]}:${thirds[t]}`;
+        by.set(key, [...(by.get(key) ?? []), t]);
+      }
+      return events.map((e) => {
+        const v = f.vol[e]!;
+        if (!Number.isFinite(v) || thirds[e] === -1) return [];
+        const y = years[e]!;
+        for (const ys of [[y], [y - 1, y + 1]]) {
+          const pool = ys.flatMap((yy) => by.get(`${yy}:${thirds[e]}`) ?? []);
+          if (pool.length === 0) continue;
+          return pool
+            .map((t) => [t, Math.abs(f.vol[t]! - v)] as const)
+            .sort((a, b) => a[1] - b[1] || a[0] - b[0])
+            .slice(0, 5)
+            .map(([t]) => t);
+        }
+        return [];
+      });
+    };
+    for (const seed of [1, 2, 3, 4]) {
+      const n = 900;
+      const f = watchedFigures(walk(n, seed), 5, null, 0);
+      // Rounded volatilities make many ties.
+      if (seed % 2 === 0) for (let t = 0; t < n; t++) f.vol[t] = Math.round(f.vol[t]! * 200) / 200;
+      const years = Int32Array.from(calendar(n), (d) => Number(d.slice(0, 4)));
+      const r = rng(seed);
+      const thirds = Int8Array.from(
+        { length: n },
+        () => Math.floor(r() * 3) - (r() < 0.02 ? 1 : 0),
+      );
+      for (let k = 0; k < 20; k++) {
+        const events = [...new Set(Array.from({ length: 30 }, () => Math.floor(r() * n)))].sort(
+          (a, b) => a - b,
+        );
+        expect(matchEvents(f, years, thirds, events, 5)).toEqual(
+          plain(f, years, thirds, events, 5),
+        );
+      }
+      // A year whose own pool is used up widens to the neighbouring years.
+      const y0 = years.indexOf(years[n - 1]!);
+      const all = Array.from({ length: n - y0 }, (_, i) => y0 + i);
+      expect(matchEvents(f, years, thirds, all, 5)).toEqual(plain(f, years, thirds, all, 5));
+    }
+  });
+
   it('takes the 5 nearest by volatility in the same year and VIX third, outside the windows', () => {
     const n = 300;
     const s = walk(n, 3);

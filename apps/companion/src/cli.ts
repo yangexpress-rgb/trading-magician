@@ -2036,10 +2036,11 @@ async function labBarsMembers(args: string[], home: string): Promise<number> {
  * compared firing by firing. Reads only; prints one line per event and `exact: yes|no`.
  */
 async function labEvent(args: string[], home: string): Promise<number> {
-  if (args[0] !== 'parity' && args[0] !== 'next') {
+  if (args[0] !== 'parity' && args[0] !== 'next' && args[0] !== 'known-answer') {
     err(
-      'Usage: tm-companion lab-event parity [--stocks N] [--from DAY] [--to DAY] [--bar 1d|1h]\n' +
-        '       tm-companion lab-event next [--bar 1d|1h] [--all]',
+      'Usage: tm-companion lab-event parity [--stocks N] [--from DAY] [--to DAY] [--bar 1d|1h|5m|1m]\n' +
+        '       tm-companion lab-event next [--bar 1d|1h] [--all]\n' +
+        '       tm-companion lab-event known-answer [--from DAY] [--to DAY]',
     );
     return 2;
   }
@@ -2075,6 +2076,24 @@ async function labEvent(args: string[], home: string): Promise<number> {
       }
       return 0;
     }
+    if (args[0] === 'known-answer') {
+      // N977: an effect planted after the event on a copy of the daily bars (reported, not a gate).
+      const { labEventKnownAnswer } = await import('./lab-event-known');
+      const trials = await labEventKnownAnswer(store.sql, store.url, {
+        from: flag(args, 'from') ?? '2016-01-04',
+        to: flag(args, 'to') ?? '2024-12-31',
+        log: (line) => out(line),
+      });
+      const pct = (x: number | null | undefined) =>
+        x === null || x === undefined ? '–' : `${(x * 100).toFixed(2)}%`;
+      for (const t of trials)
+        out(
+          `${t.name}, planted ${t.planted}: ${t.events} events, ${pct(t.first?.diff)} against the first yardstick (${t.first?.pass ? 'passes' : 'fails'}), ${pct(t.second?.diff)} against the second (${t.second?.pass ? 'passes' : 'fails'}); found ${t.found ? 'yes' : 'no'}, as it should be: ${t.found === t.expected ? 'yes' : 'no'} (${t.seconds} s)`,
+        );
+      const right = trials.every((t) => t.found === t.expected);
+      out(`known answer: ${right ? 'yes' : 'no'}`);
+      return right ? 0 : 1;
+    }
     const { labEventParity, LAB_EVENT_PARITY_EVENTS } = await import('./lab-events');
     const from = flag(args, 'from') ?? '2016-01-04';
     const to = flag(args, 'to') ?? '2024-12-31';
@@ -2088,7 +2107,7 @@ async function labEvent(args: string[], home: string): Promise<number> {
         from,
         to,
         stocks,
-        flag(args, 'bar') === '1h' ? '1h' : 'day',
+        (['1h', '5m', '1m'] as const).find((b) => b === flag(args, 'bar')) ?? 'day',
       );
       if (r.differ.length > 0) exact = false;
       out(

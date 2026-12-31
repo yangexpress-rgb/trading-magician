@@ -7,11 +7,20 @@ import {
   type ConditionGroup,
   type ConditionNode,
   type Expr,
+  type LabEventSource,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import type { InstrumentRef } from './data';
-import { labEventBacktestEntries, markLabEvents, type LabEventMarkInput } from './lab-events';
+import { seriesKey } from './data';
+import { simulate } from './engine';
+import { DEFAULT_BACKTEST_INPUTS } from './inputs';
+import {
+  labEventBacktestEntries,
+  labEventStrategy,
+  markLabEvents,
+  type LabEventMarkInput,
+} from './lab-events';
 
 /**
  * The step 1 gate of "After an event I choose" (design v3 §9, N968), exact: the event marks
@@ -292,4 +301,100 @@ describe('hourly events equal an app back test’s entries on the same bars (N97
           unknownBars: m.unknownSteps,
         }).toEqual(app);
       });
+});
+
+describe('"Make this a strategy" (N973): the event as the Entry, held for the window', () => {
+  const ACCOUNT = '00000000-0000-4000-8000-0000000000e9';
+  const source = (
+    event: ConditionGroup,
+    on: 'each' | 'SPY',
+    watch: 'same' | 'every' = 'same',
+  ): LabEventSource => ({
+    kind: 'event',
+    event,
+    symbols: { [SPY]: 'SPY' },
+    on: on === 'each' ? { kind: 'each' } : { kind: 'named', symbol: on },
+    watch: { kind: watch },
+    count: 'first',
+    cooldown: on === 'each' ? 0 : 10,
+  });
+
+  it('buys at the open after each event and sells after the window', () => {
+    const event = all(streak(SPY, '3'));
+    const def = labEventStrategy({
+      source: source(event, 'SPY'),
+      window: 10,
+      period: 'day',
+      accountId: ACCOUNT,
+      ids: { SPY },
+    });
+    expect(def.trade.kind).toBe('assets');
+    const marks = markLabEvents({ ...base(event, SPY), count: 'first', cooldown: 10 });
+    const r = simulate({
+      definition: def,
+      instruments: INSTRUMENTS,
+      inputs: {
+        ...DEFAULT_BACKTEST_INPUTS,
+        from: '2017-03-01',
+        to: '2019-09-30',
+        slippageBps: '0',
+        initialCapital: '100000000',
+      },
+      data: {
+        series: new Map([
+          [
+            seriesKey({
+              instrumentId: SPY,
+              interval: '1d',
+              adjustment: 'split_and_dividend',
+              session: 'regular',
+            }),
+            bars.get(SPY)!,
+          ],
+        ]),
+        dataVersions: ['t'],
+        warnings: [],
+      },
+    });
+    const spy = bars.get(SPY)!;
+    const at = new Map(spy.map((b, i) => [Date.parse(b.end), i]));
+    const filled = (r.orders ?? []).filter((o) => o.outcome === 'filled');
+    const decided = (phase: string) =>
+      filled
+        .filter((o) => o.phase === phase)
+        .map((o) => at.get(Date.parse(o.decidedAt ?? '')) as number);
+    const buys = decided('entry');
+    const sells = decided('exit');
+    // Every event is a buy, decided on the event bar and filled at the next open.
+    // An event on the period's last bar fills after it, and none fills on a carried bar (no
+    // volume): no buy for those.
+    const events = marks.marks
+      .map((t) => at.get(t) as number)
+      .filter((i) => !spy[i + 1]?.volume.isZero());
+    expect(events.length - buys.length).toBeLessThanOrEqual(1);
+    expect(buys).toEqual(events.slice(0, buys.length));
+    expect(buys.length).toBeGreaterThan(3);
+    // Held for the window: the sale is decided on the 10th session held, filled at the next open.
+    for (let i = 0; i < sells.length; i++)
+      expect((sells[i] as number) - (buys[i] as number)).toBe(10);
+  });
+
+  it('trades every member for each stock, and for a market event watched on every stock', () => {
+    for (const [on, watch] of [
+      ['each', 'same'],
+      ['SPY', 'every'],
+    ] as const) {
+      const def = labEventStrategy({
+        source: source(all(streak(on === 'each' ? C : SPY, '3')), on, watch),
+        window: 5,
+        period: '1h',
+        accountId: ACCOUNT,
+        ids: { SPY },
+      });
+      expect(def.trade).toEqual({ kind: 'group', universe: { type: 'builtin', id: 'sp500' } });
+      expect(def.entry.orders[0]?.instrumentId).toBe(C);
+      expect(JSON.stringify(def.exit.condition)).toContain('"minutes_held"');
+      expect(JSON.stringify(def.exit.condition)).toContain('"300"');
+    }
+  });
 });

@@ -1,13 +1,20 @@
 'use server';
 
 import { randomInt } from 'node:crypto';
+import { labEventStrategy } from '@tm/backtest';
 import {
   cancelLabRun,
+  createStrategy,
+  instrumentForSymbol,
+  labRunByNo,
+  preferredLegAccountId,
   chooseLabHost,
   labHostCandidates,
   labRunResult,
+  openLabEventLockbox,
   openLabLockbox,
   OutlookCallRefused,
+  saveLabEvent,
   recordOutlookCall,
   requestLabBenchmark,
   requestLabRun,
@@ -20,6 +27,10 @@ import {
   LAB_TRIAL_CAP,
   isLabEventResult,
   LabObjective,
+  labEventFamily,
+  labEventOnWords,
+  labEventWatchWords,
+  labWinBars,
   labHostState,
   lastClosedDay,
   OUTLOOK_CALL_REASON_MAX,
@@ -313,4 +324,173 @@ export async function recordOutlookCallAction(
   }
   revalidatePath('/pattern-lab');
   return { done: true };
+}
+
+export type EventStrategyState = { error?: string };
+
+/**
+ * "Make this a strategy" (design v3 §7, step 4, N973): a draft Lab strategy with the run's event
+ * as the Entry, held for the window's length. Admins only, as the run page is; the event and the
+ * window come from the stored run, never from the form. Nothing starts: the owner opens the new
+ * strategy and decides.
+ */
+export async function makeEventStrategyAction(
+  _prev: EventStrategyState,
+  form: FormData,
+): Promise<EventStrategyState> {
+  const tenant = await requireAdmin();
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!runNo.success) return { error: 'That run could not be found.' };
+  let id: string;
+  try {
+    id = await withTenant(appDb(), tenant, async (tx) => {
+      const run = await labRunByNo(tx, runNo.data);
+      const o = run?.objective;
+      const source = o?.source;
+      if (!run || !o || source?.kind !== 'event') throw new Error('not an event run');
+      const accountId = await preferredLegAccountId(tx);
+      if (!accountId) throw new Error('no account');
+      const ids: Record<string, string> = {};
+      for (const s of [source.on, source.watch])
+        if (s.kind === 'named') {
+          const inst = await instrumentForSymbol(tx, s.symbol);
+          if (inst) ids[s.symbol] = inst.id;
+        }
+      const definition = labEventStrategy({
+        source,
+        window: labWinBars(o.win),
+        period: o.period ?? 'day',
+        accountId,
+        ids,
+      });
+      const created = await createStrategy(tx, tenant.userId, {
+        name: `Run ${runNo.data}: event on ${labEventOnWords(source.on)}`.slice(0, 120),
+        description: `Made from Pattern Lab run ${runNo.data}: the event as the Entry, ${labEventWatchWords(source.on, source.watch)}, held ${labWinBars(o.win)} ${({ day: 'sessions', '1h': 'hours', '5m': '5-minute bars', '1m': 'minutes' } as const)[o.period ?? 'day']}.`,
+        definition,
+      });
+      return created.id;
+    });
+  } catch (e) {
+    const m = e instanceof Error ? e.message : '';
+    if (m === 'no account')
+      return { error: 'Add a paper account first: a strategy’s legs need one.' };
+    if (m === 'not an event run') return { error: 'That run could not be found.' };
+    return { error: 'The strategy could not be made.' };
+  }
+  redirect(`/strategy-lab/${id}`);
+}
+
+export type SavedEventState = { error?: string; done?: boolean };
+
+/**
+ * Saves a finished event run's event (design v3 §7, step 4, N974): frozen with the server's time,
+ * its definition and the code version that judged it, once. The definition comes from the run,
+ * never from the form.
+ */
+export async function saveEventAction(
+  _prev: SavedEventState,
+  form: FormData,
+): Promise<SavedEventState> {
+  const tenant = await requireAdmin();
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!runNo.success) return { error: 'That run could not be found.' };
+  try {
+    const run = await withTenant(appDb(), tenant, (tx) => labRunByNo(tx, runNo.data));
+    const o = run?.objective;
+    const source = o?.source;
+    if (!run || !o || source?.kind !== 'event' || run.status !== 'done')
+      return { error: 'Only a finished event run can be saved.' };
+    const stored = await readResearch(() => researchFor(tenant)((tx) => labRunResult(tx, run.id)));
+    const result = stored?.result;
+    if (!result || !isLabEventResult(result))
+      return { error: 'The run’s result could not be read.' };
+    const period = o.period ?? 'day';
+    await withTenant(appDb(), tenant, (tx) =>
+      saveLabEvent(tx, {
+        runId: run.id,
+        family: labEventFamily(source, period),
+        engine: result.engine,
+        definition: {
+          source,
+          period,
+          win: o.win,
+          costs: o.costs,
+          searchFrom: o.searchFrom,
+          searchTo: o.searchTo,
+          lockbox: { from: run.lockbox.from, to: run.lockbox.to },
+        },
+      }),
+    );
+  } catch {
+    return { error: 'The event could not be saved.' };
+  }
+  revalidatePath(`/pattern-lab/runs/${runNo.data}`);
+  return { done: true };
+}
+
+/**
+ * Opens the lockbox for a saved event's family, once (v3 §6): the database refuses while the
+ * lockbox holds fewer than 30 events, and a second opening for the same family.
+ */
+export async function openEventLockboxAction(
+  _prev: SavedEventState,
+  form: FormData,
+): Promise<SavedEventState> {
+  const tenant = await requireAdmin();
+  const id = z.uuid().safeParse(form.get('savedEventId'));
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!id.success || !runNo.success) return { error: 'That saved event could not be found.' };
+  try {
+    await withTenant(appDb(), tenant, (tx) => openLabEventLockbox(tx, id.data));
+  } catch (e) {
+    const message = (e as { cause?: { message?: string } }).cause?.message ?? '';
+    return {
+      error: /already been opened/.test(message)
+        ? 'This family’s lockbox has already been opened.'
+        : /fewer than 30/.test(message)
+          ? 'The lockbox stays closed while it holds fewer than 30 events.'
+          : 'The lockbox could not be opened.',
+    };
+  }
+  revalidatePath(`/pattern-lab/runs/${runNo.data}`);
+  return { done: true };
+}
+
+/**
+ * The ladder (design v3 §7, step 4, N975): a new run of the same event that also works it out at
+ * neighbouring settings, side by side; the tally counts it as a few tries.
+ */
+export async function requestLadderAction(
+  _prev: SavedEventState,
+  form: FormData,
+): Promise<SavedEventState> {
+  const tenant = await requireAdmin();
+  const runNo = z.coerce.number().int().min(1).safeParse(form.get('runNo'));
+  if (!runNo.success) return { error: 'That run could not be found.' };
+  if (!(await hostOnline(tenant)))
+    return { error: 'The ML host is offline, so a run can’t start now.' };
+  let next: number;
+  try {
+    next = await withTenant(appDb(), tenant, async (tx) => {
+      const run = await labRunByNo(tx, runNo.data);
+      const source = run?.objective.source;
+      if (!run || source?.kind !== 'event' || source.ladder) throw new Error('not an event run');
+      const objective = LabObjective.parse({
+        ...run.objective,
+        source: { ...source, ladder: true },
+      });
+      const queued = await requestLabRun(tx, {
+        objective,
+        lockbox: { from: LAB_LOCKBOX_FIRST_DAY, to: lastClosedDay(Date.now()) },
+        seed: randomInt(0, 2_147_483_647),
+        trialCap: LAB_TRIAL_CAP,
+        maxConditions: LAB_MAX_CONDITIONS,
+      });
+      return queued.runNo;
+    });
+  } catch {
+    return { error: 'The ladder could not be queued. Please try again.' };
+  }
+  revalidatePath('/pattern-lab/discovery');
+  redirect(`/pattern-lab/runs/${next}`);
 }

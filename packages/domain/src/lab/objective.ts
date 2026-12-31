@@ -214,11 +214,6 @@ export const LabObjective = z
       o.source.rules.every((r) => r.every((c) => labPeriodHasColumn(o.period ?? 'day', c.column))),
     { message: "A rule names a feature the run's bar does not have", path: ['source'] },
   )
-  // Events run on daily and hourly bars (N971); 5- and 1-minute bars come with step 5 (v3 §9).
-  .refine((o) => o.source?.kind !== 'event' || ['day', '1h'].includes(o.period ?? 'day'), {
-    message: 'Events run on daily and hourly bars for now; 5-minute and 1-minute bars come later',
-    path: ['period'],
-  })
   .superRefine((o, ctx) => {
     if (o.source?.kind !== 'event') return;
     const problem = labEventProblem(o.source, o.period ?? 'day');
@@ -306,6 +301,8 @@ export const LAB_ENGINE_KNOWS = {
   periods: [...LAB_RUNNING_PERIODS],
   sources: Object.keys(LAB_SOURCE_WORDS) as LabSourceKind[],
   wins: [...LAB_FIRST_WIN_KINDS, 'spike'] as LabWin['kind'][],
+  /** Newer parts of a type of run: events on minute bars (N976) and the ladder (N975). */
+  features: ['event-minutes', 'event-ladder'],
 };
 
 const num = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, ''));

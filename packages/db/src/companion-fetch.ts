@@ -229,6 +229,8 @@ export const FETCH_REQUESTS = {
         periods: z.array(z.string().max(10)).max(10),
         sources: z.array(z.string().max(20)).max(10),
         wins: z.array(z.string().max(30)).max(10),
+        /** Newer parts of a type of run (N976): `event-minutes`, `event-ladder`. */
+        features: z.array(z.string().max(30)).max(20).optional(),
       })
       .optional(),
   }),

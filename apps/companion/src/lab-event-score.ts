@@ -712,29 +712,93 @@ export function matchEvents(
   const n = f.move.length;
   const out = new Uint8Array(n);
   for (const e of events) for (let k = e; k <= Math.min(n - 1, e + window); k++) out[k] = 1;
-  const byYear = new Map<string, number[]>();
-  for (let t = 0; t < n; t++) {
-    if (out[t] || !finite(f.move[t] as number) || !finite(f.vol[t] as number)) continue;
-    const key = `${years[t]}:${thirds[t]}`;
-    const p = byYear.get(key);
-    if (p) p.push(t);
-    else byYear.set(key, [t]);
-  }
+  const sorted = sortedPools(f, years, thirds);
   return events.map((e) => {
     const v = f.vol[e] as number;
     if (!finite(v) || thirds[e] === -1) return [];
     const y = years[e] as number;
-    for (const ys of [[y], [y - 1, y + 1]]) {
-      const pool = ys.flatMap((yy) => byYear.get(`${yy}:${thirds[e]}`) ?? []);
-      if (pool.length === 0) continue;
-      return pool
-        .map((t) => [t, Math.abs((f.vol[t] as number) - v)] as const)
-        .sort((a, b) => a[1] - b[1] || a[0] - b[0])
-        .slice(0, LAB_EVENT_MATCHES)
-        .map(([t]) => t);
-    }
-    return [];
+    const own = sorted.get(`${y}:${thirds[e]}`);
+    if (own && own.some((t) => !out[t])) return nearest(f.vol, own, out, v);
+    // No match in its own year: widen to the neighbouring years (rare; the plain way).
+    const pool = [y - 1, y + 1].flatMap((yy) =>
+      Array.from(sorted.get(`${yy}:${thirds[e]}`) ?? []).filter((t) => !out[t]),
+    );
+    if (pool.length === 0) return [];
+    return pool
+      .map((t) => [t, Math.abs((f.vol[t] as number) - v)] as const)
+      .sort((a, b) => a[1] - b[1] || a[0] - b[0])
+      .slice(0, LAB_EVENT_MATCHES)
+      .map(([t]) => t);
   });
+}
+
+/**
+ * Each year and third's bars with a move and a volatility, sorted by volatility then bar, kept
+ * for the series (the shuffles match against the same pools, less their own event windows).
+ */
+const POOLS = new WeakMap<
+  Float64Array,
+  { years: Int32Array; thirds: Int8Array; pools: Map<string, Int32Array> }
+>();
+function sortedPools(f: LabWatchedFigures, years: Int32Array, thirds: Int8Array) {
+  const had = POOLS.get(f.vol);
+  if (had && had.thirds === thirds && sameYears(had.years, years)) return had.pools;
+  const byKey = new Map<string, number[]>();
+  for (let t = 0; t < f.move.length; t++) {
+    if (!finite(f.move[t] as number) || !finite(f.vol[t] as number)) continue;
+    const key = `${years[t]}:${thirds[t]}`;
+    const p = byKey.get(key);
+    if (p) p.push(t);
+    else byKey.set(key, [t]);
+  }
+  const out = new Map<string, Int32Array>();
+  for (const [k, p] of byKey)
+    out.set(
+      k,
+      Int32Array.from(p.sort((a, b) => (f.vol[a] as number) - (f.vol[b] as number) || a - b)),
+    );
+  POOLS.set(f.vol, { years, thirds, pools: out });
+  return out;
+}
+
+function sameYears(a: Int32Array, b: Int32Array): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/**
+ * The 5 bars nearest in volatility to `v` (ties by the earlier bar), leaving out `skip`: the same
+ * as sorting the whole pool by distance, from the bars on either side of `v`.
+ */
+function nearest(vol: Float64Array, pool: Int32Array, skip: Uint8Array, v: number): number[] {
+  let lo = 0;
+  let hi = pool.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((vol[pool[mid] as number] as number) < v) lo = mid + 1;
+    else hi = mid;
+  }
+  // Gather from both sides until 5 are held and nothing further out can be as near.
+  const got: [number, number][] = [];
+  let l = lo - 1;
+  let r = lo;
+  const dist = (i: number) => Math.abs((vol[pool[i] as number] as number) - v);
+  for (;;) {
+    while (l >= 0 && skip[pool[l] as number]) l--;
+    while (r < pool.length && skip[pool[r] as number]) r++;
+    const dl = l >= 0 ? dist(l) : Infinity;
+    const dr = r < pool.length ? dist(r) : Infinity;
+    const next = Math.min(dl, dr);
+    if (next === Infinity) break;
+    if (got.length >= LAB_EVENT_MATCHES && next > (got[got.length - 1] as [number, number])[1])
+      break;
+    if (dl <= dr) got.push([pool[l--] as number, dl]);
+    else got.push([pool[r++] as number, dr]);
+    got.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  }
+  return got.slice(0, LAB_EVENT_MATCHES).map(([t]) => t);
 }
 
 interface SeriesFigures {
@@ -811,15 +875,22 @@ export function scoreSeries(input: LabSeriesInput): LabEventScreen {
   const shuffles = input.shuffles ?? LAB_EVENT_SHUFFLES;
   const c1: number[] = [];
   const c2: number[] = [];
+  const near = new Int32Array(n);
   for (let k = 0; k < shuffles; k++) {
     const taken: number[] = [];
+    // Bars within a window of one taken already (the same as looking through those taken).
     for (const e of events) {
       const pool = pools.get(`${years[e]}:${thirds[e]}`) ?? [e];
       let t = pool[Math.floor(random() * pool.length)] as number;
-      for (let tries = 0; tries < 50 && taken.some((u) => Math.abs(u - t) <= window); tries++)
+      for (let tries = 0; tries < 50 && (near[t] as number) > 0; tries++)
         t = pool[Math.floor(random() * pool.length)] as number;
       taken.push(t);
+      for (let u = Math.max(0, t - window); u <= Math.min(n - 1, t + window); u++)
+        near[u] = (near[u] as number) + 1;
     }
+    for (const t of taken)
+      for (let u = Math.max(0, t - window); u <= Math.min(n - 1, t + window); u++)
+        near[u] = (near[u] as number) - 1;
     taken.sort((a, b) => a - b);
     const s = seriesFigures(f, years, thirds, taken, window);
     c1.push(s.d1);

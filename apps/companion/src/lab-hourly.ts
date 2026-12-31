@@ -21,6 +21,7 @@ import {
   type LabColumn,
   type LabIntradayPeriod,
   LAB_1M_STOCKS,
+  LAB_EVENT_NAMED,
 } from '@tm/domain';
 import type postgres from 'postgres';
 import type { StudioBarStore } from './backtest-store';
@@ -343,7 +344,8 @@ export const MINUTE_CHOICE_SESSIONS = 20;
 /**
  * The stocks that get 1-minute bars in a year (N916), with the day their bars start: the
  * `LAB_1M_STOCKS` S&P 500 members with the most dollar volume a day (as traded) over the year
- * before, members on the year's first session, and SPY and QQQ for the market context. Chosen
+ * before, members on the year's first session, SPY and QQQ for the market context, and the
+ * ETFs an event may be looked for on (N976). Chosen
  * only from days before the bars, so the choice looks at nothing it then tests. The first year
  * has no year before: its first 20 sessions choose, and its bars start the session after them.
  */
@@ -374,8 +376,15 @@ export async function minuteUniverse(
      order by avg(b.close_raw * b.volume_raw) desc
      limit ${LAB_1M_STOCKS}`;
   const out = new Map(rows.map((r) => [r.id, start]));
+  // And the ETFs an event may be looked for on (v3 §9 step 5, N976), read as context symbols.
   const market = await sql<{ id: string }[]>`
-    select i.id::text as id from companion.instrument i where i.symbol in ('SPY', 'QQQ')`;
+    select i.id::text as id from companion.instrument i where i.symbol in ('SPY', 'QQQ')
+    union
+    select c.instrument_id::text as id from lab.context_symbol c
+     where c.symbol in ${sql([...LAB_EVENT_NAMED].filter((x) => x !== 'VIX'))}`.catch(
+    async () => sql<{ id: string }[]>`
+      select i.id::text as id from companion.instrument i where i.symbol in ('SPY', 'QQQ')`,
+  );
   for (const m of market) out.set(m.id, start);
   return out;
 }
