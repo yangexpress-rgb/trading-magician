@@ -1,7 +1,13 @@
 import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LabEventRunResult, LabObjective, type LabEventSource, type LabRunSpec } from '@tm/domain';
+import {
+  LAB_LIBRARY_VERSION,
+  LabEventRunResult,
+  LabObjective,
+  type LabEventSource,
+  type LabRunSpec,
+} from '@tm/domain';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LAB_SCHEMA } from '../src/lab';
@@ -148,6 +154,39 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
         insert into companion.membership_period (group_id, symbol, instrument_id, from_date, to_date)
         values ('sp500', ${`S${k}`}, ${id(k + 1)}, '2016-01-04', null)`;
     }
+    // A small feature list for section E (N972): three own columns, two ranks, one market-wide.
+    const manifest = [
+      ['a', 'own'],
+      ['b', 'own'],
+      ['c', 'own'],
+      ['a_rank', 'rank'],
+      ['b_rank', 'rank'],
+      ['vix', 'market'],
+    ].map(([key, kind], idx) => ({
+      version: LAB_LIBRARY_VERSION,
+      idx,
+      key: key as string,
+      kind: kind as string,
+      family: 'test',
+      params: sql.json({}),
+      label: `Feature ${key}`,
+    }));
+    await sql`insert into lab.column_manifest ${sql(manifest)}`;
+    const fr = rng(77);
+    for (let k = 0; k < STOCKS; k++) {
+      const own = DAYS.map((day) => ({
+        instrument_id: id(k + 1),
+        bar_size: '1d',
+        version: LAB_LIBRARY_VERSION,
+        day,
+        v: [fr(), fr(), k % 3 === 0 ? null : fr()],
+      }));
+      const rank = DAYS.map((day) => ({ ...own[0]!, day, v: [fr(), fr()] }));
+      for (let i = 0; i < own.length; i += 500) {
+        await sql`insert into lab.feature ${sql(own.slice(i, i + 500))}`;
+        await sql`insert into lab.feature_rank ${sql(rank.slice(i, i + 500))}`;
+      }
+    }
   }, 180_000);
 
   afterAll(async () => {
@@ -168,6 +207,8 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
     expect(['holds', 'volatile', 'none']).toContain(r.verdict.code);
     // Only bars of the search period are read: no event, and no window, after it.
     expect(r.count.lastDay! <= '2019-12-31').toBe(true);
+    // Section E: three fixed splits, exploratory (SPY isn't in this store: its groups are empty).
+    expect(r.screen?.why?.kind).toBe('splits');
   }, 120_000);
 
   it('QQQ on hourly bars: lower three hours in a row, watched on itself', async () => {
@@ -190,6 +231,14 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
     expect(() => LabEventRunResult.parse(r)).not.toThrow();
     expect(r.screen?.scorer).toBe('series');
     expect(r.verdict.text).toMatch(/average S&P 500 stock|other days/);
+    const why = r.screen?.why;
+    expect(why?.kind).toBe('signs');
+    if (why?.kind !== 'signs') return;
+    expect(why.question).toBe('every');
+    expect(why.folds).toEqual([2017, 2018, 2019]);
+    // Own and rank columns only: five columns at six tenths, for each test year.
+    expect(why.looked).toBeLessThanOrEqual(5 * 6 * 3);
+    expect(why.signs.every((x) => x.column !== 'Feature vix')).toBe(true);
   }, 120_000);
 
   it('each stock watched on itself: against the average stock and the same volatility tenth', async () => {
@@ -200,5 +249,13 @@ describe.skipIf(isRoot && !url)('An event run’s first screen (N970)', () => {
     // Events whose window runs past the search period's end have no figure.
     expect(r.screen!.events).toBeLessThanOrEqual(r.count.events);
     expect(r.screen!.events).toBeGreaterThan(r.count.events * 0.95);
+    const why = r.screen?.why;
+    expect(why?.kind).toBe('signs');
+    if (why?.kind !== 'signs') return;
+    expect(why.question).toBe('each');
+    expect(why.rows.events).toBeGreaterThan(0);
+    // Small enough to read whole: every bar is in the sample.
+    expect(why.rows.sample).toBe(why.rows.every);
+    expect(why.looked).toBeGreaterThan(0);
   }, 180_000);
 });

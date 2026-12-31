@@ -1,4 +1,4 @@
-import type { LabEventRunResult, LabEventScreen } from '@tm/domain';
+import type { LabEventRunResult, LabEventScreen, LabEventSign, LabEventWhy } from '@tm/domain';
 import { LAB_LOCKBOX_FIRST_DAY, labDay } from '@tm/domain';
 import { Badge, Card, Table, Td, Th } from '@tm/ui';
 import Link from 'next/link';
@@ -21,6 +21,120 @@ export interface EventTally {
 }
 
 const COLORS = { event: 'currentColor', first: '#8a8f98', second: '#c08a3e' } as const;
+
+const WHY_CODES: Record<LabEventSign['verdict']['code'], 'ok' | 'neutral' | 'warn'> = {
+  holds_up: 'ok',
+  too_few: 'warn',
+  not_significant: 'neutral',
+  control: 'neutral',
+  unsteady: 'neutral',
+  not_better: 'neutral',
+};
+
+/** "Feature in the lowest 20%": a sign at one of the search's six tenths. */
+const signWords = (x: LabEventSign) =>
+  `${x.column} in the ${x.side === 'le' ? 'lowest' : 'highest'} ${Math.round((x.side === 'le' ? x.q : 1 - x.q) * 100)}%`;
+
+/** Section E (v3 §5, step 3, N972): what set the good cases apart. */
+function SectionE({ why }: { why: LabEventWhy }) {
+  if (why.kind === 'splits')
+    return (
+      <details className="rounded-lg border border-line bg-surface p-4" data-testid="lab-event-e">
+        <summary className="cursor-pointer text-sm font-semibold">
+          E. What set the good cases apart <Badge tone="neutral">Exploratory</Badge>
+        </summary>
+        {why.splits.map((sp) => (
+          <Table key={sp.name} label={sp.name}>
+            <thead>
+              <tr>
+                <Th>{sp.name}</Th>
+                <Th>Events</Th>
+                <Th>After the event</Th>
+                <Th>Other bars</Th>
+                <Th>Difference</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {sp.groups.map((g) => (
+                <tr key={g.label}>
+                  <Td>{g.label}</Td>
+                  <Td>{n(g.events)}</Td>
+                  <Td>{pct(g.eventMove)}</Td>
+                  <Td>{pct(g.otherMove)}</Td>
+                  <Td>{pct(g.diff)}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        ))}
+        {why.notes.map((x) => (
+          <p key={x} className="mt-2 text-sm">
+            {x}
+          </p>
+        ))}
+      </details>
+    );
+  const held = why.signs.filter((x) => x.verdict.code === 'holds_up').length;
+  return (
+    <details className="rounded-lg border border-line bg-surface p-4" data-testid="lab-event-e">
+      <summary className="cursor-pointer text-sm font-semibold">
+        E. {why.question === 'every' ? 'Which stocks did best' : 'What set the good cases apart'}
+      </summary>
+      <p className="mt-2 text-sm">
+        {held === 0
+          ? 'No sign holds up.'
+          : `${n(held)} sign${held === 1 ? '' : 's'} hold${held === 1 ? 's' : ''} up.`}{' '}
+        Signs from the feature list at the search’s six tenths, chosen on earlier years and judged
+        on each of {why.folds.length} later years ({why.folds[0] ?? '–'} to{' '}
+        {why.folds[why.folds.length - 1] ?? '–'}); {n(why.tested)} tested out of sample. A sign
+        passes only if the events with it do better than other bars with it.
+      </p>
+      <Table label="Signs">
+        <thead>
+          <tr>
+            <Th>Sign</Th>
+            <Th>Events</Th>
+            <Th>Events with it</Th>
+            <Th>Other bars with it</Th>
+            <Th>Difference</Th>
+            <Th>t</Th>
+            <Th>Years better</Th>
+            <Th>Verdict</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {why.signs.map((x) => (
+            <tr key={`${x.column}|${x.side}|${x.q}`}>
+              <Td>{signWords(x)}</Td>
+              <Td>{n(x.events)}</Td>
+              <Td>{pct(x.eventMove)}</Td>
+              <Td>{pct(x.otherMove)}</Td>
+              <Td>{pct(x.diff)}</Td>
+              <Td>{fig(x.t)}</Td>
+              <Td>
+                {x.yearsBetter} of {x.years}
+              </Td>
+              <Td>
+                <Badge tone={WHY_CODES[x.verdict.code]}>{x.verdict.text}</Badge>
+              </Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+      <p className="mt-2 text-sm">
+        Moves are excess moves over the window, against the average stock on the same bar. The bar
+        to beat: the 95th percentile of {why.control.runs} shuffled copies’ signs, t{' '}
+        {fig(why.control.p95)}. Read: {n(why.rows.events)} event bars and an even sample of{' '}
+        {n(why.rows.sample)} member bars.
+      </p>
+      {why.notes.map((x) => (
+        <p key={x} className="mt-1 text-sm">
+          {x}
+        </p>
+      ))}
+    </details>
+  );
+}
 
 /** The average path after the event beside both yardsticks, the window marked (v3 §4.4). */
 function PathChart({ screen }: { screen: LabEventScreen }) {
@@ -223,6 +337,7 @@ function Sections({ screen }: { screen: LabEventScreen }) {
           from the five largest events: {share(s.topFiveShare)}.
         </p>
       </details>
+      {s.why && <SectionE why={s.why} />}
       <details
         className="rounded-lg border border-line bg-surface p-4"
         data-testid="lab-event-judged"
@@ -262,7 +377,7 @@ function Sections({ screen }: { screen: LabEventScreen }) {
 /**
  * An "After an event I choose" run's result (design v3 §4, step 1, N968): the verdict sentence,
  * the count line, the tally line, the path beside both yardsticks, the three numbers, sections
- * A to D (step 2, N970) and the event list with chart links.
+ * A to D (step 2, N970), E (step 3, N972) and the event list with chart links.
  */
 export function EventResults({ result, tally }: { result: LabEventRunResult; tally?: EventTally }) {
   const c = result.count;

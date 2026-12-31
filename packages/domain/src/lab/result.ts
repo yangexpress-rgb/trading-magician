@@ -226,6 +226,78 @@ export const LabEventYardstick = z.object({
 });
 export type LabEventYardstick = z.infer<typeof LabEventYardstick>;
 
+/**
+ * Section E (v3 §5, step 3, N972): what set the good cases apart. For "each stock" and "every
+ * stock", signs from the feature list at the search's six tenths, chosen year by year on earlier
+ * years and judged on the next, under the search's own bars; a sign passes only if the events
+ * with it do better than other bars with it. For a named instrument watched on itself, three fixed
+ * splits, exploratory only.
+ */
+export const LabEventSign = z.object({
+  column: z.string().max(160),
+  /** At or below the low tenths, at or above the high ones. */
+  side: z.enum(['le', 'ge']),
+  /** 0.1, 0.2, 0.3 low; 0.7, 0.8, 0.9 high. */
+  q: num,
+  /** Out of sample: events with the sign, their days, separate windows and years. */
+  events: z.number().int(),
+  days: z.number().int(),
+  episodes: z.number().int(),
+  years: z.number().int(),
+  yearsBetter: z.number().int(),
+  /** Excess move over the window of the events with the sign, of other bars with it, the gap. */
+  eventMove: numOrNull,
+  otherMove: numOrNull,
+  diff: numOrNull,
+  /** Overlap-aware t of the gap's daily series, and its deflated Sharpe probability. */
+  t: num,
+  dsr: num,
+  verdict: z.object({
+    code: z.enum(['too_few', 'not_significant', 'control', 'unsteady', 'not_better', 'holds_up']),
+    text: z.string().max(200),
+  }),
+});
+export type LabEventSign = z.infer<typeof LabEventSign>;
+
+export const LabEventSplit = z.object({
+  name: z.string().max(80),
+  groups: z
+    .array(
+      z.object({
+        label: z.string().max(60),
+        events: z.number().int(),
+        eventMove: numOrNull,
+        otherMove: numOrNull,
+        diff: numOrNull,
+      }),
+    )
+    .max(6),
+});
+export type LabEventSplit = z.infer<typeof LabEventSplit>;
+
+export const LabEventWhy = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('signs'),
+    /** "each": the stock's own events; "every": which stocks did best on the event's bars. */
+    question: z.enum(['each', 'every']),
+    /** Bars read: event bars, and the even sample of all member bars the tenths come from. */
+    rows: z.object({ events: z.number().int(), sample: z.number().int(), every: z.number().int() }),
+    /** The years judged out of sample, signs looked at a year, and candidates tested. */
+    folds: z.array(z.number().int()).max(20),
+    looked: z.number().int(),
+    tested: z.number().int(),
+    control: z.object({ runs: z.number().int(), p95: num }),
+    signs: z.array(LabEventSign).max(20),
+    notes: z.array(z.string().max(300)).max(8),
+  }),
+  z.object({
+    kind: z.literal('splits'),
+    splits: z.array(LabEventSplit).max(3),
+    notes: z.array(z.string().max(300)).max(8),
+  }),
+]);
+export type LabEventWhy = z.infer<typeof LabEventWhy>;
+
 export const LabEventScreen = z.object({
   scorer: z.enum(['each', 'series']),
   /** Bars in the window (the win's) and events scored. */
@@ -289,6 +361,8 @@ export const LabEventScreen = z.object({
     .max(20),
   without2020: z.object({ events: z.number().int(), diff: numOrNull, stat: numOrNull }),
   topFiveShare: numOrNull,
+  /** Section E (step 3); absent on runs before it and where it does not apply. */
+  why: LabEventWhy.optional(),
 });
 export type LabEventScreen = z.infer<typeof LabEventScreen>;
 
