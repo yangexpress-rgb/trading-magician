@@ -56,6 +56,8 @@ export interface IntradayRefreshResult {
   featureRows: number;
   rankHours: number;
   marketHours: number;
+  /** How long each step took: the bars (older years and this one), then the derived tables (N978). */
+  stepSeconds: { bars: number; features: number; ranks: number; market: number };
   seconds: number;
 }
 
@@ -204,6 +206,7 @@ export async function refreshIntraday(
   for (const r of thisYear) owe(r.id, lastFeature.get(r.id) ?? null);
   await saveOwed(sql, bar, owed);
 
+  const barSeconds = Math.round((Date.now() - started) / 1000);
   log(`lab ${bar.words} refresh: features of ${owed.size} stocks`);
   const derived = await buildHourlyDerived(sql, { bar, since: owed, log });
   const result: IntradayRefreshResult = {
@@ -218,6 +221,7 @@ export async function refreshIntraday(
     featureRows: derived.featureRows,
     rankHours: derived.rankHours,
     marketHours: derived.marketHours,
+    stepSeconds: { bars: barSeconds, ...derived.seconds },
     seconds: Math.round((Date.now() - started) / 1000),
   };
   await sql`

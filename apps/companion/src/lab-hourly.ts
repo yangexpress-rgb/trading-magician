@@ -481,14 +481,25 @@ export async function buildHourly(
   );
   const jobs: Job[] = [];
   for (let year = first; year <= last; year++) {
-    // 1-minute bars: only each year's most traded members (N916).
+    // 1-minute bars: only each year's most traded members (N916), and what is laid out again also
+    // holds the stock-years already here: a corrected price can take a stock off the year's list,
+    // and its bars must still follow lab.bar (N978).
     const chosen = bar.period === '1m' ? await minuteUniverse(sql, year) : null;
+    const start = chosen ? [...chosen.values()][0] : undefined;
+    const kept = new Set(
+      chosen && (options.again || options.only)
+        ? (
+            await sql<{ id: string }[]>`
+              select instrument_id::text as id from ${state} where year = ${year} and bars > 0`
+          ).map((r) => r.id)
+        : [],
+    );
     for (const t of all) {
       if (done.has(`${t.id}:${year}`)) continue;
       if (options.only && !options.only.has(`${t.id}:${year}`)) continue;
       if (!chosen) jobs.push({ t, year });
-      else if (chosen.has(t.id)) {
-        const from = chosen.get(t.id) as string;
+      else if (start && (chosen.has(t.id) || kept.has(t.id))) {
+        const from = chosen.get(t.id) ?? start;
         jobs.push(from > `${year}-01-01` ? { t, year, from } : { t, year });
       }
     }
@@ -864,6 +875,8 @@ export interface HourlyDerivedResult {
   featureRows: number;
   rankHours: number;
   marketHours: number;
+  /** How long each step took, in seconds (N978). */
+  seconds: { features: number; ranks: number; market: number };
 }
 
 /**
@@ -921,6 +934,12 @@ export async function buildHourlyDerived(
     featureRows: 0,
     rankHours: 0,
     marketHours: 0,
+    seconds: { features: 0, ranks: 0, market: 0 },
+  };
+  let stepFrom = Date.now();
+  const step = (name: keyof HourlyDerivedResult['seconds']) => {
+    result.seconds[name] = Math.round((Date.now() - stepFrom) / 1000);
+    stepFrom = Date.now();
   };
 
   for (const t of stocks) {
@@ -965,6 +984,7 @@ export async function buildHourlyDerived(
     if (result.instruments % 50 === 0)
       log(`lab ${bar.words} features: ${result.instruments} of ${stocks.length} stocks`);
   }
+  step('features');
   if (wanted || firstDay === NOTHING) return result;
 
   // Ranks over each hour's members, a year at a time.
@@ -985,7 +1005,9 @@ export async function buildHourlyDerived(
     select min(day)::text as a, max(day)::text as b
       from ${T('feature')} where version = ${LAB_LIBRARY_VERSION}`;
   // A month at a time: a year of 5-minute rows would not fit in memory. A refresh ranks again
-  // only the months from its first changed day on.
+  // only the months from its first changed day on. Each month is asked by `ts` too, a day wider
+  // on both sides: that has the index, `day` has none, and by `day` alone every month read the
+  // whole table (N978).
   const rankMonths = months(range?.a ?? null, range?.b ?? null).filter(
     ([, to]) => firstDay === null || to >= firstDay,
   );
@@ -1000,6 +1022,7 @@ export async function buildHourlyDerived(
       select instrument_id::text as id, ${sql.unsafe(TS_TEXT)} as ts, day::text as day, v
         from ${T('feature')}
        where version = ${LAB_LIBRARY_VERSION}
+         and ts >= (${from}::date - 1)::timestamptz and ts < (${to}::date + 2)::timestamptz
          and day between ${from}::date and ${to}::date`;
     const byTs = new Map<string, { id: string; v: number[] }[]>();
     for (const r of rows) {
@@ -1028,6 +1051,8 @@ export async function buildHourlyDerived(
     result.rankHours += byTs.size;
     if (to.endsWith('-12-31')) log(`lab ${bar.words} ranks: to ${to}, ${result.rankHours} bars`);
   }
+
+  step('ranks');
 
   // Market context at each of SPY's hours: SPY and QQQ in hours, VIX as at yesterday's close.
   const bySymbol = new Map(all.map((t) => [t.symbol, t]));
@@ -1077,5 +1102,6 @@ export async function buildHourlyDerived(
         ${ts as string[]}::text[]::timestamptz[], ${vs}::text[]::bytea[]) as x(ts, v)`;
   }
   result.marketHours = spyHours.ts.length - marketStart;
+  step('market');
   return result;
 }
