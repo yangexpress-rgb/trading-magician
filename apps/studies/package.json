@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "synthetic-3x": "tsx src/synthetic-3x/cli.ts"
+    "synthetic-3x": "tsx src/synthetic-3x/cli.ts",
+    "intraday-momentum": "tsx src/intraday-momentum/cli.ts"
   },
   "dependencies": {
     "@tm/backtest": "workspace:*",
