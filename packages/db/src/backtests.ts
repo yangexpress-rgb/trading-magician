@@ -29,6 +29,7 @@ import {
   runProvenance,
   type Provenance,
   needsOptionsHistory,
+  planVolTargetSeries,
 } from '@tm/backtest';
 import {
   listMembers,
@@ -38,7 +39,11 @@ import {
   stockGroup,
   validateMachine,
   validateStrategy,
+  validateVolTarget,
+  volTargetCarrier,
+  volTargetInstruments,
   type MachineDefinition,
+  type VolTargetDefinition,
   type StrategyDefinition,
   capitalOf,
   DEFAULT_INITIAL_CAPITAL,
@@ -67,7 +72,9 @@ import {
 } from './schema';
 import {
   accountGuardrails,
+  isAllocationDefinition,
   isMachineDefinition,
+  isVolTargetDefinition,
   loadValidationContext,
   pinDraftVersion,
   StrategyError,
@@ -401,10 +408,13 @@ export async function startBacktest(
   // A state machine runs on daily bars over at most 5 years (ADR 0124 P3b, O265).
   const stored = pinned.definition;
   const machine = isMachineDefinition(stored) ? stored : undefined;
-  const rules = isMachineDefinition(stored) ? undefined : stored;
+  const volTarget = isVolTargetDefinition(stored) ? stored : undefined;
+  const rules = isAllocationDefinition(stored) ? undefined : stored;
   const validation = machine
     ? validateMachine(machine, await loadValidationContext(tx))
-    : validateStrategy(rules as StrategyDefinition, await loadValidationContext(tx));
+    : volTarget
+      ? validateVolTarget(volTarget, await loadValidationContext(tx))
+      : validateStrategy(rules as StrategyDefinition, await loadValidationContext(tx));
   if (validation.errors.length > 0) {
     throw new StrategyError(
       'transition_blocked',
@@ -425,30 +435,46 @@ export async function startBacktest(
       ? { amount: normaliseCapital(inputs.initialCapital), source: 'override' as const }
       : await backtestCapital(tx, strategyId, stored);
   const atCapital = { ...inputs, initialCapital: capital.amount, capitalSource: capital.source };
-  const runInputs = machine
-    ? fitMachineInputs(atCapital)
-    : await fitInputs(tx, rules as StrategyDefinition, atCapital);
+  const runInputs =
+    machine || volTarget
+      ? fitMachineInputs(atCapital)
+      : await fitInputs(tx, rules as StrategyDefinition, atCapital);
   // Refuse a run too big for the worker before it is queued (ADR 0081).
   const plans = machine
     ? planMachineSeries(machine, runInputs)
-    : rules?.process
-      ? planProcessSeries(rules, runInputs)
-      : planSeries(
-          rules as StrategyDefinition,
-          runInputs,
-          plannedMembers(rules as StrategyDefinition, runInputs),
-        );
+    : volTarget
+      ? planVolTargetSeries(volTarget, runInputs)
+      : rules?.process
+        ? planProcessSeries(rules, runInputs)
+        : planSeries(
+            rules as StrategyDefinition,
+            runInputs,
+            plannedMembers(rules as StrategyDefinition, runInputs),
+          );
   const tooBig = workloadProblem(plans);
   if (tooBig) throw new StrategyError('invalid_state', tooBig);
 
   const optionsLegs = needsOptionsHistory({
-    definition: machine ? machineCarrier(machine) : (rules as StrategyDefinition),
+    definition: machine
+      ? machineCarrier(machine)
+      : volTarget
+        ? volTargetCarrier(volTarget)
+        : (rules as StrategyDefinition),
     ...(machine ? { machine } : {}),
+    ...(volTarget ? { volTarget } : {}),
   });
   const reads = {
     optionsLegs,
     series: plans.map((p) => ({ interval: p.spec.interval, from: p.from })),
   };
+  // N994: the Studio's companion runs the engine of its own install, which has no vol-target
+  // engine until it is updated, so these runs go to Railway's worker whatever the setting.
+  if (options.pinnedRunner && volTarget) {
+    throw new StrategyError(
+      'invalid_state',
+      'A vol-target back test runs on Railway until the Mac Studio’s runner has the vol-target engine',
+    );
+  }
   if (options.pinnedRunner && !studioServes(reads, true)) {
     throw new StrategyError(
       'invalid_state',
@@ -470,7 +496,7 @@ export async function startBacktest(
       dataSource: BACKTEST_DATA_SOURCE,
       optionsLegs,
       // N836: what the Mac Studio's store cannot serve goes to Railway, whatever the setting.
-      railwayOnly: !options.pinnedRunner && !studioServes(reads),
+      railwayOnly: !options.pinnedRunner && (volTarget !== undefined || !studioServes(reads)),
       pinnedRunner: options.pinnedRunner ?? null,
       createdBy: userId,
     })
@@ -828,6 +854,8 @@ export interface RunWork {
   definition: StrategyDefinition;
   /** A state-machine run (ADR 0124 P3b): the worker runs `simulateMachine`. */
   machine?: MachineDefinition;
+  /** A vol-target run (N994): the worker runs `simulateVolTarget`. */
+  volTarget?: VolTargetDefinition;
   instruments: Map<string, InstrumentRef>;
   cancelRequested: boolean;
   /** Which attempt this is (1 for the first claim), for the worker's stage log. */
@@ -856,13 +884,20 @@ export async function loadRunWork(
   if (!row) return null;
   const parsed = parseAnyDefinition(row.definition);
   const machine = parsed.form === 'state_machine' ? parsed.definition : undefined;
+  const volTarget = parsed.form === 'vol_target' ? parsed.definition : undefined;
   const definition =
-    parsed.form === 'state_machine' ? machineCarrier(parsed.definition) : parsed.definition;
+    parsed.form === 'state_machine'
+      ? machineCarrier(parsed.definition)
+      : parsed.form === 'vol_target'
+        ? volTargetCarrier(parsed.definition)
+        : parsed.definition;
   // A built-in universe's members are resolved by the worker (Design v1.2 item 1).
   const ids = new Set<string>(
     machine
       ? machineInstruments(machine)
-      : strategyInstruments(definition, listMembers(definition)),
+      : volTarget
+        ? volTargetInstruments(volTarget)
+        : strategyInstruments(definition, listMembers(definition)),
   );
   const rows =
     ids.size === 0
@@ -881,6 +916,7 @@ export async function loadRunWork(
     inputs: row.inputs as BacktestInputs,
     definition: definition,
     ...(machine ? { machine } : {}),
+    ...(volTarget ? { volTarget } : {}),
     instruments: new Map(rows.map((r) => [r.id, instrumentRef(r)])),
     cancelRequested: row.cancelRequested,
     attempts: row.attempts,

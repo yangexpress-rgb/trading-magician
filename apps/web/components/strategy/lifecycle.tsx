@@ -11,6 +11,8 @@ import {
   finestBarMinutes,
   formatDateTime,
   machineTargets,
+  volTargetInstruments,
+  type VolTargetDefinition,
   PDT_EQUITY,
   PDT_WARNING,
   DISPLAY_STATUS_LABELS,
@@ -313,6 +315,7 @@ function StartDialog({
   tags,
   definition,
   machine,
+  volTarget,
   warnings,
   backtest,
   positions,
@@ -333,6 +336,8 @@ function StartDialog({
   adding?: boolean;
   /** A state machine's document (ADR 0124): the summary reads its states, not Entry and Exit. */
   machine?: MachineDefinition | undefined;
+  /** A vol-target allocation's document (N994): the summary reads its blend. */
+  volTarget?: VolTargetDefinition | undefined;
   /** Accounts it can start on: those without a run of this strategy (N308). */
   choices: readonly AccountOption[];
   initialAccountId: string | undefined;
@@ -355,7 +360,8 @@ function StartDialog({
   const { instruments, baseCurrency, optionUnderlyings = [] } = useEditor();
   // The run's capital starts as the strategy's initial capital (N535). Changed here, it
   // overrides the definition's: Start makes a new version with it (§3.5).
-  const savedCapital = capitalOf(machine ?? definition);
+  const allocation = machine ?? volTarget;
+  const savedCapital = capitalOf(allocation ?? definition);
   const [capital, setCapital] = useState(savedCapital);
   const capitalFieldId = useId();
   const capitalProblem = startingCapitalProblem(capital);
@@ -364,9 +370,9 @@ function StartDialog({
   // The rules as this run would start on them: at a changed capital, limits still at their
   // defaults follow it and the ones the person set stay (D-f).
   const startRules =
-    capitalChanged && !machine ? withCapital(definition, typedCapital) : definition;
+    capitalChanged && !allocation ? withCapital(definition, typedCapital) : definition;
   const limitPreview =
-    capitalChanged && !machine ? capitalChangePreview(definition, typedCapital) : undefined;
+    capitalChanged && !allocation ? capitalChangePreview(definition, typedCapital) : undefined;
   const [acknowledged, setAcknowledged] = useState<ReadonlySet<string>>(new Set());
   // N771 (spec Dec 18 Q2): each acknowledged warning needs a reason, kept with the start.
   const [reasons, setReasons] = useState<Readonly<Record<string, string>>>({});
@@ -466,7 +472,9 @@ function StartDialog({
   const symbolOf = (id: string) => instruments.find((i) => i.id === id)?.symbol ?? '?';
   const symbols = machine
     ? machineTargets(machine).map(symbolOf)
-    : [...new Set(legs.map((l) => l.instrumentId))].map(symbolOf);
+    : volTarget
+      ? volTargetInstruments(volTarget).map(symbolOf)
+      : [...new Set(legs.map((l) => l.instrumentId))].map(symbolOf);
   const limitText = (key: 'maxOrderNotional' | 'maxStrategyExposure') => {
     const value = startRules.risk[key];
     if (!value) return 'Not set';
@@ -500,33 +508,50 @@ function StartDialog({
             : []),
         ] as [string, string][])
       : []),
-    ...((machine
+    ...((volTarget
       ? [
-          ['Instruments traded', symbols.join(', ') || 'None (every state is cash)'],
+          ['Instruments traded', symbols.join(', ')],
           [
             'Orders',
-            `Rebalances to the state's holdings at each switch (${machine.machine.states.length} states)`,
+            `Rebalances to the target blend at each ${volTarget.allocation.cadence === 'weekly' ? "week's last" : 'daily'} close; sells at the next open, then buys from the cash they leave`,
           ],
           [
             'Maximum exposure',
-            machine.risk.maxStrategyPctEquity
-              ? `${shownPct(machine.risk.maxStrategyPctEquity)}% of equity` +
+            volTarget.risk.maxStrategyPctEquity
+              ? `${shownPct(volTarget.risk.maxStrategyPctEquity)}% of equity` +
                 (capitalProblem
                   ? ''
-                  : ` (${dollars((Number(machine.risk.maxStrategyPctEquity) / 100) * Number(capital))} at the start)`)
+                  : ` (${dollars((Number(volTarget.risk.maxStrategyPctEquity) / 100) * Number(capital))} at the start)`)
               : 'Not set',
           ],
         ]
-      : [
-          ['Instruments', symbols.join(', ') || 'None'],
-          [
-            'Order legs',
-            `${definition.entry.orders.length} Entry, ${definition.exit.orders.length} Exit`,
-          ],
-          // The limits in force for this run (D-f): a pinned one under a changed capital says so.
-          ['Maximum order size', limitText('maxOrderNotional')],
-          ['Maximum exposure', limitText('maxStrategyExposure')],
-        ]) as [string, string][]),
+      : machine
+        ? [
+            ['Instruments traded', symbols.join(', ') || 'None (every state is cash)'],
+            [
+              'Orders',
+              `Rebalances to the state's holdings at each switch (${machine.machine.states.length} states)`,
+            ],
+            [
+              'Maximum exposure',
+              machine.risk.maxStrategyPctEquity
+                ? `${shownPct(machine.risk.maxStrategyPctEquity)}% of equity` +
+                  (capitalProblem
+                    ? ''
+                    : ` (${dollars((Number(machine.risk.maxStrategyPctEquity) / 100) * Number(capital))} at the start)`)
+                : 'Not set',
+            ],
+          ]
+        : [
+            ['Instruments', symbols.join(', ') || 'None'],
+            [
+              'Order legs',
+              `${definition.entry.orders.length} Entry, ${definition.exit.orders.length} Exit`,
+            ],
+            // The limits in force for this run (D-f): a pinned one under a changed capital says so.
+            ['Maximum order size', limitText('maxOrderNotional')],
+            ['Maximum exposure', limitText('maxStrategyExposure')],
+          ]) as [string, string][]),
     ['Existing positions', positions.summary],
     ...backtest,
   ];
@@ -888,9 +913,12 @@ export function BackTestSection({
   definition,
   instruments,
   machine,
+  volTarget,
 }: {
   /** A state machine's document (ADR 0124 P3b): its results read by state. */
   machine?: MachineDefinition | null;
+  /** A vol-target allocation's document (N994): its results read by rebalance. */
+  volTarget?: VolTargetDefinition | null;
   backtests: BacktestsState;
   dirty: boolean;
   validation: ValidationState;
@@ -908,15 +936,17 @@ export function BackTestSection({
           Run a back test
         </h2>
         <p className="mb-3 text-sm text-ink-muted">
-          {machine
-            ? 'Replays the states over daily bars and rebalances at each switch. Results are estimates, not guarantees.'
-            : 'Runs the saved rules over historical data. Results are estimates, not guarantees.'}
+          {volTarget
+            ? 'Replays the blend over daily bars, rebalancing at each decision close and filling at the next open. Results are estimates, not guarantees.'
+            : machine
+              ? 'Replays the states over daily bars and rebalances at each switch. Results are estimates, not guarantees.'
+              : 'Runs the saved rules over historical data. Results are estimates, not guarantees.'}
         </p>
         <BacktestInputsForm
           state={backtests}
           blocked={blockedByChecks(dirty, validation, 'running a back test')}
           definition={definition}
-          capital={machine ? machine.initialCapital : undefined}
+          capital={(machine ?? volTarget)?.initialCapital}
           instruments={instruments}
         />
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
@@ -1101,6 +1131,7 @@ export function ExecutionSection({
   dirty,
   definition,
   machine,
+  volTarget,
   validation,
   latestText,
   draftTested,
@@ -1121,6 +1152,8 @@ export function ExecutionSection({
   definition: StrategyDefinition;
   /** A state machine's document, for the Start summary (ADR 0124). */
   machine?: MachineDefinition | undefined;
+  /** A vol-target allocation's document, for the Start summary (N994). */
+  volTarget?: VolTargetDefinition | undefined;
   validation: ValidationState;
   latestText: string;
   draftTested: DraftTested;
@@ -1417,6 +1450,7 @@ export function ExecutionSection({
           tags={tags}
           definition={definition}
           machine={machine}
+          volTarget={volTarget}
           adding={running}
           warnings={validation.result.warnings}
           backtest={[

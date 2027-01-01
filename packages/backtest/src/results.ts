@@ -581,6 +581,8 @@ export interface BacktestResult {
   membership?: MembershipCoverage;
   /** State-machine runs only (ADR 0124 P2b): the transitions and time in each state. */
   machine?: MachineRunReport;
+  /** Vol-target runs only (N994): each decision close that rebalanced or was skipped. */
+  volTarget?: VolTargetRunReport;
   /** N788: what the run's data was missing (series dropped, gaps, stale days). Absent on older runs. */
   dataQuality?: DataQuality;
   /**
@@ -925,6 +927,44 @@ export interface StateStay {
   /** Equity change from `from` to `to`, in %, null when either close has no value. */
   returnPct: string | null;
   ongoing: boolean;
+}
+
+/** One decision close of a vol-target run (N994): the blend it set and what it did. */
+export interface VolTargetRebalanceRecord {
+  index: number;
+  /** `start`: the blend the run came into its first day with. */
+  kind: 'start' | 'rebalance';
+  /** The decision close (New York date); orders fill at the next open. */
+  on: string;
+  /** Realized volatility, % a year (4 places); null when it could not be read. */
+  vol: string | null;
+  leverage: string;
+  basePct: string;
+  leveragedPct: string;
+  cashPct: string;
+  /** orders: legs went out; on_target / within_band: nothing to trade; no_price: waited. */
+  outcome: 'orders' | 'on_target' | 'within_band' | 'no_price';
+  orders: number;
+}
+
+export interface VolTargetRunReport {
+  engineVersion: string;
+  cadence: 'weekly' | 'daily';
+  rebalances: VolTargetRebalanceRecord[];
+  /** The average target leverage over the run's days. */
+  averageLeverage: string | null;
+  /** Decision closes that placed orders. */
+  traded: number;
+  /** The reading at the run's last close, decision day or not: the "current" target leverage. */
+  lastReading?: {
+    on: string;
+    vol: string | null;
+    leverage: string | null;
+    basePct: string | null;
+    leveragedPct: string | null;
+    cashPct: string | null;
+  } | null;
+  notApplicable: string[];
 }
 
 export interface MachineRunReport {

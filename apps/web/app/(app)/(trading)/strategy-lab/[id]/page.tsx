@@ -27,6 +27,7 @@ import {
   STATUS_LABELS,
   isTestStrategy,
   signsInWithOAuth,
+  volTargetSummary,
 } from '@tm/domain';
 import { Alert, Badge, buttonClasses, Card, ModeBadge, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
@@ -48,6 +49,8 @@ import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { MachineView } from '@/components/strategy/machine-view';
 import { machineRunsOf } from '@/lib/server/machine-runs';
+import { volTargetRunsOf } from '@/lib/server/vol-target-runs';
+import { VolTargetView } from '@/components/strategy/vol-target-view';
 import { IvGateCard } from '@/components/strategy/iv-gate-card';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { StrategyDescription } from '@/components/strategy/strategy-description';
@@ -83,8 +86,11 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
       strategy,
       summary: strategy.machine
         ? machineSummary(strategy.machine, symbol)
-        : strategySummary(strategy.definition, symbol),
+        : strategy.volTarget
+          ? volTargetSummary(strategy.volTarget, (id) => symbol(id) ?? '?')
+          : strategySummary(strategy.definition, symbol),
       machineRuns: await machineRunsOf(tx, strategy),
+      volTargetRuns: await volTargetRunsOf(tx, strategy),
       // Positions, Sales, Process and Trades moved to the strategy's execution page (N615).
       instruments: await listTenantInstruments(tx),
       optionUnderlyings: await optionUnderlyingOptions(tx),
@@ -307,7 +313,27 @@ export default async function StrategyPage({ params }: { params: Promise<{ id: s
           symbol={instruments.find((i) => i.id === loaded.ivGate?.id)?.symbol ?? 'the underlying'}
         />
       )}
-      {strategy.form === 'state_machine' && strategy.machine ? (
+      {strategy.form === 'vol_target' && strategy.volTarget ? (
+        <VolTargetView
+          strategyId={strategy.id}
+          strategyName={
+            strategy.labNumber ? `${strategy.labNumber} ${strategy.name}` : strategy.name
+          }
+          tags={strategy.tags}
+          status={strategy.status}
+          run={strategy.run && runDto(strategy.run)}
+          runs={strategy.runs.map(runDto)}
+          volTarget={strategy.volTarget}
+          carrier={strategy.definition}
+          volTargetRuns={loaded.volTargetRuns}
+          instruments={instruments}
+          accounts={accounts}
+          timeZone={profile.timezone}
+          baseCurrency={profile.baseCurrency}
+          history={versionsCard}
+          initialRowVersion={strategy.rowVersion}
+        />
+      ) : strategy.form === 'state_machine' && strategy.machine ? (
         <MachineView
           strategyId={strategy.id}
           strategyName={

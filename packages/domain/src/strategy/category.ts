@@ -1,4 +1,5 @@
 import { MACHINE_FORM } from './machine-schema';
+import { VOL_TARGET_FORM } from './vol-target';
 import { stockGroup } from '../market/stock-groups';
 import type { StrategyDefinition } from './schema';
 import { hasOptionLegs, hasOptionRules } from './validate-options';
@@ -27,9 +28,10 @@ export const STRATEGY_CATEGORY_LABELS: Record<StrategyCategory, string> = {
 
 /** The type of either stored form of a definition (rules or state machine). */
 export function strategyCategory(
-  def: StrategyDefinition | { form: typeof MACHINE_FORM },
+  def: StrategyDefinition | { form: typeof MACHINE_FORM | typeof VOL_TARGET_FORM },
 ): StrategyCategory {
-  if ((def as { form?: unknown }).form === MACHINE_FORM) return 'stock_etf';
+  const form = (def as { form?: unknown }).form;
+  if (form === MACHINE_FORM || form === VOL_TARGET_FORM) return 'stock_etf';
   const rules = def as StrategyDefinition;
   return hasOptionLegs(rules) || hasOptionRules(rules) ? 'options' : 'stock_etf';
 }
@@ -46,9 +48,10 @@ export const isStrategyCategory = (v: unknown): v is StrategyCategory =>
  * the strategy traded SPY.
  */
 export function strategyUniverse(
-  def: StrategyDefinition | { form: typeof MACHINE_FORM },
+  def: StrategyDefinition | { form: typeof MACHINE_FORM | typeof VOL_TARGET_FORM },
 ): string | null {
-  if ((def as { form?: unknown }).form === MACHINE_FORM) return null;
+  const form = (def as { form?: unknown }).form;
+  if (form === MACHINE_FORM || form === VOL_TARGET_FORM) return null;
   const trade = (def as StrategyDefinition).trade;
   if (!trade || trade.kind !== 'group') return null;
   const u = trade.universe;

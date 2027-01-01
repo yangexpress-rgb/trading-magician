@@ -102,7 +102,12 @@ export default async function StrategyLabPage({
       <TradingStrategyNav
         heading
         actions={
-          <NewStrategyButton sources={copySources} initialCopyFrom={one('copy')} wheel={wheel} />
+          <NewStrategyButton
+            sources={copySources}
+            initialCopyFrom={one('copy')}
+            wheel={wheel}
+            volTarget={volTargetPair(instrumentOptions)}
+          />
         }
       />
 
@@ -269,6 +274,13 @@ async function copySourcesFor(tx: Transaction, copyId: string | undefined) {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** N994: a new vol-target allocation starts on QQQ (1×) and TQQQ (3×) when both are known. */
+function volTargetPair(list: readonly { id: string; symbol: string }[]) {
+  const base = list.find((i) => i.symbol === 'QQQ');
+  const leveraged = list.find((i) => i.symbol === 'TQQQ');
+  return base && leveraged ? { baseId: base.id, leveragedId: leveraged.id } : undefined;
+}
 
 async function wheelChoices(tx: Transaction): Promise<WheelChoices | undefined> {
   const underlyings = (await optionUnderlyingOptions(tx))

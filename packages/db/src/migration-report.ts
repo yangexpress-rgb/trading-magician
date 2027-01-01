@@ -6,7 +6,6 @@ import {
   migrateV5,
   migrateV6,
   definitionForm,
-  MACHINE_FORM,
   parseDefinition,
   STRATEGY_SCHEMA_VERSION,
   validateStrategy,
@@ -135,7 +134,7 @@ export async function strategyMigrationReport(db: Database): Promise<MigrationRe
   for (const r of rows) {
     if (r.schema_version >= STRATEGY_SCHEMA_VERSION) continue;
     // State machines have their own version and never take rules migrations (ADR 0124).
-    if (definitionForm(r.definition) === MACHINE_FORM) continue;
+    if (definitionForm(r.definition) !== 'rules') continue;
     const entry: MigrationReportEntry = {
       userId: r.user_id,
       email: r.email,

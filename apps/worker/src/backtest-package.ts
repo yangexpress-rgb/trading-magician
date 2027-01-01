@@ -5,6 +5,7 @@ import {
   optionsBeforeFirstDate,
   needsOptionsHistory,
   planMachineSeries,
+  planVolTargetSeries,
   planProcessSeries,
   planSeries,
   ratesBeforeFirstDate,
@@ -115,6 +116,23 @@ export async function buildWorkPackage(
     inputs: work.inputs,
     definition: work.definition,
   };
+  if (work.volTarget) {
+    // A vol-target run (N994): daily bars of the 1× and 3× instruments.
+    const done = stage('plan_series');
+    const plans = planVolTargetSeries(work.volTarget, work.inputs);
+    done({ ...estimateWorkload(plans) });
+    const tooBig = workloadProblem(plans, core.maxBars);
+    if (tooBig) throw new UnsupportedBarRequestError(tooBig);
+    return {
+      ...base,
+      volTarget: work.volTarget,
+      instruments: work.instruments,
+      members: [],
+      plans,
+      universeWarnings: [],
+      readWarnings: [],
+    };
+  }
   if (work.machine) {
     // A state machine's run (ADR 0124 P3b): daily bars for the rows and targets.
     const done = stage('plan_series');

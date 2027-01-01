@@ -6,6 +6,7 @@ import {
   machineInstrumentUses,
   machineLabCodes,
   machineTargets,
+  volTargetInstruments,
   parseAnyDefinition,
   type LabAssetClass,
 } from '@tm/domain';
@@ -134,7 +135,9 @@ async function numberingSource(tx: Transaction, draft: unknown) {
               : []),
           ]),
         ]
-      : [...new Set(machineInstrumentUses(parsed.definition).map((u) => u.instrumentId))];
+      : parsed.form === 'vol_target'
+        ? volTargetInstruments(parsed.definition)
+        : [...new Set(machineInstrumentUses(parsed.definition).map((u) => u.instrumentId))];
   const known = ids.length
     ? await tx
         .select({
@@ -174,7 +177,12 @@ export async function issueLabNumber(tx: Transaction, strategyId: string): Promi
   const codes =
     parsed.form === 'rules'
       ? deriveLabCodes(parsed.definition, classOf)
-      : machineLabCodes(machineTargets(parsed.definition), classOf);
+      : machineLabCodes(
+          parsed.form === 'vol_target'
+            ? volTargetInstruments(parsed.definition)
+            : machineTargets(parsed.definition),
+          classOf,
+        );
   // Provisional letters stay until there is something to derive them from.
   if (row.number && !codes) return row.number;
   const [issued] = await tx

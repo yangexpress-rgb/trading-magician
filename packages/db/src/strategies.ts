@@ -29,6 +29,13 @@ import {
   machineInstrumentUses,
   machineTargets,
   MACHINE_FORM,
+  VOL_TARGET_FORM,
+  VOL_TARGET_SCHEMA_VERSION,
+  validateVolTarget,
+  volTargetCarrier,
+  volTargetInstrumentUses,
+  volTargetInstruments,
+  type VolTargetDefinition,
   MACHINE_SCHEMA_VERSION,
   nextOpenAfter,
   nyDate,
@@ -177,11 +184,20 @@ export class StrategyError extends Error {
   }
 }
 
-/** Either form of a definition (ADR 0124): the rules form, or a state machine. */
-export type StoredDefinition = StrategyDefinition | MachineDefinition;
+/** Any form of a definition (ADR 0124; N994): rules, a state machine, or a vol-target allocation. */
+export type StoredDefinition = StrategyDefinition | MachineDefinition | VolTargetDefinition;
 
 export const isMachineDefinition = (d: StoredDefinition): d is MachineDefinition =>
   (d as { form?: unknown }).form === MACHINE_FORM;
+
+export const isVolTargetDefinition = (d: StoredDefinition): d is VolTargetDefinition =>
+  (d as { form?: unknown }).form === VOL_TARGET_FORM;
+
+/** The forms without Entry and Exit that rebalance to target weights (state machine, vol target). */
+export const isAllocationDefinition = (
+  d: StoredDefinition,
+): d is MachineDefinition | VolTargetDefinition =>
+  isMachineDefinition(d) || isVolTargetDefinition(d);
 
 /** A stored definition's initial capital; one that no longer parses reads as the default. */
 function storedCapitalOf(stored: unknown): string {
@@ -191,6 +207,7 @@ function storedCapitalOf(stored: unknown): string {
 
 /** Either form with a new initial capital (§3.5, §3.6 of the initial capital brief). */
 export function withStoredCapital(def: StoredDefinition, capital: string): StoredDefinition {
+  if (isVolTargetDefinition(def)) return { ...def, initialCapital: normaliseCapital(capital) };
   return isMachineDefinition(def) ? withMachineCapital(def, capital) : withCapital(def, capital);
 }
 
@@ -730,22 +747,34 @@ export interface StrategyVersionSummary {
   capitalChange?: boolean;
 }
 
-export type StrategyForm = 'rules' | typeof MACHINE_FORM;
+export type StrategyForm = 'rules' | typeof MACHINE_FORM | typeof VOL_TARGET_FORM;
 
 const formOf = (d: StoredDefinition): StrategyForm =>
-  isMachineDefinition(d) ? MACHINE_FORM : 'rules';
+  isMachineDefinition(d) ? MACHINE_FORM : isVolTargetDefinition(d) ? VOL_TARGET_FORM : 'rules';
 const schemaVersionOf = (d: StoredDefinition) =>
-  isMachineDefinition(d) ? MACHINE_SCHEMA_VERSION : d.schemaVersion;
+  isMachineDefinition(d)
+    ? MACHINE_SCHEMA_VERSION
+    : isVolTargetDefinition(d)
+      ? VOL_TARGET_SCHEMA_VERSION
+      : d.schemaVersion;
 
-/** A stored definition as the readers of a strategy see it (ADR 0124 P3a). */
+/** A stored definition as the readers of a strategy see it (ADR 0124 P3a; N994). */
 export function split(def: StoredDefinition): {
   form: StrategyForm;
   definition: StrategyDefinition;
   machine: MachineDefinition | null;
+  volTarget: VolTargetDefinition | null;
 } {
+  if (isVolTargetDefinition(def))
+    return {
+      form: VOL_TARGET_FORM,
+      definition: volTargetCarrier(def),
+      machine: null,
+      volTarget: def,
+    };
   return isMachineDefinition(def)
-    ? { form: MACHINE_FORM, definition: machineCarrier(def), machine: def }
-    : { form: 'rules', definition: def, machine: null };
+    ? { form: MACHINE_FORM, definition: machineCarrier(def), machine: def, volTarget: null }
+    : { form: 'rules', definition: def, machine: null, volTarget: null };
 }
 
 export interface StrategyDetail {
@@ -779,6 +808,8 @@ export interface StrategyDetail {
   definition: StrategyDefinition;
   /** The state-machine document, or null for a rules strategy. */
   machine: MachineDefinition | null;
+  /** The vol-target allocation document (N994), or null. */
+  volTarget: VolTargetDefinition | null;
   definitionHash: string;
   currentVersion: StrategyVersionSummary | null;
   /** True when the draft differs from the current version. */
@@ -1176,11 +1207,11 @@ export async function loadValidationContext(
 async function withMachineStartChecks(
   tx: Transaction,
   strategyId: string,
-  def: MachineDefinition,
+  /** The instruments its targets hold (a state machine's states, a vol target's pair). */
+  targets: string[],
   accountId: string | undefined,
   result: ValidationResult,
 ): Promise<ValidationResult> {
-  const targets = machineTargets(def);
   if (!accountId || targets.length === 0) return result;
   const rows = await tx
     .selectDistinct({ symbol: instruments.symbol })
@@ -1312,13 +1343,27 @@ export async function validateStoredStrategy(
   // A state machine's orders always go to the run's account (§2.5): nothing to bind.
   return {
     validation: isMachineDefinition(draft)
-      ? await withMachineStartChecks(tx, id, draft, accountId, validateMachine(draft, full))
-      : withNotesCheck(
-          validateStrategy(accountId ? bindDefinitionToAccount(draft, accountId) : draft, full),
-          row.description,
-          draft,
-          ctx.instruments,
-        ),
+      ? await withMachineStartChecks(
+          tx,
+          id,
+          machineTargets(draft),
+          accountId,
+          validateMachine(draft, full),
+        )
+      : isVolTargetDefinition(draft)
+        ? await withMachineStartChecks(
+            tx,
+            id,
+            volTargetInstruments(draft),
+            accountId,
+            validateVolTarget(draft, full),
+          )
+        : withNotesCheck(
+            validateStrategy(accountId ? bindDefinitionToAccount(draft, accountId) : draft, full),
+            row.description,
+            draft,
+            ctx.instruments,
+          ),
     definitionHash: hash,
     backtest,
   };
@@ -1334,7 +1379,11 @@ async function rebuildInstrumentIndex(
   def: StoredDefinition,
 ) {
   await tx.delete(strategyInstruments).where(eq(strategyInstruments.strategyId, strategyId));
-  const uses = isMachineDefinition(def) ? machineInstrumentUses(def) : collectInstrumentUses(def);
+  const uses = isMachineDefinition(def)
+    ? machineInstrumentUses(def)
+    : isVolTargetDefinition(def)
+      ? volTargetInstrumentUses(def)
+      : collectInstrumentUses(def);
   if (uses.length === 0) return;
   // Unknown instrument ids stay in the draft as validation errors; only real ones are indexed.
   const known = new Set(
@@ -1471,7 +1520,7 @@ export async function createStrategy(
   const def: StoredDefinition =
     parsed === undefined
       ? createDefinition()
-      : isMachineDefinition(parsed)
+      : isAllocationDefinition(parsed)
         ? parsed
         : optionsTrailingStopDefault(undefined, parsed);
   await assertWithinLimit(tx, userId, 'savedStrategies');
@@ -1558,11 +1607,13 @@ export async function updateStrategy(
         'invalid_definition',
         isMachineDefinition(previous)
           ? 'This is a state-machine strategy: save a state machine'
-          : 'This is a rules strategy: a state machine is a new strategy',
+          : isVolTargetDefinition(previous)
+            ? 'This is a vol-target strategy: save a vol-target allocation'
+            : 'This is a rules strategy: a state machine or vol target is a new strategy',
       );
     // O231: gaining a first options leg turns an untouched 1% trailing stop off.
     def =
-      isMachineDefinition(next) || isMachineDefinition(previous)
+      isAllocationDefinition(next) || isAllocationDefinition(previous)
         ? next
         : optionsTrailingStopDefault(previous, next);
     // N776: the rules sent back as they are (an agent's get_strategy, then a save of
@@ -2032,6 +2083,8 @@ async function orderedSymbols(tx: Transaction, def: StoredDefinition): Promise<s
   const ids = new Set<string>();
   if (isMachineDefinition(def)) {
     for (const u of machineInstrumentUses(def)) if (u.role === 'order') ids.add(u.instrumentId);
+  } else if (isVolTargetDefinition(def)) {
+    for (const id of volTargetInstruments(def)) ids.add(id);
   } else {
     for (const u of collectInstrumentUses(def)) if (u.role === 'order') ids.add(u.instrumentId);
     if (def.trade.kind === 'group' && def.trade.universe.type !== 'builtin')
@@ -2060,7 +2113,7 @@ export async function startGuards(
   startingCapital: string,
 ): Promise<StartGuards> {
   const guard = await accountGuardrails(tx, accountId);
-  const sells = !isMachineDefinition(def) && sellsOptions(def);
+  const sells = !isAllocationDefinition(def) && sellsOptions(def);
   const rule = {
     sellsOptions: sells,
     symbols: await orderedSymbols(tx, def),
@@ -2212,7 +2265,7 @@ export async function startStrategy(
   // Options runs and stock/ETF runs never share an account, and options runs
   // start only where options can trade (options brief v0.2 §§5.4–5.6, ADR 0123).
   const stored = parseStoredOrThrow(row.draftDefinition);
-  const machine = isMachineDefinition(stored);
+  const machine = isAllocationDefinition(stored);
   const optionUses = machine ? [] : optionsUses(stored);
   const optionsProblem = optionsStartProblem({
     uses: optionUses,

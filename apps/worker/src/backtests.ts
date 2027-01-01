@@ -250,7 +250,7 @@ export async function processNextRun(options: BacktestWorkerOptions): Promise<Pr
         runId,
         work,
       );
-      const machine = pkg.machine !== undefined;
+      const machine = pkg.machine !== undefined || pkg.volTarget !== undefined;
       /** The lease the simulation starts on (ADR 0081; N774: the heartbeat keeps it). */
       let simulateLease = leaseSeconds;
       const ran = await runWorkPackage(

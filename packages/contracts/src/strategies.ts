@@ -3,6 +3,7 @@ import {
   DISPLAY_STATUSES,
   type DisplayStatus,
   type MachineDefinition,
+  type VolTargetDefinition,
   type StrategyDefinition,
   type StrategyStatus,
   type ValidationResult,
@@ -356,8 +357,10 @@ export interface StrategyDetailDto {
   /** For a state machine, the carrier: its execution and collar, no rules (ADR 0124 P3a). */
   definition: StrategyDefinition;
   /** Rules or state machine (ADR 0124); a machine's own document is in `machine`. */
-  form: 'rules' | 'state_machine';
+  form: 'rules' | 'state_machine' | 'vol_target';
   machine: MachineDefinition | null;
+  /** A vol-target allocation's own document (N994), or null. */
+  volTarget: VolTargetDefinition | null;
   definitionHash: string;
   currentVersion: StrategyVersionSummaryDto | null;
   hasUnpublishedChanges: boolean;

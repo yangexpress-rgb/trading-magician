@@ -11,6 +11,12 @@ import {
   type MachineDefinition,
 } from './machine-schema';
 import {
+  VOL_TARGET_FORM,
+  VOL_TARGET_SCHEMA_VERSION,
+  volTargetDefinitionSchema,
+  type VolTargetDefinition,
+} from './vol-target';
+import {
   STRATEGY_SCHEMA_VERSION,
   strategyDefinitionSchema,
   type StrategyDefinition,
@@ -61,24 +67,37 @@ const MIGRATIONS: Record<number, Migration> = {
  * (ADR 0124). Readers of Entry and Exit never see the other form.
  */
 export class NotRulesDefinitionError extends Error {
-  constructor() {
-    super('This is a state-machine strategy, not a rules strategy');
+  constructor(form: string = MACHINE_FORM) {
+    super(
+      form === VOL_TARGET_FORM
+        ? 'This is a vol-target strategy, not a rules strategy'
+        : 'This is a state-machine strategy, not a rules strategy',
+    );
     this.name = 'NotRulesDefinitionError';
   }
 }
 
-/** Which form a stored or submitted definition is (ADR 0124): only state machines say. */
-export function definitionForm(input: unknown): 'rules' | typeof MACHINE_FORM {
-  return input && typeof input === 'object' && (input as { form?: unknown }).form === MACHINE_FORM
+/**
+ * Which form a stored or submitted definition is (ADR 0124; N994): only state machines and
+ * vol-target allocations say.
+ */
+export function definitionForm(
+  input: unknown,
+): 'rules' | typeof MACHINE_FORM | typeof VOL_TARGET_FORM {
+  const form = input && typeof input === 'object' ? (input as { form?: unknown }).form : undefined;
+  return form === MACHINE_FORM
     ? MACHINE_FORM
-    : 'rules';
+    : form === VOL_TARGET_FORM
+      ? VOL_TARGET_FORM
+      : 'rules';
 }
 
 /** Parses a stored or submitted definition, migrating older schema versions first. */
 export function parseDefinition(input: unknown): StrategyDefinition {
   if (!input || typeof input !== 'object')
     throw new TypeError('A strategy definition must be an object');
-  if (definitionForm(input) === MACHINE_FORM) throw new NotRulesDefinitionError();
+  const form = definitionForm(input);
+  if (form !== 'rules') throw new NotRulesDefinitionError(form);
   let doc = input as Record<string, unknown>;
   let version = doc.schemaVersion;
   while (typeof version === 'number' && version < STRATEGY_SCHEMA_VERSION) {
@@ -111,13 +130,26 @@ export function parseMachineDefinition(input: unknown): MachineDefinition {
   return machineDefinitionSchema.parse(input);
 }
 
+/** Parses a vol-target allocation (N994); like the state machine, it has no migrations yet. */
+export function parseVolTargetDefinition(input: unknown): VolTargetDefinition {
+  if (!input || typeof input !== 'object')
+    throw new TypeError('A strategy definition must be an object');
+  const version = (input as { volTargetVersion?: unknown }).volTargetVersion;
+  if (version !== VOL_TARGET_SCHEMA_VERSION) throw new UnsupportedSchemaVersionError(version);
+  return volTargetDefinitionSchema.parse(input);
+}
+
 export type AnyDefinition =
   | { form: 'rules'; definition: StrategyDefinition }
-  | { form: typeof MACHINE_FORM; definition: MachineDefinition };
+  | { form: typeof MACHINE_FORM; definition: MachineDefinition }
+  | { form: typeof VOL_TARGET_FORM; definition: VolTargetDefinition };
 
-/** Either form, for the places that parse, store and list definitions (brief v1.3 §2.5). */
+/** Any form, for the places that parse, store and list definitions (brief v1.3 §2.5). */
 export function parseAnyDefinition(input: unknown): AnyDefinition {
-  return definitionForm(input) === MACHINE_FORM
+  const form = definitionForm(input);
+  return form === MACHINE_FORM
     ? { form: MACHINE_FORM, definition: parseMachineDefinition(input) }
-    : { form: 'rules', definition: parseDefinition(input) };
+    : form === VOL_TARGET_FORM
+      ? { form: VOL_TARGET_FORM, definition: parseVolTargetDefinition(input) }
+      : { form: 'rules', definition: parseDefinition(input) };
 }

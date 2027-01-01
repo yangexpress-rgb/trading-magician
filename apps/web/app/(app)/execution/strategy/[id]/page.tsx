@@ -65,6 +65,7 @@ import { executionPath } from '@/lib/execution-tabs';
 import { exitShortWords, heldSets } from '@/lib/options-execution';
 import { appDb } from '@/lib/server/db';
 import { machineRunsOf } from '@/lib/server/machine-runs';
+import { volTargetRunsOf } from '@/lib/server/vol-target-runs';
 import { getProfile } from '@/lib/server/profile';
 import { requireTenant } from '@/lib/server/session';
 import { strategyRunStats } from '@/lib/strategy-run-stats';
@@ -176,6 +177,8 @@ export default async function StrategyExecutionPage({
         : new Map(),
       // A state machine's state, stays and transitions (N616), as Strategy Lab reads them.
       machineRuns: await machineRunsOf(tx, strategy),
+      // N994: a vol-target run's newest reading, in its one plain line.
+      volTargetRuns: await volTargetRunsOf(tx, strategy),
       // Each close's rows and readings (N619), newest first.
       closes:
         strategy.form === 'state_machine'
@@ -284,6 +287,26 @@ export default async function StrategyExecutionPage({
       {twins.map((r) => (
         <DryRunTwin key={r.runtimeId} report={r} />
       ))}
+      {loaded.volTargetRuns.length > 0 && (
+        <section aria-labelledby="voltarget-now-heading" className="mb-6">
+          <h2 id="voltarget-now-heading" className="section-title">
+            Target leverage now
+          </h2>
+          <ul className="mt-2 space-y-1 text-content">
+            {loaded.volTargetRuns.map((r) => (
+              <li key={r.runtimeId}>
+                {r.latestLine ?? 'Waiting for the first close.'}
+                <span className="text-sm text-ink-muted">
+                  {' '}
+                  ({r.accountName}
+                  {r.latestOn ? `, close of ${r.latestOn}` : ''}
+                  {r.rebalancing ? ', rebalancing' : ''})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {!machine && (
         <RejectedToday
           runs={strategy.runs.map((r) => ({

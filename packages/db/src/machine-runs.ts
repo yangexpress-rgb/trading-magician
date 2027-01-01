@@ -3,7 +3,7 @@ import type { Transaction } from './client';
 import { machineCloseDecisions, strategyRuntimes, strategyTransitions } from './schema';
 import { addDays, tradingDaysBetween } from '@tm/domain';
 import { performanceTimeseries } from './performance-views';
-import type { MachineCloseDecision, MachineRunState } from './runtime';
+import type { MachineCloseDecision, MachineRunState, VolTargetRunState } from './runtime';
 
 /**
  * State-machine runs (state-machine brief v1.4 §2.4, §2.6, §2.9; ADR 0124
@@ -216,6 +216,18 @@ export async function machineRunState(
     .from(strategyRuntimes)
     .where(eq(strategyRuntimes.id, runtimeId));
   return (row?.state as { machine?: MachineRunState } | undefined)?.machine;
+}
+
+/** A vol-target run's decisions and rebalance in progress, for the run view (N994). */
+export async function volTargetRunState(
+  tx: Transaction,
+  runtimeId: string,
+): Promise<VolTargetRunState | undefined> {
+  const [row] = await tx
+    .select({ state: strategyRuntimes.state })
+    .from(strategyRuntimes)
+    .where(eq(strategyRuntimes.id, runtimeId));
+  return (row?.state as { volTarget?: VolTargetRunState } | undefined)?.volTarget;
 }
 
 /** One stay in a state on paper (§2.6, ADR 0124 P3b). */

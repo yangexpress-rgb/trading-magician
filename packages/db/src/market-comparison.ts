@@ -59,7 +59,7 @@ export async function loadMarketComparisonWork(
     .where(and(eq(backtestRuns.id, runId), eq(backtestRuns.status, 'completed')));
   if (!row) return null;
   const parsed = parseAnyDefinition(row.definition);
-  const trade = parsed.form === 'state_machine' ? undefined : parsed.definition.trade;
+  const trade = parsed.form === 'rules' ? parsed.definition.trade : undefined;
   const stored = await listBacktestTrades(tx, runId, research);
   return {
     inputs: row.inputs as BacktestInputs,
