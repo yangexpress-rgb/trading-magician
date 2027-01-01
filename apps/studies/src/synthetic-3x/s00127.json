@@ -1,0 +1,803 @@
+{
+  "form": "state_machine",
+  "machineVersion": 1,
+  "initialCapital": "5000",
+  "trade": {
+    "kind": "signals",
+    "instrumentIds": ["VIX", "QQQ"]
+  },
+  "machine": {
+    "states": [
+      {
+        "id": "GREED",
+        "name": "GREED",
+        "targets": [
+          {
+            "instrumentId": "QQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "CAUTION",
+        "name": "CAUTION",
+        "targets": []
+      },
+      {
+        "id": "STATE_3",
+        "name": "NORMAL",
+        "targets": [
+          {
+            "instrumentId": "QQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "STATE_4",
+        "name": "WATCH",
+        "targets": []
+      },
+      {
+        "id": "STATE_5",
+        "name": "FEAR",
+        "targets": [
+          {
+            "instrumentId": "TQQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "STATE_6",
+        "name": "BEAR",
+        "targets": [
+          {
+            "instrumentId": "SQQQ",
+            "weightPct": "60"
+          }
+        ]
+      }
+    ],
+    "rows": [
+      {
+        "id": "F1",
+        "label": "F1 FEAR <15 to GREED",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_5"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "15"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "GREED"
+        }
+      },
+      {
+        "id": "F2",
+        "label": "F2 FEAR 15-20 to NORMAL",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_5"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "15"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "20"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "STATE_3"
+        }
+      },
+      {
+        "id": "F3",
+        "label": "F3 FEAR 20+ stay",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_5"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "20"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "stay"
+        }
+      },
+      {
+        "id": "W1",
+        "label": "W1 WATCH >=30 rollover to FEAR",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_4"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "market",
+                "field": "close",
+                "offset": 1,
+                "instrumentId": "VIX"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "STATE_5"
+        }
+      },
+      {
+        "id": "WB",
+        "label": "WB WATCH 15-30 downtrend to BEAR",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_4"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "15"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              },
+              "operator": "lte",
+              "right": {
+                "kind": "indicator",
+                "name": "SMA",
+                "params": {
+                  "period": 200
+                },
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "STATE_6"
+        }
+      },
+      {
+        "id": "W2",
+        "label": "W2 WATCH 25-30 to CAUTION",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_4"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "25"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "CAUTION"
+        }
+      },
+      {
+        "id": "W3",
+        "label": "W3 WATCH 15-25 to NORMAL",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_4"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "15"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "25"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "indicator",
+                "name": "SMA",
+                "params": {
+                  "period": 200
+                },
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "STATE_3"
+        }
+      },
+      {
+        "id": "W4",
+        "label": "W4 WATCH <15 to GREED",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_4"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "15"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "GREED"
+        }
+      },
+      {
+        "id": "W5",
+        "label": "W5 WATCH 30+ stay",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["STATE_4"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "stay"
+        }
+      },
+      {
+        "id": "G1",
+        "label": "G1 G >=30 rollover to FEAR",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["GREED", "CAUTION", "STATE_3", "STATE_6"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "market",
+                "field": "close",
+                "offset": 1,
+                "instrumentId": "VIX"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "STATE_5"
+        }
+      },
+      {
+        "id": "G2",
+        "label": "G2 G >=30 to WATCH",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["GREED", "CAUTION", "STATE_3", "STATE_6"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "STATE_4"
+        }
+      },
+      {
+        "id": "GB",
+        "label": "GB G 15-30 downtrend to BEAR",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["GREED", "CAUTION", "STATE_3", "STATE_6"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "15"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              },
+              "operator": "lte",
+              "right": {
+                "kind": "indicator",
+                "name": "SMA",
+                "params": {
+                  "period": 200
+                },
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "STATE_6"
+        }
+      },
+      {
+        "id": "G3",
+        "label": "G3 G 25-30 to CAUTION",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["GREED", "CAUTION", "STATE_3", "STATE_6"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "25"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "30"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "CAUTION"
+        }
+      },
+      {
+        "id": "G4",
+        "label": "G4 G 15-25 to NORMAL",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["GREED", "CAUTION", "STATE_3", "STATE_6"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "15"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "25"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "indicator",
+                "name": "SMA",
+                "params": {
+                  "period": 200
+                },
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "STATE_3"
+        }
+      },
+      {
+        "id": "G5",
+        "label": "G5 G <15 to GREED",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["GREED", "CAUTION", "STATE_3", "STATE_6"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "VIX"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "15"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "GREED"
+        }
+      },
+      {
+        "id": "LAST",
+        "outcome": {
+          "kind": "go",
+          "stateId": "CAUTION"
+        }
+      }
+    ]
+  },
+  "execution": {
+    "legTimeoutSec": 60,
+    "onLegFailure": "cancel_remaining",
+    "marketHoursPolicy": "queue",
+    "holidayCalendar": "NYSE",
+    "staleDataSec": 60
+  },
+  "risk": {
+    "maxOrderPctEquity": "100",
+    "maxStrategyPctEquity": "100",
+    "maxActiveOrders": 10,
+    "priceCollarPct": "5"
+  }
+}

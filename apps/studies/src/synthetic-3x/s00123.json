@@ -1,0 +1,1035 @@
+{
+  "form": "state_machine",
+  "machineVersion": 1,
+  "initialCapital": "2000",
+  "trade": {
+    "kind": "signals",
+    "instrumentIds": ["QQQ"]
+  },
+  "machine": {
+    "states": [
+      {
+        "id": "HI",
+        "name": "High (deviation escape)",
+        "targets": [
+          {
+            "instrumentId": "QQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "HI_CASH",
+        "name": "High, in cash",
+        "targets": []
+      },
+      {
+        "id": "TOP_ESCAPE",
+        "name": "Top escape",
+        "targets": [
+          {
+            "instrumentId": "QQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "ATTACK_HV",
+        "name": "Attack, high volatility",
+        "targets": []
+      },
+      {
+        "id": "DESPAIR_HV",
+        "name": "Despair, high volatility",
+        "targets": []
+      },
+      {
+        "id": "NORMAL_HV",
+        "name": "Normal, high volatility",
+        "targets": [
+          {
+            "instrumentId": "TQQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "DESPAIR",
+        "name": "Despair",
+        "targets": [
+          {
+            "instrumentId": "TQQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "ATTACK",
+        "name": "Attack",
+        "targets": [
+          {
+            "instrumentId": "TQQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "NORMAL",
+        "name": "Normal",
+        "targets": [
+          {
+            "instrumentId": "TQQQ",
+            "weightPct": "99"
+          }
+        ]
+      },
+      {
+        "id": "DEFEND",
+        "name": "Defend",
+        "targets": [
+          {
+            "instrumentId": "SQQQ",
+            "weightPct": "0"
+          }
+        ]
+      },
+      {
+        "id": "BEAR_CASH",
+        "name": "Bear, in cash",
+        "targets": []
+      }
+    ],
+    "rows": [
+      {
+        "id": "r1",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["HI"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 200
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "group",
+              "op": "and",
+              "negate": true,
+              "children": [
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ma_distance",
+                    "params": {
+                      "period": 20
+                    },
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "lt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                },
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ma_slope",
+                    "params": {
+                      "bars": 1,
+                      "period": 20
+                    },
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "lt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "HI"
+        }
+      },
+      {
+        "id": "r2",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["HI"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 200
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_slope",
+                "params": {
+                  "bars": 1,
+                  "period": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "HI_CASH"
+        }
+      },
+      {
+        "id": "r3",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["HI_CASH"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 200
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "HI_CASH"
+        }
+      },
+      {
+        "id": "r4",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["HI_CASH"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 200
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "volatility",
+                "params": {
+                  "window": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "0.35"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "NORMAL_HV"
+        }
+      },
+      {
+        "id": "r5",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["HI_CASH"]
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 200
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "NORMAL"
+        }
+      },
+      {
+        "id": "r6",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 200
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0.2"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ath_drawdown",
+                "params": {},
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "-0.05"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "HI"
+        }
+      },
+      {
+        "id": "r7",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ath_drawdown",
+                "params": {},
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "-0.05"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "relative_volume",
+                "params": {
+                  "window": 60
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "2.2"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "market",
+                "field": "close",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "market",
+                "field": "open",
+                "offset": 0,
+                "instrumentId": "QQQ"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "TOP_ESCAPE"
+        }
+      },
+      {
+        "id": "r8",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "state_is",
+              "which": "current",
+              "stateIds": ["BEAR_CASH", "DEFEND", "TOP_ESCAPE"]
+            },
+            {
+              "kind": "group",
+              "op": "or",
+              "negate": false,
+              "children": [
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "days_in_states",
+                    "stateIds": ["BEAR_CASH", "DEFEND", "TOP_ESCAPE"]
+                  },
+                  "operator": "lt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "7"
+                  }
+                },
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ma_slope",
+                    "params": {
+                      "bars": 1,
+                      "period": 20
+                    },
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "lte",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "group",
+              "op": "or",
+              "negate": false,
+              "children": [
+                {
+                  "kind": "row_ref",
+                  "rowId": "r13"
+                },
+                {
+                  "kind": "row_ref",
+                  "rowId": "r14"
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "stay"
+        }
+      },
+      {
+        "id": "r9",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "row_ref",
+              "rowId": "r13"
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "volatility",
+                "params": {
+                  "window": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "0.35"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "ATTACK_HV"
+        }
+      },
+      {
+        "id": "r10",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "row_ref",
+              "rowId": "r12"
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "volatility",
+                "params": {
+                  "window": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "0.35"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "DESPAIR_HV"
+        }
+      },
+      {
+        "id": "r11",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 200
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ath_drawdown",
+                "params": {},
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "-0.1"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "volatility",
+                "params": {
+                  "window": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "0.35"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "NORMAL_HV"
+        }
+      },
+      {
+        "id": "r12",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 200
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ath_drawdown",
+                "params": {},
+                "instrumentId": "QQQ"
+              },
+              "operator": "lte",
+              "right": {
+                "kind": "constant",
+                "value": "-0.3"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_slope",
+                "params": {
+                  "bars": 1,
+                  "period": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "DESPAIR"
+        }
+      },
+      {
+        "id": "r13",
+        "condition": {
+          "kind": "group",
+          "op": "or",
+          "negate": false,
+          "children": [
+            {
+              "kind": "group",
+              "op": "and",
+              "negate": false,
+              "children": [
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ma_distance",
+                    "params": {
+                      "period": 150
+                    },
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "gt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                },
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ath_drawdown",
+                    "params": {},
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "lt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "-0.1"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "group",
+              "op": "and",
+              "negate": false,
+              "children": [
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ma_distance",
+                    "params": {
+                      "period": 150
+                    },
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "lt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                },
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ath_drawdown",
+                    "params": {},
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "gt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "-0.3"
+                  }
+                },
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ath_drawdown",
+                    "params": {},
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "lte",
+                  "right": {
+                    "kind": "constant",
+                    "value": "-0.1"
+                  }
+                },
+                {
+                  "kind": "comparison",
+                  "left": {
+                    "kind": "metric",
+                    "metric": "ma_distance",
+                    "params": {
+                      "period": 20
+                    },
+                    "instrumentId": "QQQ"
+                  },
+                  "operator": "gt",
+                  "right": {
+                    "kind": "constant",
+                    "value": "0"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "ATTACK"
+        }
+      },
+      {
+        "id": "r14",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 150
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ath_drawdown",
+                "params": {},
+                "instrumentId": "QQQ"
+              },
+              "operator": "gte",
+              "right": {
+                "kind": "constant",
+                "value": "-0.1"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "NORMAL"
+        }
+      },
+      {
+        "id": "r15",
+        "condition": {
+          "kind": "group",
+          "op": "and",
+          "negate": false,
+          "children": [
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 150
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "lt",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ath_drawdown",
+                "params": {},
+                "instrumentId": "QQQ"
+              },
+              "operator": "gt",
+              "right": {
+                "kind": "constant",
+                "value": "-0.3"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ath_drawdown",
+                "params": {},
+                "instrumentId": "QQQ"
+              },
+              "operator": "lte",
+              "right": {
+                "kind": "constant",
+                "value": "-0.1"
+              }
+            },
+            {
+              "kind": "comparison",
+              "left": {
+                "kind": "metric",
+                "metric": "ma_distance",
+                "params": {
+                  "period": 20
+                },
+                "instrumentId": "QQQ"
+              },
+              "operator": "lte",
+              "right": {
+                "kind": "constant",
+                "value": "0"
+              }
+            }
+          ]
+        },
+        "outcome": {
+          "kind": "go",
+          "stateId": "DEFEND"
+        }
+      },
+      {
+        "id": "r16",
+        "outcome": {
+          "kind": "go",
+          "stateId": "BEAR_CASH"
+        }
+      }
+    ]
+  },
+  "execution": {
+    "legTimeoutSec": 60,
+    "onLegFailure": "cancel_remaining",
+    "marketHoursPolicy": "queue",
+    "holidayCalendar": "NYSE",
+    "staleDataSec": 60
+  },
+  "risk": {
+    "maxOrderPctEquity": "100",
+    "maxStrategyPctEquity": "100",
+    "maxActiveOrders": 10,
+    "priceCollarPct": "5"
+  }
+}
