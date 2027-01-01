@@ -12,6 +12,7 @@ import { fredRows } from './data';
 import { cashInterestEquity } from './study';
 import { delayedCloses, runVolTarget, volTargetDefinition } from './vol-target';
 import { DEFINITIONS } from './definitions';
+import { halfAndHalf, try2Passes, VOL_BANDS, volBanded } from './try2';
 import { delayed, machineOf, readIds, readsFrom, withoutCollar } from './machines';
 import {
   cashSeries,
@@ -311,5 +312,61 @@ describe('cash interest', () => {
     } as unknown as BacktestResult;
     const s = cashInterestEquity(r, '2016-01-04', '2016-01-05', () => 0.036);
     expect(s.values[1]).toBeCloseTo(100.01, 9);
+  });
+});
+
+describe('try 2: S00123 with banded TQQQ weights', () => {
+  const base = machineOf('S00123');
+  const banded = volBanded(base);
+  it('splits each TQQQ state into one state per band and stays within the engine limits', () => {
+    expect(banded.machine.states.length).toBe(19);
+    expect(banded.machine.rows.length).toBe(34);
+    const normal = banded.machine.states.filter((s) => s.id.startsWith('NORMAL_B'));
+    expect(normal.map((s) => s.targets[0]?.weightPct)).toEqual(VOL_BANDS.map((b) => b.weightPct));
+    // States without TQQQ, and rows not going to a TQQQ state, are unchanged.
+    expect(banded.machine.states.find((s) => s.id === 'DEFEND')).toEqual(
+      base.machine.states.find((s) => s.id === 'DEFEND'),
+    );
+    expect(banded.machine.rows.find((r) => r.id === 'r8')).toEqual(
+      base.machine.rows.find((r) => r.id === 'r8'),
+    );
+  });
+  it("goes where S00123 goes, with the weight of the day's band", () => {
+    const days = tradingDays('2014-06-02', '2015-12-31');
+    const bars = new Map<string, Bar[]>(
+      [DEFINITIONS.ids.QQQ, DEFINITIONS.ids.TQQQ, DEFINITIONS.ids.SQQQ].map((id, j) => [
+        id,
+        closeBars({ days, values: days.map((_, i) => 100 + j + i * 0.2 + 8 * Math.sin(i / 9)) })
+          .bars,
+      ]),
+    );
+    const inputs = inputsFor('2015-06-01', '2015-12-31');
+    const a = runMachine(base, bars, inputs);
+    const b = runMachine(banded, bars, inputs);
+    expect(new Set((b.machine?.stays ?? []).map((s) => s.stateId)).size).toBeGreaterThan(2);
+    const plain = (id: string) => id.replace(/_B[123]$/, '');
+    expect((b.machine?.stays ?? []).map((s) => plain(s.stateId))).toEqual(
+      (a.machine?.stays ?? []).map((s) => s.stateId),
+    );
+  }, 60_000);
+  it('keeps a change only if it is better and moves less at delay 1', () => {
+    expect(try2Passes({ k0: 9, k1: 8 }, { k0: 8, k1: 4 })).toEqual({
+      better: true,
+      steadier: true,
+    });
+    expect(try2Passes({ k0: 9, k1: 20 }, { k0: 8, k1: 4 }).steadier).toBe(false);
+    expect(try2Passes({ k0: 7, k1: 7 }, { k0: 8, k1: 4 }).better).toBe(false);
+  });
+});
+
+describe('half and half, yearly rebalance', () => {
+  it('splits 50/50 and rebalances on the first session of each year', () => {
+    const days = ['2015-12-30', '2015-12-31', '2016-01-04', '2016-01-05'];
+    const a = { days, values: [100, 200, 200, 400] }; // doubles twice
+    const b = { days, values: [100, 100, 100, 100] }; // flat
+    const h = halfAndHalf(a, b, 100);
+    // 50 -> 100 in a, 50 flat: 150; rebalanced to 75/75 on Jan 4; a doubles: 150 + 75.
+    expect(h.values).toEqual([100, 150, 150, 225]);
+    expect(h.rebalances).toBe(1);
   });
 });

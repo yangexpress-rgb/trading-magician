@@ -4,6 +4,7 @@ import Decimal from 'decimal.js';
 import { closeBars, closesOf, fillAtDecidingClose, fillAtNextClose } from './bars';
 import type { StudyData } from './data';
 import { runVolTarget, volTargetDefinition } from './vol-target';
+import { halfAndHalf, TRY2_ORDER, try2Passes, VOL_BANDS, volBanded } from './try2';
 import { DEFINITIONS, FUNDS, type FundName, type WindowName } from './definitions';
 import {
   delayed,
@@ -370,6 +371,33 @@ export function cashInterestEquity(
   return { days: points.map((p) => p.day), values };
 }
 
+interface StudyPeriod {
+  period: Period;
+  from: string;
+  to: string;
+  bars: Map<string, Bar[]>;
+  synthetic: boolean;
+}
+
+/** 2000-2015 on the synthetic funds (next-close fills), then the two real windows. */
+function periodsOf(
+  d: StudyData,
+  spreads: Record<FundName, number>,
+  indexDays: readonly string[],
+): StudyPeriod[] {
+  const before = prevDay(indexDays, DEFINITIONS.history.from);
+  return [
+    {
+      period: 'history',
+      ...DEFINITIONS.history,
+      bars: syntheticBars(d, spreads, DEFINITIONS.syntheticFrom, before),
+      synthetic: true,
+    },
+    { period: 'A', ...DEFINITIONS.windows.A, bars: realBars(d), synthetic: false },
+    { period: 'B', ...DEFINITIONS.windows.B, bars: realBars(d), synthetic: false },
+  ];
+}
+
 /**
  * Item 2 (Jan 1 2027): the vol-target allocation beside S00123 and S00127, each with delays
  * 0-3, on 2000-2015 (synthetic funds, next-close fills, machines without the collar) and on
@@ -380,23 +408,7 @@ export function compareAll(d: StudyData, spreads: Record<FundName, number>) {
   const { index, rates } = indexAndRates(d, '1989-01-01');
   const rateAt = new Map(index.days.map((day, i) => [day, rates[i] as number]));
   const rateOn = (day: string) => rateAt.get(day) ?? ratesOn([day], d.dtb3)[0] ?? 0;
-  const before = prevDay(index.days, DEFINITIONS.history.from);
-  const periods: {
-    period: Period;
-    from: string;
-    to: string;
-    bars: Map<string, Bar[]>;
-    synthetic: boolean;
-  }[] = [
-    {
-      period: 'history',
-      ...DEFINITIONS.history,
-      bars: syntheticBars(d, spreads, DEFINITIONS.syntheticFrom, before),
-      synthetic: true,
-    },
-    { period: 'A', ...DEFINITIONS.windows.A, bars: realBars(d), synthetic: false },
-    { period: 'B', ...DEFINITIONS.windows.B, bars: realBars(d), synthetic: false },
-  ];
+  const periods = periodsOf(d, spreads, index.days);
   const vt = volTargetDefinition();
   const runs: CompareRun[] = [];
   for (const p of periods) {
@@ -447,4 +459,113 @@ export function compareAll(d: StudyData, spreads: Record<FundName, number>) {
     };
   });
   return { runs, holdings };
+}
+
+export interface Try2Period {
+  period: Period;
+  /** R/DD figures at delays 0-3, S00123 as saved and banded. */
+  base: RunFigures[];
+  banded: RunFigures[];
+  better: boolean;
+  steadier: boolean;
+  /** Sessions the banded run ended in each band (B1-B3) and in no TQQQ state. */
+  bandSessions: Record<string, number>;
+}
+
+/**
+ * Try 2 of 8: S00123 with banded TQQQ weights (try2.ts), 2000-2015 first, then A, then B,
+ * each at delays 0-3 beside S00123 as saved. A period that fails the keep rule stops it.
+ */
+export function try2(d: StudyData, spreads: Record<FundName, number>) {
+  const start = Number(DEFINITIONS.backtest.initialCapital);
+  const { index } = indexAndRates(d, '1989-01-01');
+  const periods = periodsOf(d, spreads, index.days);
+  const baseDef = machineOf('S00123');
+  const bandedDef = volBanded(baseDef);
+  const out: Try2Period[] = [];
+  for (const name of TRY2_ORDER) {
+    const p = periods.find((x) => x.period === name) as StudyPeriod;
+    const inputs = inputsFor(p.from, p.to);
+    const figs = (def: MachineDefinition) =>
+      DEFINITIONS.delays.map((k) => {
+        const r = runMachine(delayed(p.synthetic ? withoutCollar(def) : def, k), p.bars, inputs);
+        const c = stateCounts(r, p.from, p.to);
+        return {
+          result: r,
+          figures: {
+            ...figuresOf(equityOf(r, p.from, p.to).values, start),
+            switches: c.switches,
+            byRow: c.byRow,
+          } as RunFigures,
+        };
+      });
+    const base = figs(baseDef);
+    const banded = figs(bandedDef);
+    const pick = (xs: { figures: RunFigures }[]) => ({
+      k0: (xs[0] as { figures: RunFigures }).figures.returnPerDrawdown,
+      k1: (xs[1] as { figures: RunFigures }).figures.returnPerDrawdown,
+    });
+    const verdict = try2Passes(pick(banded), pick(base));
+    const bandSessions: Record<string, number> = { B1: 0, B2: 0, B3: 0, none: 0 };
+    const r0 = (banded[0] as { result: BacktestResult }).result;
+    for (const s of r0.machine?.stays ?? []) {
+      if (s.to < p.from || s.from > p.to) continue;
+      const band = /_(B[123])$/.exec(s.stateId)?.[1] ?? 'none';
+      bandSessions[band] = (bandSessions[band] ?? 0) + s.sessions;
+    }
+    out.push({
+      period: p.period,
+      base: base.map((x) => x.figures),
+      banded: banded.map((x) => x.figures),
+      ...verdict,
+      bandSessions,
+    });
+    if (!verdict.better || !verdict.steadier) break;
+  }
+  return {
+    bands: VOL_BANDS,
+    periods: out,
+    kept: out.length === 3 && out.every((x) => x.better && x.steadier),
+  };
+}
+
+/** Item 3 (no try): S00123 and the vol-target allocation half and half, yearly rebalance. */
+export function mix(d: StudyData, spreads: Record<FundName, number>) {
+  const start = Number(DEFINITIONS.backtest.initialCapital);
+  const { index } = indexAndRates(d, '1989-01-01');
+  const vt = volTargetDefinition();
+  const rows: {
+    period: Period;
+    delay: number;
+    S00123: Figures;
+    volTarget: Figures;
+    half: Figures;
+    rebalances: number;
+  }[] = [];
+  for (const p of periodsOf(d, spreads, index.days)) {
+    const inputs = inputsFor(p.from, p.to);
+    for (const k of DEFINITIONS.delays) {
+      const base = machineOf('S00123');
+      const m = equityOf(
+        runMachine(delayed(p.synthetic ? withoutCollar(base) : base, k), p.bars, inputs),
+        p.from,
+        p.to,
+      );
+      const v = equityOf(
+        runVolTarget(vt, p.bars, p.bars.get(ID.QQQ) as Bar[], inputs, k),
+        p.from,
+        p.to,
+      );
+      const h = halfAndHalf(m, v, start);
+      rows.push({
+        period: p.period,
+        delay: k,
+        S00123: figuresOf(m.values, start),
+        volTarget: figuresOf(v.values, start),
+        half: figuresOf(h.values, start),
+        rebalances: h.rebalances,
+      });
+    }
+  }
+  return { rows };
 }

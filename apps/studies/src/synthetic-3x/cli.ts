@@ -7,7 +7,7 @@ import { fetchDtb3, loadFromStore, readStudyData } from './data';
 import { DEFINITIONS } from './definitions';
 import { definitionHash, machineOf, MACHINE_NAMES } from './machines';
 import { renderReport } from './report';
-import { beforeClose, checkFunds, checkMachines, compareAll, history } from './study';
+import { beforeClose, checkFunds, checkMachines, compareAll, history, mix, try2 } from './study';
 
 /**
  * Synthetic 3x study, run by hand on the Mac Studio:
@@ -18,6 +18,8 @@ import { beforeClose, checkFunds, checkMachines, compareAll, history } from './s
  *   history      S00123 and S00127 on 2000-2015 by year, delays 0-3, vs holding TQQQ/QQQ/cash
  *   before-close the before-the-close estimate (ONE of the eight declared tries)
  *   compare      the vol-target allocation beside S00123 and S00127, delays 0-3, all three periods
+ *   try2         try 2 of 8: S00123 with banded TQQQ weights (try2.ts), in the declared order
+ *   mix          S00123 and the vol-target allocation half and half, yearly rebalance (no try)
  *   report       report.md from the JSON files
  *
  * Only `load` opens the store and only `fetch-dtb3` goes to the network. Everything is written
@@ -120,6 +122,47 @@ async function main() {
       await save('compare.json', { stamp: s, spreads, ...c });
       return;
     }
+    case 'try2': {
+      const { d, stamp: s } = await stamp();
+      const { spreads } = checkFunds(d);
+      const t = try2(d, spreads);
+      const f = (x: {
+        returnPct: number;
+        maxDrawdownPct: number;
+        returnPerDrawdown: number | null;
+      }) =>
+        `${x.returnPct.toFixed(1)}%/${x.maxDrawdownPct.toFixed(1)}/${x.returnPerDrawdown?.toFixed(2) ?? 'n/a'}`;
+      for (const p of t.periods) {
+        say(
+          `${p.period}: better ${p.better}, steadier ${p.steadier}, band sessions ${JSON.stringify(p.bandSessions)}`,
+        );
+        p.base.forEach((b, k) =>
+          say(
+            `  k=${k} S00123 ${f(b)} | banded ${f(p.banded[k] as typeof b)} (switches ${b.switches} / ${(p.banded[k] as typeof b).switches})`,
+          ),
+        );
+      }
+      say(`kept: ${t.kept}`);
+      await save('try2.json', { stamp: s, try: 'try 2 of 8, declared before it ran', ...t });
+      return;
+    }
+    case 'mix': {
+      const { d, stamp: s } = await stamp();
+      const { spreads } = checkFunds(d);
+      const m = mix(d, spreads);
+      const f = (x: {
+        returnPct: number;
+        maxDrawdownPct: number;
+        returnPerDrawdown: number | null;
+      }) =>
+        `${x.returnPct.toFixed(1)}%/${x.maxDrawdownPct.toFixed(1)}/${x.returnPerDrawdown?.toFixed(2) ?? 'n/a'}`;
+      for (const r of m.rows)
+        say(
+          `${r.period} k=${r.delay}: S00123 ${f(r.S00123)} | vol-target ${f(r.volTarget)} | half ${f(r.half)} (${r.rebalances} rebalances)`,
+        );
+      await save('mix.json', { stamp: s, ...m });
+      return;
+    }
     case 'report': {
       const text = await renderReport(dir);
       await writeFile(join(dir, 'report.md'), text);
@@ -128,7 +171,7 @@ async function main() {
     }
     default:
       throw new Error(
-        'Steps: load | fetch-dtb3 | check | history | before-close | compare | report',
+        'Steps: load | fetch-dtb3 | check | history | before-close | compare | try2 | mix | report',
       );
   }
 }
