@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { signUpAndVerify, test, uniqueEmail } from './fixtures';
+import { openOneBacktest } from './backtest-fixtures';
 
 async function selectByText(select: Locator, text: string) {
   const label = await select.locator('option', { hasText: text }).first().textContent();
@@ -74,6 +75,7 @@ test('define, validate, test, start on paper, stop, revise and review versions',
   ).toBeVisible();
   await expect(validation.getByText('Entry conditions:').first()).toBeVisible();
   const backTest = page.getByRole('region', { name: 'Run a back test', exact: true });
+  await openOneBacktest(backTest);
   await expect(backTest.getByRole('button', { name: 'Run back test' })).toBeDisabled();
   const execution = page.getByRole('region', { name: 'Execution', exact: true });
   const start = execution.getByRole('button', { name: 'Start execution' });

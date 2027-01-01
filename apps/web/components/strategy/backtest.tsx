@@ -40,7 +40,7 @@ import {
   stockGroup,
 } from '@tm/domain';
 import { Alert, Badge, Button, Card, cx, SelectField, TextField, Stat } from '@tm/ui';
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { moneyColumn, numberColumn, textColumn } from '@/components/list/columns';
 import { LayoutList } from '@/components/list/layout-list';
 import { Pager } from '@/components/list/pager';
@@ -642,38 +642,88 @@ export function BacktestInputsForm({
       return { ...v, symbols: next.join(', ') };
     });
 
+  const massRef = useRef<HTMLFieldSetElement>(null);
+
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (!runBlocked) void run();
+        // Enter inside the Mass Test box starts the set, not a single run.
+        if (massRef.current?.contains(document.activeElement)) {
+          if (!massBlocked) void runMass();
+        } else if (!runBlocked) void run();
       }}
     >
-      <fieldset className="grid-fields-wide gap-3" disabled={busy}>
+      <fieldset
+        ref={massRef}
+        className="rounded-md border-2 border-accent p-4"
+        disabled={busy}
+        data-testid="bt-mass-test"
+      >
+        <legend className="px-1 text-base font-semibold">Mass Test</legend>
+        <p className="mb-3 text-sm text-ink-muted">
+          Runs the saved rules over back-to-back periods counting back from Set ends, each as its
+          own back test starting with the same capital. Capital, price adjustment, instruments and
+          costs come from the boxes below.
+        </p>
+        <div className="grid-fields-wide gap-3">
+          <TextField
+            name="bt-mass-ends"
+            label="Set ends"
+            type="date"
+            value={mass.ends}
+            max={today}
+            onChange={(e) => setMass((m) => ({ ...m, ends: e.target.value }))}
+            error={massErrors.ends ?? (mass.ends ? massEndsProblem : null) ?? undefined}
+            hint="Dec 31 of last year unless you pick another."
+          />
+          <TextField
+            name="bt-mass-runs"
+            label="Runs"
+            inputMode="numeric"
+            value={mass.runs}
+            onChange={(e) => setMass((m) => ({ ...m, runs: e.target.value }))}
+            error={massErrors.runs ?? massRunsProblem ?? undefined}
+          />
+          <SelectField
+            name="bt-mass-each"
+            label="Each run"
+            value={mass.each}
+            onChange={(e) => setMass((m) => ({ ...m, each: e.target.value as BacktestLookback }))}
+            error={massErrors.each ?? massEachProblem ?? undefined}
+          >
+            {BACKTEST_LOOKBACKS.map((l) => (
+              <option key={l} value={l} disabled={!massLengths.includes(l)}>
+                {BACKTEST_LOOKBACK_NAMES[l]}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+        {massPeriods.length > 0 && (
+          <p className="mt-2 text-sm text-content" data-testid="bt-mass-plan">
+            {massTestPlanText(massPeriods, massRuns)}
+          </p>
+        )}
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="primary"
+            className="h-12 min-w-56 px-8 text-base font-semibold"
+            disabled={massBlocked !== null || busy}
+            onClick={() => void runMass()}
+          >
+            Mass Test
+          </Button>
+          {massBlocked && <p className="text-sm text-ink-muted">{massBlocked}</p>}
+        </div>
+        {massError && (
+          <div className="mt-3">
+            <Alert>{massError}</Alert>
+          </div>
+        )}
+      </fieldset>
+      <fieldset className="mt-4 grid-fields-wide gap-3" disabled={busy}>
         <legend className="sr-only">Back test inputs</legend>
-        <TextField
-          name="bt-endDate"
-          label="End date"
-          type="date"
-          value={values.endDate}
-          max={today}
-          onChange={set('endDate')}
-          error={errors.endDate}
-          hint="The back test counts back from this day. Today unless you pick another."
-        />
-        <SelectField
-          name="bt-lookback"
-          label="Look back"
-          value={values.lookback}
-          onChange={set('lookback')}
-          error={errors.lookback}
-        >
-          {BACKTEST_LOOKBACKS.map((l) => (
-            <option key={l} value={l} disabled={!lookbackFits(values.endDate, l, interval)}>
-              {BACKTEST_LOOKBACK_NAMES[l]}
-            </option>
-          ))}
-        </SelectField>
         <TextField
           name="bt-capital"
           label="Capital for this run"
@@ -698,38 +748,6 @@ export function BacktestInputsForm({
           ))}
         </SelectField>
       </fieldset>
-      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm" data-testid="bt-plan">
-        {atOnce && (
-          <>
-            <dt className="text-ink-muted">At once</dt>
-            <dd className="text-content" data-testid="bt-at-once">
-              {atOnce}
-            </dd>
-          </>
-        )}
-        <dt className="text-ink-muted">Dates</dt>
-        <dd className="text-content">
-          {formatDay(dates.from)} to {formatDay(dates.to)}
-          {dates.endsToday && (
-            <span className="text-ink-muted">
-              {' '}
-              (today&apos;s bars are still forming, so data ends at the last close)
-            </span>
-          )}
-        </dd>
-        <dt className="text-ink-muted">Bars</dt>
-        <dd className="text-content">{barsFromStrategy(interval, matching?.finest)}</dd>
-        <dt className="text-ink-muted">Data</dt>
-        <dd className="text-content">
-          Bars from your data feed
-          {dates.from < ALPACA_FIRST_DAY && (
-            <span className="block text-warn" data-testid="bt-before-feed">
-              Alpaca&apos;s feed has bars only from {formatDay(ALPACA_FIRST_DAY)}. On that feed, a
-              back test gets no data before then and covers only the dates after it.
-            </span>
-          )}
-        </dd>
-      </dl>
       {group && (
         <fieldset className="mt-3 rounded-md border border-line p-3" disabled={busy}>
           <legend className="px-1 text-sm font-medium">Instruments to test</legend>
@@ -814,94 +832,93 @@ export function BacktestInputsForm({
         </fieldset>
       </details>
 
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={runBlocked !== null || busy}
-          aria-describedby={runBlocked ? hintId : undefined}
-        >
-          Run back test
-        </Button>
-        {runBlocked && (
-          <p id={hintId} className="text-sm text-ink-muted">
-            {runBlocked}
-          </p>
-        )}
-      </div>
-      {error && (
+      {/* Yong, Jan 1 2027: the single run starts folded; Mass Test leads (N995). */}
+      <details className="mt-3 rounded-md border border-line p-3" data-testid="bt-single">
+        <summary className="cursor-pointer text-sm font-medium">One back test</summary>
         <div className="mt-3">
-          <Alert>{error}</Alert>
-        </div>
-      )}
-      <fieldset
-        className="mt-4 rounded-md border border-line p-3"
-        disabled={busy}
-        data-testid="bt-mass-test"
-      >
-        <legend className="px-1 text-sm font-medium">Mass Test</legend>
-        <p className="mb-3 text-sm text-ink-muted">
-          Runs the saved rules over back-to-back periods counting back from Set ends, each as its
-          own back test starting with the same capital. Capital, price adjustment, instruments and
-          costs come from the boxes above.
-        </p>
-        <div className="grid-fields-wide gap-3">
-          <TextField
-            name="bt-mass-ends"
-            label="Set ends"
-            type="date"
-            value={mass.ends}
-            max={today}
-            onChange={(e) => setMass((m) => ({ ...m, ends: e.target.value }))}
-            error={massErrors.ends ?? (mass.ends ? massEndsProblem : null) ?? undefined}
-            hint="Dec 31 of last year unless you pick another."
-          />
-          <TextField
-            name="bt-mass-runs"
-            label="Runs"
-            inputMode="numeric"
-            value={mass.runs}
-            onChange={(e) => setMass((m) => ({ ...m, runs: e.target.value }))}
-            error={massErrors.runs ?? massRunsProblem ?? undefined}
-          />
-          <SelectField
-            name="bt-mass-each"
-            label="Each run"
-            value={mass.each}
-            onChange={(e) => setMass((m) => ({ ...m, each: e.target.value as BacktestLookback }))}
-            error={massErrors.each ?? massEachProblem ?? undefined}
+          <fieldset className="grid-fields-wide gap-3" disabled={busy}>
+            <legend className="sr-only">One back test&apos;s dates</legend>
+            <TextField
+              name="bt-endDate"
+              label="End date"
+              type="date"
+              value={values.endDate}
+              max={today}
+              onChange={set('endDate')}
+              error={errors.endDate}
+              hint="The back test counts back from this day. Today unless you pick another."
+            />
+            <SelectField
+              name="bt-lookback"
+              label="Look back"
+              value={values.lookback}
+              onChange={set('lookback')}
+              error={errors.lookback}
+            >
+              {BACKTEST_LOOKBACKS.map((l) => (
+                <option key={l} value={l} disabled={!lookbackFits(values.endDate, l, interval)}>
+                  {BACKTEST_LOOKBACK_NAMES[l]}
+                </option>
+              ))}
+            </SelectField>
+          </fieldset>
+          <dl
+            className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm"
+            data-testid="bt-plan"
           >
-            {BACKTEST_LOOKBACKS.map((l) => (
-              <option key={l} value={l} disabled={!massLengths.includes(l)}>
-                {BACKTEST_LOOKBACK_NAMES[l]}
-              </option>
-            ))}
-          </SelectField>
-        </div>
-        {massPeriods.length > 0 && (
-          <p className="mt-2 text-sm text-content" data-testid="bt-mass-plan">
-            {massTestPlanText(massPeriods, massRuns)}
-          </p>
-        )}
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={massBlocked !== null || busy}
-            onClick={() => void runMass()}
-          >
-            Mass Test
-          </Button>
-          {massBlocked && massBlocked !== runBlocked && (
-            <p className="text-sm text-ink-muted">{massBlocked}</p>
+            {atOnce && (
+              <>
+                <dt className="text-ink-muted">At once</dt>
+                <dd className="text-content" data-testid="bt-at-once">
+                  {atOnce}
+                </dd>
+              </>
+            )}
+            <dt className="text-ink-muted">Dates</dt>
+            <dd className="text-content">
+              {formatDay(dates.from)} to {formatDay(dates.to)}
+              {dates.endsToday && (
+                <span className="text-ink-muted">
+                  {' '}
+                  (today&apos;s bars are still forming, so data ends at the last close)
+                </span>
+              )}
+            </dd>
+            <dt className="text-ink-muted">Bars</dt>
+            <dd className="text-content">{barsFromStrategy(interval, matching?.finest)}</dd>
+            <dt className="text-ink-muted">Data</dt>
+            <dd className="text-content">
+              Bars from your data feed
+              {dates.from < ALPACA_FIRST_DAY && (
+                <span className="block text-warn" data-testid="bt-before-feed">
+                  Alpaca&apos;s feed has bars only from {formatDay(ALPACA_FIRST_DAY)}. On that feed,
+                  a back test gets no data before then and covers only the dates after it.
+                </span>
+              )}
+            </dd>
+          </dl>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={runBlocked !== null || busy}
+              aria-describedby={runBlocked ? hintId : undefined}
+            >
+              Run back test
+            </Button>
+            {runBlocked && (
+              <p id={hintId} className="text-sm text-ink-muted">
+                {runBlocked}
+              </p>
+            )}
+          </div>
+          {error && (
+            <div className="mt-3">
+              <Alert>{error}</Alert>
+            </div>
           )}
         </div>
-        {massError && (
-          <div className="mt-3">
-            <Alert>{massError}</Alert>
-          </div>
-        )}
-      </fieldset>
+      </details>
     </form>
   );
 }

@@ -22,3 +22,8 @@ One press of Run back test covers one period. Yong asked for a Mass Test that ru
 - Single back tests, their engine and their results are unchanged; the new columns are null for them.
 - The page polls every active run (every 3 seconds when several are active) rather than one at a time.
 - The market comparison fetches one more series (QQQ) per completed run.
+
+## Amendment, Jan 1 2027 (Yong)
+
+- The Mass Test box leads the Back test section, framed, with a large main button. The single run's End date, Look back, dates and Run back test button sit in a "One back test" section that starts folded. Capital, price adjustment, instruments and costs stay open between the two, since both use them.
+- Enter inside the Mass Test box starts the set rather than a single run.

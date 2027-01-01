@@ -152,6 +152,12 @@ export async function createStrategyWithRules(
   return (await saved.json()) as { id: string; rowVersion: number };
 }
 
+/** Opens the folded "One back test" section (N995: Mass Test leads, the single run starts folded). */
+export async function openOneBacktest(panel: Locator) {
+  const single = panel.getByTestId('bt-single');
+  if ((await single.getAttribute('open')) === null) await single.locator('summary').click();
+}
+
 /**
  * Picks a back test's end date and look-back (N234), retrying until the form
  * shows the dates: a fill before the page hydrates is otherwise lost.
@@ -162,6 +168,7 @@ export async function pickRunDates(
   lookback: string,
   shown: string,
 ) {
+  await openOneBacktest(panel);
   await expect(async () => {
     await panel.getByLabel('End date').fill(endDate);
     await panel.getByLabel('Look back').selectOption(lookback);

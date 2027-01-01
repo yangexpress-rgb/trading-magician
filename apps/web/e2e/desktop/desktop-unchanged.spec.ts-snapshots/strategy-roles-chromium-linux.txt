@@ -290,28 +290,6 @@
       - paragraph:
       - group:
         - text
-        - text
-        - paragraph:
-        - text
-        - combobox:
-        - text
-        - text
-          - /placeholder:
-        - paragraph:
-        - text
-        - combobox:
-      - term:
-      - definition:
-      - term:
-      - definition:
-      - term:
-      - definition:
-      - term:
-      - definition:
-      - group:
-      - button
-      - group:
-        - text
         - paragraph:
         - text
         - text
@@ -322,6 +300,15 @@
         - combobox:
         - paragraph:
         - button
+      - group:
+        - text
+        - text
+          - /placeholder:
+        - paragraph:
+        - text
+        - combobox:
+      - group:
+      - group:
       - term:
       - definition:
       - term:
