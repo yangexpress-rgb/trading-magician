@@ -104,6 +104,18 @@ const POLL_MS = 1000;
 const MARKET_POLL_MS = 4000;
 /** N995: several active runs (a Mass Test) are polled together, less often. */
 const MASS_POLL_MS = 3000;
+const MARKET_WAIT_MS = 5 * 60_000;
+
+/** A completed Mass Test run whose SPY and QQQ comparison has not landed yet. */
+function awaitingMarket(r: BacktestRunSummaryDto): boolean {
+  return (
+    r.massTest !== null &&
+    r.status === 'completed' &&
+    r.vsMarket === null &&
+    r.finishedAt !== null &&
+    Date.now() - Date.parse(r.finishedAt) < MARKET_WAIT_MS
+  );
+}
 
 export interface BacktestsState {
   runs: BacktestRunSummaryDto[] | null;
@@ -147,8 +159,10 @@ export function useBacktests(strategyId: string): BacktestsState {
 
   const active = runs?.find((r) => isActive(r.status));
   // N995: a Mass Test's runs wait and run together, so every active run is polled.
+  // A finished Mass Test run is set against SPY and QQQ a few seconds after it
+  // completes, so it stays polled until that lands (at most five minutes).
   const activeKey = (runs ?? [])
-    .filter((r) => isActive(r.status))
+    .filter((r) => isActive(r.status) || awaitingMarket(r))
     .map((r) => r.id)
     .join(',');
   // Counts polls, so the next one follows even when nothing changed.
