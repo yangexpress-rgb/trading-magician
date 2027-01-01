@@ -1,7 +1,9 @@
+import type { BacktestResult } from '@tm/backtest';
 import { nyDate, type Bar, type MachineDefinition } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { closeBars, closesOf, fillAtDecidingClose, fillAtNextClose } from './bars';
 import type { StudyData } from './data';
+import { runVolTarget, volTargetDefinition } from './vol-target';
 import { DEFINITIONS, FUNDS, type FundName, type WindowName } from './definitions';
 import {
   delayed,
@@ -331,4 +333,118 @@ export function beforeClose(d: StudyData): BeforeCloseRun[] {
     }
   }
   return out;
+}
+
+export type Period = 'history' | WindowName;
+export interface CompareRun {
+  strategy: 'vol-target' | MachineName;
+  period: Period;
+  delay: number;
+  figures: RunFigures;
+  /** The same run with its cash earning the T-bill (the engine's cash earns nothing). */
+  withCashInterest: Figures;
+  years?: { year: string; figures: Figures }[];
+}
+
+/** Equity with the cash of each session earning the T-bill until the next one. */
+export function cashInterestEquity(
+  r: BacktestResult,
+  from: string,
+  to: string,
+  rateOn: (day: string) => number,
+): { days: string[]; values: number[] } {
+  const points = r.equity
+    .map((p) => ({ day: nyDate(p.time), equity: Number(p.equity), cash: Number(p.cash) }))
+    .filter((p) => p.day >= from && p.day <= to);
+  let interest = 0;
+  const values: number[] = [];
+  points.forEach((p, i) => {
+    const prev = points[i - 1];
+    if (prev) {
+      const days = Math.round((Date.parse(p.day) - Date.parse(prev.day)) / 86_400_000);
+      const rate = (rateOn(prev.day) * days) / 360;
+      interest = interest * (1 + rate) + Math.max(prev.cash, 0) * rate;
+    }
+    values.push(p.equity + interest);
+  });
+  return { days: points.map((p) => p.day), values };
+}
+
+/**
+ * Item 2 (Jan 1 2027): the vol-target allocation beside S00123 and S00127, each with delays
+ * 0-3, on 2000-2015 (synthetic funds, next-close fills, machines without the collar) and on
+ * the two later windows (real bars, next-open fills, the machines as saved).
+ */
+export function compareAll(d: StudyData, spreads: Record<FundName, number>) {
+  const start = Number(DEFINITIONS.backtest.initialCapital);
+  const { index, rates } = indexAndRates(d, '1989-01-01');
+  const rateAt = new Map(index.days.map((day, i) => [day, rates[i] as number]));
+  const rateOn = (day: string) => rateAt.get(day) ?? ratesOn([day], d.dtb3)[0] ?? 0;
+  const before = prevDay(index.days, DEFINITIONS.history.from);
+  const periods: {
+    period: Period;
+    from: string;
+    to: string;
+    bars: Map<string, Bar[]>;
+    synthetic: boolean;
+  }[] = [
+    {
+      period: 'history',
+      ...DEFINITIONS.history,
+      bars: syntheticBars(d, spreads, DEFINITIONS.syntheticFrom, before),
+      synthetic: true,
+    },
+    { period: 'A', ...DEFINITIONS.windows.A, bars: realBars(d), synthetic: false },
+    { period: 'B', ...DEFINITIONS.windows.B, bars: realBars(d), synthetic: false },
+  ];
+  const vt = volTargetDefinition();
+  const runs: CompareRun[] = [];
+  for (const p of periods) {
+    const inputs = inputsFor(p.from, p.to);
+    for (const delay of DEFINITIONS.delays) {
+      const results: [CompareRun['strategy'], BacktestResult][] = [
+        ['vol-target', runVolTarget(vt, p.bars, p.bars.get(ID.QQQ) as Bar[], inputs, delay)],
+        ...MACHINE_NAMES.map((m): [MachineName, BacktestResult] => {
+          const base = machineOf(m);
+          const def = delayed(p.synthetic ? withoutCollar(base) : base, delay);
+          return [m, runMachine(def, p.bars, inputs)];
+        }),
+      ];
+      for (const [strategy, r] of results) {
+        const eq = equityOf(r, p.from, p.to);
+        const c = stateCounts(r, p.from, p.to);
+        const interest = cashInterestEquity(r, p.from, p.to, rateOn);
+        runs.push({
+          strategy,
+          period: p.period,
+          delay,
+          figures: { ...figuresOf(eq.values, start), switches: c.switches, byRow: c.byRow },
+          withCashInterest: figuresOf(interest.values, start),
+          ...(p.synthetic
+            ? {
+                years: yearly({ days: [p.from, ...eq.days], values: [start, ...eq.values] }).filter(
+                  (y) => y.year >= p.from.slice(0, 4),
+                ),
+              }
+            : {}),
+        });
+      }
+    }
+  }
+  // Holding each fund, and cash, over each later window (2000-2015 is in `history`).
+  const holdings = (['A', 'B'] as const).map((w) => {
+    const { from, to } = DEFINITIONS.windows[w];
+    const hold = (bars: readonly Bar[]) => {
+      const s = closesOf(bars);
+      return figuresOf(slice(s, prevDay(s.days, from), to).values);
+    };
+    const cash = cashSeries(index.days, rates);
+    return {
+      window: w,
+      QQQ: hold(d.bars.QQQ),
+      TQQQ: hold(d.bars.TQQQ),
+      cash: figuresOf(slice(cash, prevDay(cash.days, from), to).values),
+    };
+  });
+  return { runs, holdings };
 }

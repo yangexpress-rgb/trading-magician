@@ -7,7 +7,7 @@ import { fetchDtb3, loadFromStore, readStudyData } from './data';
 import { DEFINITIONS } from './definitions';
 import { definitionHash, machineOf, MACHINE_NAMES } from './machines';
 import { renderReport } from './report';
-import { beforeClose, checkFunds, checkMachines, history } from './study';
+import { beforeClose, checkFunds, checkMachines, compareAll, history } from './study';
 
 /**
  * Synthetic 3x study, run by hand on the Mac Studio:
@@ -17,6 +17,7 @@ import { beforeClose, checkFunds, checkMachines, history } from './study';
  *   check        synthetic funds vs real from 2016; both machines on real and synthetic bars
  *   history      S00123 and S00127 on 2000-2015 by year, delays 0-3, vs holding TQQQ/QQQ/cash
  *   before-close the before-the-close estimate (ONE of the eight declared tries)
+ *   compare      the vol-target allocation beside S00123 and S00127, delays 0-3, all three periods
  *   report       report.md from the JSON files
  *
  * Only `load` opens the store and only `fetch-dtb3` goes to the network. Everything is written
@@ -108,6 +109,17 @@ async function main() {
       await save('before-close.json', { stamp: s, try: 'one of the eight declared tries', runs });
       return;
     }
+    case 'compare': {
+      const { d, stamp: s } = await stamp();
+      const { spreads } = checkFunds(d);
+      const c = compareAll(d, spreads);
+      for (const r of c.runs)
+        say(
+          `${r.strategy} ${r.period} k=${r.delay}: ${r.figures.returnPct.toFixed(1)}% DD ${r.figures.maxDrawdownPct.toFixed(1)}`,
+        );
+      await save('compare.json', { stamp: s, spreads, ...c });
+      return;
+    }
     case 'report': {
       const text = await renderReport(dir);
       await writeFile(join(dir, 'report.md'), text);
@@ -115,7 +127,9 @@ async function main() {
       return;
     }
     default:
-      throw new Error('Steps: load | fetch-dtb3 | check | history | before-close | report');
+      throw new Error(
+        'Steps: load | fetch-dtb3 | check | history | before-close | compare | report',
+      );
   }
 }
 

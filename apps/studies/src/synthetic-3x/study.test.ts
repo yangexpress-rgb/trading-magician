@@ -1,8 +1,16 @@
+import {
+  planVolTargetSeries,
+  seriesKey,
+  simulateVolTarget,
+  type BacktestResult,
+} from '@tm/backtest';
 import { nyDate, regularSession, tradingDays, type Bar } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { closeBars, fillAtDecidingClose, fillAtNextClose } from './bars';
 import { fredRows } from './data';
+import { cashInterestEquity } from './study';
+import { delayedCloses, runVolTarget, volTargetDefinition } from './vol-target';
 import { DEFINITIONS } from './definitions';
 import { delayed, machineOf, readIds, readsFrom, withoutCollar } from './machines';
 import {
@@ -226,5 +234,82 @@ describe('engine runs on synthetic bars', { timeout: 60_000 }, () => {
         4,
       );
     }
+  });
+});
+
+describe('the vol-target runner', { timeout: 60_000 }, () => {
+  const days = tradingDays('2014-06-02', '2015-12-31');
+  const index = walk(days, 3500, 0.025, 13);
+  const rates = days.map(() => 0.01);
+  const bars = new Map<string, Bar[]>([
+    [ID.QQQ, closeBars(synthetic(index, rates, termsOf('QQQ', 0))).bars],
+    [ID.TQQQ, closeBars(synthetic(index, rates, termsOf('TQQQ', 0.5))).bars],
+  ]);
+  const inputs = inputsFor('2015-06-01', '2015-12-31');
+  const def = volTargetDefinition();
+
+  it('is the engine run itself at delay 0', () => {
+    const series = new Map<string, Bar[]>();
+    for (const plan of planVolTargetSeries(def, inputs))
+      series.set(seriesKey(plan.spec), bars.get(plan.spec.instrumentId) as Bar[]);
+    const direct = simulateVolTarget({
+      definition: def,
+      instruments: INSTRUMENTS,
+      inputs,
+      data: { series, dataVersions: ['x'], warnings: [] },
+    });
+    const ours = runVolTarget(def, bars, bars.get(ID.QQQ) as Bar[], inputs, 0);
+    expect(equityOf(ours, inputs.from, inputs.to)).toEqual(
+      equityOf(direct, inputs.from, inputs.to),
+    );
+  });
+
+  it('with its reads moved to their own key, gives the same run at delay 0', () => {
+    // A read series equal to the traded one, filed apart, must change nothing.
+    const a = equityOf(
+      runVolTarget(def, bars, bars.get(ID.QQQ) as Bar[], inputs, 0),
+      inputs.from,
+      inputs.to,
+    );
+    const moved = runVolTarget(def, bars, delayedCloses(bars.get(ID.QQQ) as Bar[], 0), inputs, 0);
+    expect(equityOf(moved, inputs.from, inputs.to)).toEqual(a);
+  });
+
+  it('reads the close k sessions back when delayed', () => {
+    const q = bars.get(ID.QQQ) as Bar[];
+    const lagged = delayedCloses(q, 2);
+    expect(lagged[0]?.start).toBe(q[2]?.start);
+    expect(lagged[0]?.close.toNumber()).toBe(q[0]?.close.toNumber());
+    const r = runVolTarget(def, bars, q, inputs, 2);
+    const eq = equityOf(r, inputs.from, inputs.to);
+    expect(eq.values.every((v) => v > 0)).toBe(true);
+    expect(eq.values).not.toEqual(
+      equityOf(runVolTarget(def, bars, q, inputs, 0), inputs.from, inputs.to).values,
+    );
+  });
+});
+
+describe('cash interest', () => {
+  it('accrues the T-bill on the cash held', () => {
+    const r = {
+      equity: [
+        {
+          time: '2016-01-04T21:00:00.000Z',
+          equity: '100',
+          cash: '100',
+          grossExposure: '0',
+          netExposure: '0',
+        },
+        {
+          time: '2016-01-05T21:00:00.000Z',
+          equity: '100',
+          cash: '100',
+          grossExposure: '0',
+          netExposure: '0',
+        },
+      ],
+    } as unknown as BacktestResult;
+    const s = cashInterestEquity(r, '2016-01-04', '2016-01-05', () => 0.036);
+    expect(s.values[1]).toBeCloseTo(100.01, 9);
   });
 });

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { Figures } from './runs';
 import type {
   BeforeCloseRun,
+  CompareRun,
   FundCheck,
   Holding,
   HistoryRun,
@@ -151,6 +152,67 @@ export async function renderReport(dir: string): Promise<string> {
       out.push(row([r.machine, r.window, fig(a), fig(b), change]));
     }
     out.push('');
+  }
+  const cmp = await read<{
+    runs: CompareRun[];
+    holdings: { window: string; QQQ: Figures; TQQQ: Figures; cash: Figures }[];
+  }>(dir, 'compare.json');
+  if (cmp) {
+    out.push('## 5. Vol-target beside the machines, delays 0-3', '');
+    const label = { history: '2000-2015 (synthetic)', A: '2016-2021', B: '2021-2026' } as const;
+    for (const period of ['history', 'A', 'B'] as const) {
+      out.push(`### ${label[period]}`, '');
+      out.push(
+        row([
+          'Strategy',
+          'Delay 0',
+          'Delay 1',
+          'Delay 2',
+          'Delay 3',
+          'R/DD change at delay 1',
+          'Delay 0, cash at T-bill',
+        ]),
+      );
+      out.push(row(['---', '---', '---', '---', '---', '---', '---']));
+      for (const strategy of ['vol-target', 'S00123', 'S00127'] as const) {
+        const rs = cmp.runs.filter((r) => r.strategy === strategy && r.period === period);
+        const at = (k: number) => rs.find((r) => r.delay === k);
+        const k0 = at(0)?.figures.returnPerDrawdown;
+        const k1 = at(1)?.figures.returnPerDrawdown;
+        const change =
+          k0 && k1 !== null && k1 !== undefined
+            ? `${f1(((k1 - k0) / Math.abs(k0)) * 100)}%`
+            : 'n/a';
+        out.push(
+          row([
+            strategy,
+            ...[0, 1, 2, 3].map((k) => {
+              const r = at(k);
+              return r ? fig(r.figures) : '';
+            }),
+            change,
+            at(0) ? fig((at(0) as CompareRun).withCashInterest) : '',
+          ]),
+        );
+      }
+      const h = cmp.holdings.find((x) => x.window === period);
+      if (h)
+        for (const k of ['QQQ', 'TQQQ', 'cash'] as const)
+          out.push(row([`Hold ${k}`, fig(h[k]), '', '', '', '', '']));
+      out.push('');
+    }
+    const vt = cmp.runs.filter(
+      (r) => r.strategy === 'vol-target' && r.period === 'history' && r.delay === 0,
+    )[0];
+    if (vt?.years) {
+      out.push('### Vol-target by year, 2000-2015, delay 0: return (worst drawdown)', '');
+      out.push(row(vt.years.map((y) => y.year)));
+      out.push(row(vt.years.map(() => '---')));
+      out.push(
+        row(vt.years.map((y) => `${f1(y.figures.returnPct)} (${f1(y.figures.maxDrawdownPct)})`)),
+      );
+      out.push('');
+    }
   }
   return `${out.join('\n')}\n`;
 }
