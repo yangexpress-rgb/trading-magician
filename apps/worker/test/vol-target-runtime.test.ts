@@ -159,10 +159,10 @@ describe('vol-target allocation on paper (N994)', { timeout: 60_000 }, () => {
     expect(v?.startedOn).toBe('2026-10-06');
     expect(v?.latest?.line).toMatch(/^Target leverage .*× \(21-day vol .*% vs 50% target\)/);
     expect(v?.active?.decidedOn).toBe('2026-10-06');
-    // Decided after the close: the buys are recorded and held until the open.
+    // Decided after the close: the buys go out and wait for the open (no collar by default).
     let o = await orders(runtimeId);
     expect(o.length).toBeGreaterThan(0);
-    expect(o.every((x) => x.direction === 'buy' && x.state === 'ready')).toBe(true);
+    expect(o.every((x) => x.direction === 'buy' && x.state !== 'filled')).toBe(true);
     clock = afterOpen('2026-10-07');
     for (let i = 0; i < 3; i++) {
       await pass();

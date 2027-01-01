@@ -121,8 +121,16 @@ export function createVolTargetDefinition(
       ...overrides,
     },
     execution: { ...DEFAULT_MACHINE_EXECUTION },
-    risk: { ...DEFAULT_MACHINE_RISK },
+    // No price collar by default (N994): a collar cancels the rebalance on a big opening gap,
+    // which is when the blend most needs to change (March 2020 lost 5 points to it).
+    risk: withoutCollar(DEFAULT_MACHINE_RISK),
   };
+}
+
+function withoutCollar<T extends { priceCollarPct?: string | undefined }>(risk: T): T {
+  const rest = { ...risk };
+  delete rest.priceCollarPct;
+  return rest;
 }
 
 export const isVolTargetForm = (d: unknown): boolean =>
