@@ -29,6 +29,31 @@ describe('Patterns › Setup rows (N909)', () => {
     expect(row('railway.backup')?.status).toBe('unknown');
   });
 
+  it("shows the night's options as a job of their own, Failed when their last try was (N992)", () => {
+    const withOptions = (ok: boolean, error: string | null) => {
+      const s = state();
+      const payload = {
+        ...s.store!.payload!,
+        nightOptions: {
+          startedAt: '2026-12-28T04:06:00.000Z',
+          endedAt: '2026-12-28T04:56:00.000Z',
+          ok,
+          error,
+        },
+      };
+      const rows = jobRows(input({ state: { ...s, store: { ...s.store!, payload } } }));
+      return rows.find((r) => r.id === 'store.night-options');
+    };
+    expect(jobRows(input()).find((r) => r.id === 'store.night-options')?.last?.result).toContain(
+      'no run of its own reported yet',
+    );
+    expect(withOptions(true, null)).toMatchObject({ status: 'ok', last: { seconds: 3000 } });
+    expect(withOptions(false, 'option_chains: not answered in time')).toMatchObject({
+      status: 'failed',
+      last: { result: 'option_chains: not answered in time' },
+    });
+  });
+
   it('shows an open alert as Failed, and Railway rows Late when the worker is silent', () => {
     const open = jobRows(
       input({ state: state({ alerts: { store_update_late: '2026-12-28T11:00:00.000Z' } }) }),

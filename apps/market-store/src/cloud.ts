@@ -113,11 +113,25 @@ export interface ChainMirrorRequest {
   cursor?: string;
   updatedSince?: string;
   limit?: number;
+  /** These underlying-days and no others (N991), at most CHAIN_DAYS_ASKED. */
+  days?: [day: string, underlyingId: string][];
 }
+/** Named underlying-days in one request: core_mirror's page of option_chains. */
+export const CHAIN_DAYS_ASKED = 50;
+
+/** What the cloud holds of each underlying's chain on each day (N991): MirrorChainDayCount. */
+export const ChainDaysPage = z.object({
+  dataset: z.literal('option_chain_days'),
+  next: z.string().nullable(),
+  /** [day, underlying id, contracts, recorded at] */
+  rows: z.array(z.tuple([z.string(), z.string(), z.number(), z.string()])),
+});
+export type ChainDaysPage = z.infer<typeof ChainDaysPage>;
 
 /** One page of the cloud's recorded option chains. */
 export interface ChainMirrorSource {
   chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage>;
+  chainDaysPage(request: { cursor?: string }): Promise<ChainDaysPage>;
 }
 
 /** One index's history: MirrorIndexHistoryRow of packages/db core-mirror.ts (N834). */
@@ -191,6 +205,10 @@ export class CloudClient
    */
   chainPage(request: ChainMirrorRequest): Promise<ChainMirrorPage> {
     return this.mirrorPage(request, ChainMirrorPage);
+  }
+
+  chainDaysPage(request: { cursor?: string }): Promise<ChainDaysPage> {
+    return this.mirrorPage({ dataset: 'option_chain_days', ...request }, ChainDaysPage);
   }
 
   indexPage(request: { cursor?: string }): Promise<IndexMirrorPage> {

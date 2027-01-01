@@ -255,3 +255,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0252](0252-edge-sheet-year-by-year.md)                             | The edge sheet: year by year, the five best trades, return per point of drawdown, 2016–2021 block; read tools get the month-grouped t (N982)    |
 | [0253](0253-discovery-size-reach-promising.md)                      | Event runs give the smallest difference they could have confirmed, and a "promising" label that saves the event by itself (N983)                |
 | [0254](0254-search-run-size-and-reach.md)                           | Search runs give the smallest effect they could have confirmed, from effective tries and out-of-sample events (N984)                            |
+| [0255](0255-night-update-in-two-parts.md)                           | Stock prices first at night, the options after them; recorded chains are counted weekly, not pulled whole, and never deleted (N991, N992)       |

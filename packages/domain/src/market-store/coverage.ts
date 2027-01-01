@@ -247,5 +247,15 @@ export const MarketStoreCoveragePush = z.object({
   prices: MarketStorePriceCheck.nullable().optional(),
   /** The download running as this was sent (N850); absent or null when none is. */
   activity: MarketStoreActivity.nullable().optional(),
+  /** The night's second part, the options, at its last try (N992); absent before the first. */
+  nightOptions: z
+    .object({
+      startedAt: z.iso.datetime({ offset: true }),
+      endedAt: z.iso.datetime({ offset: true }),
+      ok: z.boolean(),
+      error: text(300).nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type MarketStoreCoveragePush = z.infer<typeof MarketStoreCoveragePush>;
