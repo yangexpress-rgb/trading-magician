@@ -12,9 +12,17 @@ import { COMPANION_SCHEMA } from './store';
  * over the window) for QQQ and for each member, and the run's own code must find it; planted
  * after other days of the same years instead, it must not. The live store is only read; the copy
  * is a database of its own, made and dropped by this check.
+ *
+ * Planted after other days (N993): the real rule may have a small effect of its own, which a
+ * fair scorer rightly finds (each stock lower three sessions in a row: +0.11%/+0.07% on real
+ * bars, Jan 1 2027). So that trial is judged against the same events with nothing planted: it is
+ * "found" only if planting on other days lifts the event's difference against both yardsticks by
+ * at least LAB_KNOWN_DECOY_LIFT over that unplanted run.
  */
 
 export const LAB_KNOWN_EFFECT = 0.02;
+/** A quarter of the planted effect: the lift over the unplanted run that counts as found (N993). */
+export const LAB_KNOWN_DECOY_LIFT = LAB_KNOWN_EFFECT / 4;
 
 export interface LabKnownTrial {
   name: string;
@@ -24,7 +32,14 @@ export interface LabKnownTrial {
   /** The first yardstick's difference and whether it passed; the second's likewise. */
   first: { diff: number | null; pass: boolean } | null;
   second: { diff: number | null; pass: boolean } | null;
-  /** Found: holds up against both yardsticks. */
+  /** The same events with nothing planted: each yardstick's difference (N993). */
+  unplanted: { first: number | null; second: number | null };
+  /** Planted less unplanted, on each yardstick. */
+  lift: { first: number | null; second: number | null };
+  /**
+   * Found. Planted after the events: holds up against both yardsticks. Planted after other days:
+   * lifts both yardsticks' differences by at least LAB_KNOWN_DECOY_LIFT over the unplanted run.
+   */
   found: boolean;
   expected: boolean;
   seconds: number;
@@ -212,6 +227,13 @@ export async function labEventKnownAnswer(
       const spec = specOf(source, from, to);
       const events = await eventDays(copy, spec);
       const fixedEvents = new Map([...events].map(([id, days]) => [id, new Set(days)]));
+      // The rule's own effect, with nothing planted (N993).
+      const base = await runLabEvent(copy, spec, quiet, Date.now, { noWhy: true, fixedEvents });
+      const [ba, bb] = base.screen?.yardsticks ?? [];
+      const unplanted = { first: ba?.diff ?? null, second: bb?.diff ?? null };
+      log(
+        `lab known answer: ${label}, nothing planted: ${unplanted.first ?? '–'} / ${unplanted.second ?? '–'}`,
+      );
       for (const [planted, at] of [
         ['after the events', events],
         ['after other days', await otherDays(copy, events, 7)],
@@ -223,7 +245,17 @@ export async function labEventKnownAnswer(
         // other days than those planted after (76 -> 59 for QQQ on Dec 31).
         const r = await runLabEvent(copy, spec, quiet, Date.now, { noWhy: true, fixedEvents });
         const [a, b] = r.screen?.yardsticks ?? [];
-        const found = !!a?.pass && !!b?.pass;
+        const minus = (x: number | null | undefined, y: number | null) =>
+          x === null || x === undefined || y === null ? null : x - y;
+        const lift = {
+          first: minus(a?.diff, unplanted.first),
+          second: minus(b?.diff, unplanted.second),
+        };
+        const found =
+          planted === 'after the events'
+            ? !!a?.pass && !!b?.pass
+            : (lift.first ?? 0) >= LAB_KNOWN_DECOY_LIFT &&
+              (lift.second ?? 0) >= LAB_KNOWN_DECOY_LIFT;
         trials.push({
           name: label,
           planted,
@@ -231,6 +263,8 @@ export async function labEventKnownAnswer(
           verdict: r.verdict.text,
           first: a ? { diff: a.diff, pass: a.pass } : null,
           second: b ? { diff: b.diff, pass: b.pass } : null,
+          unplanted,
+          lift,
           found,
           expected: planted === 'after the events',
           seconds: Math.round((Date.now() - started) / 1000),
