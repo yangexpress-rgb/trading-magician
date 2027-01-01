@@ -8,7 +8,8 @@
     "member-prices": "tsx src/member-prices/cli.ts",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "synthetic-3x": "tsx src/synthetic-3x/cli.ts"
   },
   "dependencies": {
     "@tm/backtest": "workspace:*",
