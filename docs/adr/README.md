@@ -256,3 +256,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0253](0253-discovery-size-reach-promising.md)                      | Event runs give the smallest difference they could have confirmed, and a "promising" label that saves the event by itself (N983)                |
 | [0254](0254-search-run-size-and-reach.md)                           | Search runs give the smallest effect they could have confirmed, from effective tries and out-of-sample events (N984)                            |
 | [0255](0255-night-update-in-two-parts.md)                           | Stock prices first at night, the options after them; recorded chains are counted weekly, not pulled whole, and never deleted (N991, N992)       |
+| [0256](0256-vol-target-allocation.md)                               | Vol-target allocation, a strategy kind of its own: realized-vol leverage as a 1×/3× blend, own engine and paper runtime (N994)                  |

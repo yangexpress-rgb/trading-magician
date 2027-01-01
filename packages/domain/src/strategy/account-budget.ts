@@ -81,7 +81,7 @@ export function sellsOptions(def: StrategyDefinition): boolean {
 
 /** The strategy's own daily loss limit, whichever form it is. */
 export function strategyDailyLossLimit(
-  def: StrategyDefinition | MachineDefinition,
+  def: StrategyDefinition | MachineDefinition | { risk: { dailyLossLimit?: string | undefined } },
 ): string | undefined {
   return def.risk.dailyLossLimit ?? undefined;
 }

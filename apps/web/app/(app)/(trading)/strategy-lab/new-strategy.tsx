@@ -1,7 +1,7 @@
 'use client';
 
 import { ApiError } from '@tm/contracts';
-import { createMachineDefinition, newWheelDefinition } from '@tm/domain';
+import { createMachineDefinition, createVolTargetDefinition, newWheelDefinition } from '@tm/domain';
 import { Alert, Button, Dialog, SelectField, TextField } from '@tm/ui';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -31,7 +31,7 @@ export interface WheelChoices {
   preferredAccountId: string | null;
 }
 
-type StartFrom = 'blank' | 'machine' | 'wheel' | 'copy';
+type StartFrom = 'blank' | 'machine' | 'voltarget' | 'wheel' | 'copy';
 
 const copyName = (source: CopySource) => `Copy of ${source.name}`.slice(0, 120);
 
@@ -46,7 +46,10 @@ export function NewStrategyButton({
   sources = [],
   initialCopyFrom,
   wheel,
+  volTarget,
 }: {
+  /** N994: the 1× and 3× instruments a new vol-target allocation starts on (QQQ, TQQQ). */
+  volTarget?: { baseId: string; leveragedId: string } | undefined;
   sources?: readonly CopySource[];
   initialCopyFrom?: string | undefined;
   /** Set when this server trades options and a Wheel has something to start on. */
@@ -100,26 +103,32 @@ export function NewStrategyButton({
       const strategy =
         startFrom === 'copy' && source
           ? await apiClient.strategies.duplicate(source.id, { name, description })
-          : startFrom === 'machine'
+          : startFrom === 'voltarget' && volTarget
             ? await apiClient.strategies.create({
                 name,
                 description,
-                definition: createMachineDefinition(),
+                definition: createVolTargetDefinition(volTarget.baseId, volTarget.leveragedId),
               })
-            : startFrom === 'wheel'
+            : startFrom === 'machine'
               ? await apiClient.strategies.create({
                   name,
                   description,
-                  definition: newWheelDefinition({
-                    underlyingId,
-                    accountId,
-                    // The suggested limits need a strike estimate: the latest close (G7).
-                    price:
-                      wheel?.underlyings.find((u) => u.id === underlyingId)?.latestClose ??
-                      undefined,
-                  }),
+                  definition: createMachineDefinition(),
                 })
-              : await apiClient.strategies.create({ name, description });
+              : startFrom === 'wheel'
+                ? await apiClient.strategies.create({
+                    name,
+                    description,
+                    definition: newWheelDefinition({
+                      underlyingId,
+                      accountId,
+                      // The suggested limits need a strike estimate: the latest close (G7).
+                      price:
+                        wheel?.underlyings.find((u) => u.id === underlyingId)?.latestClose ??
+                        undefined,
+                    }),
+                  })
+                : await apiClient.strategies.create({ name, description });
       router.push(`/strategy-lab/${strategy.id}`);
     } catch (e) {
       setError(
@@ -145,9 +154,11 @@ export function NewStrategyButton({
             ? 'The copy starts as a new draft. You can change everything before you test or run it.'
             : startFrom === 'wheel'
               ? 'An options process trades one underlying in blocks you set up, moving from block to block as each option expires, is assigned or closes early. It starts as the Wheel: sell cash-secured puts, take assignment, sell covered calls against the shares and start again once they are called away. It decides once a trading day.'
-              : startFrom === 'machine'
-                ? 'A state machine holds one set of holdings per state, and rows that decide the state at each daily close. It starts with two states and a row going to Cash.'
-                : 'It starts as a draft with the default paper risk limits. You can change everything later.'
+              : startFrom === 'voltarget'
+                ? 'A vol-target allocation sets its leverage from a target volatility and the 1× instrument’s realized volatility, and holds it as a blend of the 1× and 3× instruments, the rest in cash. It starts on QQQ and TQQQ at a 25% target, 21 days, cap 3×, weekly; change them on its page.'
+                : startFrom === 'machine'
+                  ? 'A state machine holds one set of holdings per state, and rows that decide the state at each daily close. It starts with two states and a row going to Cash.'
+                  : 'It starts as a draft with the default paper risk limits. You can change everything later.'
         }
       >
         <form action={create} className="space-y-4">
@@ -159,6 +170,9 @@ export function NewStrategyButton({
                 [
                   ['blank', 'A blank strategy', 'For stock & ETF trading'],
                   ['machine', 'A blank state machine', 'For stock & ETF trading'],
+                  ...(volTarget
+                    ? [['voltarget', 'A vol-target allocation', 'For stock & ETF trading'] as const]
+                    : []),
                   ...(wheel
                     ? [['wheel', 'An options process', 'For options trading'] as const]
                     : []),

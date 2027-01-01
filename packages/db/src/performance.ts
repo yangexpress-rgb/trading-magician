@@ -7,6 +7,7 @@ import {
   isTradingDay,
   MACHINE_FORM,
   nyDate,
+  VOL_TARGET_FORM,
   tradingDaysBetween,
   type CycleEnding,
   type ClosedLot,
@@ -302,7 +303,8 @@ export async function listCycleTrades(
           runStartedAt: c.runStartedAt.toISOString(),
           openedAt: r.openedAt.toISOString(),
           closedAt: r.closedAt?.toISOString() ?? null,
-          machine: c.form === MACHINE_FORM,
+          // A state machine or a vol-target allocation trades rebalances, not round-trip cycles.
+          machine: c.form === MACHINE_FORM || c.form === VOL_TARGET_FORM,
           gross: realised ? money(r.gross) : null,
           fees: realised ? money(r.fees) : null,
           net: realised ? money(r.net) : null,

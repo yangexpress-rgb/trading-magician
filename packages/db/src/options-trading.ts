@@ -5,6 +5,9 @@ import {
   hasCombo,
   isOptionLeg,
   MACHINE_FORM,
+  VOL_TARGET_FORM,
+  volTargetInstruments,
+  type VolTargetDefinition,
   parseAnyDefinition,
   type MachineDefinition,
   type ContractListEntry,
@@ -266,10 +269,16 @@ export async function recordReprice(
  * runs count on both sides (ADR 0169): a machine trades the instruments its
  * states hold. Returns the refusal in words, or undefined.
  */
-const isMachineDefinition = (d: StrategyDefinition | MachineDefinition): d is MachineDefinition =>
-  (d as { form?: unknown }).form === MACHINE_FORM;
+type AnyDef = StrategyDefinition | MachineDefinition | VolTargetDefinition;
 
-export function tradedInstruments(def: StrategyDefinition | MachineDefinition): Set<string> {
+const isMachineDefinition = (d: AnyDef): d is MachineDefinition =>
+  (d as { form?: unknown }).form === MACHINE_FORM;
+/** A state machine or a vol-target allocation (N994): no legs, no options. */
+const isAllocation = (d: AnyDef): d is MachineDefinition | VolTargetDefinition =>
+  isMachineDefinition(d) || (d as { form?: unknown }).form === VOL_TARGET_FORM;
+
+export function tradedInstruments(def: AnyDef): Set<string> {
+  if (!isMachineDefinition(def) && isAllocation(def)) return new Set(volTargetInstruments(def));
   if (isMachineDefinition(def))
     return new Set(def.machine.states.flatMap((s) => s.targets.map((t) => t.instrumentId)));
   return new Set(
@@ -279,15 +288,14 @@ export function tradedInstruments(def: StrategyDefinition | MachineDefinition): 
   );
 }
 
-const isProcess = (def: StrategyDefinition | MachineDefinition): boolean =>
-  !isMachineDefinition(def) && Boolean(def.process);
+const isProcess = (def: AnyDef): boolean => !isAllocation(def) && Boolean(def.process);
 
 export async function wheelAccountProblem(
   tx: Transaction,
   input: {
     strategyId: string;
     accountId: string;
-    definition: StrategyDefinition | MachineDefinition;
+    definition: AnyDef;
   },
 ): Promise<string | undefined> {
   const mine = tradedInstruments(input.definition);
@@ -312,7 +320,7 @@ export async function wheelAccountProblem(
       ),
     );
   for (const o of others) {
-    let def: StrategyDefinition | MachineDefinition;
+    let def: AnyDef;
     try {
       def = parseAnyDefinition(o.definition).definition;
     } catch {
@@ -346,7 +354,7 @@ export async function mixedAccountProblem(
   input: {
     strategyId: string;
     accountId: string;
-    definition: StrategyDefinition | MachineDefinition;
+    definition: AnyDef;
   },
 ): Promise<string | undefined> {
   const [account] = await tx
@@ -368,7 +376,7 @@ export async function mixedAccountProblem(
       ),
     );
   for (const o of others) {
-    let def: StrategyDefinition | MachineDefinition;
+    let def: AnyDef;
     try {
       def = parseAnyDefinition(o.definition).definition;
     } catch {
@@ -382,11 +390,10 @@ export async function mixedAccountProblem(
   return undefined;
 }
 
-const runTradesOptions = (def: StrategyDefinition | MachineDefinition) =>
-  !isMachineDefinition(def) && tradesOptions(def);
+const runTradesOptions = (def: AnyDef) => !isAllocation(def) && tradesOptions(def);
 
 /** The stocks an options run trades, for the one-options-run-per-stock rule. */
-function stockSide(def: StrategyDefinition | MachineDefinition): Set<string> {
+function stockSide(def: AnyDef): Set<string> {
   const ids = tradedInstruments(def);
   // A group's legs name "this stock", not an instrument.
   ids.delete(CONTEXT_INSTRUMENT_ID);

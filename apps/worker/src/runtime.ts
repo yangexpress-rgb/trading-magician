@@ -264,6 +264,7 @@ import { QuoteHub } from './quote-hub';
 import { quoteTrail, type RoutedQuotes } from './routed-quotes';
 import { NO_COMPANY_FEED, type FundamentalsLoader } from './fundamentals';
 import { equityLimits } from './equity-limits';
+import { planVolTargetPass } from './vol-target-runtime';
 import { planMachinePass } from './machine-runtime';
 import { isWashRefusal, noteEntryNotTaken, WASH_WAIT_MS, washGaveUpReason } from './send-refusals';
 import { batchesAccount, runOpenBatch, syncBatchOrders, type OpeningPrice } from './open-batch';
@@ -677,6 +678,22 @@ export async function runRuntimePass(
       // read, but no decision is made and nothing is placed, re-priced or
       // replaced; no state moves. Unpausing skips what fell inside the pause.
       await saveRuntimeState(tx, work.id, work.state, now);
+    } else if (work.status !== 'stopped' && work.volTarget) {
+      // A vol-target allocation plans its own passes (N994, ADR 0256); the plumbing above is shared.
+      const vtWork = work;
+      await planVolTargetPass(tx, {
+        work: vtWork,
+        quotes,
+        history,
+        now,
+        logger,
+        health,
+        caches: options.caches,
+        scope: feeds.userId,
+        submit: (t, intentId, request) =>
+          submit(t, { broker, work: vtWork, logger, health, now }, intentId, request),
+      });
+      if (work.status === 'running') await watchRejects(tx, work, now);
     } else if (work.status !== 'stopped' && work.machine) {
       // A state machine plans its own passes (ADR 0124 P3a); the plumbing above is shared.
       const machineWork = work;

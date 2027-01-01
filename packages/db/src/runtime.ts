@@ -9,6 +9,9 @@ import {
   QUOTE_QUALITY_CODES,
   newRuntimeTriggerState,
   machineCarrier,
+  volTargetCarrier,
+  volTargetInstruments,
+  type VolTargetDefinition,
   machineInstruments,
   parseAnyDefinition,
   type MachineDefinition,
@@ -137,6 +140,8 @@ export interface RuntimeState {
   rejectRetries?: number | undefined;
   /** State-machine runs only (brief v1.4 §2, §2.9; ADR 0124 P3a). */
   machine?: MachineRunState | undefined;
+  /** Vol-target runs only (N994). */
+  volTarget?: VolTargetRunState | undefined;
   /** Wheel runs only (Wheel brief v0.5 §5, N404, ADR 0126). */
   wheel?: WheelRunState | undefined;
   /** Options process runs (ADR 0127, P2; N420): each unit's track through the blocks. */
@@ -320,6 +325,49 @@ export interface ProcessRunState {
  * derived (never a stored counter); the transitions themselves are rows of
  * `strategy_transition`.
  */
+/** A vol-target decision as a run keeps it (N994): decimals as strings. */
+export interface VolTargetDecisionRecord {
+  /** The decision close (New York date). */
+  on: string;
+  /** Whether the cadence decides on this close. */
+  decisionDay: boolean;
+  /** Annualised realized volatility as a fraction (0.156 is 15.6%); null when unreadable. */
+  vol: string | null;
+  leverage: string | null;
+  base: string | null;
+  leveraged: string | null;
+  cash: string | null;
+  /** The one plain line (brief, "UX first"). */
+  line: string;
+}
+
+/** A vol-target run's state (N994). */
+export interface VolTargetRunState {
+  /** The newest close decided (New York date). */
+  lastDecidedOn?: string | undefined;
+  /** The newest close's reading, decision day or not, for the status line. */
+  latest?: VolTargetDecisionRecord | undefined;
+  /** The newest decision close's reading: the blend the run holds toward. */
+  held?: VolTargetDecisionRecord | undefined;
+  /** The day the run's first rebalance was decided (Start). */
+  startedOn?: string | undefined;
+  /** The rebalance in progress: its cycle, decision close and which legs went out. */
+  active?:
+    | {
+        cycleId: string;
+        seq: number;
+        decidedOn: string;
+        sellsPlaced: boolean;
+        buysPlaced: boolean;
+        targets: { instrumentId: string; weightPct: string }[];
+      }
+    | undefined;
+  /** Rebalances decided so far (the cycle sequence of the next one). */
+  nextSeq: number;
+  /** What the newest decision close did, in words. */
+  lastOutcome?: { on: string; text: string } | undefined;
+}
+
 export interface MachineRunState {
   /** The fallback state and the first loaded bar's date: where the replay began (§2.9). */
   start: { stateId: string; on: string };
@@ -926,6 +974,8 @@ export interface RuntimeWork {
    */
   definition: StrategyDefinition;
   machine?: MachineDefinition | undefined;
+  /** A vol-target run (N994): `definition` is then its carrier. */
+  volTarget?: VolTargetDefinition | undefined;
   instruments: Map<string, InstrumentRef>;
   /** The run's own account (N308): every new order goes here, and only here. */
   accountId: string;
@@ -990,15 +1040,18 @@ export async function loadRuntimeWork(
   if (!runAccount) return undefined;
   // Every leg trades on the run's account (N308); the stored rules are not changed.
   const stored = parseAnyDefinition(rt.definition);
-  const machine = stored.form === 'rules' ? undefined : stored.definition;
+  const machine = stored.form === 'state_machine' ? stored.definition : undefined;
+  const volTarget = stored.form === 'vol_target' ? stored.definition : undefined;
   // "% of initial capital" legs trade as the dollars they come to at the capital
   // the run captured at Start (N534, ADR 0148); the stored rules are not changed.
   const definition = machine
     ? machineCarrier(machine)
-    : bindCapital(
-        bindDefinitionToAccount(stored.definition as StrategyDefinition, runAccount),
-        rt.runtime.startingCapital,
-      );
+    : volTarget
+      ? volTargetCarrier(volTarget)
+      : bindCapital(
+          bindDefinitionToAccount(stored.definition as StrategyDefinition, runAccount),
+          rt.runtime.startingCapital,
+        );
   const raw = rt.runtime.state as Partial<RuntimeState>;
   const state: RuntimeState = { ...raw, trigger: raw.trigger ?? newRuntimeTriggerState() };
 
@@ -1006,7 +1059,9 @@ export async function loadRuntimeWork(
   const ids = new Set<string>(
     machine
       ? machineInstruments(machine)
-      : strategyInstruments(definition, listMembers(definition)),
+      : volTarget
+        ? volTargetInstruments(volTarget)
+        : strategyInstruments(definition, listMembers(definition)),
   );
   const accounts = new Set<string>([runAccount]);
   const [accountLimits] = await tx
@@ -1229,6 +1284,7 @@ export async function loadRuntimeWork(
     state,
     definition,
     ...(machine ? { machine } : {}),
+    ...(volTarget ? { volTarget } : {}),
     instruments: instrumentMap,
     accountId: runAccount,
     accounts: [...accounts],

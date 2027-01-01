@@ -38,6 +38,8 @@ export * from './machine-schema';
 export * from './machine-evaluate';
 export * from './machine-validate';
 export * from './machine-plan';
+export * from './vol-target';
+export * from './vol-target-validate';
 export * from './wheel';
 export * from './wheel-sales';
 export * from './wheel-campaigns';

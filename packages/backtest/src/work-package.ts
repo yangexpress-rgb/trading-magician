@@ -4,6 +4,7 @@ import {
   type EventData,
   type FundamentalObservation,
   type MachineDefinition,
+  type VolTargetDefinition,
   type MembershipSpan,
   type MlPredictionData,
   type OptionSignal,
@@ -21,6 +22,7 @@ import {
 import { simulate } from './engine';
 import type { BacktestInputs } from './inputs';
 import { simulateMachine } from './machine-engine';
+import { simulateVolTarget } from './vol-target-engine';
 import {
   hasBacktestOptionLegs,
   loadContractLists,
@@ -53,6 +55,8 @@ export interface BacktestWorkPackage {
   definition: StrategyDefinition;
   /** A state machine's run (ADR 0124 P3b). */
   machine?: MachineDefinition;
+  /** A vol-target allocation's run (N994); `definition` is then its carrier. */
+  volTarget?: VolTargetDefinition;
   /** Every instrument the run trades or reads, in the order the worker gathered them. */
   instruments: Map<string, InstrumentRef>;
   /** A Selection group's members, resolved and picked (N235); empty otherwise. */
@@ -91,12 +95,13 @@ export interface BacktestWorkPackage {
 }
 
 /** Whether the run lists option contracts and fetches their bars as it simulates. */
-export const needsOptionsHistory = (pkg: Pick<BacktestWorkPackage, 'definition' | 'machine'>) =>
-  !pkg.machine && hasBacktestOptionLegs(pkg.definition);
+export const needsOptionsHistory = (
+  pkg: Pick<BacktestWorkPackage, 'definition' | 'machine' | 'volTarget'>,
+) => !pkg.machine && !pkg.volTarget && hasBacktestOptionLegs(pkg.definition);
 
 /** The symbols whose option contracts the run lists and trades (N846); none without option legs. */
 export function optionUnderlyings(
-  pkg: Pick<BacktestWorkPackage, 'definition' | 'machine' | 'instruments'>,
+  pkg: Pick<BacktestWorkPackage, 'definition' | 'machine' | 'volTarget' | 'instruments'>,
 ): string[] {
   if (!needsOptionsHistory(pkg)) return [];
   const { entry, exit } = pkg.definition;
@@ -153,7 +158,7 @@ export async function runWorkPackage(
 ): Promise<WorkPackageOutcome> {
   const stage = hooks.stage ?? noStage;
   const { inputs, instruments, plans, members } = pkg;
-  const kind = pkg.machine ? 'machine' : 'strategy';
+  const kind = pkg.machine || pkg.volTarget ? 'machine' : 'strategy';
 
   let done = stage('load_bars');
   // A member whose bars fail is left out with a warning, not the whole run.
@@ -165,7 +170,7 @@ export async function runWorkPackage(
     new Set(members),
   );
   done(
-    pkg.machine
+    pkg.machine || pkg.volTarget
       ? { seriesLoaded: data.series.size }
       : {
           seriesLoaded: data.series.size,
@@ -186,6 +191,14 @@ export async function runWorkPackage(
 
   const go = hooks.beforeSimulate ? await hooks.beforeSimulate(kind) : 'go';
   if (go !== 'go') return { status: go };
+
+  if (pkg.volTarget) {
+    done = stage('simulate');
+    const result = simulateVolTarget({ definition: pkg.volTarget, instruments, inputs, data });
+    result.dataQuality = dataQuality(data, plans, (id) => instruments.get(id)?.symbol, inputs.to);
+    done({ steps: result.equity.length, rebalances: result.volTarget?.traded ?? 0 });
+    return { status: 'done', result, data };
+  }
 
   if (pkg.machine) {
     done = stage('simulate');

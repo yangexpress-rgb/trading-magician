@@ -59,6 +59,7 @@ import {
   type StrategyDefinition,
   type ValidationResult,
   initialCapitalSchema,
+  volTargetSummary,
 } from '@tm/domain';
 import { earlyHourlyBarsNote } from '@/lib/backtest-text';
 import { describeIssueLocation, type SymbolLookup } from '@tm/domain/strategy-text';
@@ -369,9 +370,14 @@ const getStrategyTool = tool({
         // N787 (spec Dec 18 P2-8): a state machine reads as its states and rows.
         summary: detail.machine
           ? machineSummary(detail.machine, symbol)
-          : strategySummary(detail.definition, symbol),
+          : detail.volTarget
+            ? volTargetSummary(detail.volTarget, (i) => symbol(i) ?? i)
+            : strategySummary(detail.definition, symbol),
         validation: readableValidation(validation, detail.definition),
-        definition: detail.definition,
+        // N994: a vol-target allocation's own document (the one create_strategy and
+        // update_strategy take); `definition` is its run carrier. Its current target leverage
+        // is built from prices, so it is not returned here (N964): the app's page shows it.
+        definition: detail.volTarget ?? detail.definition,
         // N781 (spec Dec 18 P1-2): a state machine's own limits, which its run carrier
         // (`definition`) leaves out; the runs are held to these.
         ...(detail.machine ? { stateMachineRisk: detail.machine.risk } : {}),
@@ -525,7 +531,7 @@ const getScreenContext = tool({
 // Operate tools
 
 const DEFINITION_HELP =
-  'The strategy definition JSON, in the same format get_strategy returns (schemaVersion, trade, entry, exit, execution, risk). Copy the shape of an existing strategy and change it; instrumentId values come from get_strategy or screen_stocks rows. Omit it to start from an empty strategy with the default settings.';
+  'The strategy definition JSON, in the same format get_strategy returns (schemaVersion, trade, entry, exit, execution, risk). Copy the shape of an existing strategy and change it; instrumentId values come from get_strategy or screen_stocks rows. A vol-target allocation is {form: "vol_target", volTargetVersion: 1, initialCapital?, allocation: {baseInstrumentId (1×), leveragedInstrumentId (3×), targetVolPct, volWindow, maxLeverage (0 to 3), cadence "weekly"|"daily", bandPct}, execution, risk} (execution and risk as a state machine has them). Omit it to start from an empty strategy with the default settings.';
 
 const createStrategyTool = tool({
   name: 'create_strategy',
