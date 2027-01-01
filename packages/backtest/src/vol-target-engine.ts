@@ -213,7 +213,12 @@ export function simulateVolTarget({
         orders.push(orderRecord(leg, 'canceled', 'no_bar', { endedAt: iso(t) }));
         continue;
       }
-      if (collar && bar.open.minus(leg.referencePrice).abs().div(leg.referencePrice).gt(collar)) {
+      // As on paper (holdsForOpenCollar), the collar holds back buys only; sells always go.
+      if (
+        collar &&
+        leg.quantity.gt(0) &&
+        bar.open.minus(leg.referencePrice).abs().div(leg.referencePrice).gt(collar)
+      ) {
         orders.push(
           orderRecord(leg, 'canceled', 'price_collar', {
             activeFrom: bar.start,
