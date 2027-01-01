@@ -310,6 +310,18 @@
       - definition:
       - group:
       - button
+      - group:
+        - text
+        - paragraph:
+        - text
+        - text
+        - paragraph:
+        - text
+        - text
+        - text
+        - combobox:
+        - paragraph:
+        - button
       - term:
       - definition:
       - term:

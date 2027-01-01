@@ -11,6 +11,7 @@ import {
   backtestDataEra,
   type BacktestDataEra,
   type BacktestInputs,
+  type BacktestLookback,
   type BacktestMetrics,
   type BacktestResult,
   type PositionTimelineRow,
@@ -54,7 +55,7 @@ import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { isPlatformAdmin } from './admin';
 import { recordAudit } from './audit';
 import type { Database, Transaction } from './client';
-import { assertWithinLimit } from './entitlements';
+import { assertWithinLimit, PlanLimitError } from './entitlements';
 import {
   backtestRunnerStatus,
   backtestWaitingFor,
@@ -181,6 +182,18 @@ export interface BacktestRunSummary {
    * for the run whose figures stand. Lists and single runs carry it.
    */
   supersededBy: SupersededBy | null;
+  /** N995 (ADR 0257): the Mass Test set the run belongs to; null for a single run. */
+  massTest: MassTestPlace | null;
+}
+
+/** N995: a run's place in its Mass Test set. */
+export interface MassTestPlace {
+  id: string;
+  /** 1 is the latest period. */
+  run: number;
+  runs: number;
+  /** Each run's length, a look-back such as `1y`. */
+  each: BacktestLookback;
 }
 
 /** N802: the later run whose figures stand in place of this one's. */
@@ -266,6 +279,10 @@ const summaryColumns = {
   railwayOnly: backtestRuns.railwayOnly,
   pinnedRunner: backtestRuns.pinnedRunner,
   attempts: backtestRuns.attempts,
+  massTestId: backtestRuns.massTestId,
+  massTestRun: backtestRuns.massTestRun,
+  massTestRuns: backtestRuns.massTestRuns,
+  massTestEach: backtestRuns.massTestEach,
 };
 
 type SummaryRow = Omit<
@@ -280,7 +297,12 @@ type SummaryRow = Omit<
   | 'supersededBy'
   | 'claimedUnder'
   | 'waitingFor'
+  | 'massTest'
 > & {
+  massTestId: string | null;
+  massTestRun: number | null;
+  massTestRuns: number | null;
+  massTestEach: string | null;
   inputs: unknown;
   metrics: unknown;
   progress: unknown;
@@ -297,6 +319,10 @@ const toSummary = ({
   attempts,
   railwayOnly: _railwayOnly,
   pinnedRunner: _pinnedRunner,
+  massTestId,
+  massTestRun,
+  massTestRuns,
+  massTestEach,
   ...r
 }: SummaryRow): BacktestRunSummary => {
   void _railwayOnly;
@@ -328,6 +354,15 @@ const toSummary = ({
     // A heartbeat only means something while the run is running.
     progress: r.status === 'running' ? ((r.progress as BacktestProgress | null) ?? null) : null,
     supersededBy: null,
+    massTest:
+      massTestId && massTestRun !== null && massTestRuns !== null && massTestEach
+        ? {
+            id: massTestId,
+            run: massTestRun,
+            runs: massTestRuns,
+            each: massTestEach as BacktestLookback,
+          }
+        : null,
   };
 };
 
@@ -390,7 +425,7 @@ export async function startBacktest(
   strategyId: string,
   inputs: BacktestInputs,
   /** N824: a platform admin's run pinned to the Mac Studio whatever the setting (parity). */
-  options: { pinnedRunner?: 'studio' } = {},
+  options: { pinnedRunner?: 'studio'; massTest?: MassTestPlace } = {},
 ): Promise<BacktestRunDetail> {
   if (options.pinnedRunner && !(await isPlatformAdmin(tx))) {
     throw new StrategyError(
@@ -498,6 +533,14 @@ export async function startBacktest(
       // N836: what the Mac Studio's store cannot serve goes to Railway, whatever the setting.
       railwayOnly: !options.pinnedRunner && (volTarget !== undefined || !studioServes(reads)),
       pinnedRunner: options.pinnedRunner ?? null,
+      ...(options.massTest
+        ? {
+            massTestId: options.massTest.id,
+            massTestRun: options.massTest.run,
+            massTestRuns: options.massTest.runs,
+            massTestEach: options.massTest.each,
+          }
+        : {}),
       createdBy: userId,
     })
     .returning({ id: backtestRuns.id });
@@ -514,6 +557,7 @@ export async function startBacktest(
       versionId: pinned.versionId,
       versionNo: pinned.versionNo,
       ...(options.pinnedRunner ? { pinnedRunner: options.pinnedRunner } : {}),
+      ...(options.massTest ? { massTest: options.massTest } : {}),
     },
   });
   return getBacktest(tx, run.id);
@@ -703,7 +747,7 @@ export async function listBacktests(
   if (options.includeDataVersions) {
     const rows = await selectRuns(tx)
       .where(eq(backtestRuns.strategyId, strategyId))
-      .orderBy(desc(backtestRuns.createdAt))
+      .orderBy(desc(backtestRuns.createdAt), backtestRuns.massTestRun)
       .limit(limit);
     return withSuperseded(await summarise(tx, rows));
   }
@@ -712,7 +756,8 @@ export async function listBacktests(
     .from(backtestRuns)
     .innerJoin(strategyVersions, eq(strategyVersions.id, backtestRuns.versionId))
     .where(eq(backtestRuns.strategyId, strategyId))
-    .orderBy(desc(backtestRuns.createdAt))
+    // N995: a Mass Test's runs share one moment; the latest period comes first.
+    .orderBy(desc(backtestRuns.createdAt), backtestRuns.massTestRun)
     .limit(limit);
   return withSuperseded(await summarise(tx, rows));
 }
@@ -790,6 +835,60 @@ async function getRunStatus(tx: Transaction, runId: string) {
  * Cancels a run. A queued run ends at once; a running one is flagged and the
  * worker stops at its next checkpoint (or the queue ends it once its lease lapses).
  */
+/**
+ * N995 (ADR 0257): before a Mass Test queues its runs, checks that the whole set fits the plan's
+ * limits on back tests waiting or running at once and on runs a day, so a set is queued whole or
+ * not at all. Each run still checks again as it is queued, inside the same transaction.
+ */
+export async function assertMassTestFits(
+  tx: Transaction,
+  userId: string,
+  runs: number,
+): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('backtest:' || ${userId}))`);
+  for (const limit of ['concurrentBacktests', 'backtestRunsPerDay'] as const) {
+    try {
+      await assertWithinLimit(tx, userId, limit, runs);
+    } catch (e) {
+      if (!(e instanceof PlanLimitError)) throw e;
+      const used = e.details.used ?? 0;
+      const what =
+        limit === 'concurrentBacktests'
+          ? `${used} of ${String(e.details.allowed)} are waiting or running now`
+          : `${used} of ${String(e.details.allowed)} allowed today are used`;
+      throw new PlanLimitError(`This Mass Test needs ${runs} back tests; ${what}.`, e.details);
+    }
+  }
+}
+
+/**
+ * N995: stops a Mass Test set's runs that have not finished: queued ones are canceled at once,
+ * running ones are asked to stop, as Cancel back test does for one run.
+ */
+export async function cancelMassTest(
+  tx: Transaction,
+  userId: string,
+  massTestId: string,
+): Promise<BacktestRunSummary[]> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(massTestId)) {
+    throw new StrategyError('not_found', 'Mass Test not found');
+  }
+  const runs = await tx
+    .select({ id: backtestRuns.id, status: backtestRuns.status })
+    .from(backtestRuns)
+    .where(eq(backtestRuns.massTestId, massTestId));
+  if (runs.length === 0) throw new StrategyError('not_found', 'Mass Test not found');
+  const open = runs.filter((r) => r.status === 'queued' || r.status === 'running');
+  if (open.length === 0) {
+    throw new StrategyError('invalid_state', 'Every back test of this Mass Test has finished');
+  }
+  for (const r of open) await cancelBacktest(tx, userId, r.id);
+  const rows = await selectRuns(tx)
+    .where(eq(backtestRuns.massTestId, massTestId))
+    .orderBy(backtestRuns.massTestRun);
+  return summarise(tx, rows);
+}
+
 export async function cancelBacktest(
   tx: Transaction,
   userId: string,

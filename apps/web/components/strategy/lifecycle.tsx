@@ -59,6 +59,7 @@ import {
   RunHistory,
   type BacktestsState,
 } from './backtest';
+import { MassTests } from './mass-tests';
 import { accountText, AccountLabel, groupAccounts } from '@/components/accounts/account-label';
 import { useEditor, type AccountOption } from './editor-context';
 import { PauseButton, PauseStatus, type PauseRun } from './pause-control';
@@ -961,6 +962,7 @@ export function BackTestSection({
             <Alert>{backtests.loadError}</Alert>
           </div>
         )}
+        <MassTests state={backtests} />
         <RunHistory state={backtests} />
       </Card>
       <BacktestResults
