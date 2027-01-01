@@ -58,7 +58,8 @@ export const DEFINITIONS = {
     },
     S00123: {
       A: { run: 'f4599dd2', returnPct: 475.56, maxDrawdownPct: 33.2 },
-      B: { run: '6ab42157', returnPct: 613.73, maxDrawdownPct: 35.0 },
+      // 6ab42157 gave 613.73% on an older store; rerun on store v59 (Jan 1 2027, 10:1x NY).
+      B: { run: 'b100d75a', returnPct: 621.94, maxDrawdownPct: 35.01 },
     },
   },
   /** A study run matches the app's when its return and drawdown are this close, in points. */

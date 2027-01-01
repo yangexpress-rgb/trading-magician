@@ -76,10 +76,12 @@ export async function renderReport(dir: string): Promise<string> {
         'Match',
         'Next close',
         'Next close, no collar',
+        'Same, flat volume',
         'Synthetic',
+        'Row 7 switches (real)',
       ]),
     );
-    out.push(row(['---', '---', '---', '---', '---', '---', '---', '---']));
+    out.push(row(['---', '---', '---', '---', '---', '---', '---', '---', '---', '---']));
     for (const m of check.machines)
       out.push(
         row([

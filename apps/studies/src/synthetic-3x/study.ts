@@ -39,12 +39,10 @@ import {
 const ID = DEFINITIONS.ids;
 const FUND_ID: Record<FundName, string> = { QQQ: ID.QQQ, TQQQ: ID.TQQQ, SQQQ: ID.SQQQ };
 
-/** The NDX closes and the T-bill rate on each of their days, from `DEFINITIONS.syntheticFrom`. */
-export function indexAndRates(d: StudyData) {
+/** The NDX closes and the T-bill rate on each of their days, from `from`. */
+export function indexAndRates(d: StudyData, from: string = DEFINITIONS.syntheticFrom) {
   const all = closesOf(d.bars.NDX);
-  const keep = all.days
-    .map((day, i) => [day, i] as const)
-    .filter(([day]) => day >= DEFINITIONS.syntheticFrom);
+  const keep = all.days.map((day, i) => [day, i] as const).filter(([day]) => day >= from);
   const index: Series = {
     days: keep.map(([day]) => day),
     values: keep.map(([, i]) => all.values[i] as number),
@@ -71,8 +69,9 @@ export function checkFunds(d: StudyData): {
   checks: FundCheck[];
   spreads: Record<FundName, number>;
 } {
-  const { index, rates } = indexAndRates(d);
   const { from, to } = DEFINITIONS.check;
+  // Each synthetic fund starts on the check's first day, as the real series does.
+  const { index, rates } = indexAndRates(d, from);
   const afterFit = '2021-01-04';
   const spreads = {} as Record<FundName, number>;
   const checks = FUNDS.map((fund): FundCheck => {
@@ -118,15 +117,20 @@ export function checkFunds(d: StudyData): {
   return { checks, spreads };
 }
 
-/** The synthetic funds' bars from `from`, with the fitted spreads, filled at the next close. */
+/**
+ * The synthetic funds' bars, with the fitted spreads, filled at the next close. QQQ, which the
+ * machines read, starts on `from` so its averages and all-time high are warm; TQQQ and SQQQ,
+ * which they only trade, start at 100 on `tradedFrom`, the session before the run.
+ */
 export function syntheticBars(
   d: StudyData,
   spreads: Record<FundName, number>,
   from: string = DEFINITIONS.syntheticFrom,
+  tradedFrom: string = from,
 ) {
-  const { index, rates } = indexAndRates(d);
   const out = new Map<string, Bar[]>();
   for (const fund of FUNDS) {
+    const { index, rates } = indexAndRates(d, fund === 'QQQ' ? from : tradedFrom);
     const s = synthetic(index, rates, termsOf(fund, spreads[fund]));
     out.set(
       FUND_ID[fund],
@@ -236,8 +240,9 @@ export interface Holding {
  * next close, by year, with each delay; and holding synthetic TQQQ, QQQ and cash.
  */
 export function history(d: StudyData, spreads: Record<FundName, number>) {
-  const bars = syntheticBars(d, spreads);
   const { from, to } = DEFINITIONS.history;
+  const before = prevDay(indexAndRates(d).index.days, from);
+  const bars = syntheticBars(d, spreads, DEFINITIONS.syntheticFrom, before);
   const runs: HistoryRun[] = [];
   for (const machine of MACHINE_NAMES) {
     const base = machineOf(machine);
@@ -262,9 +267,9 @@ export function history(d: StudyData, spreads: Record<FundName, number>) {
       }
     }
   }
-  const { index, rates } = indexAndRates(d);
+  const { index, rates } = indexAndRates(d, before);
   const hold = (name: Holding['name'], s: Series): Holding => {
-    const part = slice(s, prevDay(s.days, from), to);
+    const part = slice(s, before, to);
     return {
       name,
       whole: figuresOf(part.values),

@@ -49,7 +49,11 @@ export function fundReturn(indexReturn: number, rate: number, days: number, t: F
   );
 }
 
-/** A synthetic fund's closes from the index closes, starting at `start` on the first day. */
+/**
+ * A synthetic fund's closes from the index closes, starting at `start` on the first day. Build
+ * it from the start of the window it is used in: SQQQ compounded from 1990 falls below a
+ * billionth of its start by 2014 (as the real fund, which reverse-splits to stay tradeable).
+ */
 export function synthetic(
   index: Series,
   rates: readonly number[],
@@ -62,7 +66,9 @@ export function synthetic(
     const r = (index.values[i] as number) / (index.values[i - 1] as number) - 1;
     const d = calendarDays(index.days[i - 1] as string, index.days[i] as string);
     const next = (values[i - 1] as number) * (1 + fundReturn(r, rates[i - 1] as number, d, t));
-    values.push(Math.max(next, 1e-9));
+    // No floor: a fund that reaches zero is a fault to see, not to hide.
+    if (!(next > 0)) throw new Error(`The synthetic fund reaches zero on ${index.days[i]}`);
+    values.push(next);
   }
   return { days: [...index.days], values };
 }
