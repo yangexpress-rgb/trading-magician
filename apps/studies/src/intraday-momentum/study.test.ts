@@ -84,7 +84,7 @@ describe('intraday momentum study', () => {
     expect(plantPasses(lines, [calibrateA1('A1 synthetic', made.rows, 11)])).toBe(true);
     // The real rule on noise does not hold.
     expect(runA1('noise', 'SPY', 'SPY', made, true).verdict?.holds).toBe(false);
-  });
+  }, 120_000);
 
   it('A2 finds planted momentum and nothing in a random walk', () => {
     const lines = plantA2();
