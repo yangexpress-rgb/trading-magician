@@ -8,13 +8,10 @@ import {
   type ValidateStrategyDto,
 } from '@tm/contracts';
 import {
-  finestBarMinutes,
   formatDateTime,
   machineTargets,
   volTargetInstruments,
   type VolTargetDefinition,
-  PDT_EQUITY,
-  PDT_WARNING,
   DISPLAY_STATUS_LABELS,
   STATUS_LABELS,
   strategyDisplayStatus,
@@ -446,14 +443,6 @@ function StartDialog({
   const dryRun = live && chosen.dryRunOnly === true;
   const grouped = groupAccounts(choices);
   const money = (v: string | null | undefined) => (v ? `${baseCurrency} ${v}` : 'Not set');
-  // Pattern-day-trader awareness (N320): an intraday run on a live margin account under $25,000.
-  const pdtWarning =
-    live &&
-    chosen.brokerMargin !== false &&
-    chosen.brokerEquity != null &&
-    Number(chosen.brokerEquity) < PDT_EQUITY &&
-    (finestBarMinutes(definition) < 1440 || definition.execution.flattenAtSessionEnd === true);
-
   // A Wheel whose capital can't cover one assignment sells puts only as far as it goes (§8).
   const wheelUnderlyingRow = definition.process
     ? optionUnderlyings.find((u) => u.id === wheelUnderlying(definition))
@@ -771,11 +760,6 @@ function StartDialog({
               ))}
             </ul>
           </fieldset>
-        )}
-        {pdtWarning && (
-          <div className="mt-3">
-            <Alert tone="warn">{PDT_WARNING}</Alert>
-          </div>
         )}
         {live && (
           <div className="mt-4 rounded-md border border-danger/40 bg-danger-soft p-3 text-sm">

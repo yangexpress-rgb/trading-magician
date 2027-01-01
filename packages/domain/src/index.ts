@@ -6,8 +6,6 @@ export {
   LiveTradingDisabledError,
   TRADING_MODES,
   type TradingMode,
-  PDT_EQUITY,
-  PDT_WARNING,
 } from './trading-mode';
 export {
   formatClock,

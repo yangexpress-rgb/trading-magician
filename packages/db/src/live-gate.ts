@@ -3,8 +3,6 @@ import {
   liveTradingEnabled,
   signsInWithOAuth,
   parseOptionsLevel,
-  PDT_EQUITY,
-  PDT_WARNING,
   resolveRoute,
   type BrokerAccountBalance,
 } from '@tm/domain';
@@ -49,7 +47,6 @@ export const PILOT_CEILING = { maxOrder: '5000', maxExposure: '25000' } as const
 export const LIVE_OFF_TEXT = 'Live trading is turned off on this server.';
 export const DELAYED_FEED_TEXT =
   "This account's data is delayed — live trading needs a real-time feed.";
-export { PDT_EQUITY, PDT_WARNING };
 
 interface PilotColumns {
   mode: 'paper' | 'live';
