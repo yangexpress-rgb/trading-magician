@@ -1,5 +1,5 @@
 import { closeBatch, openBatch, type Sql } from './db';
-import type { ChainMirrorSource, MirrorChainDay } from './cloud';
+import { CHAIN_DAYS_ASKED, type ChainMirrorSource, type MirrorChainDay } from './cloud';
 import { insertParts } from './util';
 
 /**
@@ -14,7 +14,11 @@ import { insertParts } from './util';
  * drill reads, so an Alpaca-sourced chain is deleted with Alpaca's rows.
  *
  * Changed pulls start from the last pull's `nextUpdatedSince`; `full` pulls
- * (the first, or `--full`) replace the whole table with what they listed.
+ * (the first, or `--full`) bring every chain Railway holds. Neither takes away
+ * a day Railway no longer has (N991): it deletes raw chains after 90 days, and
+ * the store's copy is then the only one. Once a week `checkChainMirror`
+ * compares the contracts counted per underlying and day, and pulls only the
+ * days that differ.
  */
 
 export const MIRROR_VENDOR = 'tm-cloud';
@@ -35,7 +39,16 @@ export interface ChainMirrorResult {
   pages: number;
   days: number;
   rows: number;
-  removed: number;
+}
+
+export interface ChainCheckResult {
+  /** Underlying-days Railway holds. */
+  compared: number;
+  /** Those the store lacked or held otherwise, pulled again. */
+  copied: number;
+  rows: number;
+  /** Underlying-days only the store still has. */
+  kept: number;
 }
 
 async function writeDay(sql: Sql, day: MirrorChainDay, tag: Record<string, unknown>) {
@@ -117,7 +130,7 @@ export async function pullChainMirror(
   let cursor: string | undefined;
   let nextSince: string | undefined;
   let mode: 'full' | 'changed' = since ? 'changed' : 'full';
-  const result: ChainMirrorResult = { mode, pages: 0, days: 0, rows: 0, removed: 0 };
+  const result: ChainMirrorResult = { mode, pages: 0, days: 0, rows: 0 };
   try {
     for (let i = 0; i < 1_000_000; i++) {
       await input.quiet?.();
@@ -139,10 +152,6 @@ export async function pullChainMirror(
       if (!page.next) break;
       cursor = page.next;
     }
-    if (mode === 'full') {
-      const r = await sql`DELETE FROM store.option_chain_mirror WHERE batch_id <> ${batch.batchId}`;
-      result.removed = r.count;
-    }
     result.mode = mode;
     await sql`
       INSERT INTO store.mirror_state
@@ -157,13 +166,104 @@ export async function pullChainMirror(
     await closeBatch(sql, batch, { status: 'done', requests: result.pages, rows: result.rows });
     log(
       `Option chains (${mode}): ${result.days} underlying-days, ${result.rows} contracts, ` +
-        `${result.pages} pages${mode === 'full' ? `, ${result.removed} stale rows removed` : ''}.`,
+        `${result.pages} pages.`,
     );
     return result;
   } catch (e) {
     await closeBatch(sql, batch, { status: 'failed', requests: result.pages, rows: 0 }).catch(
       () => {},
     );
+    throw e;
+  }
+}
+
+/** When the whole table was last pulled or compared; null before the first pull. */
+export async function lastWholeCheck(sql: Sql): Promise<Date | null> {
+  const [state] = await sql<{ last_full_at: Date | null }[]>`
+    SELECT last_full_at FROM store.mirror_state WHERE dataset = ${CHAIN_DATASET}`;
+  return state?.last_full_at ?? null;
+}
+
+/**
+ * Compares the store's chains with Railway's by underlying and day: how many contracts, and when
+ * they were recorded (N991). Only the days that differ are pulled; a day Railway no longer has
+ * stays. `last_full_at` then says when the whole table was last known to agree.
+ */
+export async function checkChainMirror(
+  sql: Sql,
+  source: ChainMirrorSource,
+  input: { version: number | null; quiet?: (() => Promise<void>) | undefined },
+  log: (line: string) => void = () => {},
+): Promise<ChainCheckResult> {
+  const key = (day: string, id: string) => `${day}|${id}`;
+  const held = new Map(
+    (
+      await sql<{ id: string; day: string; n: string; at: Date }[]>`
+        SELECT underlying_app_id AS id, as_of_date::text AS day, count(*) AS n,
+               max(origin_fetched_at) AS at
+          FROM store.option_chain_mirror GROUP BY underlying_app_id, as_of_date`
+    ).map((r) => [key(r.day, r.id), { n: Number(r.n), at: new Date(r.at).getTime() }]),
+  );
+  const batch = await openBatch(sql, {
+    version: input.version,
+    vendor: MIRROR_VENDOR,
+    feed: MIRROR_FEED,
+    endpoint: 'core_mirror:option_chain_days',
+    request: {},
+  });
+  const tag = {
+    vendor: batch.vendor,
+    feed: batch.feed,
+    fetched_at: batch.fetchedAt,
+    batch_id: batch.batchId,
+  };
+  const result: ChainCheckResult = { compared: 0, copied: 0, rows: 0, kept: 0 };
+  let requests = 0;
+  try {
+    const differ: [string, string][] = [];
+    for (let cursor: string | undefined; ;) {
+      await input.quiet?.();
+      const page = await source.chainDaysPage(cursor ? { cursor } : {});
+      requests += 1;
+      for (const [day, id, n, at] of page.rows) {
+        const own = held.get(key(day, id));
+        held.delete(key(day, id));
+        result.compared += 1;
+        // To the millisecond: what the store keeps of the recorded time.
+        if (own?.n !== n || own.at !== new Date(at).getTime()) differ.push([day, id]);
+      }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+    result.kept = held.size;
+    for (let i = 0; i < differ.length; i += CHAIN_DAYS_ASKED) {
+      const days = differ.slice(i, i + CHAIN_DAYS_ASKED);
+      for (let cursor: string | undefined; ;) {
+        await input.quiet?.();
+        const page = await source.chainPage({
+          dataset: CHAIN_DATASET,
+          days,
+          ...(cursor ? { cursor } : {}),
+        });
+        requests += 1;
+        for (const day of page.rows) {
+          result.rows += await writeDay(sql, day, tag);
+          result.copied += 1;
+        }
+        if (!page.next) break;
+        cursor = page.next;
+      }
+    }
+    await sql`UPDATE store.mirror_state SET last_full_at = now() WHERE dataset = ${CHAIN_DATASET}`;
+    await closeBatch(sql, batch, { status: 'done', requests, rows: result.rows });
+    log(
+      `Option chains counted: ${result.compared} underlying-days on Railway, ${differ.length} ` +
+        `differed and ${result.copied} were copied again (${result.rows} contracts); ` +
+        `${result.kept} are only here now and stay.`,
+    );
+    return result;
+  } catch (e) {
+    await closeBatch(sql, batch, { status: 'failed', requests, rows: 0 }).catch(() => {});
     throw e;
   }
 }

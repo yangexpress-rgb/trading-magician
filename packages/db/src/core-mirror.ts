@@ -45,7 +45,9 @@ import { loadShortInterest } from './short-interest';
  *    Deletions Core makes (option history past its retention, superseded ML
  *    runs dropping an instrument, merged deals) reach the store in changed
  *    pulls only where the stamp moves, so a weekly full pull reconciles; the
- *    page digests show where the two copies differ.
+ *    page digests show where the two copies differ. Not for recorded option
+ *    chains: the store keeps what Core's retention deletes, and compares the
+ *    counts of `option_chain_days` instead of pulling them whole (N991).
  *  - Each page is read in one repeatable-read, read-only transaction and
  *    carries `asOf` (the database clock at the read) and `nextUpdatedSince`
  *    (asOf less an overlap, for rows committed late): keep the first page's
@@ -64,6 +66,8 @@ export const CORE_MIRROR_DATASETS = [
   'ml_predictions',
   // N818: Railway's recorded option chains (Research Store), which cannot be fetched again.
   'option_chains',
+  // N991: what Railway holds of them, a line per underlying and day, to compare with a copy.
+  'option_chain_days',
   // N834: the indices' daily histories as Railway's back tests read them (VIX, SPX, NDX, FNG).
   'index_history',
 ] as const;
@@ -83,6 +87,7 @@ export const CORE_MIRROR_PAGE: Record<CoreMirrorDataset, number> = {
   fundamentals: 5,
   ml_predictions: 25,
   option_chains: 50,
+  option_chain_days: 5000,
   index_history: 1,
 };
 /**
@@ -108,6 +113,12 @@ export const CoreMirrorRequest = z.object({
   updatedSince: z.iso.datetime({ offset: true }).optional(),
   /** Fewer entities than the dataset's page. */
   limit: z.number().int().min(1).max(5000).optional(),
+  /** option_chains only (N991): these underlying-days and no others, [day, underlying id] each. */
+  days: z
+    .array(z.tuple([z.iso.date(), z.uuid()]))
+    .min(1)
+    .max(CORE_MIRROR_PAGE.option_chains)
+    .optional(),
 });
 export type CoreMirrorRequest = z.infer<typeof CoreMirrorRequest>;
 
@@ -221,6 +232,17 @@ export interface MirrorOptionChainRow {
   contracts: MirrorChainContract[];
 }
 
+/**
+ * What Railway holds of one underlying's chain on one day (N991): its contracts counted, and when
+ * it was recorded. A copy that holds the same is not pulled again.
+ */
+export type MirrorChainDayCount = [
+  asOfDate: string,
+  underlyingId: string,
+  contracts: number,
+  fetchedAt: string,
+];
+
 /** One day of an index's history: [date, open, high, low, close], decimals as in the file. */
 export type MirrorIndexDay = [date: string, open: string, high: string, low: string, close: string];
 
@@ -254,6 +276,7 @@ export interface CoreMirrorRows {
   /** [modelKey, instrumentId, active-run predictions as loadMlPredictions gives them] */
   ml_predictions: [string, string, MlPrediction[]][];
   option_chains: MirrorOptionChainRow[];
+  option_chain_days: MirrorChainDayCount[];
   index_history: MirrorIndexHistoryRow[];
 }
 
@@ -298,6 +321,15 @@ function uuidCursor(cursor: string | undefined): string | undefined {
 }
 
 const digestOf = (rows: unknown) => createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+
+/** A chain page's cursor: the last underlying-day before it. */
+function chainCursor(cursor: string | undefined): { day: string; id: string } | undefined {
+  if (cursor === undefined) return undefined;
+  const [day, id, extra] = cursor.split('|');
+  if (!day || !dayRe.test(day) || !id || !uuidRe.test(id) || extra !== undefined)
+    throw new MirrorRequestRefused('The cursor does not fit this dataset');
+  return { day, id };
+}
 
 /** The instruments with rows in an instrument-keyed dataset, in id order, one page. */
 async function instrumentPage(
@@ -612,14 +644,8 @@ async function readPage(
       };
     }
     case 'option_chains': {
-      let after: { day: string; id: string } | undefined;
-      if (cursor !== undefined) {
-        const [day, id, extra] = cursor.split('|');
-        if (!day || !dayRe.test(day) || !id || !uuidRe.test(id) || extra !== undefined)
-          throw new MirrorRequestRefused('The cursor does not fit this dataset');
-        after = { day, id };
-      }
-      const page = await research((r) => readChainPage(r, after, since, limit));
+      const after = chainCursor(cursor);
+      const page = await research((r) => readChainPage(r, after, since, limit, request.days));
       const ids = [...new Set(page.rows.map((x) => x.underlyingId))];
       const symbols = ids.length
         ? new Map(
@@ -639,6 +665,28 @@ async function readPage(
         next: page.next,
         count: page.rows.length,
         rows: page.rows.map((x) => ({ ...x, symbol: symbols.get(x.underlyingId) ?? null })),
+      };
+    }
+    case 'option_chain_days': {
+      const after = chainCursor(cursor);
+      const found = await research((r) =>
+        r.execute<{ day: string; id: string; n: number; at: string }>(sql`
+          select s.as_of_date::text as day, s.underlying_id::text as id, count(*)::int as n,
+                 ${utcText(sql`max(s.fetched_at)`)} as at
+            from option_chain_snapshot s
+            ${after ? sql`where (s.as_of_date, s.underlying_id) > (${after.day}::date, ${after.id}::uuid)` : sql``}
+           group by s.as_of_date, s.underlying_id
+           order by s.as_of_date, s.underlying_id
+           limit ${limit + 1}`),
+      );
+      const page = found.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        dataset,
+        mode: 'full',
+        next: found.length > limit && last ? `${last.day}|${last.id}` : null,
+        count: page.length,
+        rows: page.map((x): MirrorChainDayCount => [x.day, x.id, x.n, x.at]),
       };
     }
     case 'ml_predictions': {
@@ -698,6 +746,10 @@ async function readPage(
   }
 }
 
+/** An instant as ISO text in UTC, to the microsecond. */
+const utcText = (at: SQL) =>
+  sql`to_char(${at} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
+
 /** Runs a read on the Research Store (its own read-only snapshot) or in Core's transaction. */
 type ResearchReader = <T>(fn: (tx: Transaction) => Promise<T>) => Promise<T>;
 
@@ -707,12 +759,14 @@ type ResearchReader = <T>(fn: (tx: Transaction) => Promise<T>) => Promise<T>;
  * CORE_MIRROR_CHAIN_ROWS contract rows (at least one day a page). A changed
  * pull lists the days fetched since `since`, and every day from
  * CORE_MIRROR_CHAIN_RESEND_DAYS before it (later IV fills carry no stamp).
+ * `only` lists the named underlying-days and no others (N991).
  */
 async function readChainPage(
   tx: Transaction,
   after: { day: string; id: string } | undefined,
   since: string | undefined,
   limit: number,
+  only?: readonly [day: string, id: string][],
 ): Promise<{ rows: Omit<MirrorOptionChainRow, 'symbol'>[]; next: string | null }> {
   const where = sql.join(
     [
@@ -723,13 +777,19 @@ async function readChainPage(
         ? sql`(s.fetched_at > ${since}::timestamptz
                or s.as_of_date >= (${since}::timestamptz)::date - ${CORE_MIRROR_CHAIN_RESEND_DAYS}::int)`
         : undefined,
+      only
+        ? sql`(s.as_of_date, s.underlying_id) in (${sql.join(
+            only.map(([day, id]) => sql`(${day}::date, ${id}::uuid)`),
+            sql`, `,
+          )})`
+        : undefined,
     ].filter((x): x is SQL => x !== undefined),
     sql` and `,
   );
   const keys = await tx.execute<{ day: string; id: string; n: number }>(sql`
     select s.as_of_date::text as day, s.underlying_id::text as id, count(*)::int as n
       from option_chain_snapshot s
-      ${after || since ? sql`where ${where}` : sql``}
+      ${after || since || only ? sql`where ${where}` : sql``}
      group by s.as_of_date, s.underlying_id
      order by s.as_of_date, s.underlying_id
      limit ${limit + 1}`);
@@ -775,8 +835,8 @@ async function readChainPage(
   }>(sql`
     select s.underlying_id::text as underlying_id, s.as_of_date::text as as_of_date, s.source, s.feed,
       s.underlying_close::text as underlying_close,
-      to_char(s.file_timestamp at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as file_timestamp,
-      to_char(s.fetched_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as fetched_at,
+      ${utcText(sql`s.file_timestamp`)} as file_timestamp,
+      ${utcText(sql`s.fetched_at`)} as fetched_at,
       s.data_version, c.occ_symbol, c.expiry::text as expiry, c.strike::text as strike,
       c.right::text as right, s.bid::text as bid, s.ask::text as ask, s.last::text as last,
       s.volume, s.open_interest, s.open_interest_date::text as open_interest_date,
@@ -807,6 +867,8 @@ async function readChainPage(
       };
       out.set(key, day);
     }
+    // The newest of its rows, as option_chain_days counts it.
+    if (d.fetched_at > day.fetchedAt) day.fetchedAt = d.fetched_at;
     day.contracts.push([
       d.occ_symbol,
       d.expiry,

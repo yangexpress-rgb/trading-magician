@@ -49,7 +49,12 @@ import { StateTotals, StaysTable } from '@/components/strategy/machine-report';
 import { PerformanceHeader } from '@/components/performance/performance-header';
 import { Segmented } from '@/components/segmented';
 import { todayIn } from '@/lib/execution-filters';
-import { PERFORMANCE_RANGES, rangeDates, rangeOf } from '@/lib/performance-ranges';
+import {
+  PERFORMANCE_RANGES,
+  rangeDates,
+  rangeOf,
+  type PerformanceRange,
+} from '@/lib/performance-ranges';
 import { StrategyTypeTag } from '@/components/strategy/strategy-type';
 import { sortByStrategyNumberDesc } from '@/lib/strategy-order';
 import { ContributionCards } from '@/components/performance/contribution-cards';
@@ -477,6 +482,7 @@ export function PerformanceView({
   const [filters, setFilters] = useState<PerformanceFilters>(initialFilters);
   const phone = usePhone();
   const [contributionView, chooseContributionView] = useContributionView(phone);
+  const [pickedRange, setPickedRange] = useState<PerformanceRange>();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { data, error } = usePerformance(filters);
   const set = (patch: Partial<PerformanceFilters>) => setFilters((f) => ({ ...f, ...patch }));
@@ -622,13 +628,16 @@ export function PerformanceView({
           <Segmented
             label="Date range"
             showLabel={false}
-            value={rangeOf(filters, today)}
+            value={rangeOf(filters, today, pickedRange)}
             options={PERFORMANCE_RANGES.map((r) => ({
               value: r.id,
               label: r.label,
               title: r.title,
             }))}
-            onChange={(range) => set(rangeDates(range, today))}
+            onChange={(range) => {
+              setPickedRange(range);
+              set(rangeDates(range, today));
+            }}
             phoneFull
           />
         }

@@ -168,8 +168,15 @@ export const STUDIO_TIMING_GROUPS = [
       "The market store's night update, with its price check",
       "Pattern Lab's copy of the store's prices, then its features and ranks",
       'The hourly, 5-minute and 1-minute tables refreshed',
+      'Beside them, the night’s option prices and chains',
     ],
-    jobs: ['store.nightly', 'store.price-check', 'studio.lab-copy', 'studio.intraday-refresh'],
+    jobs: [
+      'store.nightly',
+      'store.price-check',
+      'studio.lab-copy',
+      'studio.intraday-refresh',
+      'store.night-options',
+    ],
   },
   {
     key: 'discovery',

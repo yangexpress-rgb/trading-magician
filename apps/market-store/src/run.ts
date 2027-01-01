@@ -54,9 +54,15 @@ import {
   type IntradaySeries,
 } from './intraday';
 import { indicesBehind, pullIndexHistories } from './index-history';
-import { pullChainMirror } from './mirror';
+import { checkChainMirror, lastWholeCheck, pullChainMirror } from './mirror';
 import type { StoreReadOptions } from './read';
-import { coveragePush, lastPriceCheck, recentWithin, type StoredPriceCheck } from './report';
+import {
+  coveragePush,
+  lastPriceCheck,
+  NIGHT_OPTIONS,
+  recentWithin,
+  type StoredPriceCheck,
+} from './report';
 import {
   ingestOptionBars,
   listAll,
@@ -113,8 +119,8 @@ export interface RunContext {
   concurrency?: number;
 }
 
-/** How often the chain mirror pulls everything instead of what changed (core_mirror's advice). */
-export const CHAIN_FULL_EVERY_DAYS = 7;
+/** How often the chain mirror is counted against Railway's, day by day (N991). */
+export const CHAIN_CHECK_EVERY_DAYS = 7;
 
 /** The checkout's commit, for the store version's record. */
 export function gitCommit(cwd: string): Promise<string | null> {
@@ -840,10 +846,11 @@ async function optionsBackfillStarted(sql: Sql): Promise<boolean> {
 }
 
 /**
- * The nightly increments of the N818 datasets, after the daily update: a
+ * The nightly increments of the intraday bars and the index histories, after
+ * the daily update (the options follow in `updateOptionsNightly`, N992): a
  * series is extended only once its backfill has started (a store that never
  * ran backfill-minute or backfill-options is not filled at night). Held
- * instruments and underlyings are asked again from a week before the store's
+ * instruments are asked again from a week before the store's
  * newest day (late corrections); instruments new in scope get their history.
  * Each part's failure is recorded and does not stop the others.
  */
@@ -891,6 +898,76 @@ async function nightlyExtras(
       }
     }
   }
+  if (ctx.indices) {
+    try {
+      const r = await pullIndexHistories(
+        ctx.sql,
+        ctx.indices,
+        { version, quiet: ctx.quiet },
+        ctx.log,
+      );
+      detail.index_history = r;
+      for (const f of r.failed) errors.push(`index_history ${f.symbol}: ${f.error}`);
+    } catch (e) {
+      errors.push(`index_history: ${message(e)}`);
+      ctx.log(`Index histories were not copied (${message(e)}).`);
+    }
+  }
+  return { detail, errors };
+}
+
+/** A back test's own fetch, begun as the prices ended, is waited for this long. */
+const OPTIONS_LOCK_WAIT_MS = 10 * 60_000;
+
+/**
+ * The night's second part (N992): option contracts, their daily and opening bars, and Railway's
+ * recorded chains, in a store version of its own after the stock prices' version is finished.
+ * Nothing but back tests with options reads these, and they take longer than the prices, so
+ * Pattern Lab's copy no longer waits for them. Its version is a `backfill`: the copy waits while an
+ * `update` runs. A part that fails makes the version `failed`, and the tick tries again; what a
+ * failed try brought is kept and not asked for twice.
+ */
+export async function updateOptionsNightly(ctx: RunContext) {
+  return withRunLock(
+    ctx.sql,
+    async () => {
+      const to = lastFinalDay(ctx.now());
+      const version = await openVersion(
+        ctx.sql,
+        'backfill',
+        { dataset: NIGHT_OPTIONS, to },
+        ctx.commit,
+      );
+      ctx.log(`Night's options through ${to}, store version ${version}.`);
+      try {
+        const { detail, errors } = await nightlyOptionSteps(ctx, version, {
+          today: nyDate(ctx.now()),
+          to,
+        });
+        if (errors.length)
+          await closeVersion(ctx.sql, version, 'failed', { ...detail, error: errors.join('; ') });
+        else await closeVersion(ctx.sql, version, 'done', detail);
+        ctx.log(`Night's options ${errors.length ? 'failed in part' : 'done'}.`);
+        const unsent = await publishCoverage(ctx);
+        if (unsent) errors.push(unsent);
+        return { version, ...detail, errors };
+      } catch (e) {
+        await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
+        throw e;
+      }
+    },
+    OPTIONS_LOCK_WAIT_MS,
+  );
+}
+
+async function nightlyOptionSteps(
+  ctx: RunContext,
+  version: number,
+  input: { today: string; to: string },
+): Promise<{ detail: Record<string, unknown>; errors: string[] }> {
+  const detail: Record<string, unknown> = {};
+  const errors: string[] = [];
+  const concurrency = ctx.concurrency ?? 1;
   if (ctx.options) {
     try {
       // Started by backfill-options, not by contracts one back test had fetched (N846).
@@ -927,34 +1004,23 @@ async function nightlyExtras(
       ctx.log(`Options were not updated (${message(e)}).`);
     }
   }
-  if (ctx.indices) {
-    try {
-      const r = await pullIndexHistories(
-        ctx.sql,
-        ctx.indices,
-        { version, quiet: ctx.quiet },
-        ctx.log,
-      );
-      detail.index_history = r;
-      for (const f of r.failed) errors.push(`index_history ${f.symbol}: ${f.error}`);
-    } catch (e) {
-      errors.push(`index_history: ${message(e)}`);
-      ctx.log(`Index histories were not copied (${message(e)}).`);
-    }
-  }
   if (ctx.chains) {
     try {
-      const [state] = await ctx.sql<{ last_full_at: Date | null }[]>`
-        SELECT last_full_at FROM store.mirror_state WHERE dataset = 'option_chains'`;
-      const full =
-        !state?.last_full_at ||
-        ctx.now().getTime() - state.last_full_at.getTime() > CHAIN_FULL_EVERY_DAYS * 86_400_000;
+      const checked = await lastWholeCheck(ctx.sql);
       detail.option_chains = await pullChainMirror(
         ctx.sql,
         ctx.chains,
-        { version, full, quiet: ctx.quiet },
+        { version, quiet: ctx.quiet },
         ctx.log,
       );
+      // The first pull brought everything; after that the whole is counted once a week (N991).
+      if (checked && ctx.now().getTime() - checked.getTime() > CHAIN_CHECK_EVERY_DAYS * 86_400_000)
+        detail.option_chain_days = await checkChainMirror(
+          ctx.sql,
+          ctx.chains,
+          { version, quiet: ctx.quiet },
+          ctx.log,
+        );
     } catch (e) {
       errors.push(`option_chains: ${message(e)}`);
       ctx.log(`Option chains were not mirrored (${message(e)}).`);
@@ -1084,8 +1150,14 @@ async function nightlyMembers(
   }
 }
 
-/** `mirror-chains`: one pull of Railway's recorded option chains, outside the nightly run. */
-export async function mirrorChains(ctx: RunContext, input: { full?: boolean } = {}) {
+/**
+ * `mirror-chains`: one pull of Railway's recorded option chains, outside the nightly run; `check`
+ * also counts the whole against Railway's (N991).
+ */
+export async function mirrorChains(
+  ctx: RunContext,
+  input: { full?: boolean; check?: boolean } = {},
+) {
   if (!ctx.chains) throw new Error('No cloud connection for the chain mirror');
   return withRunLock(ctx.sql, async () => {
     const version = await openVersion(ctx.sql, 'update', { dataset: 'option_chains' }, ctx.commit);
@@ -1096,8 +1168,19 @@ export async function mirrorChains(ctx: RunContext, input: { full?: boolean } = 
         { version, full: !!input.full, quiet: ctx.quiet },
         ctx.log,
       );
-      await closeVersion(ctx.sql, version, 'done', { option_chains: r });
-      return { version, ...r };
+      const check = input.check
+        ? await checkChainMirror(
+            ctx.sql,
+            ctx.chains as ChainMirrorSource,
+            { version, quiet: ctx.quiet },
+            ctx.log,
+          )
+        : null;
+      await closeVersion(ctx.sql, version, 'done', {
+        option_chains: r,
+        ...(check ? { option_chain_days: check } : {}),
+      });
+      return { version, ...r, check };
     } catch (e) {
       await closeVersion(ctx.sql, version, 'failed', { error: message(e) }).catch(() => {});
       throw e;
@@ -1208,7 +1291,7 @@ export async function indexCopyWait(
 
 /** Whole updates started this night; a pull of one mirrored dataset is not one. */
 async function tonightsUpdates(sql: Sql, night: string) {
-  const rows = await sql<{ status: string; started_at: Date; finished_at: Date | null }[]>`
+  const rows = await sql<NightRow[]>`
     SELECT status, started_at, finished_at FROM store.store_version
     WHERE kind = 'update' AND detail->>'dataset' IS NULL
       AND started_at > now() - interval '20 hours'`;
@@ -1230,23 +1313,60 @@ export async function nightlyDue(
   sql: Sql,
   now: Date,
   from: string = NIGHT_FROM,
-): Promise<{ due: boolean; why: string; settled?: true }> {
+): Promise<NightDue> {
   const night = nightOf(now, from);
   if (!night) return { due: false, why: `outside the night (${from} to ${NIGHT_TO} New York)` };
-  const tonight = await tonightsUpdates(sql, night);
+  return nightTry(await tonightsUpdates(sql, night), now, 'update');
+}
+
+/**
+ * Whether the tick should run the night's second part, the options (N992): by the same rule as the
+ * update, on its own tries. Asked once the update is done or out of tries.
+ */
+export async function nightlyOptionsDue(
+  sql: Sql,
+  now: Date,
+  from: string = NIGHT_FROM,
+): Promise<NightDue> {
+  const night = nightOf(now, from);
+  if (!night) return { due: false, why: `outside the night (${from} to ${NIGHT_TO} New York)` };
+  const rows = await sql<NightRow[]>`
+    SELECT status, started_at, finished_at FROM store.store_version
+    WHERE kind = 'backfill' AND detail->>'dataset' = ${NIGHT_OPTIONS}
+      AND started_at > now() - interval '20 hours'`;
+  return nightTry(
+    rows.filter((r) => countsForNight(r.started_at, night)),
+    now,
+    'options part',
+  );
+}
+
+interface NightRow {
+  status: string;
+  started_at: Date;
+  finished_at: Date | null;
+}
+type NightDue = { due: boolean; why: string; settled?: true };
+
+/** One part of the night, by its tries so far tonight (pure). */
+function nightTry(tonight: readonly NightRow[], now: Date, what: string): NightDue {
   if (tonight.some((r) => r.status === 'done'))
-    return { due: false, why: 'tonight’s update is done', settled: true };
+    return { due: false, why: `tonight’s ${what} is done`, settled: true };
   if (tonight.some((r) => r.status === 'running'))
-    return { due: false, why: 'an update is running' };
+    return { due: false, why: `the night’s ${what} is running` };
   const failed = tonight.filter((r) => r.status === 'failed');
   if (failed.length >= NIGHT_TRIES)
-    return { due: false, why: `${failed.length} failed tries tonight`, settled: true };
+    return {
+      due: false,
+      why: `${failed.length} failed tries of the ${what} tonight`,
+      settled: true,
+    };
   const lastEnd = Math.max(0, ...failed.map((r) => (r.finished_at ?? r.started_at).getTime()));
   const waited = (now.getTime() - lastEnd) / 60_000;
   if (failed.length && waited < NIGHT_RETRY_WAIT_MIN)
     return {
       due: false,
-      why: `waiting ${NIGHT_RETRY_WAIT_MIN} minutes after a failed try (${Math.floor(waited)} so far)`,
+      why: `waiting ${NIGHT_RETRY_WAIT_MIN} minutes after a failed try of the ${what} (${Math.floor(waited)} so far)`,
     };
   return { due: true, why: failed.length ? `retry ${failed.length + 1}` : 'first try tonight' };
 }

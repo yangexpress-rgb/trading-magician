@@ -194,6 +194,16 @@ function fromCloud(job: SetupJob, input: SetupInputs): Found | null {
           : `${daily.bars.toLocaleString('en-US')} daily bars of ${daily.stocks} stocks compared, ${prices.differing} differ${prices.known?.tolerance ? `; ${plainLine(prices.known.tolerance.line, 120)}` : ''}`,
       };
     }
+    case 'store.night-options': {
+      const o = store?.nightOptions;
+      if (!o) return null;
+      return {
+        start: o.startedAt,
+        end: o.endedAt,
+        ok: o.ok,
+        result: o.ok ? 'Done' : plainLine(o.error ?? 'A part of it failed'),
+      };
+    }
     case 'outlook.preopen':
     case 'outlook.preclose':
     case 'outlook.evening': {

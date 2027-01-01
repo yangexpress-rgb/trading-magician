@@ -13,11 +13,13 @@ import Decimal from 'decimal.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { VendorBar } from '../src/adjust';
 import type {
+  ChainDaysPage,
   ChainMirrorPage,
   ChainMirrorSource,
   Instrument,
   MembershipPeriod,
 } from '../src/cloud';
+import { coveragePush } from '../src/report';
 import { runCompareFive } from '../src/compare-5m';
 import { connect, ensureDatabase, migrate, serverFromUrl, type Sql } from '../src/db';
 import { runDrill } from '../src/drill';
@@ -31,7 +33,9 @@ import {
   backfillMinute,
   backfillOptions,
   mirrorChains,
+  nightlyOptionsDue,
   updateNightly,
+  updateOptionsNightly,
   type RunContext,
 } from '../src/run';
 import { scopeInstruments } from '../src/universe';
@@ -484,8 +488,21 @@ const chainDay = (day: string, feed: string, bid: string) => ({
 });
 let chainPages: ChainMirrorPage[] = [];
 const chainRequests: { cursor?: string; updatedSince?: string }[] = [];
+let chainDays: ChainDaysPage['rows'] = [];
+const daysAsked: [string, string][][] = [];
 const chains: ChainMirrorSource = {
+  async chainDaysPage() {
+    return { dataset: 'option_chain_days', next: null, rows: chainDays };
+  },
   async chainPage(request) {
+    if (request.days) {
+      daysAsked.push(request.days);
+      return chainPage(
+        request.days.map(([day]) => chainDay(day, 'cboe', '9.9')),
+        null,
+        'full',
+      );
+    }
     chainRequests.push({
       ...(request.cursor ? { cursor: request.cursor } : {}),
       ...(request.updatedSince ? { updatedSince: request.updatedSince } : {}),
@@ -861,21 +878,104 @@ describe.skipIf(!server)('intraday, options and the chain mirror on Postgres (N8
     ]);
   });
 
-  it('extends every started dataset in the nightly update', async () => {
+  it('counts the chains per day, pulls only the days that differ, and keeps what Railway deleted (N991)', async () => {
+    chainPages = [chainPage([], null, 'changed')];
+    daysAsked.length = 0;
+    // Railway no longer has July 1, holds July 2 as the store does, and has a July 3 the store lacks.
+    chainDays = [
+      ['2024-07-02', UNDER, 2, '2024-07-02T21:30:00.000000Z'],
+      ['2024-07-03', UNDER, 2, '2024-07-03T21:30:00.000000Z'],
+    ];
+    const r = await mirrorChains(ctx(), { check: true });
+    expect(r.check).toEqual({ compared: 2, copied: 1, rows: 2, kept: 1 });
+    expect(daysAsked).toEqual([[['2024-07-03', UNDER]]]);
+    const bids = async () =>
+      (
+        await sql<{ day: string; bid: string }[]>`
+          SELECT as_of_date::text AS day, bid::text AS bid FROM store.option_chain_mirror
+           WHERE option_right = 'call' ORDER BY as_of_date`
+      ).map((x) => `${x.day} ${x.bid}`);
+    expect(await bids()).toEqual(['2024-07-01 8.1', '2024-07-02 8.4', '2024-07-03 9.9']);
+    // The same again: nothing differs. Another count or another recording time does.
+    daysAsked.length = 0;
+    expect((await mirrorChains(ctx(), { check: true })).check).toMatchObject({
+      copied: 0,
+      kept: 1,
+    });
+    expect(daysAsked).toEqual([]);
+    chainDays = [
+      ['2024-07-02', UNDER, 3, '2024-07-02T21:30:00.000000Z'],
+      ['2024-07-03', UNDER, 2, '2024-07-03T22:00:00.000000Z'],
+    ];
+    expect((await mirrorChains(ctx(), { check: true })).check).toMatchObject({ copied: 2 });
+    // A whole pull by hand takes nothing away either.
+    chainPages = [chainPage([chainDay('2024-07-03', 'cboe', '9.9')], null, 'full')];
+    await mirrorChains(ctx(), { full: true });
+    expect(await bids()).toHaveLength(3);
+    await sql`DELETE FROM store.option_chain_mirror WHERE as_of_date = '2024-07-03'`;
+    chainDays = [];
+  });
+
+  it('extends every started dataset in the night’s two parts (N992)', async () => {
     vendorCalls.length = 0;
     optionCalls.length = 0;
+    chainRequests.length = 0;
     chainPages = [chainPage([], null, 'changed')];
     const r = await updateNightly(ctx());
     expect(r.errors).toEqual([]);
     expect(r).toHaveProperty('bar_1m');
     expect(r).toHaveProperty('bar_5m');
-    expect(r).toHaveProperty('options');
-    expect(r).toHaveProperty('option_chains');
+    // The prices' version is finished before anything of the options is asked for.
+    expect(r).not.toHaveProperty('options');
+    expect(optionCalls).toEqual([]);
+    expect(chainRequests).toEqual([]);
+    const o = await updateOptionsNightly(ctx());
+    expect(o.errors).toEqual([]);
+    expect(o.version).toBeGreaterThan(r.version);
+    expect(o).toHaveProperty('options');
+    expect(o).toHaveProperty('option_chains');
+    // Counted this week already.
+    expect(o).not.toHaveProperty('option_chain_days');
+    const [v] = await sql<{ kind: string; status: string }[]>`
+      SELECT kind, status FROM store.store_version WHERE version = ${o.version}`;
+    // Not an 'update': Pattern Lab's copy waits while one runs.
+    expect(v).toEqual({ kind: 'backfill', status: 'done' });
     // KO, in scope with no 1-minute history, gets it; the others only the last days again.
     const ko = vendorCalls.filter((c) => c.symbols.includes('KO'));
     expect(ko.length).toBeGreaterThan(0);
     const held = vendorCalls.filter((c) => c.symbols.includes('NVDA') && c.timeframe === '1Min');
     expect(held.every((c) => c.start >= '2024-06-2')).toBe(true);
+  });
+
+  it('a failed options part is tried again alone, and the prices’ version stands (N992)', async () => {
+    const lost: ChainMirrorSource = {
+      ...chains,
+      chainPage: () => Promise.reject(new Error('not answered in time')),
+    };
+    const o = await updateOptionsNightly({ ...ctx(), chains: lost });
+    expect(o.errors).toEqual(['option_chains: not answered in time']);
+    expect(o).toHaveProperty('options');
+    const push = await coveragePush(sql, { now: NOW, commit: null });
+    expect(push.nightOptions).toMatchObject({
+      ok: false,
+      error: 'option_chains: not answered in time',
+    });
+    // 22:30 New York of a night in the last day, its tries set by hand.
+    const night = new Date(Date.now());
+    night.setUTCHours(3, 30, 0, 0);
+    if (night.getTime() > Date.now()) night.setUTCDate(night.getUTCDate() - 1);
+    if (Date.now() - night.getTime() > 19 * 3600_000) return; // only inside the 20-hour lookback
+    const at = (min: number) => new Date(night.getTime() + min * 60_000);
+    await sql`UPDATE store.store_version SET started_at = ${at(-3000)}
+      WHERE detail->>'dataset' = 'night-options'`;
+    expect(await nightlyOptionsDue(sql, night)).toEqual({ due: true, why: 'first try tonight' });
+    await sql`UPDATE store.store_version SET started_at = ${at(0)}, finished_at = ${at(5)}
+      WHERE version = ${o.version}`;
+    expect((await nightlyOptionsDue(sql, at(20))).why).toContain('waiting 30 minutes');
+    expect(await nightlyOptionsDue(sql, at(40))).toEqual({ due: true, why: 'retry 2' });
+    await sql`UPDATE store.store_version SET status = 'done' WHERE version = ${o.version}`;
+    expect(await nightlyOptionsDue(sql, at(40))).toMatchObject({ due: false, settled: true });
+    expect((await nightlyOptionsDue(sql, new Date('2024-06-14T17:00:00Z'))).due).toBe(false);
   });
 
   it('reads a page of hourly bars that covers hundreds of thousands of minutes (N863)', async () => {

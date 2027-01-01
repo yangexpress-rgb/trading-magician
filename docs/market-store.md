@@ -280,6 +280,16 @@ back to 90 days ahead, recomputes every instrument's factors (a dated re-adjustm
 change) and refreshes coverage. The copies from Railway wait outside the outlook windows, page by
 page, as the Alpaca requests do (N835).
 
+**Two parts a night (N992, ADR 0255).** The update brings stock prices only: daily and minute bars, splits
+and dividends, index histories and the price check. Its version is then finished, and Pattern Lab's copy
+starts. In the same tick the options follow (`updateOptionsNightly`): new contracts, their daily and opening
+bars, and Railway's recorded chains. They have a store version of their own (kind `backfill`, dataset
+`night-options`; the copy waits while an `update` runs) and three tries of their own, 30 minutes apart. When
+a part of them fails, that version is `failed` and only the options are tried again. The night is settled
+when both parts are done or out of tries. `update` by hand runs both. Patterns › Setup shows the options as a
+job of their own. While they run, a back test that needs a stock the store lacks waits, as it does during the
+update.
+
 Each writing command leaves its ending in the log (N835): `Command update ended: exit code 0, 68.4
 min.` 0 is done, 1 failed, 3 is an update that finished while a part of it failed (the log names
 it; the nightly job doesn't run again for it), and 128 + n was stopped by signal n. A start without an
@@ -373,7 +383,11 @@ pnpm --filter @tm/market-store cli drill
   they cannot be fetched again, `option_chain_snapshot` in the Research Store) are mirrored nightly
   through the core_mirror dataset `option_chains`: whole underlying-days, at most 50 and 20,000
   contract rows a page, `updatedSince` for changed pulls (which also resend the last 10 days, since
-  the app's own IV fills carry no stamp), a full pull on the first night and every 7 days. Rows
+  the app's own IV fills carry no stamp), a full pull on the first night. Every 7 days the store
+  counts instead (N991, ADR 0255): the dataset `option_chain_days` lists how many contracts Railway
+  holds per underlying and day and when they were recorded, and only the days that differ are pulled.
+  No pull takes away a day Railway no longer has, as Railway deletes raw chains after 90 days and the
+  store's copy is then the only one. Rows
   carry the cloud's tag (`tm-cloud`, `core-mirror`) and keep the chain's own source, feed, file
   time, fetch time and data version; `origin_vendor` names the market-data vendor behind it
   (`alpaca` for OPRA and indicative chains, `cboe` for CBOE's), so the deletion drill removes
@@ -415,12 +429,13 @@ pnpm --filter @tm/market-store cli mirror-chains                        # Railwa
   lists no options for, such as a former ticker (BK, now BNY), is left out and named at the end, and
   the others go on (N869); the nightly update does the same. A back test on such a name still says
   that the store does not hold its options.
-- `mirror-chains [--full]` pulls through the companion's fetch queue with its pairing token (the
+- `mirror-chains [--full] [--check]` (`--check`: the weekly count, now) pulls through the companion's fetch queue with its pairing token (the
   owner is a platform admin; the request is admin-only).
 - `update` (and so the nightly LaunchAgent) now also extends each N818 dataset **once its backfill
   has started**: 1-minute (and stored 5Min) bars from a week before the store's newest minute day,
   history for instruments new in scope, new option listings of every underlying, option bars from
-  a week back for live contracts, and the chain mirror. The options of an underlying one back test
+  a week back for live contracts, and the chain mirror (the options and the chains in the night's second
+  part, N992). The options of an underlying one back test
   had fetched, such as a sector ETF, are kept up with the others (N873). A failure of one of these is recorded in the
   version's detail and does not stop the others or fail the daily update. `status` shows how far
   each one is held.

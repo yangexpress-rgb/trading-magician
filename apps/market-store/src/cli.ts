@@ -77,11 +77,13 @@ import {
   markNightSettled,
   nightlyDue,
   nightlyIndicesDue,
+  nightlyOptionsDue,
   nightOf,
   nightStartOf,
   settledNight,
   publishCoverage,
   updateNightly,
+  updateOptionsNightly,
   withRunLock,
 } from './run';
 import {
@@ -144,7 +146,7 @@ import { scopeInstruments } from './universe';
  *                                  --series 5m also stores Alpaca's own 5Min bars
  *   backfill-options [--underlyings A,B] [--to D] [--without-opening] [--concurrency n]
  *                                  option contracts (expired too) and daily OPRA bars from Feb 2024
- *   mirror-chains [--full]         Railway's recorded option chains through core_mirror
+ *   mirror-chains [--full] [--check] Railway's recorded option chains through core_mirror
  *   download-option-minutes --underlyings A,B [--dir D] [--to D] [--band 10] [--days 60] [--until HH:MM] [--rpm n]
  *                                  1-minute OPRA option bars to files (N927), resumable, no database;
  *                                  stops by itself at 21:30 New York (or --until)
@@ -162,10 +164,11 @@ import { scopeInstruments } from './universe';
  *                                  against those built from 1-minute bars
  *   compare-5m [--symbols A,B] [--from D] [--to D] [--apply]
  *                                  Alpaca's 5Min bars against those built from 1-minute bars
- *   update                         the nightly incremental (daily bars, auctions, actions, factors,
- *                                  the index histories and chain mirror, and once their backfills
- *                                  ran: 1-minute, options)
- *   nightly                        the LaunchAgent's tick: runs `update` once a night from 22:00 New York
+ *   update                         the nightly incremental: daily bars, auctions, actions, factors,
+ *                                  index histories and (once backfilled) 1-minute bars, then the
+ *                                  options and the chain mirror in a version of their own (N992)
+ *   nightly                        the LaunchAgent's tick: runs both parts once a night from the
+ *                                  night's start, each with its own tries
  *   coverage [--json]              coverage summary (and misses)
  *   coverage --gaps [--check]      each instrument's missing days; --check asks Alpaca for them again
  *   coverage --unpriced            the events the store's own factors could not price, and those
@@ -899,10 +902,14 @@ async function main(argv: string[]): Promise<number> {
       const e = await env();
       return withStore(e, async (sql) => {
         const ctx = await runContext(e, sql, true);
-        const r = await mirrorChains(ctx, { full: f.has('full') });
+        const r = await mirrorChains(ctx, { full: f.has('full'), check: f.has('check') });
         out(
           `Store version ${r.version}: ${r.days} underlying-days of recorded chains (${r.mode}), ${r.rows} contracts.`,
         );
+        if (r.check)
+          out(
+            `Counted ${r.check.compared} underlying-days: ${r.check.copied} copied again, ${r.check.kept} only here.`,
+          );
         return 0;
       });
     }
@@ -979,8 +986,11 @@ async function main(argv: string[]): Promise<number> {
         const ctx = await runContext(e, sql, true);
         const r = await updateNightly(ctx);
         out(`Store version ${r.version} done.`);
-        for (const x of r.errors) out(`Failed: ${x}`);
-        return r.errors.length ? EXIT_PART_FAILED : 0;
+        const o = await updateOptionsNightly(ctx);
+        out(`Options: store version ${o.version} ended.`);
+        const errors = [...r.errors, ...o.errors];
+        for (const x of errors) out(`Failed: ${x}`);
+        return errors.length ? EXIT_PART_FAILED : 0;
       });
     }
     case 'nightly': {
@@ -1005,6 +1015,24 @@ async function main(argv: string[]): Promise<number> {
       const sql = connect(server, STORE_DB);
       try {
         const due = await nightlyDue(sql, new Date(), nightFrom);
+        let code = 0;
+        if (due.due) {
+          e.log(`Nightly tick: running the update (${due.why}).`);
+          const r = await updateNightly(await runContext(e, sql, true));
+          out(`Store version ${r.version} done.`);
+          for (const x of r.errors) e.log(`Failed: ${x}`);
+          if (r.errors.length) code = EXIT_PART_FAILED;
+        }
+        // N992: the options once the prices are finished (or out of tries), on their own tries.
+        const options =
+          due.due || due.settled ? await nightlyOptionsDue(sql, new Date(), nightFrom) : null;
+        if (options?.due) {
+          e.log(`Nightly tick: running the options (${options.why}).`);
+          const r = await updateOptionsNightly(await runContext(e, sql, true));
+          out(`Store version ${r.version} ended.`);
+          for (const x of r.errors) e.log(`Failed: ${x}`);
+          return r.errors.length ? EXIT_PART_FAILED : code;
+        }
         if (!due.due) {
           const behind = await nightlyIndicesDue(sql, new Date(), nightFrom);
           const wait = behind.length ? await indexCopyWait(sql, new Date(), nightFrom) : 0;
@@ -1022,17 +1050,14 @@ async function main(argv: string[]): Promise<number> {
             for (const x of r.failed) e.log(`${x.symbol}: not copied (${x.error}).`);
             return r.failed.length ? EXIT_PART_FAILED : 0;
           }
-          e.log(`Nightly tick: nothing to do (${due.why}).`);
-          if (due.settled) await markNightSettled(logDir(e.home), night);
+          e.log(
+            `Nightly tick: nothing to do (${[due.why, options?.why].filter(Boolean).join('; ')}).`,
+          );
+          if (due.settled && options?.settled) await markNightSettled(logDir(e.home), night);
           exitLog?.idle();
           return 0;
         }
-        e.log(`Nightly tick: running the update (${due.why}).`);
-        const ctx = await runContext(e, sql, true);
-        const r = await updateNightly(ctx);
-        out(`Store version ${r.version} done.`);
-        for (const x of r.errors) e.log(`Failed: ${x}`);
-        return r.errors.length ? EXIT_PART_FAILED : 0;
+        return code;
       } finally {
         const busy = started ? await otherSessions(sql).catch(() => 1) : 0;
         await sql.end();

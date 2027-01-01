@@ -6,6 +6,7 @@ import {
   CORE_MIRROR_PAGE,
   MirrorRequestRefused,
   type MirrorOptionChainRow,
+  type MirrorChainDayCount,
   readCoreMirrorPage,
   type CoreMirrorAnswer,
   type CoreMirrorRequest,
@@ -448,6 +449,23 @@ describe('Core mirror for the Studio store (N816)', () => {
     ]);
     await expect(read({ dataset: 'option_chains', cursor: ids[0]! })).rejects.toBeInstanceOf(
       MirrorRequestRefused,
+    );
+
+    // N991: the count per underlying and day, which says what a copy lacks, and only those days.
+    const counts = await walk({ dataset: 'option_chain_days', limit: 4 });
+    expect(counts.length).toBe(2);
+    const fresh = rowsOf<MirrorOptionChainRow>(await walk({ dataset: 'option_chains' }));
+    expect(rowsOf<MirrorChainDayCount>(counts)).toEqual(
+      fresh.map((d) => [d.asOfDate, d.underlyingId, d.contracts.length, d.fetchedAt]),
+    );
+    const two: [string, string][] = [
+      ['2025-12-01', ids[2]!],
+      ['2025-12-02', ids[1]!],
+    ];
+    const named = await walk({ dataset: 'option_chains', days: two, limit: 1 });
+    expect(named.length).toBe(2);
+    expect(rowsOf<MirrorOptionChainRow>(named)).toEqual(
+      fresh.filter((d) => two.some(([day, id]) => d.asOfDate === day && d.underlyingId === id)),
     );
   });
 });

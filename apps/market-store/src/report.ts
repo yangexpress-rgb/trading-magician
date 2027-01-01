@@ -175,6 +175,26 @@ export async function servedEvents(sql: Sql): Promise<ServedEvent[]> {
   }));
 }
 
+/** The night's second part, the options, as its store version names it (N992). */
+export const NIGHT_OPTIONS = 'night-options';
+
+/** How the options part's last try went, or null before the first. */
+async function lastNightOptions(sql: Sql): Promise<MarketStoreCoveragePush['nightOptions']> {
+  const [row] = await sql<
+    { started_at: Date; finished_at: Date; status: string; error: string | null }[]
+  >`SELECT started_at, finished_at, status, detail->>'error' AS error FROM store.store_version
+     WHERE kind = 'backfill' AND detail->>'dataset' = ${NIGHT_OPTIONS} AND finished_at IS NOT NULL
+     ORDER BY version DESC LIMIT 1`;
+  return row
+    ? {
+        startedAt: row.started_at.toISOString(),
+        endedAt: row.finished_at.toISOString(),
+        ok: row.status === 'done',
+        error: row.error?.slice(0, 300) ?? null,
+      }
+    : null;
+}
+
 /** A night's price check as its store version keeps it (N849). */
 export type StoredPriceCheck = Pick<NightlyResult, 'check' | 'again'>;
 
@@ -394,5 +414,6 @@ export async function coveragePush(
       differences: prices.check.differences.slice(0, MARKET_STORE_DIFFERENCES_MAX),
     },
     activity: input.activity ?? null,
+    nightOptions: await lastNightOptions(sql),
   };
 }

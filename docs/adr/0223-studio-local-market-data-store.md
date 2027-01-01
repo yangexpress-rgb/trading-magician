@@ -92,6 +92,9 @@ may be kept.
 7. **Railway keeps recording** what cannot be fetched again (the evening option chains, CBOE
    pages); the Studio mirrors it nightly. Non-bar inputs that live in Core (earnings, filings,
    option signals, rates, short interest, group membership) are mirrored and versioned in P1.
+   _Amended 2027-01-01 (N991, ADR 0255):_ no pull takes away a chain Railway has deleted (it keeps raw
+   chains for 90 days): the Studio's copy is then the only one. A weekly count per underlying and day
+   takes the place of the weekly full pull.
 8. **Seals** from 2025 onward apply in the ML and research readers, not in the store or back tests.
    _Amended 2026-12-25 (N866):_ these readers take daily prices from Alpaca's own adjusted bars, as
    back tests do (N823), not from raw prices times factors, and treat them as Pattern Lab treats its
