@@ -41,10 +41,11 @@ export function assertAllowedTradingMode(
   throw new TypeError(`Unknown trading mode: ${String(mode)}`);
 }
 
-/** Pattern-day-trader awareness (N320): the equity under which brokers limit day trades. */
-export const PDT_EQUITY = 25_000;
-export const PDT_WARNING =
-  'This account is under $25,000 — the broker limits it to 3 day trades in 5 days.';
+/*
+ * N320's pattern-day-trader warning (an intraday live start on a margin account under $25,000)
+ * is removed (N995): FINRA's replacement of the rule took effect on 4 June 2026 and Alpaca applies
+ * an intraday margin framework since, with no count of day trades and no $25,000 minimum.
+ */
 
 /**
  * Whether this process is the live service (N958, ADR 0241): the one process
