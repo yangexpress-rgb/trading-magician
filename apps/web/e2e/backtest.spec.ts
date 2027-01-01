@@ -138,7 +138,7 @@ test('back test a pair strategy, read the results beside their assumptions, and 
   ).toEqual([]);
 
   // Every period fits daily bars (N234).
-  await expect(panel.getByRole('option', { name: '5 years' })).toBeEnabled();
+  await expect(panel.getByLabel('Look back').getByRole('option', { name: '5 years' })).toBeEnabled();
 
   // Validation picked up the finished run: no back-test warning remains.
   const validation = page.getByRole('region', { name: 'Validation' });
