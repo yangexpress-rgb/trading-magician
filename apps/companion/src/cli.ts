@@ -2094,7 +2094,7 @@ async function labEvent(args: string[], home: string): Promise<number> {
         x === null || x === undefined ? '–' : `${(x * 100).toFixed(2)}%`;
       for (const t of trials)
         out(
-          `${t.name}, planted ${t.planted}: ${t.events} events, ${pct(t.first?.diff)} against the first yardstick (${t.first?.pass ? 'passes' : 'fails'}), ${pct(t.second?.diff)} against the second (${t.second?.pass ? 'passes' : 'fails'}); found ${t.found ? 'yes' : 'no'}, as it should be: ${t.found === t.expected ? 'yes' : 'no'} (${t.seconds} s)`,
+          `${t.name}, planted ${t.planted}: ${t.events} events, ${pct(t.first?.diff)} against the first yardstick (${t.first?.pass ? 'passes' : 'fails'}), ${pct(t.second?.diff)} against the second (${t.second?.pass ? 'passes' : 'fails'}); with nothing planted ${pct(t.unplanted.first)} and ${pct(t.unplanted.second)}, so planting adds ${pct(t.lift.first)} and ${pct(t.lift.second)}; found ${t.found ? 'yes' : 'no'}, as it should be: ${t.found === t.expected ? 'yes' : 'no'} (${t.seconds} s)`,
         );
       // N990: two no-effect rules built from past returns, on synthetic returns: scorer v1's
       // control must fail them and v2's pass.
