@@ -85,6 +85,8 @@ export interface MarketWindow {
   spy: MarketHold;
   /** SPY held at the strategy's own average exposure, the rest in cash that earns nothing. */
   spyAtExposure: MarketHold & { exposurePct: number };
+  /** N995: QQQ bought and held the same way as SPY; absent on comparisons made before it. */
+  qqq?: MarketHold;
   /** SPY buy and hold in dollars at each day's last bar, for the chart. */
   line?: [day: string, equity: number][];
 }
@@ -501,6 +503,8 @@ export function compareWithMarket(input: MarketComparisonInput): StoredMarketCom
   ].filter((p): p is MarketPart => p !== null);
 
   const bought = hold(spyBars, 1, input);
+  const qqqBars = inside.get('QQQ') ?? [];
+  const qqq = qqqBars.length > 0 ? hold(qqqBars, 1, input) : null;
   const exposed = hold(spyBars, input.averageExposurePct / 100, input);
   const edge = edgeOf(rows, input.netReturnPct, input.maxDrawdownPct, bought, [...indexes, 'own']);
   const line = new Map<string, number>();
@@ -531,6 +535,9 @@ export function compareWithMarket(input: MarketComparisonInput): StoredMarketCom
         netReturnPct: exposed.netReturnPct,
         maxDrawdownPct: exposed.maxDrawdownPct,
       },
+      ...(qqq
+        ? { qqq: { netReturnPct: qqq.netReturnPct, maxDrawdownPct: qqq.maxDrawdownPct } }
+        : {}),
       line: [...line],
     },
   };

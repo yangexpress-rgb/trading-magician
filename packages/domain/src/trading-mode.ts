@@ -43,7 +43,7 @@ export function assertAllowedTradingMode(
 
 /*
  * N320's pattern-day-trader warning (an intraday live start on a margin account under $25,000)
- * is removed (N995): FINRA's replacement of the rule took effect on 4 June 2026 and Alpaca applies
+ * is removed (N996): FINRA's replacement of the rule took effect on 4 June 2026 and Alpaca applies
  * an intraday margin framework since, with no count of day trades and no $25,000 minimum.
  */
 

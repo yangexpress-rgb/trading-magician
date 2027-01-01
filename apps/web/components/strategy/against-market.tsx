@@ -345,6 +345,8 @@ function WindowTable({ c }: { c: MarketComparison }) {
       label: `SPY at this strategy’s average exposure (${formatPct(String(w.spyAtExposure.exposurePct))})`,
       ...w.spyAtExposure,
     },
+    // N995: QQQ held the same way, on comparisons made since it.
+    ...(w.qqq ? [{ label: 'QQQ, bought and held', ...w.qqq }] : []),
   ];
   return (
     <Table label="Over the whole window" sortable={false}>

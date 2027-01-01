@@ -1520,6 +1520,13 @@
       "when": 1798757406778,
       "tag": "0217_lab_promising_event",
       "breakpoints": true
+    },
+    {
+      "idx": 217,
+      "version": "7",
+      "when": 1798819315673,
+      "tag": "0218_backtest_mass_test",
+      "breakpoints": true
     }
   ]
 }

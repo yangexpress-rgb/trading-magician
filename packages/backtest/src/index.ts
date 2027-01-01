@@ -6,6 +6,7 @@ export * from './process-engine';
 export * from './fills';
 export * from './failure';
 export * from './inputs';
+export * from './mass-test';
 export * from './market';
 export * from './metrics';
 export * from './results';

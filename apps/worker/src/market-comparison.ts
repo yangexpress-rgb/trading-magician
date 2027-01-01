@@ -81,7 +81,8 @@ export async function compareRun(
     ...symbolIds,
   ]);
   const bars = new Map<string, MarketBar[]>();
-  for (const symbol of new Set([...indexes, ...own])) {
+  // N995: QQQ is always read too, for QQQ held over the window beside SPY (Mass Test sets).
+  for (const symbol of new Set([...indexes, 'QQQ', ...own])) {
     const instrumentId = ids.get(symbol);
     if (!instrumentId) continue;
     const series = await provider.getBars({
