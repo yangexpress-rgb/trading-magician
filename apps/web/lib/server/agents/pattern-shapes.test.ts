@@ -221,9 +221,44 @@ describe('discovery runs for AI tools', () => {
           lookedFor: { words: 'QQQ' },
           watched: { words: 'watched on QQQ' },
           counts: 'the first bar it becomes true',
+          side: 'rise',
+          sideWords: 'a rise',
+          tries: 1,
           window: { bars: 5 },
         },
       },
+    });
+    // The side a run tests is shown so a reviewer can check it (N986).
+    const either = agentLabRun(
+      {
+        id: 'id2',
+        runNo: 13,
+        objective: { ...objective, source: { ...objective.source, side: 'either' } } as never,
+        lockbox: { from: '2025-01-02', to: '2026-12-30', committedAt: '2026-12-31T12:00:00.000Z' },
+        seed: 1,
+        trialCap: 10,
+        maxConditions: 3,
+        status: 'done',
+        stage: null,
+        progress: null,
+        message: null,
+        error: null,
+        hostConnectionId: 'c1',
+        requestedAt: '2026-12-31T12:00:00.000Z',
+        receivedAt: null,
+        startedAt: null,
+        finishedAt: null,
+        stateAt: null,
+        benchmarkOf: null,
+      },
+      'https://app.example',
+      null,
+      resultHead(eventResult),
+    );
+    expect(either.objective.source).toMatchObject({
+      side: 'either',
+      sideWords: 'a rise or a fall (2 tries)',
+      tries: 2,
     });
   });
 });
