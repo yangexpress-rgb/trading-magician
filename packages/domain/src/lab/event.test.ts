@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONTEXT_INSTRUMENT_ID } from '../strategy/evaluate';
-import { labEventProblem, labEventWithIds } from './event';
+import { labEventProblem, labEventWithIds, labRunReviewNote } from './event';
 import { labEventPromising } from './result';
 import {
   LAB_DEFAULT_OBJECTIVE,
@@ -266,5 +266,12 @@ describe('"promising" (N983)', () => {
     expect(labEventPromising(fall)).toBeUndefined();
     expect(labEventPromising({ ...fall, side: 'fall' })).toBe('fall');
     expect(labEventPromising({ ...fall, side: 'either' })).toBe('fall');
+  });
+});
+
+describe('runs under review (N989)', () => {
+  it('notes runs 45 to 53 only, and leaves the named runs alone', () => {
+    for (const n of [45, 48, 49, 53]) expect(labRunReviewNote(n)).toMatch(/^Under review/);
+    for (const n of [37, 40, 44, 54]) expect(labRunReviewNote(n)).toBeNull();
   });
 });
