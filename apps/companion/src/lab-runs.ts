@@ -450,6 +450,9 @@ export class LabRuns {
       await this.sql`update lab.run set status = 'failed', finished_at = now(), error = ${message}
         where id = ${spec.id}`;
       this.log(`lab run ${spec.runNo} failed: ${message}`);
+      // Where it failed, for the owner’s log only: the cloud keeps the message alone.
+      if (error instanceof Error && error.stack)
+        this.log(`lab run ${spec.runNo} stack: ${error.stack.replace(/\s+/g, ' ').slice(0, 2000)}`);
       try {
         await this.push(spec.id, {
           status: 'failed',
