@@ -2,7 +2,7 @@ import {
   labEventTally,
   labLockboxOpenings,
   labRunByNo,
-  labRunResult,
+  labRunResults,
   labSavedEventOf,
   withTenant,
 } from '@tm/db';
@@ -73,10 +73,12 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
   ]);
   if (!run) notFound();
   const benchmark = run.benchmarkOf;
-  const stored =
+  // Every result kept for the run, newest first: a re-score (N990) sits beside the original.
+  const versions =
     run.status === 'done'
-      ? await readResearch(() => researchFor(tenant)((tx) => labRunResult(tx, run.id)))
-      : undefined;
+      ? ((await readResearch(() => researchFor(tenant)((tx) => labRunResults(tx, run.id)))) ?? [])
+      : [];
+  const stored = versions[0];
   const openings = stored
     ? await withTenant(appDb(), tenant, (tx) => labLockboxOpenings(tx, run.id))
     : [];
@@ -120,7 +122,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
           )}
         </Alert>
       </div>
-      {labRunReviewNote(run.runNo) && (
+      {labRunReviewNote(run.runNo) && !stored?.rescore && (
         <div data-testid="lab-run-review">
           <Alert tone="warn">{labRunReviewNote(run.runNo)}</Alert>
         </div>
@@ -186,6 +188,21 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
           result={eventResult}
           {...(admin ? { runNo: run.runNo } : {})}
           saved={saved}
+          {...(stored?.rescore
+            ? {
+                rescored: {
+                  madeAt: stored.madeAt,
+                  older: versions.slice(1).map((v) => {
+                    const r = isLabEventResult(v.result) ? v.result : undefined;
+                    return {
+                      scorerVersion: v.scorerVersion,
+                      verdict: r?.verdict.text ?? '',
+                      ...(r?.screen?.promising ? { promising: r.screen.promising } : {}),
+                    };
+                  }),
+                },
+              }
+            : {})}
           {...(tally
             ? { tally: { ...tally, searchFrom: o.searchFrom, searchTo: o.searchTo } }
             : {})}

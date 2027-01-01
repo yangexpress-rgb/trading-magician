@@ -2036,11 +2036,17 @@ async function labBarsMembers(args: string[], home: string): Promise<number> {
  * compared firing by firing. Reads only; prints one line per event and `exact: yes|no`.
  */
 async function labEvent(args: string[], home: string): Promise<number> {
-  if (args[0] !== 'parity' && args[0] !== 'next' && args[0] !== 'known-answer') {
+  if (
+    args[0] !== 'parity' &&
+    args[0] !== 'next' &&
+    args[0] !== 'known-answer' &&
+    args[0] !== 'rescore'
+  ) {
     err(
       'Usage: tm-companion lab-event parity [--stocks N] [--from DAY] [--to DAY] [--bar 1d|1h|5m|1m]\n' +
         '       tm-companion lab-event next [--bar 1d|1h] [--all]\n' +
-        '       tm-companion lab-event known-answer [--from DAY] [--to DAY]',
+        '       tm-companion lab-event known-answer [--from DAY] [--to DAY]\n' +
+        '       tm-companion lab-event rescore --runs 45-53 [--dry] [--with-old]',
     );
     return 2;
   }
@@ -2090,10 +2096,23 @@ async function labEvent(args: string[], home: string): Promise<number> {
         out(
           `${t.name}, planted ${t.planted}: ${t.events} events, ${pct(t.first?.diff)} against the first yardstick (${t.first?.pass ? 'passes' : 'fails'}), ${pct(t.second?.diff)} against the second (${t.second?.pass ? 'passes' : 'fails'}); found ${t.found ? 'yes' : 'no'}, as it should be: ${t.found === t.expected ? 'yes' : 'no'} (${t.seconds} s)`,
         );
-      const right = trials.every((t) => t.found === t.expected);
+      // N990: two no-effect rules built from past returns, on synthetic returns: scorer v1's
+      // control must fail them and v2's pass.
+      const { labEventNoEffect } = await import('./lab-event-no-effect');
+      const noEffect = [...labEventNoEffect('stock-year'), ...labEventNoEffect('same-day')];
+      for (const t of noEffect)
+        out(
+          `no-effect ${t.rule} rule, ${t.control === 'same-day' ? 'scorer v2 (same-day shuffle)' : 'scorer v1 (same-stock shuffle)'}: ${t.events} events, shuffled copies centred at ${t.centre.map((c) => (c === null ? '–' : c.toFixed(2))).join(' and ')}, verdict ${t.code}; passes: ${t.ok ? 'yes' : 'no'}`,
+        );
+      const fair =
+        noEffect.every((t) => t.control === 'stock-year' || t.ok) &&
+        noEffect.some((t) => t.control === 'stock-year' && !t.ok);
+      out(`no-effect rules: old control fails, new passes: ${fair ? 'yes' : 'no'}`);
+      const right = trials.every((t) => t.found === t.expected) && fair;
       out(`known answer: ${right ? 'yes' : 'no'}`);
       return right ? 0 : 1;
     }
+    if (args[0] === 'rescore') return await labEventRescore(args, config, store.sql);
     const { labEventParity, LAB_EVENT_PARITY_EVENTS } = await import('./lab-events');
     const from = flag(args, 'from') ?? '2016-01-04';
     const to = flag(args, 'to') ?? '2024-12-31';
@@ -2126,6 +2145,93 @@ async function labEvent(args: string[], home: string): Promise<number> {
   } finally {
     await store.stop();
   }
+}
+
+/**
+ * Re-scores finished each-stock event runs with the current scorer (N990): the same events, data,
+ * seed and search period, scored again and sent as a re-score that the cloud keeps beside the
+ * original, never over it. No event is chosen and no lockbox opens, so it is not a new try.
+ * `--dry` only prints; `--with-old` also scores with scorer v1 to show the old verdict beside.
+ */
+async function labEventRescore(
+  args: string[],
+  config: { apiBase: string; token: string },
+  sql: LocalStore['sql'],
+): Promise<number> {
+  const spec = flag(args, 'runs') ?? '';
+  const m = /^(\d+)(?:-(\d+))?$/.exec(spec);
+  if (!m) {
+    err('Usage: tm-companion lab-event rescore --runs 45-53 [--dry] [--with-old]');
+    return 2;
+  }
+  const first = Number(m[1]);
+  const last = Number(m[2] ?? m[1]);
+  const dry = args.includes('--dry');
+  const { LAB_EACH_SCORER_VERSION, LabRunSpec } = await import('@tm/domain');
+  const { runLabEvent } = await import('./lab-events');
+  const { pushOnce } = await import('./ml');
+  const client = new CompanionClient({ apiBase: config.apiBase, token: config.token });
+  const quiet = {
+    stage: async () => undefined,
+    progress: async () => undefined,
+    signal: new AbortController().signal,
+  };
+  const pct = (x: number | null | undefined) =>
+    x === null || x === undefined ? '–' : `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(2)}%`;
+  const rows = await sql<{ run_no: number; spec: unknown }[]>`
+    select run_no, spec from lab.run
+     where status = 'done' and run_no between ${first} and ${last} order by run_no`;
+  let failed = 0;
+  for (const row of rows) {
+    const s = LabRunSpec.parse(row.spec);
+    const source = s.objective.source;
+    if (source?.kind !== 'event' || source.on.kind !== 'each') {
+      out(`run ${row.run_no}: not an each-stock event run, left as it is`);
+      continue;
+    }
+    const started = Date.now();
+    try {
+      const old = args.includes('--with-old')
+        ? await runLabEvent(sql, s, quiet, Date.now, { noWhy: true, eachControl: 'stock-year' })
+        : undefined;
+      const result = await runLabEvent(sql, s, quiet);
+      const screen = result.screen;
+      if (!screen || screen.scorerVersion !== LAB_EACH_SCORER_VERSION)
+        throw new Error('the run did not reach the scorer, so there is nothing to re-score');
+      const [a, b] = screen.yardsticks;
+      const tests = (y: typeof a) =>
+        y
+          ? `shuffle ${y.stat?.toFixed(2)} vs ${y.barLow?.toFixed(2)}/${y.bar?.toFixed(2)}, no-shuffle bar ±${y.noShuffle?.crit?.toFixed(2)} (df ${y.noShuffle?.df})`
+          : '–';
+      out(
+        `run ${row.run_no} (${screen.side ?? 'rise'}): ${screen.events} events on ${screen.eventDays} days; ` +
+          `first yardstick ${pct(a?.diff)} per event, ${pct(a?.perDay)} per day, ${tests(a)}; ` +
+          `second ${pct(b?.diff)} per event, ${pct(b?.perDay)} per day, ${tests(b)}; ` +
+          `${old ? `old verdict ${old.verdict.code}, ` : ''}new verdict ${result.verdict.code}` +
+          `${screen.heldAs ? ` (${screen.heldAs})` : ''}, label ${screen.promising ? `promising (${screen.promising})` : 'none'}` +
+          `${screen.weightsDisagree ? ', the two weightings disagree' : ''}; chance pass rate ${screen.control.passRate?.toFixed(3)}` +
+          ` (${Math.round((Date.now() - started) / 1000)} s)`,
+      );
+      if (!dry)
+        await pushOnce(
+          sql,
+          client,
+          'lab_run_result',
+          `lab_run_rescore:${s.id}:v${LAB_EACH_SCORER_VERSION}`,
+          {
+            runId: s.id,
+            madeAt: new Date().toISOString(),
+            result,
+            rescore: { scorerVersion: LAB_EACH_SCORER_VERSION },
+          },
+        );
+    } catch (e) {
+      failed++;
+      err(`run ${row.run_no}: not re-scored: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  out(dry ? 'dry run: nothing was sent' : `re-scores sent: ${rows.length - failed}`);
+  return failed ? 1 : 0;
 }
 
 async function labHourly(args: string[], home: string): Promise<number> {

@@ -20,6 +20,7 @@ import {
   labRunByNo,
   labEventTally,
   labRunResult,
+  labRunResults,
   labLockboxOpenings,
   openLabLockbox,
   labRunsForHost,
@@ -936,5 +937,54 @@ describe('New types of run wait for a host that knows them (N898, N899)', () => 
     );
     expect(n?.n).toBe(1);
     expect(again).toBeTruthy();
+
+    // N990: a re-score is kept beside the original, read first, and changes nothing else.
+    const rescore = async (r: unknown, version: number) => {
+      seq += 1;
+      await asUser(admin, (tx) =>
+        queueCompanionPush(
+          tx,
+          { connectionId: host, userId: admin },
+          {
+            kind: 'lab_run_result',
+            clientKey: `lab_run_rescore:${seq}`,
+            payload: {
+              runId,
+              madeAt: '2027-01-01T06:00:00.000Z',
+              result: r,
+              rescore: { scorerVersion: version },
+            },
+          },
+        ),
+      );
+      const [out] = await apply();
+      return out!;
+    };
+    const newer = {
+      ...result,
+      verdict: { code: 'none' as const, text: 'No difference can be seen (scorer v2).' },
+      screen: {
+        ...screen,
+        scorer: 'each' as const,
+        scorerVersion: 2,
+        eventDays: 58,
+        promising: undefined,
+      },
+    };
+    expect((await rescore(result, 2)).error).toMatch(/scored by the version it names/);
+    const ok = await rescore(newer, 2);
+    expect(ok.error ?? null).toBeNull();
+    const versions = await labRunResults(t.research!.app.db, runId);
+    expect(versions.map((v) => [v.scorerVersion, v.rescore])).toEqual([
+      [2, true],
+      [1, false],
+    ]);
+    expect((await labRunResult(t.research!.app.db, runId))?.result).toEqual(newer);
+    expect((await rescore(newer, 2)).error ?? null).toBeNull();
+    expect(await labRunResults(t.research!.app.db, runId)).toHaveLength(2);
+    const [still] = await t.owner.db.execute<{ status: string; n: number }>(sql`
+      select r.status, (select count(*)::int from lab_saved_event where run_id = r.id) as n
+        from lab_run r where r.id = ${runId}::uuid`);
+    expect(still).toEqual({ status: 'done', n: 1 });
   });
 });
