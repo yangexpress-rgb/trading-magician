@@ -18,6 +18,7 @@ import {
   labRunTypeLine,
   labRunStateLine,
   labEventSide,
+  labRunReviewNote,
   LAB_EVENT_SIDE_WORDS,
   type DisplayPreferences,
 } from '@tm/domain';
@@ -119,6 +120,11 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
           )}
         </Alert>
       </div>
+      {labRunReviewNote(run.runNo) && (
+        <div data-testid="lab-run-review">
+          <Alert tone="warn">{labRunReviewNote(run.runNo)}</Alert>
+        </div>
+      )}
       {admin && open && <CancelRunButton runId={run.id} runNo={run.runNo} />}
       {benchmark && (
         <p className="text-sm" data-testid="lab-benchmark-note">

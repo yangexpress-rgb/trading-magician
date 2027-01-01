@@ -255,6 +255,8 @@ describe('discovery runs for AI tools', () => {
       null,
       resultHead(eventResult),
     );
+    expect(run.reviewNote).toBeNull();
+    expect(either.reviewNote).toBeNull();
     expect(either.objective.source).toMatchObject({
       side: 'either',
       sideWords: 'a rise or a fall (2 tries)',

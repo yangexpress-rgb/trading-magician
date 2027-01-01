@@ -4,6 +4,7 @@ import {
   labEventOnWords,
   labEventSide,
   labEventSideTries,
+  labRunReviewNote,
   labEventWatchWords,
   labObjectiveLine,
   labObjectivePeriod,
@@ -197,6 +198,8 @@ export function agentLabRun(
     candidates: head?.candidates ?? null,
     heldUp: head?.heldUp ?? null,
     verdict: head?.verdict ?? null,
+    // Verdict and labels under review (N989): the stored result stands, with this note beside it.
+    reviewNote: labRunReviewNote(r.runNo),
     url: `${appUrl}/pattern-lab/runs/${r.runNo}`,
   };
 }

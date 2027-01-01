@@ -357,3 +357,19 @@ export function labEventWatchWords(on: LabEventOn, watch: LabEventWatch): string
 export function labEventMinimum(on: LabEventOn): { events: number; years: number } {
   return on.kind === 'named' ? LAB_EVENT_MIN_NAMED : LAB_EVENT_MIN_EACH;
 }
+
+/**
+ * Runs whose verdict and labels are under review (Yong 2026-12-31, N989). The each-stock scorer's
+ * shuffled control keeps each stock and year, so for events built from a stock's own past returns
+ * it is not centred at zero. Stored results are not rewritten; the page and the read tools say so.
+ */
+export const LAB_RUN_REVIEW_NOTE =
+  'Under review since Jan 1, 2027: the shuffled control behind this verdict and label is not centred at zero for events built from a stock’s own past returns, so neither counts until the owner agrees a corrected control. The stored result is not rewritten.';
+export const LAB_RUNS_UNDER_REVIEW: ReadonlySet<number> = new Set([
+  45, 46, 47, 48, 49, 50, 51, 52, 53,
+]);
+
+/** The review note a run carries, if any (N989). */
+export function labRunReviewNote(runNo: number): string | null {
+  return LAB_RUNS_UNDER_REVIEW.has(runNo) ? LAB_RUN_REVIEW_NOTE : null;
+}
