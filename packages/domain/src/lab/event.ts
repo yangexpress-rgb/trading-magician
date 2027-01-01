@@ -147,6 +147,9 @@ const REFUSED_OPERATORS: Readonly<Record<string, string>> = {
 };
 /** A standing across the universe (N981): each stock among the day's members, on its own metric. */
 const CROSS_OPERATORS = new Set(['top_quintile', 'bottom_quintile', 'top_tenth', 'bottom_tenth']);
+export const LAB_EVENT_ON_INDEX_REFUSED =
+  'The VIX is only watched, as in back tests: look for the event on SPY or QQQ, with the VIX in the condition';
+
 export const LAB_EVENT_CROSS_REFUSED =
   'A standing across the universe is looked for on each S&P 500 stock, on the stock’s own metric';
 
@@ -248,6 +251,10 @@ export function labEventProblem(
     (source.on.kind === 'each' || source.watch?.kind === 'every')
   )
     return LAB_EVENT_MINUTE_GROUP_REFUSED;
+  // The VIX is only watched, as in back tests: it sets no clock, so an event looked for on it
+  // alone would never be counted (run 41, N985).
+  if (source.on.kind === 'named' && source.on.symbol === LAB_EVENT_INDEX)
+    return LAB_EVENT_ON_INDEX_REFUSED;
   let comparisons = 0;
   const walk = (n: ConditionNode): string | undefined => {
     if (n.kind === 'group') {

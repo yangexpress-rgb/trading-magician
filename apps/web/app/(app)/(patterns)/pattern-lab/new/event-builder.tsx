@@ -170,12 +170,14 @@ export function EventBuilder({
           onChange={(e) => move(e.target.value)}
         >
           <option value="each">Each S&amp;P 500 stock, by itself</option>
-          {named.map((s) => (
-            <option key={s} value={s}>
-              {s}
-              {s === LAB_EVENT_INDEX ? ' (daily values)' : ''}
-            </option>
-          ))}
+          {/* The VIX is only watched (N985): an event is looked for on something it can count on. */}
+          {named
+            .filter((s) => s !== LAB_EVENT_INDEX)
+            .map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
           <optgroup label="An index member">
             {members.map((s) => (
               <option key={s} value={s}>

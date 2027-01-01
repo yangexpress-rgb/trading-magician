@@ -119,6 +119,18 @@ describe('an event run’s objective', () => {
     expect(refused(group())).toMatch(/at least one condition/);
     expect(refused(group(streak(QQQ)), {})).toMatch(/does not know/);
     expect(refused(group(streak(QQQ)))).toBeUndefined();
+    // The VIX is only watched (N985, run 41): looked for on it alone, it would never be counted.
+    const onVix = (on: string) =>
+      labEventProblem(
+        {
+          event: group(streak(VIX)) as never,
+          symbols: { [VIX]: 'VIX' },
+          on: { kind: 'named', symbol: on },
+        },
+        'day',
+      );
+    expect(onVix('VIX')).toMatch(/VIX is only watched/);
+    expect(onVix('SPY')).toBeUndefined();
     // Hourly runs (N971): SPY, QQQ, the VIX's daily values and the members; the ETFs too (N976).
     const hour = streak(QQQ);
     Object.assign(hour.left, { interval: '1h' });
