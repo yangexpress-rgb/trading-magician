@@ -1,4 +1,5 @@
 import { nyDate, type Bar, type MachineDefinition } from '@tm/domain';
+import Decimal from 'decimal.js';
 import { closeBars, closesOf, fillAtDecidingClose, fillAtNextClose } from './bars';
 import type { StudyData } from './data';
 import { DEFINITIONS, FUNDS, type FundName, type WindowName } from './definitions';
@@ -60,6 +61,8 @@ export interface FundCheck {
   returnPct: { synthetic: number; real: number; afterFitSynthetic: number; afterFitReal: number };
   years: { year: string; synthetic: number; real: number; gapPts: number }[];
   worstYearGapPts: number;
+  /** The sessions where the two daily returns differ most, in percent, to find data faults. */
+  worstDays: { day: string; synthetic: number; real: number }[];
   pass: boolean;
 }
 
@@ -101,6 +104,14 @@ export function checkFunds(d: StudyData): {
       },
       years,
       worstYearGapPts: worst,
+      worstDays: all.days
+        .map((day, i) => ({
+          day,
+          synthetic: (all.a[i] as number) * 100,
+          real: (all.b[i] as number) * 100,
+        }))
+        .sort((x, y) => Math.abs(y.synthetic - y.real) - Math.abs(x.synthetic - x.real))
+        .slice(0, 8),
       pass: corr >= tol.dailyCorrelation && worst <= tol.yearlyPts[fund],
     };
   });
@@ -136,6 +147,8 @@ const realBars = (d: StudyData, change: (b: readonly Bar[]) => Bar[] = (b) => [.
 
 export interface RunFigures extends Figures {
   switches: number;
+  /** Switches by the row that decided them. */
+  byRow: Record<string, number>;
 }
 
 function run(
@@ -149,6 +162,7 @@ function run(
   return {
     ...figuresOf(eq.values, Number(DEFINITIONS.backtest.initialCapital)),
     switches: stateCounts(r, from, to).switches,
+    byRow: stateCounts(r, from, to).byRow,
   };
 }
 
@@ -162,6 +176,8 @@ export interface MachineCheck {
   /** Real bars, filled at the next close (limit 1), with and without the 5% collar. */
   realNextClose: RunFigures;
   realNextCloseNoCollar: RunFigures;
+  /** As above with a flat volume, so S00123's row 7 can't fire: all that is left is the prices. */
+  realNextCloseNoCollarNoVolume: RunFigures;
   /** Synthetic funds from 2016-01-04 (the same history as the real bars), next close, no collar. */
   synthetic: RunFigures;
 }
@@ -171,6 +187,9 @@ export function checkMachines(d: StudyData, spreads: Record<FundName, number>): 
   const syn = syntheticBars(d, spreads, DEFINITIONS.check.from);
   const real = realBars(d);
   const nextClose = realBars(d, fillAtNextClose);
+  const flat = realBars(d, (b) =>
+    fillAtNextClose(b).map((x) => ({ ...x, volume: new Decimal(DEFINITIONS.syntheticVolume) })),
+  );
   const out: MachineCheck[] = [];
   for (const machine of MACHINE_NAMES) {
     const def = machineOf(machine);
@@ -189,6 +208,7 @@ export function checkMachines(d: StudyData, spreads: Record<FundName, number>): 
           Math.abs(r.maxDrawdownPct - app.maxDrawdownPct) <= m.maxDrawdownPct,
         realNextClose: run(def, nextClose, from, to),
         realNextCloseNoCollar: run(withoutCollar(def), nextClose, from, to),
+        realNextCloseNoCollarNoVolume: run(withoutCollar(def), flat, from, to),
         synthetic: run(withoutCollar(def), syn, from, to),
       });
     }
@@ -232,7 +252,7 @@ export function history(d: StudyData, spreads: Record<FundName, number>) {
           machine,
           delay,
           collar,
-          whole: { ...figuresOf(eq.values, start), switches: counts.switches },
+          whole: { ...figuresOf(eq.values, start), switches: counts.switches, byRow: counts.byRow },
           years: yearly({
             days: [DEFINITIONS.history.from, ...eq.days],
             values: [start, ...eq.values],
@@ -300,7 +320,7 @@ export function beforeClose(d: StudyData): BeforeCloseRun[] {
         nextOpen: run(def, real, from, to),
         decidingClose: {
           ...figuresOf(eq.values, Number(DEFINITIONS.backtest.initialCapital)),
-          switches: stateCounts(r, from, to).switches,
+          ...(({ switches, byRow }) => ({ switches, byRow }))(stateCounts(r, from, to)),
         },
       });
     }

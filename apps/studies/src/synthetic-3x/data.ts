@@ -77,7 +77,8 @@ export async function loadFromStore(dir: string, commit: string | null): Promise
   const settings = await readStoreSettings(storeHome());
   // The store's own sign-in, as its back tests use; a server that is not running is not started.
   const server = await instanceServer(resolveInstance(settings), defaultDeps(companionHome()));
-  const sql = connect(server, STORE_DB, 2);
+  // One connection, so the read-only setting below covers every statement.
+  const sql = connect(server, STORE_DB, 1);
   try {
     // Every statement on these connections may only read.
     await sql`SELECT set_config('default_transaction_read_only', 'on', false)`;

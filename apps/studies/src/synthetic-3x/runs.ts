@@ -96,7 +96,8 @@ export function figuresOf(values: readonly number[], startValue = values[0]): Fi
   return {
     returnPct,
     maxDrawdownPct,
-    returnPerDrawdown: maxDrawdownPct > 0 ? returnPct / maxDrawdownPct : null,
+    // Below 0.01% (cash) the ratio says nothing.
+    returnPerDrawdown: maxDrawdownPct >= 0.01 ? returnPct / maxDrawdownPct : null,
   };
 }
 
@@ -160,5 +161,9 @@ export function stateCounts(r: BacktestResult, from: string, to: string) {
   const switches = (m?.transitions ?? []).filter(
     (t) => t.kind === 'switch' && t.on >= from && t.on <= to,
   ).length;
-  return { switches, sessions: Object.fromEntries(sessions) };
+  const byRow = new Map<string, number>();
+  for (const t of m?.transitions ?? [])
+    if (t.kind === 'switch' && t.on >= from && t.on <= to && t.rowId)
+      byRow.set(t.rowId, (byRow.get(t.rowId) ?? 0) + 1);
+  return { switches, sessions: Object.fromEntries(sessions), byRow: Object.fromEntries(byRow) };
 }

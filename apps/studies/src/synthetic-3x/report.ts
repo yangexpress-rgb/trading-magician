@@ -61,6 +61,11 @@ export async function renderReport(dir: string): Promise<string> {
     out.push(row(['---', ...years.map(() => '---')]));
     for (const c of check.funds.checks)
       out.push(row([c.fund, ...c.years.map((y) => f1(y.gapPts))]));
+    out.push('', '### Days where synthetic and real differ most (daily return, %)', '');
+    for (const c of check.funds.checks)
+      out.push(
+        `- ${c.fund}: ${c.worstDays.map((w) => `${w.day} ${f1(w.synthetic)} vs ${f1(w.real)}`).join('; ')}`,
+      );
     out.push('', '## 2. Machines on slice 0 windows', '');
     out.push(
       row([
@@ -85,7 +90,9 @@ export async function renderReport(dir: string): Promise<string> {
           m.matchesApp ? 'yes' : 'no',
           fig(m.realNextClose),
           fig(m.realNextCloseNoCollar),
+          fig(m.realNextCloseNoCollarNoVolume),
           fig(m.synthetic),
+          m.real.byRow.r7 ?? 0,
         ]),
       );
     out.push('');
