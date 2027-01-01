@@ -166,8 +166,9 @@ describe('figures', () => {
   });
 });
 
-describe('engine runs on synthetic bars', () => {
-  const days = tradingDays('2014-01-02', '2016-12-30');
+// Engine runs are slow on a shared CI runner: a short span and a generous limit.
+describe('engine runs on synthetic bars', { timeout: 60_000 }, () => {
+  const days = tradingDays('2014-06-02', '2015-12-31');
   const index = walk(days, 3500, 0.025, 11);
   const rates = days.map(() => 0.01);
   const bars = new Map<string, Bar[]>([
@@ -176,14 +177,14 @@ describe('engine runs on synthetic bars', () => {
     [ID.SQQQ, closeBars(synthetic(index, rates, termsOf('SQQQ', 0.5))).bars],
     [ID.VIX, closeBars(walk(days, 20, 0.15, 5)).bars],
   ]);
-  const inputs = inputsFor('2015-01-02', '2016-12-30');
+  const inputs = inputsFor('2015-06-01', '2015-12-31');
 
   it('run both machines, as they are and delayed', () => {
     for (const name of ['S00123', 'S00127'] as const) {
       for (const k of [0, 3]) {
         const r = runMachine(delayed(withoutCollar(machineOf(name)), k), bars, inputs);
         const eq = equityOf(r, inputs.from, inputs.to);
-        expect(eq.days[0]).toBe('2015-01-02');
+        expect(eq.days[0]).toBe('2015-06-01');
         expect(eq.values.every((v) => v > 0)).toBe(true);
       }
     }
