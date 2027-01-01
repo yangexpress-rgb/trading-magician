@@ -2,6 +2,8 @@ import {
   evaluateBar,
   labEventMinimum,
   labEventOnWords,
+  labEventSide,
+  labEventSideTries,
   labEventWatchWords,
   labObjectiveLine,
   labObjectivePeriod,
@@ -10,6 +12,7 @@ import {
   labRunTypeLine,
   labWinBars,
   LAB_EVENT_LOCKBOX_MIN,
+  LAB_EVENT_SIDE_WORDS,
   LAB_LOCKBOX_FIRST_DAY,
   LAB_RUN_STATUS_WORDS,
   LAB_SOURCE_WORDS,
@@ -83,6 +86,11 @@ export function agentObjective(o: LabObjective, lockbox: { from: string; to: str
             counts:
               source.count === 'first' ? 'the first bar it becomes true' : 'every bar it is true',
             count: source.count,
+            // The side the run tests (N980): a rise, a fall, or either (2 tries), so a reviewer
+            // can check it (N986).
+            side: labEventSide(source),
+            sideWords: LAB_EVENT_SIDE_WORDS[labEventSide(source)],
+            tries: labEventSideTries(source),
             cooldownBars: source.cooldown,
             window: {
               bars: labWinBars(o.win),
