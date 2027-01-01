@@ -32,6 +32,7 @@ export {
   STORE_DB,
 } from './config';
 export { coverageSummary } from './coverage';
+export { indexStays, type Stay } from './index-days';
 export type { CoverageSink, CoverageSummary, NonBarMirror } from './cloud';
 export type { MarketDataVendor } from './vendor';
 export type { CopiedBar, CopiedMember, MembersCopy } from './sources';

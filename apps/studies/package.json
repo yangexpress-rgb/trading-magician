@@ -10,7 +10,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "synthetic-3x": "tsx src/synthetic-3x/cli.ts",
-    "intraday-momentum": "tsx src/intraday-momentum/cli.ts"
+    "intraday-momentum": "tsx src/intraday-momentum/cli.ts",
+    "orb-stocks-in-play": "tsx src/orb-stocks-in-play/cli.ts"
   },
   "dependencies": {
     "@tm/backtest": "workspace:*",
