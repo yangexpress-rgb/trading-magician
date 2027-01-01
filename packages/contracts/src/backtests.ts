@@ -1,7 +1,11 @@
 import {
   backtestInputsSchema,
   DEFAULT_BACKTEST_INPUTS,
+  BACKTEST_LOOKBACKS,
+  MASS_TEST_MAX_RUNS,
+  MASS_TEST_MIN_RUNS,
   type BacktestInputs,
+  type BacktestLookback,
   type BacktestMetrics,
   type BacktestResult,
   type BacktestTradeLeg,
@@ -39,6 +43,50 @@ export const startBacktestRequest = z.preprocess((v) => {
 }, backtestInputsSchema);
 export type StartBacktestRequest = Partial<Omit<BacktestInputs, 'capitalSource'>> &
   Pick<BacktestInputs, 'from' | 'to'>;
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+
+/**
+ * N995 (ADR 0257): a Mass Test: the inputs of one run, less its dates, plus the set's end day,
+ * how many runs and each run's length. The server works out the back-to-back periods.
+ */
+export const startMassTestRequest = z.preprocess(
+  (v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+    const {
+      ends,
+      runs,
+      each,
+      from: _f,
+      to: _t,
+      lookback: _l,
+      ...rest
+    } = v as Record<string, unknown>;
+    void _f;
+    void _t;
+    void _l;
+    return { ends, runs, each, inputs: rest };
+  },
+  z.object({
+    ends: day,
+    runs: z.coerce
+      .number()
+      .int()
+      .min(MASS_TEST_MIN_RUNS, `At least ${MASS_TEST_MIN_RUNS} runs`)
+      .max(MASS_TEST_MAX_RUNS, `At most ${MASS_TEST_MAX_RUNS} runs`),
+    each: z.enum(BACKTEST_LOOKBACKS),
+    inputs: z.record(z.string(), z.unknown()),
+  }),
+);
+export type StartMassTestRequest = Partial<
+  Omit<BacktestInputs, 'capitalSource' | 'from' | 'to' | 'lookback'>
+> & { ends: string; runs: number; each: BacktestLookback };
+
+/** N995: the runs a Mass Test queued, latest period first. */
+export interface MassTestDto {
+  id: string;
+  runs: BacktestRunDto[];
+}
 
 export const BACKTEST_RUN_STATUSES = [
   'queued',
@@ -124,6 +172,8 @@ export interface BacktestRunSummaryDto {
   provenance: Provenance;
   /** N802: the later run with the same rules and inputs, whose figures stand; null for that one. */
   supersededBy: { id: string; createdAt: string } | null;
+  /** N995 (ADR 0257): the run's place in its Mass Test set (1 = latest period); null for a single run. */
+  massTest: { id: string; run: number; runs: number; each: BacktestLookback } | null;
 }
 
 export interface BacktestRunDto extends BacktestRunSummaryDto {

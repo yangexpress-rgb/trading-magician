@@ -1582,6 +1582,14 @@ export const backtestRuns = pgTable(
     /** N883: when the worker may next compute it; null when there is nothing to do. */
     vsMarketDue: timestamp('vs_market_due', { withTimezone: true }),
     vsMarketAttempts: integer('vs_market_attempts').notNull().default(0),
+    /**
+     * N995 (ADR 0257): the Mass Test set the run belongs to, its place in it (1 = latest period),
+     * the set's size and each run's length (a look-back). All null for a single run.
+     */
+    massTestId: uuid('mass_test_id'),
+    massTestRun: smallint('mass_test_run'),
+    massTestRuns: smallint('mass_test_runs'),
+    massTestEach: text('mass_test_each'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
     createdBy: uuid('created_by').notNull(),
@@ -1598,6 +1606,9 @@ export const backtestRuns = pgTable(
       foreignColumns: [strategyVersions.id, strategyVersions.userId],
     }),
     index('backtest_run_strategy_idx').on(t.strategyId, t.createdAt),
+    index('backtest_run_mass_test_idx')
+      .on(t.massTestId)
+      .where(sql`${t.massTestId} is not null`),
     index('backtest_run_queue_idx')
       .on(t.createdAt)
       .where(sql`${t.status} in ('queued', 'running')`),
@@ -1619,6 +1630,10 @@ export const backtestRuns = pgTable(
       sql`${t.claimedUnder} is null or ${t.claimedUnder} in ('railway', 'studio')`,
     ),
     check('backtest_run_store_version_length', sql`char_length(${t.storeVersion}) <= 64`),
+    check(
+      'backtest_run_mass_test',
+      sql`(${t.massTestId} is null and ${t.massTestRun} is null and ${t.massTestRuns} is null and ${t.massTestEach} is null) or (${t.massTestId} is not null and ${t.massTestRun} between 1 and ${t.massTestRuns} and ${t.massTestRuns} between 2 and 12 and char_length(${t.massTestEach}) <= 8)`,
+    ),
     check(
       'backtest_run_pinned_runner',
       sql`${t.pinnedRunner} is null or ${t.pinnedRunner} = 'studio'`,

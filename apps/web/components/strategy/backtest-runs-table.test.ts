@@ -25,6 +25,7 @@ function run(
     versionId: 'v1',
     versionNo: 1,
     definitionHash: 'h',
+    massTest: null,
     status: netReturnPct === null ? 'failed' : 'completed',
     inputs: { ...DEFAULT_BACKTEST_INPUTS, from: '2025-01-02', to: '2025-12-31' },
     dataSource: 'test',
@@ -75,6 +76,8 @@ function render(runs: BacktestRunSummaryDto[]): string {
     select: () => {},
     start: async () => {},
     cancel: async () => {},
+    startMassTest: async () => {},
+    cancelMassTest: async () => {},
   } satisfies BacktestsState;
   return renderToStaticMarkup(createElement(RunHistory, { state }));
 }

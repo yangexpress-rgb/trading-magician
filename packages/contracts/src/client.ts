@@ -2,8 +2,11 @@ import type {
   BacktestListDto,
   BacktestPositionsDto,
   BacktestRunDto,
+  BacktestRunSummaryDto,
   BacktestTradesDto,
+  MassTestDto,
   StartBacktestRequest,
+  StartMassTestRequest,
 } from './backtests';
 import type {
   BillingRedirectDto,
@@ -259,6 +262,12 @@ export function createApiClient(
         call<BacktestListDto>('GET', `/strategies/${enc(strategyId)}/backtests`),
       get: (runId: string) => call<BacktestRunDto>('GET', `/backtests/${enc(runId)}`),
       cancel: (runId: string) => call<BacktestRunDto>('POST', `/backtests/${enc(runId)}/cancel`),
+      /** N995: queues a Mass Test set of the current draft. */
+      startMassTest: (strategyId: string, body: StartMassTestRequest) =>
+        call<MassTestDto>('POST', `/strategies/${enc(strategyId)}/mass-tests`, body),
+      /** N995: stops the set's runs that have not finished. */
+      cancelMassTest: (massTestId: string) =>
+        call<{ runs: BacktestRunSummaryDto[] }>('POST', `/mass-tests/${enc(massTestId)}/cancel`),
       trades: (runId: string) => call<BacktestTradesDto>('GET', `/backtests/${enc(runId)}/trades`),
       /** One page of the position timeline (ADR 0133, N452). */
       positions: (runId: string, page: number) =>

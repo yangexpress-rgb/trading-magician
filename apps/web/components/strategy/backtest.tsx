@@ -9,6 +9,12 @@ import {
   DEFAULT_LOOKBACK_MAX,
   lookbackFits,
   lookbackStart,
+  massTestDefaultEnd,
+  massTestLengths,
+  massTestPeriods,
+  MASS_TEST_DEFAULTS,
+  MASS_TEST_MAX_RUNS,
+  MASS_TEST_MIN_RUNS,
   matchingBacktestInterval,
   runOutcome,
   type BacktestInputs,
@@ -22,6 +28,7 @@ import {
   type BacktestRunSummaryDto,
   type BacktestTradeDto,
   type StartBacktestRequest,
+  type StartMassTestRequest,
 } from '@tm/contracts';
 import {
   addDays,
@@ -95,6 +102,8 @@ import { DataEraBadge } from '@/components/strategy/data-era-badge';
 
 const POLL_MS = 1000;
 const MARKET_POLL_MS = 4000;
+/** N995: several active runs (a Mass Test) are polled together, less often. */
+const MASS_POLL_MS = 3000;
 
 export interface BacktestsState {
   runs: BacktestRunSummaryDto[] | null;
@@ -109,6 +118,10 @@ export interface BacktestsState {
   select: (runId: string) => void;
   start: (inputs: StartBacktestRequest) => Promise<void>;
   cancel: (runId: string) => Promise<void>;
+  /** N995 (ADR 0257): queues a Mass Test set; its runs join the list. */
+  startMassTest: (request: StartMassTestRequest) => Promise<void>;
+  /** N995: stops a set's runs that have not finished. */
+  cancelMassTest: (massTestId: string) => Promise<void>;
 }
 
 export function useBacktests(strategyId: string): BacktestsState {
@@ -133,25 +146,42 @@ export function useBacktests(strategyId: string): BacktestsState {
   }, [strategyId]);
 
   const active = runs?.find((r) => isActive(r.status));
+  // N995: a Mass Test's runs wait and run together, so every active run is polled.
+  const activeKey = (runs ?? [])
+    .filter((r) => isActive(r.status))
+    .map((r) => r.id)
+    .join(',');
+  // Counts polls, so the next one follows even when nothing changed.
+  const [pollTick, setPollTick] = useState(0);
 
-  // Poll the active run until it finishes.
+  // Poll the active runs until they finish.
   useEffect(() => {
-    if (!active) return;
+    if (!activeKey) return;
     let cancelled = false;
-    const timer = setTimeout(() => {
-      apiClient.backtests.get(active.id).then(
-        (run) => {
+    const ids = activeKey.split(',');
+    const timer = setTimeout(
+      () => {
+        void Promise.all(
+          ids.map((id) =>
+            apiClient.backtests.get(id).then(
+              (run) => run,
+              () => null,
+            ),
+          ),
+        ).then((fresh) => {
           if (cancelled) return;
-          setRuns((list) => list?.map((r) => (r.id === run.id ? run : r)) ?? null);
-        },
-        () => undefined,
-      );
-    }, POLL_MS);
+          const byId = new Map(fresh.flatMap((r) => (r ? [[r.id, r] as const] : [])));
+          setRuns((list) => list?.map((r) => byId.get(r.id) ?? r) ?? null);
+          setPollTick((n) => n + 1);
+        });
+      },
+      ids.length > 1 ? MASS_POLL_MS : POLL_MS,
+    );
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active]);
+  }, [activeKey, pollTick]);
 
   // Load the selected run's results once it has finished.
   const selectedSummary = runs?.find((r) => r.id === selectedId);
@@ -210,7 +240,33 @@ export function useBacktests(strategyId: string): BacktestsState {
     setRuns((list) => list?.map((r) => (r.id === run.id ? run : r)) ?? null);
   }, []);
 
-  return { runs, loadError, selected, selectedId, active, select: setSelectedId, start, cancel };
+  const startMassTest = useCallback(
+    async (request: StartMassTestRequest) => {
+      const set = await apiClient.backtests.startMassTest(strategyId, request);
+      setRuns((list) => [...set.runs, ...(list ?? [])]);
+      setSelectedId(set.runs[0]?.id ?? null);
+    },
+    [strategyId],
+  );
+
+  const cancelMassTest = useCallback(async (massTestId: string) => {
+    const { runs: updated } = await apiClient.backtests.cancelMassTest(massTestId);
+    const byId = new Map(updated.map((r) => [r.id, r]));
+    setRuns((list) => list?.map((r) => byId.get(r.id) ?? r) ?? null);
+  }, []);
+
+  return {
+    runs,
+    loadError,
+    selected,
+    selectedId,
+    active,
+    select: setSelectedId,
+    start,
+    cancel,
+    startMassTest,
+    cancelMassTest,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -384,6 +440,39 @@ export function BacktestInputsForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const hintId = useId();
+  // N995 (ADR 0257): the Mass Test's own boxes, always opening at the defaults.
+  const [mass, setMass] = useState(() => ({
+    ends: massTestDefaultEnd(today),
+    runs: String(MASS_TEST_DEFAULTS[interval].runs),
+    each: MASS_TEST_DEFAULTS[interval].each as BacktestLookback,
+  }));
+  useEffect(() => {
+    setMass((m) => ({
+      ...m,
+      runs: String(MASS_TEST_DEFAULTS[interval].runs),
+      each: MASS_TEST_DEFAULTS[interval].each,
+    }));
+  }, [interval]);
+  const [massErrors, setMassErrors] = useState<Partial<Record<'ends' | 'runs' | 'each', string>>>(
+    {},
+  );
+  const [massError, setMassError] = useState<string | null>(null);
+  const massRuns = Number(mass.runs);
+  const massRunsProblem =
+    !Number.isInteger(massRuns) || massRuns < MASS_TEST_MIN_RUNS || massRuns > MASS_TEST_MAX_RUNS
+      ? `${MASS_TEST_MIN_RUNS} to ${MASS_TEST_MAX_RUNS} runs`
+      : null;
+  const massEndsProblem = !mass.ends
+    ? 'Pick a day'
+    : mass.ends > today
+      ? 'Choose today or an earlier date'
+      : null;
+  const massLengths = massTestLengths(mass.ends || today, interval);
+  const massEachProblem = massLengths.includes(mass.each)
+    ? null
+    : `A ${interval === '1d' ? 'daily' : interval === '1h' ? 'hourly' : interval === '5m' ? '5-minute' : '1-minute'} run covers at most ${BACKTEST_LOOKBACK_NAMES[massLengths.at(-1) ?? '1w']}`;
+  const massPeriods =
+    massRunsProblem || massEndsProblem ? [] : massTestPeriods(mass.ends, mass.each, massRuns);
   const set = (key: keyof FormValues) => (e: { target: { value: string } }) =>
     setValues((v) => ({ ...v, [key]: e.target.value }));
 
@@ -460,6 +549,61 @@ export function BacktestInputsForm({
             ? 'Some back test inputs need attention.'
             : e.message
           : 'Could not start the back test. Try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** The inputs one run and a Mass Test share: everything but the dates. */
+  const sharedInputs = () => ({
+    interval,
+    adjustment: values.adjustment as BacktestInputs['adjustment'],
+    slippageBps: values.slippageBps,
+    commissionPerShare: values.commissionPerShare,
+    commissionMin: values.commissionMin,
+    maxVolumePct: values.maxVolumePct,
+    borrowRatePct: values.borrowRatePct,
+    ...(group && values.scope === 'some' ? { symbols: picked } : {}),
+    ...(typedCapital ? { initialCapital: typedCapital.replace(/,/g, '') } : {}),
+  });
+
+  const massBlocked =
+    runBlocked ??
+    massEndsProblem ??
+    massRunsProblem ??
+    massEachProblem ??
+    (massPeriods.length < 2
+      ? `Bars start ${formatDay(ALPACA_FIRST_DAY)}: pick a later end so at least two periods have data.`
+      : null);
+
+  async function runMass() {
+    setBusy(true);
+    setMassError(null);
+    setMassErrors({});
+    setErrors({});
+    try {
+      await state.startMassTest({
+        ...sharedInputs(),
+        ends: mass.ends,
+        runs: massRuns,
+        each: mass.each,
+      });
+    } catch (e) {
+      const fields = fieldErrorsFrom(e);
+      const own: typeof massErrors = {};
+      for (const k of ['ends', 'runs', 'each'] as const) {
+        const m = (fields as Record<string, string | undefined>)[k];
+        if (m) own[k] = m;
+      }
+      setMassErrors(own);
+      setErrors(fields);
+      setMassError(
+        e instanceof ApiError
+          ? Object.keys(fields).length > 0
+            ? 'Some Mass Test inputs need attention.'
+            : e.message
+          : 'Could not start the Mass Test. Try again.',
       );
     } finally {
       setBusy(false);
@@ -676,8 +820,95 @@ export function BacktestInputsForm({
           <Alert>{error}</Alert>
         </div>
       )}
+      <fieldset
+        className="mt-4 rounded-md border border-line p-3"
+        disabled={busy}
+        data-testid="bt-mass-test"
+      >
+        <legend className="px-1 text-sm font-medium">Mass Test</legend>
+        <p className="mb-3 text-sm text-ink-muted">
+          Runs the saved rules over back-to-back periods counting back from Set ends, each as its
+          own back test starting with the same capital. Capital, price adjustment, instruments and
+          costs come from the boxes above.
+        </p>
+        <div className="grid-fields-wide gap-3">
+          <TextField
+            name="bt-mass-ends"
+            label="Set ends"
+            type="date"
+            value={mass.ends}
+            max={today}
+            onChange={(e) => setMass((m) => ({ ...m, ends: e.target.value }))}
+            error={massErrors.ends ?? (mass.ends ? massEndsProblem : null) ?? undefined}
+            hint="Dec 31 of last year unless you pick another."
+          />
+          <TextField
+            name="bt-mass-runs"
+            label="Runs"
+            inputMode="numeric"
+            value={mass.runs}
+            onChange={(e) => setMass((m) => ({ ...m, runs: e.target.value }))}
+            error={massErrors.runs ?? massRunsProblem ?? undefined}
+          />
+          <SelectField
+            name="bt-mass-each"
+            label="Each run"
+            value={mass.each}
+            onChange={(e) => setMass((m) => ({ ...m, each: e.target.value as BacktestLookback }))}
+            error={massErrors.each ?? massEachProblem ?? undefined}
+          >
+            {BACKTEST_LOOKBACKS.map((l) => (
+              <option key={l} value={l} disabled={!massLengths.includes(l)}>
+                {BACKTEST_LOOKBACK_NAMES[l]}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+        {massPeriods.length > 0 && (
+          <p className="mt-2 text-sm text-content" data-testid="bt-mass-plan">
+            {massTestPlanText(massPeriods, massRuns)}
+          </p>
+        )}
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={massBlocked !== null || busy}
+            onClick={() => void runMass()}
+          >
+            Mass Test
+          </Button>
+          {massBlocked && massBlocked !== runBlocked && (
+            <p className="text-sm text-ink-muted">{massBlocked}</p>
+          )}
+        </div>
+        {massError && (
+          <div className="mt-3">
+            <Alert>{massError}</Alert>
+          </div>
+        )}
+      </fieldset>
     </form>
   );
+}
+
+/** "5 back tests, Jan 1, 2022 to Dec 31, 2026 (the earliest cut to start Jan 4, 2016)". */
+export function massTestPlanText(
+  periods: readonly { from: string; to: string; shortened: boolean }[],
+  asked: number,
+): string {
+  const first = periods.at(-1);
+  const last = periods[0];
+  if (!first || !last) return '';
+  const notes = [
+    ...(first.shortened ? [`the earliest cut to start ${formatDay(first.from)}`] : []),
+    ...(periods.length < asked
+      ? [`${asked - periods.length} left out: bars start ${formatDay(ALPACA_FIRST_DAY)}`]
+      : []),
+  ];
+  return `${periods.length} back tests, ${formatDay(first.from)} to ${formatDay(last.to)}${
+    notes.length > 0 ? ` (${notes.join('; ')})` : ''
+  }.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -765,6 +996,13 @@ export function RunHistory({ state }: { state: BacktestsState }) {
             {earlyHourlyBarsNote(r) && (
               <div className="mt-1" title={EARLY_HOURLY_BARS_TEXT} data-testid="bt-early-hourly">
                 <Badge tone="neutral">Before the hourly bar fix</Badge>
+              </div>
+            )}
+            {r.massTest && (
+              <div className="mt-1" data-testid="bt-mass-tag">
+                <Badge tone="info">
+                  Mass test, run {r.massTest.run} of {r.massTest.runs}
+                </Badge>
               </div>
             )}
             {r.supersededBy && (
