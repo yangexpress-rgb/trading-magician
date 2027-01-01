@@ -58,11 +58,17 @@ export function rangeDates(
   return { from, to: undefined };
 }
 
-/** The quick range a From/To matches, if any (a hand-picked range presses none). */
+/**
+ * The quick range a From/To matches, if any (a hand-picked range presses none).
+ * Two ranges can start on the same day (1D and YTD on 1 January, 1W and YTD on
+ * 8 January): the one just picked wins, else the shorter.
+ */
 export function rangeOf(
   dates: { from?: string | undefined; to?: string | undefined },
   today: string,
+  picked?: PerformanceRange,
 ): PerformanceRange | undefined {
   if (dates.to) return undefined;
+  if (picked && rangeDates(picked, today).from === dates.from) return picked;
   return PERFORMANCE_RANGES.find((r) => rangeDates(r.id, today).from === dates.from)?.id;
 }

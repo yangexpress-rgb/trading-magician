@@ -29,4 +29,14 @@ describe('Performance quick date ranges (N491)', () => {
     expect(rangeOf({ from: '2026-11-02', to: today }, today)).toBeUndefined();
     expect(rangeOf({ from: '2026-10-10' }, today)).toBeUndefined();
   });
+
+  it('presses the one just picked when two ranges start on the same day', () => {
+    const newYear = '2027-01-01';
+    expect(rangeOf({ from: newYear }, newYear)).toBe('1d');
+    expect(rangeOf({ from: newYear }, newYear, 'ytd')).toBe('ytd');
+    expect(rangeOf({ from: newYear }, '2027-01-08', 'ytd')).toBe('ytd');
+    // The dates were changed by hand since: the pick no longer counts.
+    expect(rangeOf({ from: '2026-12-25' }, newYear, 'ytd')).toBe('1w');
+    expect(rangeOf({ from: newYear, to: newYear }, newYear, 'ytd')).toBeUndefined();
+  });
 });
