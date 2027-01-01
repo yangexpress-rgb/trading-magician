@@ -686,6 +686,7 @@ export async function applyLabRunResult(
   if (!run) throw new LabRefused('That discovery run does not exist.');
   if (run.host_connection_id && run.host_connection_id !== input.connectionId)
     throw new LabRefused('Another computer is running this discovery run.');
+  if (push.rescore) return applyLabRunRescore(research, input, push, run.status);
   if (!(run.status in ORDER)) return { runId: push.runId, status: run.status, ignored: true };
   const [row] = await research.execute<{ id: string }>(sql`
     insert into lab_artifact (kind, connection_id, source, made_at, payload)
@@ -704,6 +705,37 @@ export async function applyLabRunResult(
       ? await savePromisingEvent(core, push.runId, push.result.engine)
       : undefined;
   return { runId: push.runId, status: 'done', artifact: row?.id, ...(saved ? { saved } : {}) };
+}
+
+/**
+ * A re-score of a finished each-stock event run (N990): kept beside the original as another
+ * result artifact, never over it, so the run page and the tally read the newest scorer version
+ * while the original stays. The run itself is not touched, no event is saved and no lockbox
+ * opens: it is not a new try. Refused for a run that is not done, a result that is not an event
+ * run's, or a version no newer than the newest already kept; the same version again is ignored.
+ */
+async function applyLabRunRescore(
+  research: Database,
+  input: { connectionId: string; source: string },
+  push: LabRunResultPush,
+  status: string,
+): Promise<Record<string, unknown>> {
+  const version = push.rescore?.scorerVersion ?? 0;
+  if (status !== 'done') throw new LabRefused('Only a finished discovery run can be re-scored.');
+  if (!isLabEventResult(push.result) || push.result.screen?.scorerVersion !== version)
+    throw new LabRefused('A re-score must be an event run scored by the version it names.');
+  const [kept] = await research.execute<{ v: number | null }>(sql`
+    select max(coalesce((payload->'result'->'screen'->>'scorerVersion')::int, 1))::int as v
+      from lab_artifact where kind = 'run_result' and payload->>'runId' = ${push.runId}`);
+  if (kept?.v === null || kept?.v === undefined)
+    throw new LabRefused('That discovery run has no result to re-score.');
+  if (version <= kept.v) return { runId: push.runId, status, ignored: true, scorerVersion: kept.v };
+  const [row] = await research.execute<{ id: string }>(sql`
+    insert into lab_artifact (kind, connection_id, source, made_at, payload)
+    values ('run_result', ${input.connectionId}::uuid, ${input.source}, ${push.madeAt}::timestamptz,
+      ${JSON.stringify(push)}::text::jsonb)
+    returning id::text`);
+  return { runId: push.runId, status, rescored: version, artifact: row?.id };
 }
 
 /**
@@ -742,6 +774,44 @@ async function savePromisingEvent(
   } catch {
     return undefined;
   }
+}
+
+export interface LabRunResultVersion {
+  madeAt: string;
+  receivedAt: string;
+  /** The each-stock scorer's version (1 before N990), and whether it is a re-score. */
+  scorerVersion: number;
+  rescore: boolean;
+  result: LabRunResult | LabEventRunResult;
+}
+
+/**
+ * Every result kept for a run, newest first (N990): the original and any re-scores beside it.
+ * The first is what the page reads; the others stay visible, labelled by their scorer version.
+ */
+export async function labRunResults(research: Db, runId: string): Promise<LabRunResultVersion[]> {
+  const rows = await research.execute<{
+    made_at: Date | string;
+    received_at: Date | string;
+    payload: unknown;
+  }>(sql`
+    select made_at, received_at, payload from lab_artifact
+     where kind = 'run_result' and payload->>'runId' = ${runId}
+     order by made_at desc`);
+  const out: LabRunResultVersion[] = [];
+  for (const r of rows) {
+    const parsed = LabRunResultPush.safeParse(r.payload);
+    if (!parsed.success) continue;
+    const res = parsed.data.result;
+    out.push({
+      madeAt: new Date(r.made_at).toISOString(),
+      receivedAt: new Date(r.received_at).toISOString(),
+      scorerVersion: (isLabEventResult(res) && res.screen?.scorerVersion) || 1,
+      rescore: !!parsed.data.rescore,
+      result: res,
+    });
+  }
+  return out;
 }
 
 /** A run's result, or undefined until the host sends it. */

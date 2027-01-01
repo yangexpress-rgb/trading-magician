@@ -257,6 +257,43 @@ describe('each stock watched on itself (N970)', () => {
     const s = scoreEachStock({ stocks: make(0), days, thirds, window: 10, shuffles: 100 });
     expect(s.yardsticks.every((y) => y.pass)).toBe(false);
   });
+  it('scores with v2 by default: the same-day shuffle, the no-shuffle test, one weighting (N990)', () => {
+    const s = scoreEachStock({ stocks: make(5), days, thirds, window: 10, shuffles: 100 });
+    expect(s.scorerVersion).toBe(2);
+    expect(s.eventDays).toBeGreaterThan(100);
+    expect(s.weightsDisagree).toBe(false);
+    for (const y of s.yardsticks) {
+      expect(y.noShuffle?.df).toBe(s.eventDays! - 1);
+      expect(y.noShuffle?.rise).toBe(true);
+      expect(y.stat!).toBeGreaterThan(y.noShuffle!.crit!);
+      expect(y.perDay!).toBeGreaterThan(0);
+    }
+    expect(Math.abs(s.control.centre![0]!)).toBeLessThan(0.5);
+    const old = scoreEachStock({
+      stocks: make(5),
+      days,
+      thirds,
+      window: 10,
+      shuffles: 100,
+      control: 'stock-year',
+    });
+    expect(old.scorerVersion).toBeUndefined();
+    expect(old.yardsticks[0]?.noShuffle).toBeUndefined();
+  });
+  it('never holds up when the per-event and per-day differences disagree in sign (N990)', () => {
+    const s = scoreEachStock({ stocks: make(5), days, thirds, window: 10, shuffles: 50 });
+    const y0 = s.yardsticks[0]!;
+    const flipped = {
+      ...s,
+      weightsDisagree: true,
+      yardsticks: [{ ...y0, perDay: -0.001 }, s.yardsticks[1]!],
+    };
+    const v = screenVerdict(flipped, 'the stock', false);
+    expect(v.code).toBe('none');
+    expect(v.text).toMatch(/^No difference can be seen: per event the stock moved \+/);
+    expect(v.text).toContain('but per day −0.10%');
+    expect(v.text).toContain('The two ways of counting disagree, so neither is trusted.');
+  });
   it('gives the smallest difference it could have confirmed, in the difference’s units (N983)', () => {
     const s = scoreEachStock({ stocks: make(5), days, thirds, window: 10, shuffles: 100 });
     for (const y of s.yardsticks) {

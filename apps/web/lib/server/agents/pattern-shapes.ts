@@ -334,6 +334,10 @@ export function eventTallyLine(
 function agentScreen(s: LabEventScreen) {
   return {
     scorer: s.scorer,
+    // The each-stock scorer's version (N990; 1 = the old control) and its separate event days.
+    scorerVersion: s.scorer === 'each' ? (s.scorerVersion ?? 1) : null,
+    eventDays: s.eventDays ?? null,
+    weightsDisagree: s.weightsDisagree ?? null,
     windowBars: s.window,
     events: s.events,
     yardsticks: s.yardsticks.map((y) => ({
@@ -348,12 +352,15 @@ function agentScreen(s: LabEventScreen) {
       passFall: y.passFall ?? null,
       judged: y.judged,
       unmatched: y.unmatched ?? null,
+      perDay: y.perDay ?? null,
+      noShuffle: y.noShuffle ?? null,
     })),
     monthT: s.monthT ?? null,
     control: s.control,
     side: s.side ?? 'rise',
     tries: s.tries ?? 1,
     heldAs: s.heldAs ?? null,
+    promising: s.promising ?? null,
     numbers: s.numbers,
     path: s.path,
     sectionA_horizons: s.horizons,

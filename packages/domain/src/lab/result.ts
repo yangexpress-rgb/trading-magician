@@ -273,6 +273,16 @@ export const LabEventYardstick = z.object({
   bar80: numOrNull.optional(),
   bar20: numOrNull.optional(),
   smallest: z.object({ rise: numOrNull, fall: numOrNull }).optional(),
+  /**
+   * Scorer v2 (each stock, N990): the mean excess weighted by day (each event day once), shown
+   * beside the per-event difference; and the test with no shuffle, the per-event t against a
+   * one-sided 5% bar of a t distribution with (event days - 1) degrees of freedom. `pass` and
+   * `passFall` then need both this test and the shuffled bar. Absent from scorer v1.
+   */
+  perDay: numOrNull.optional(),
+  noShuffle: z
+    .object({ crit: numOrNull, df: z.number().int(), rise: z.boolean(), fall: z.boolean() })
+    .optional(),
   /** False when too many events found no match ("can't be judged"). */
   judged: z.boolean(),
   /** Events left out for want of a match (matched yardstick only). */
@@ -352,15 +362,37 @@ export const LabEventWhy = z.discriminatedUnion('kind', [
 ]);
 export type LabEventWhy = z.infer<typeof LabEventWhy>;
 
+/**
+ * The each-stock scorer's versions (N990): 1, each event moved to other days of its own stock in
+ * the same year (not centred at zero for events built from the stock's own past returns); 2, each
+ * event kept on its day and moved to another member that day, with the no-shuffle test beside it
+ * and one weighting, by event. A screen without `scorerVersion` is version 1.
+ */
+export const LAB_EACH_SCORER_VERSION = 2;
+
 export const LabEventScreen = z.object({
   scorer: z.enum(['each', 'series']),
+  /** The each-stock scorer's version (N990); absent means 1. */
+  scorerVersion: z.number().int().min(1).optional(),
+  /** Separate event days beside the events (N990): how thin the evidence is when events bunch. */
+  eventDays: z.number().int().optional(),
+  /**
+   * The per-event and per-day differences disagree in sign on a yardstick (N990): the run never
+   * holds up then.
+   */
+  weightsDisagree: z.boolean().optional(),
   /** Bars in the window (the win's) and events scored. */
   window: z.number().int(),
   events: z.number().int(),
   yardsticks: z.array(LabEventYardstick).max(2),
   /** The month-block t value beside the overlap-aware one (each stock). */
   monthT: numOrNull.optional(),
-  control: z.object({ shuffles: z.number().int(), passRate: numOrNull }),
+  control: z.object({
+    shuffles: z.number().int(),
+    passRate: numOrNull,
+    /** The shuffled figure's mean on each yardstick (N990): a fair control is centred at zero. */
+    centre: z.array(numOrNull).max(2).optional(),
+  }),
   /**
    * The side tested (N980) and the tries it counts: "either" passes on whichever side both
    * yardsticks pass, and its control's pass rate is that of either side. Absent before N980 (a rise).
@@ -545,6 +577,11 @@ export const LabRunResultPush = z.object({
   runId: z.uuid(),
   madeAt: z.iso.datetime(),
   result: z.union([LabRunResult, LabEventRunResult]),
+  /**
+   * A re-score of a finished event run (N990): the same events, data, seed and search period
+   * scored again by a newer scorer. Stored beside the original, never over it; not a new try.
+   */
+  rescore: z.object({ scorerVersion: z.number().int().min(2) }).optional(),
 });
 export type LabRunResultPush = z.infer<typeof LabRunResultPush>;
 

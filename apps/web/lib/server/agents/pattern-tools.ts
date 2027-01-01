@@ -5,7 +5,7 @@ import {
   labHostCandidates,
   labLockboxOpenings,
   labRunByNo,
-  labRunResult,
+  labRunResults,
   labSavedEventOf,
   latestLabStatus,
   listLabRuns,
@@ -197,8 +197,10 @@ const getDiscoveryRun = tool({
       async (t) => [await labRunByNo(t, runNo), await ranOnMap(t)] as const,
     );
     if (!run) throw new HttpError('not_found', `No discovery run ${runNo}`);
-    const stored =
-      run.status === 'done' ? await research(ctx, (tx) => labRunResult(tx, run.id)) : undefined;
+    // Every kept result, newest first: a re-score (N990) is read, the original stays beside it.
+    const versions =
+      run.status === 'done' ? await research(ctx, (tx) => labRunResults(tx, run.id)) : [];
+    const stored = versions[0];
     const head = stored ? resultHead(stored.result) : null;
     const summary = agentLabRun(
       run,
@@ -223,6 +225,21 @@ const getDiscoveryRun = tool({
       return {
         ...summary,
         resultMadeAt: stored.madeAt,
+        rescored: stored.rescore,
+        // The review note (N989) is answered by the re-score; it stays on runs not re-scored.
+        reviewNote: stored.rescore ? null : summary.reviewNote,
+        // The earlier scores kept beside it (N990): the original, "scored with the old control".
+        earlierScores: versions.slice(1).map((v) => {
+          const e = isLabEventResult(v.result) ? v.result : undefined;
+          return {
+            madeAt: v.madeAt,
+            scorerVersion: v.scorerVersion,
+            words: v.scorerVersion === 1 ? 'scored with the old control' : null,
+            verdict: e?.verdict ?? null,
+            promising: e?.screen?.promising ?? null,
+            heldAs: e?.screen?.heldAs ?? null,
+          };
+        }),
         result: agentEventResult(r, tally, run.objective),
         savedEvent: saved ? agentSavedEvent({ ...saved, runNo: run.runNo }, ctx.appUrl) : null,
         withheld: PATTERNS_WITHHELD,

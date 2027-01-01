@@ -483,6 +483,11 @@ export interface LabEventRunOptions {
    * check scores the events it planted after, as marked before the planting moved any close.
    */
   fixedEvents?: ReadonlyMap<string, ReadonlySet<string>>;
+  /**
+   * The each-stock control (N990): scorer v2's same-day shuffle unless 'stock-year' (scorer v1),
+   * which only a re-score asks for, to show the old verdict beside the new.
+   */
+  eachControl?: 'same-day' | 'stock-year';
 }
 
 /** Runs an event run and returns its result (step 1: the count and the list). */
@@ -658,6 +663,7 @@ export async function runLabEvent(
       window,
       seed: seedOf(spec.id),
       side: labEventSide(source),
+      control: options.eachControl ?? 'same-day',
     });
     if (!options.noWhy) {
       await report.stage('validating', 'Looking for what set the good cases apart');

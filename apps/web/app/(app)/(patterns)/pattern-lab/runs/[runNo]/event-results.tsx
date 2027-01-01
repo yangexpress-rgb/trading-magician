@@ -403,17 +403,40 @@ function Sections({ screen }: { screen: LabEventScreen }) {
                   <Badge tone="neutral">Does not pass</Badge>
                 )}
                 {y.unmatched ? ` ${n(y.unmatched)} events found no match and were left out.` : ''}
+                {y.noShuffle && (
+                  <span data-testid="lab-event-no-shuffle">
+                    {' '}
+                    Per day: {pct(y.perDay ?? null)}. With no shuffle, the one-sided 5% bar is t{' '}
+                    {fig(y.noShuffle.crit)} ({n(y.noShuffle.df)} degrees of freedom):{' '}
+                    {(side !== 'fall' && y.noShuffle.rise) || (side !== 'rise' && y.noShuffle.fall)
+                      ? 'passes'
+                      : 'does not pass'}
+                    .
+                  </span>
+                )}
               </p>
             );
           })}
           {s.monthT !== undefined && (
             <p>Month-block check: t {fig(s.monthT ?? null)} across months.</p>
           )}
-          <p>
-            The shuffled copies move each event to another day of the same year in the same VIX
-            third{s.scorer === 'series' ? ', kept a window apart' : ''}. To hold up, the event must
-            pass against both yardsticks.
-          </p>
+          {s.scorerVersion && s.scorerVersion >= 2 ? (
+            <p data-testid="lab-event-control">
+              Scorer v{s.scorerVersion}: each shuffled copy keeps every event on its day and moves
+              it to another member that day (any member for the first yardstick, one in the same
+              tenth of volatility for the second); the copies are centred at{' '}
+              {(s.control.centre ?? []).map((c) => fig(c)).join(' and ')}. The figure is the
+              per-event difference’s t, and the test with no shuffle sits beside the shuffled one.
+              To hold up, the event must pass both tests against both yardsticks, and the per-event
+              and per-day differences must agree in sign.
+            </p>
+          ) : (
+            <p>
+              The shuffled copies move each event to another day of the same year in the same VIX
+              third{s.scorer === 'series' ? ', kept a window apart' : ''}. To hold up, the event
+              must pass against both yardsticks.
+            </p>
+          )}
         </div>
       </details>
     </>
@@ -430,9 +453,18 @@ export function EventResults({
   tally,
   runNo,
   saved,
+  rescored,
 }: {
   result: LabEventRunResult;
   tally?: EventTally;
+  /**
+   * The result is a re-score (N990): scored again by a newer scorer, kept beside the original;
+   * the original's verdict and label, with when it was made.
+   */
+  rescored?: {
+    madeAt: string;
+    older: { scorerVersion: number; verdict: string; promising?: string }[];
+  };
   /** Set for an admin: the buttons under the first screen (v3 §4.6). */
   runNo?: number;
   /** The run's saved event (N974), with its lockbox and forward record. */
@@ -447,21 +479,41 @@ export function EventResults({
         <p className="text-base font-semibold" data-testid="lab-event-verdict">
           {result.verdict.text}
         </p>
+        {rescored && (
+          <div className="space-y-1 text-sm" data-testid="lab-event-rescored">
+            <p>
+              Re-scored with the each-stock scorer v{screen?.scorerVersion ?? 2} (a control centred
+              at zero): the same events, data, seed and search period, so it is not a new try. The
+              original stays:
+            </p>
+            {rescored.older.map((o, i) => (
+              <p key={i} className="text-ink-muted" data-testid="lab-event-old-verdict">
+                Scored with the old control (scorer v{o.scorerVersion}): {o.verdict}
+                {o.promising ? ` Label: promising as a ${o.promising}.` : ''}
+              </p>
+            ))}
+          </div>
+        )}
         {screen?.promising && (
           <p className="text-sm" data-testid="lab-event-promising">
             <Badge tone="neutral">Promising</Badge> as a {screen.promising}: the difference is on
             that side against both yardsticks, both figures are beyond the shuffled copies’{' '}
             {screen.promising === 'rise' ? '80th' : '20th'} percentile, and it was on that side in
-            more than half of its years. A label only, not a verdict: the event is saved for the
-            forward record by itself.
+            more than half of its years. A label only, not a verdict
+            {rescored
+              ? '; a re-score saves no event by itself.'
+              : ': the event is saved for the forward record by itself.'}
           </p>
         )}
         <p className="text-sm" data-testid="lab-event-count">
           {n(c.events)} event{c.events === 1 ? '' : 's'}, {n(c.apart)} kept apart by the window,{' '}
           {c.years} year{c.years === 1 ? '' : 's'} covered
           {c.firstDay && c.lastDay ? ` (${labDay(c.firstDay)} to ${labDay(c.lastDay)})` : ''}, on{' '}
-          {n(c.instruments)} instrument{c.instruments === 1 ? '' : 's'}. Needed: at least{' '}
-          {n(c.minimum.events)} in at least {c.minimum.years} years.{' '}
+          {n(c.instruments)} instrument{c.instruments === 1 ? '' : 's'}
+          {screen?.eventDays !== undefined
+            ? `, on ${n(screen.eventDays)} separate event day${screen.eventDays === 1 ? '' : 's'}`
+            : ''}
+          . Needed: at least {n(c.minimum.events)} in at least {c.minimum.years} years.{' '}
           {c.enough ? <Badge tone="ok">Enough</Badge> : <Badge tone="warn">Too few</Badge>}
         </p>
         {tally && (

@@ -17,16 +17,29 @@
  *   an event's window, in the same VIX third, the 5 nearest by 20-bar volatility; without one,
  *   the neighbouring years; then the event is left out. Over 20% left out: "can't be judged".
  *
- * Control: the events moved to other days of the same year in the same VIX third (and, for a time
- * series, kept a window apart), 1,000 times. A yardstick passes when its figure is above the
- * shuffled copies' 95th percentile. To hold up, the event must pass both.
+ * Control, a time series: the events moved to other days of the same year in the same VIX third,
+ * kept a window apart, 1,000 times. A yardstick passes when its figure is above the shuffled
+ * copies' 95th percentile. To hold up, the event must pass both.
+ *
+ * Control, each stock (scorer v2, N990): each event keeps its day and moves to another member
+ * stock that day, without replacement within the day (any member for the first yardstick, one in
+ * the same tenth of volatility for the second), 1,000 times; and beside it a test with no shuffle,
+ * the per-event t against a one-sided 5% t bar. A yardstick passes only when both do, weighted by
+ * event; a run whose per-event and per-day differences disagree in sign never holds up. Scorer v1
+ * moved each event to other days of its own stock, which is not centred at zero for events built
+ * from the stock's own past returns (runs 45 to 53).
  *
  * Side (discovery value v2 B2, N980): a fall passes a yardstick when its figure is below the
  * shuffled copies' 5th percentile and below zero; "either" holds up on whichever side passes both
  * yardsticks, and its control's pass rate is the share of shuffled copies that pass either side
  * (so it counts as 2 tries). A run before N980 is a rise.
  */
-import type { LabEventScreen, LabEventSide, LabEventYardstick } from '@tm/domain';
+import {
+  LAB_EACH_SCORER_VERSION,
+  type LabEventScreen,
+  type LabEventSide,
+  type LabEventYardstick,
+} from '@tm/domain';
 
 export const LAB_EVENT_SHUFFLES = 1_000;
 export const LAB_EVENT_MATCHES = 5;
@@ -38,7 +51,13 @@ export const LAB_EVENT_LEVELS = [2, 3, 5, 10] as const;
 const PATH_MAX = 60;
 
 /** The control's bars on both sides and its pass rate for the side tested (N980). */
-function sideControl(c1: number[], c2: number[], side: LabEventSide) {
+function sideControl(
+  c1: number[],
+  c2: number[],
+  side: LabEventSide,
+  crit1 = -Infinity,
+  crit2 = -Infinity,
+) {
   const bar1 = percentile(c1, 95);
   const bar2 = percentile(c2, 95);
   const low1 = percentile(c1, 5);
@@ -48,8 +67,9 @@ function sideControl(c1: number[], c2: number[], side: LabEventSide) {
   const hi2 = percentile(c2, 80);
   const lo1 = percentile(c1, 20);
   const lo2 = percentile(c2, 20);
-  const rise = (x: number, y: number) => x > bar1 && y > bar2;
-  const fall = (x: number, y: number) => x < low1 && y < low2;
+  // Scorer v2 (N990): a shuffled copy passes only where it would pass the no-shuffle test too.
+  const rise = (x: number, y: number) => x > bar1 && y > bar2 && x > crit1 && y > crit2;
+  const fall = (x: number, y: number) => x < low1 && y < low2 && x < -crit1 && y < -crit2;
   const passes = (x: number, y: number) =>
     side === 'rise' ? rise(x, y) : side === 'fall' ? fall(x, y) : rise(x, y) || fall(x, y);
   const passRate = c1.length
@@ -100,7 +120,10 @@ function heldAs(
 }
 
 /** The side fields a screen carries (N980). */
-function sideFields(side: LabEventSide, yardsticks: LabEventYardstick[]) {
+function sideFields(
+  side: LabEventSide,
+  yardsticks: LabEventYardstick[],
+): { side: LabEventSide; tries: number; heldAs?: 'rise' | 'fall' } {
   const held = heldAs(side, yardsticks);
   return { side, tries: side === 'either' ? 2 : 1, ...(held ? { heldAs: held } : {}) };
 }
@@ -319,6 +342,62 @@ export function plainT(xs: number[]): number {
   return sd > 0 ? m / (sd / Math.sqrt(n)) : 0;
 }
 
+/**
+ * The one-sided 5% bar of a t distribution with `df` degrees of freedom (the 95th percentile),
+ * from the Cornish-Fisher expansion around the normal's 1.6449: within 0.001 from 5 degrees of
+ * freedom, within 0.02 at 2; Infinity below 1.
+ */
+export function tCrit95(df: number): number {
+  if (!(df >= 1)) return Infinity;
+  if (df === 1) return 6.3138;
+  if (df === 2) return 2.92;
+  const z = 1.6448536269514722;
+  const z3 = z ** 3;
+  const z5 = z ** 5;
+  const z7 = z ** 7;
+  return (
+    z +
+    (z3 + z) / (4 * df) +
+    (5 * z5 + 16 * z3 + 3 * z) / (96 * df ** 2) +
+    (3 * z7 + 19 * z5 + 17 * z3 - 15 * z) / (384 * df ** 3)
+  );
+}
+
+/**
+ * The per-event mean of values grouped by day, and its t (N990): the mean weights every event
+ * equally; its standard error comes from the daily sums, Newey-West with Bartlett weights over
+ * `lag` days, so overlapping windows on neighbouring days are allowed for. `sum` and `cnt` are
+ * by calendar day (0 where there are no events).
+ */
+export function eventT(
+  sum: ArrayLike<number>,
+  cnt: ArrayLike<number>,
+  lag: number,
+): { mean: number; t: number; days: number } {
+  const D = sum.length;
+  let S = 0;
+  let N = 0;
+  let days = 0;
+  for (let d = 0; d < D; d++) {
+    S += sum[d] as number;
+    N += cnt[d] as number;
+    if ((cnt[d] as number) > 0) days++;
+  }
+  if (N === 0) return { mean: NaN, t: 0, days: 0 };
+  const m = S / N;
+  const u = new Float64Array(D);
+  for (let d = 0; d < D; d++) u[d] = (sum[d] as number) - m * (cnt[d] as number);
+  let v = 0;
+  for (let d = 0; d < D; d++) v += (u[d] as number) ** 2;
+  for (let k = 1; k <= Math.min(lag, D - 1); k++) {
+    let c = 0;
+    for (let d = k; d < D; d++) c += (u[d] as number) * (u[d - k] as number);
+    v += 2 * (1 - k / (lag + 1)) * c;
+  }
+  const se = v > 0 ? Math.sqrt(v) / N : 0;
+  return { mean: m, t: se > 0 ? m / se : 0, days };
+}
+
 export function percentile(xs: number[], p: number): number {
   const v = xs.filter(finite).sort((a, b) => a - b);
   if (v.length === 0) return NaN;
@@ -485,11 +564,20 @@ export interface LabEachInput {
   shuffles?: number;
   /** The side tested (N980); a rise when left out. */
   side?: LabEventSide;
+  /**
+   * The control (N990): 'same-day' (scorer v2, the default) keeps each event's day and moves it to
+   * another member that day; 'stock-year' (scorer v1) moves it to another day of its own stock in
+   * the same year and VIX third, kept for the known-answer check and old runs.
+   */
+  control?: 'same-day' | 'stock-year';
 }
 
 /**
- * Each stock watched on itself (see the module's note). The figure judged for each yardstick is
- * the overlap-aware t of the daily basket of the events' excess moves.
+ * Each stock watched on itself (see the module's note). Scorer v2 (N990): the figure judged for
+ * each yardstick is the per-event mean excess's t (errors from the daily sums, overlap allowed
+ * for), against shuffled copies that keep each event's day and move it to another member that day,
+ * and against a one-sided 5% t bar with no shuffle; both must pass. Scorer v1 (`control:
+ * 'stock-year'`): the daily basket's t against copies moved to other days of the same stock.
  */
 export function scoreEachStock(input: LabEachInput): LabEventScreen {
   const { stocks, days, thirds, window } = input;
@@ -563,21 +651,35 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
       if (s.member[t] && finite(s.f.move[t] as number))
         evs.push({ s: si, t, d: s.dayIndex[t] as number });
   });
-  const series = (set: Ev[], which: 'first' | 'second') => {
+  const excessOf = (e: Ev, which: 'first' | 'second') => {
+    const st = stocks[e.s] as LabEachStock;
+    const m = st.f.move[e.t] as number;
+    const y = which === 'first' ? avg(e.d) : avgTen(e.d, st.f.vol[e.t] as number);
+    return finite(m) && finite(y) ? m - y : NaN;
+  };
+  const sums = (set: Ev[], which: 'first' | 'second') => {
     const sum = new Float64Array(D);
     const cnt = new Float64Array(D);
     for (const e of set) {
-      const st = stocks[e.s] as LabEachStock;
-      const m = st.f.move[e.t] as number;
-      const y = which === 'first' ? avg(e.d) : avgTen(e.d, st.f.vol[e.t] as number);
-      if (!finite(m) || !finite(y)) continue;
-      sum[e.d] = (sum[e.d] as number) + (m - y);
+      const x = excessOf(e, which);
+      if (!finite(x)) continue;
+      sum[e.d] = (sum[e.d] as number) + x;
       cnt[e.d] = (cnt[e.d] as number) + 1;
     }
+    return { sum, cnt };
+  };
+  const series = (set: Ev[], which: 'first' | 'second') => {
+    const { sum, cnt } = sums(set, which);
     return Float64Array.from(sum, (x, d) => ((cnt[d] as number) > 0 ? x / (cnt[d] as number) : 0));
   };
   const lag = Math.max(window - 1, 0);
-  const tOf = (set: Ev[], which: 'first' | 'second') => hacT(series(set, which), lag);
+  // Scorer v2 (N990): the per-event t with day-sum errors; v1: the daily basket's t.
+  const v2 = (input.control ?? 'same-day') === 'same-day';
+  const tOf = (set: Ev[], which: 'first' | 'second') => {
+    if (!v2) return hacT(series(set, which), lag);
+    const { sum, cnt } = sums(set, which);
+    return eventT(sum, cnt, lag).t;
+  };
   const t1 = tOf(evs, 'first');
   const t2 = tOf(evs, 'second');
   // Month blocks: the daily basket summed by month, a plain t across months.
@@ -590,29 +692,95 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
     }
     return plainT([...by.values()]);
   })();
+  // The mean excess weighted by day (each event day once), the event days, and the no-shuffle bar.
+  const perDayOf = (which: 'first' | 'second') => {
+    const { sum, cnt } = sums(evs, which);
+    let acc = 0;
+    let n = 0;
+    for (let d = 0; d < D; d++)
+      if ((cnt[d] as number) > 0) {
+        acc += (sum[d] as number) / (cnt[d] as number);
+        n++;
+      }
+    return { perDay: n > 0 ? acc / n : NaN, days: n };
+  };
+  const pd1 = perDayOf('first');
+  const pd2 = perDayOf('second');
+  const crit1 = v2 ? tCrit95(pd1.days - 1) : -Infinity;
+  const crit2 = v2 ? tCrit95(pd2.days - 1) : -Infinity;
   // The control.
   const random = rng(input.seed ?? 1);
   const shuffles = input.shuffles ?? LAB_EVENT_SHUFFLES;
   const s1: number[] = [];
   const s2: number[] = [];
-  const evPool = evs.map((e) => pools.get(`${e.s}:${yearOf(e.d)}:${thirds[e.d]}`) ?? [e.t]);
-  for (let k = 0; k < shuffles; k++) {
-    const used = new Map<number[], Set<number>>();
-    const moved: Ev[] = evs.map((e, i) => {
-      const pool = evPool[i] as number[];
-      const taken = used.get(pool) ?? new Set<number>();
-      used.set(pool, taken);
-      let t = pool[Math.floor(random() * pool.length)] as number;
-      for (let tries = 0; taken.has(t) && tries < 20; tries++)
-        t = pool[Math.floor(random() * pool.length)] as number;
-      taken.add(t);
-      return { s: e.s, t, d: (stocks[e.s] as LabEachStock).dayIndex[t] as number };
+  if (v2) {
+    // Each event keeps its day and moves to a member of that day, without replacement within the
+    // day: any member for the first yardstick, one in the same tenth of volatility for the second.
+    const dayPool: { s: number; t: number }[][] = Array.from({ length: D }, () => []);
+    const tenPool: { s: number; t: number }[][] = Array.from({ length: D * 10 }, () => []);
+    stocks.forEach((s, si) => {
+      for (let t = 0; t < s.dayIndex.length; t++) {
+        if (!s.member[t] || !finite(s.f.move[t] as number)) continue;
+        const d = s.dayIndex[t] as number;
+        (dayPool[d] as { s: number; t: number }[]).push({ s: si, t });
+        const q = tenth(d, s.f.vol[t] as number);
+        if (q >= 0) (tenPool[d * 10 + q] as { s: number; t: number }[]).push({ s: si, t });
+      }
     });
-    s1.push(tOf(moved, 'first'));
-    s2.push(tOf(moved, 'second'));
+    const evTen = evs.map((e) => {
+      const q = tenth(e.d, (stocks[e.s] as LabEachStock).f.vol[e.t] as number);
+      return q < 0 ? -1 : e.d * 10 + q;
+    });
+    const draw = (pools: { s: number; t: number }[][], keys: number[]) => {
+      const used = new Map<number, Set<number>>();
+      const out: Ev[] = [];
+      evs.forEach((e, i) => {
+        const key = keys[i] as number;
+        if (key < 0) return;
+        const pool = pools[key] as { s: number; t: number }[];
+        const taken = used.get(key) ?? new Set<number>();
+        used.set(key, taken);
+        if (taken.size >= pool.length) return;
+        let j = Math.floor(random() * pool.length);
+        while (taken.has(j)) j = (j + 1) % pool.length;
+        taken.add(j);
+        const m = pool[j] as { s: number; t: number };
+        out.push({ s: m.s, t: m.t, d: e.d });
+      });
+      return out;
+    };
+    const evDay = evs.map((e) => e.d);
+    for (let k = 0; k < shuffles; k++) {
+      s1.push(tOf(draw(dayPool, evDay), 'first'));
+      s2.push(tOf(draw(tenPool, evTen), 'second'));
+    }
+  } else {
+    // Scorer v1: each event moved to other days of its own stock in the same year and VIX third.
+    const evPool = evs.map((e) => pools.get(`${e.s}:${yearOf(e.d)}:${thirds[e.d]}`) ?? [e.t]);
+    for (let k = 0; k < shuffles; k++) {
+      const used = new Map<number[], Set<number>>();
+      const moved: Ev[] = evs.map((e, i) => {
+        const pool = evPool[i] as number[];
+        const taken = used.get(pool) ?? new Set<number>();
+        used.set(pool, taken);
+        let t = pool[Math.floor(random() * pool.length)] as number;
+        for (let tries = 0; taken.has(t) && tries < 20; tries++)
+          t = pool[Math.floor(random() * pool.length)] as number;
+        taken.add(t);
+        return { s: e.s, t, d: (stocks[e.s] as LabEachStock).dayIndex[t] as number };
+      });
+      s1.push(tOf(moved, 'first'));
+      s2.push(tOf(moved, 'second'));
+    }
   }
   const side = input.side ?? 'rise';
-  const { bar1, bar2, low1, low2, hi1, hi2, lo1, lo2, passRate } = sideControl(s1, s2, side);
+  const { bar1, bar2, low1, low2, hi1, hi2, lo1, lo2, passRate } = sideControl(
+    s1,
+    s2,
+    side,
+    crit1,
+    crit2,
+  );
   const rows: EventRow[] = evs.map((e) => {
     const f = (stocks[e.s] as LabEachStock).f;
     return {
@@ -640,19 +808,31 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
     low: number,
     hi: number,
     lo: number,
-  ): LabEventYardstick => ({
-    key,
-    words,
-    move: fin(move),
-    diff: fin(evMove - move),
-    stat: fin(stat),
-    bar: fin(bar),
-    pass: finite(stat) && finite(bar) && stat > bar && stat > 0,
-    barLow: fin(low),
-    passFall: fallPass(stat, low),
-    ...reachFields(evMove - move, stat, bar, low, hi, lo, true),
-    judged: true,
-  });
+    pd: { perDay: number; days: number },
+    crit: number,
+  ): LabEventYardstick => {
+    const rise = finite(stat) && stat > crit;
+    const fall = finite(stat) && stat < -crit;
+    return {
+      key,
+      words,
+      move: fin(move),
+      diff: fin(evMove - move),
+      stat: fin(stat),
+      bar: fin(bar),
+      pass: finite(stat) && finite(bar) && stat > bar && stat > 0 && (!v2 || rise),
+      barLow: fin(low),
+      passFall: fallPass(stat, low) && (!v2 || fall),
+      ...reachFields(evMove - move, stat, bar, low, hi, lo, true),
+      ...(v2
+        ? {
+            perDay: fin(pd.perDay),
+            noShuffle: { crit: fin(crit), df: Math.max(pd.days - 1, 0), rise, fall },
+          }
+        : {}),
+      judged: true,
+    };
+  };
   // Paths: the events, the average stock and the same tenth on the event's day, per bar.
   const evPath = pathMean(
     evs.map((e) => ({ f: (stocks[e.s] as LabEachStock).f, t: e.t })),
@@ -701,7 +881,18 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
   const without = evs.filter((e) => yearOf(e.d) !== 2020);
   const wRows = rows.filter((r) => yearOf(r.day) !== 2020);
   const yardsticks = [
-    yard('average', 'the average stock on the same day', firstMove, t1, bar1, low1, hi1, lo1),
+    yard(
+      'average',
+      'the average stock on the same day',
+      firstMove,
+      t1,
+      bar1,
+      low1,
+      hi1,
+      lo1,
+      pd1,
+      crit1,
+    ),
     yard(
       'volatility',
       'stocks as volatile as the event’s stock on the same day (the same tenth of 20-day volatility)',
@@ -711,16 +902,33 @@ export function scoreEachStock(input: LabEachInput): LabEventScreen {
       low2,
       hi2,
       lo2,
+      pd2,
+      crit2,
     ),
   ];
+  // Never "holds up" when the per-event and per-day differences disagree in sign (N990).
+  const disagree =
+    v2 &&
+    yardsticks.some(
+      (y) =>
+        y.diff !== null &&
+        y.perDay !== null &&
+        y.perDay !== undefined &&
+        Math.sign(y.diff) * Math.sign(y.perDay) < 0,
+    );
+  const sides = sideFields(side, yardsticks);
+  if (disagree) delete sides.heldAs;
   return {
     scorer: 'each',
+    ...(v2
+      ? { scorerVersion: LAB_EACH_SCORER_VERSION, eventDays: pd1.days, weightsDisagree: disagree }
+      : {}),
     window,
     events: evs.length,
     yardsticks,
     monthT: fin(monthT),
-    control: { shuffles, passRate: fin(passRate) },
-    ...sideFields(side, yardsticks),
+    control: { shuffles, passRate: fin(passRate), centre: [fin(mean(s1)), fin(mean(s2))] },
+    ...sides,
     numbers: numbers(rows),
     path: { event: evPath, first: peers('first'), second: peers('second') },
     horizons: LAB_EVENT_HORIZONS.map((bars, h) => ({
@@ -1113,6 +1321,22 @@ export function screenVerdict(
     };
   const side = screen.side ?? 'rise';
   const twin = b.key === 'matched' ? 'days' : 'stocks';
+  // Scorer v2 (N990): the two ways of counting disagree, so neither is trusted.
+  if (screen.weightsDisagree) {
+    const y =
+      [a, b].find(
+        (x) =>
+          x.diff !== null &&
+          x.perDay !== null &&
+          x.perDay !== undefined &&
+          Math.sign(x.diff) * Math.sign(x.perDay) < 0,
+      ) ?? a;
+    const against = y === a ? a.words : `equally volatile ${twin}`;
+    return {
+      code: 'none',
+      text: `No difference can be seen: per event the stock moved ${pct(y.diff)} against ${against} ${over}, but per day ${pct(y.perDay ?? null)}. The two ways of counting disagree, so neither is trusted.`,
+    };
+  }
   if (screen.heldAs === 'rise' || (side === 'rise' && a.pass && b.pass))
     return {
       code: 'holds',
@@ -1138,7 +1362,7 @@ export function screenVerdict(
     side === 'rise' ? '' : side === 'fall' ? ' (a fall was tested)' : ' (both sides were tested)';
   return {
     code: 'none',
-    text: `No difference can be seen${tested}: after the event ${watched} moved ${pct(screen.numbers.move)} ${over}, ${pct(a.diff)} against ${a.words}, inside what shuffled dates give.`,
+    text: `No difference can be seen${tested}: after the event ${watched} moved ${pct(screen.numbers.move)} ${over}, ${pct(a.diff)} against ${a.words}, inside what ${screen.scorerVersion && screen.scorerVersion >= 2 ? 'shuffled stocks on the same days give' : 'shuffled dates give'}.`,
   };
 }
 
