@@ -31,20 +31,40 @@ export interface FeaturePassOptions {
 
 /** Postgres type ids whose serializers drizzle replaces: dates and times, then json and jsonb. */
 const DATE_TYPES = [1082, 1083, 1114, 1115, 1182, 1184, 1185, 1231];
+/** Of those, the arrays: timestamp[], date[], timestamptz[], numeric[] (N988). */
+const ARRAY_TYPES = new Set([1115, 1182, 1185, 1231]);
 const JSON_TYPES = [114, 3802];
+
+/** One value as text for the connection: a Date as its ISO time. */
+const dateText = (v: unknown): unknown => (v instanceof Date ? v.toISOString() : v);
+
+/**
+ * An array as a Postgres array literal, each element quoted, null as NULL. Drizzle's pass-through
+ * left a JS array for postgres.js to write as text, which it cannot (run 31 to 43's "Received an
+ * instance of Array", from featuresAt's `any(…::date[])`, N988).
+ */
+function arrayText(v: unknown): unknown {
+  if (!Array.isArray(v)) return dateText(v);
+  const item = (x: unknown): string => {
+    if (x === null || x === undefined) return 'NULL';
+    if (Array.isArray(x)) return arrayText(x) as string;
+    const t = String(dateText(x));
+    return `"${t.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  };
+  return `{${v.map(item).join(',')}}`;
+}
 
 /**
  * Drizzle over the companion's own connection. Drizzle swaps the connection's date and json
  * serializers for ones that pass a value on untouched, as it writes its own values as text; every
- * other query on the same connection then failed when it was handed a Date or an object (N952,
- * N967). So those two are written as text here, and drizzle's text passes as before. Reading is
+ * other query on the same connection then failed when it was handed a Date, an object (N952,
+ * N967) or an array (N988). So those two are written as text here, and drizzle's text passes as before. Reading is
  * drizzle's still: a timestamp comes back as text on this connection.
  */
 export function localDatabase(sql: postgres.Sql): Database {
   const db = drizzle(sql, { schema }) as unknown as Database;
   const serializers = sql.options.serializers as Record<number, (value: unknown) => unknown>;
-  for (const type of DATE_TYPES)
-    serializers[type] = (v) => (v instanceof Date ? v.toISOString() : v);
+  for (const type of DATE_TYPES) serializers[type] = ARRAY_TYPES.has(type) ? arrayText : dateText;
   for (const type of JSON_TYPES)
     serializers[type] = (v) => (typeof v === 'object' ? JSON.stringify(v) : v);
   return db;
