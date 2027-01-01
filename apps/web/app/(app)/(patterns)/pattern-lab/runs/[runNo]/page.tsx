@@ -17,8 +17,11 @@ import {
   labObjectivePeriod,
   labRunTypeLine,
   labRunStateLine,
+  labEventSide,
+  LAB_EVENT_SIDE_WORDS,
   type DisplayPreferences,
 } from '@tm/domain';
+import { describeCondition } from '@tm/domain/strategy-text';
 import { Alert, Badge, Card, PageHeader } from '@tm/ui';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -78,6 +81,7 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
     : [];
   const prefs: DisplayPreferences = { timeZone: profile.timezone, locale: profile.locale };
   const o = run.objective;
+  const eventSymbols: Record<string, string> = o.source?.kind === 'event' ? o.source.symbols : {};
   const open = run.status === 'requested' || run.status === 'received' || run.status === 'running';
   // An event run's result (N968) has its own page section.
   const eventResult = stored && isLabEventResult(stored.result) ? stored.result : undefined;
@@ -143,6 +147,19 @@ export default async function LabRunPage({ params }: { params: Promise<{ runNo: 
             </li>
           )}
           <li>{labObjectiveLine(o)}.</li>
+          {o.source?.kind === 'event' && (
+            // What the event was, in the builder's words, with the side it tests (N987).
+            <li data-testid="lab-run-event">
+              The event:{' '}
+              {/* "this instrument" is each stock when it is looked for on each stock. */}
+              {describeCondition(o.source.event, (id) => eventSymbols[id])}. Counted{' '}
+              {o.source.count === 'first'
+                ? 'on the first bar it becomes true'
+                : 'on every bar it is true'}
+              {o.source.cooldown > 0 ? `, then a wait of ${o.source.cooldown} bars` : ''}; tests{' '}
+              {LAB_EVENT_SIDE_WORDS[labEventSide(o.source)]}.
+            </li>
+          )}
           <li>{labCostsLine(o)}</li>
           <li>
             Searches {labDay(o.searchFrom)} to {labDay(o.searchTo)}.
