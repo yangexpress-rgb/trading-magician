@@ -1,5 +1,10 @@
-import { marketHeadline, type BacktestMetrics, type StoredMarketComparison } from '@tm/backtest';
-import type { BacktestRunSummaryDto } from '@tm/contracts';
+import {
+  marketHeadline,
+  type BacktestMetrics,
+  type StoredMarketComparison,
+  type WhatIfPart,
+} from '@tm/backtest';
+import type { BacktestRunSummaryDto, StrategyTryDto } from '@tm/contracts';
 
 /**
  * N964 (ADR 0246, Yong 2026-12-30): what AI tools may read of results built from Alpaca's
@@ -89,5 +94,73 @@ export function agentRun(r: BacktestRunSummaryDto) {
     supersededBy: r.supersededBy,
     metrics: agentMetrics(r.metrics),
     vsSpy: agentVsSpy(r.vsMarket),
+  };
+}
+
+type AgentFigures = {
+  trades: number;
+  averageReturnPct: number | null;
+  vsSpyPct: number | null;
+  vsSpyT: number | null;
+  netReturnPct: number;
+  maxDrawdownPct: number | null;
+};
+const agentFigures = (f: AgentFigures) => ({
+  trades: f.trades,
+  averageReturnPct: f.averageReturnPct,
+  vsSpyPct: f.vsSpyPct,
+  vsSpyT: f.vsSpyT,
+  netReturnPct: f.netReturnPct,
+  maxDrawdownPct: f.maxDrawdownPct,
+});
+
+/**
+ * N1006 (ADR 0267): a "What if" try as agents read it: the change, the verdict in words, and
+ * whole-span percentages and counts over the scored years (with and without 2020). Year by year
+ * only trades and the difference against SPY, never a year's return or drawdown (no curve).
+ */
+export function agentTry(x: StrategyTryDto) {
+  const s = x.score;
+  const part = (p: WhatIfPart) => ({
+    current: agentFigures(p.base),
+    copy: agentFigures(p.candidate),
+    copyLessCurrent: {
+      months: p.difference.months,
+      differencePct: p.difference.differencePct,
+      t: p.difference.t,
+      detectablePct: p.difference.detectablePct,
+    },
+  });
+  return {
+    id: x.id,
+    kind: x.kind,
+    change: x.change,
+    status: x.status,
+    current: x.baseNumber ?? x.baseStrategyId,
+    copy: x.candidateNumber ?? x.candidateStrategyId,
+    baseRunId: x.baseRunId,
+    candidateRunId: x.candidateRunId,
+    failure: x.failure,
+    createdAt: x.createdAt,
+    score: s
+      ? {
+          verdict: s.verdict,
+          sentence: s.sentence,
+          reasons: s.reasons,
+          window: { from: s.from, to: s.to, scoredFrom: s.scoredFrom, scoredTo: s.scoredTo },
+          scored: part(s.scored),
+          without2020: part(s.without2020),
+          edgePct: s.edgePct,
+          floorOk: s.floorOk,
+          years: s.years.map((y) => ({
+            year: y.year,
+            scored: y.scored,
+            currentTrades: y.base.trades,
+            currentVsSpyPct: y.base.vsSpyPct,
+            copyTrades: y.candidate.trades,
+            copyVsSpyPct: y.candidate.vsSpyPct,
+          })),
+        }
+      : null,
   };
 }
