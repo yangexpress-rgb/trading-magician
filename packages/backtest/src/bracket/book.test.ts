@@ -172,3 +172,118 @@ describe('entry lifecycle (N1005, section 1)', () => {
     expect(averageEntry(p).toString()).toBe('49.4');
   });
 });
+
+describe('volume pool lifecycle (PR 980 review)', () => {
+  it('keeps one pool per stock however long the run, and drops it at the bar’s end', () => {
+    const ledger = new BracketLedger(100_000_000, S1);
+    const b = new BracketBook(ledger, d(10));
+    const stocks = ['A', 'B', 'C'];
+    let most = 0;
+    // 10,000 bars per stock (about six years of hourly bars), every bar drawing on its pool.
+    for (let n = 0; n < 10_000; n++) {
+      const x = bar(n, 50, 51, 49, 50, 1_000);
+      for (const id of stocks) {
+        expect(b.takePool(id, x, d(30)).toString()).toBe('30');
+        expect(b.takePool(id, x, d(80)).toString()).toBe('70'); // shared: 100 in all
+      }
+      most = Math.max(most, b.poolsHeld);
+      for (const id of stocks) b.endOfBar(id, x);
+    }
+    expect(most).toBe(3);
+    expect(b.poolsHeld).toBe(0);
+  });
+
+  it('never opens a finished bar’s pool again, so its shares can’t be handed out twice', () => {
+    const { b } = book();
+    const x = bar(0, 51, 52, 51, 51, 1_000); // pool 100, the entry doesn't fill
+    expect(b.takePool('A', x, d(100)).toString()).toBe('100');
+    b.endOfBar('A', x);
+    expect(() => b.poolLeft('A', x)).toThrow(LedgerError);
+    expect(() => b.poolLeft('A', bar(-1, 51, 52, 51, 51))).toThrow(LedgerError);
+    expect(b.poolLeft('A', bar(1, 51, 52, 51, 51, 1_000)).toString()).toBe('100'); // next bar: new pool
+  });
+});
+
+describe('incomplete entry bars (PR 980 review, section 8)', () => {
+  /** Hourly bars on 4 Mar 2024 (New York = UTC − 5), shaped as the join gives them (N1002). */
+  const hourly = (startUtc: string, endUtc: string, partsMissing?: number): Bar => ({
+    start: startUtc,
+    end: endUtc,
+    open: d('49.5'),
+    high: d(51),
+    low: d(49),
+    close: d(50),
+    volume: d(100_000),
+    ...(partsMissing ? { partsMissing } : {}),
+  });
+  function placed(placedAt: number) {
+    const ledger = new BracketLedger(100_000, S1);
+    const b = new BracketBook(ledger, d(10));
+    b.place({
+      id: 'e1',
+      instrumentId: 'A',
+      stop: d(46),
+      maxEntry: d(50),
+      shares: d(100),
+      placedAt,
+    });
+    return { b, ledger };
+  }
+  const at = (iso: string) => Date.parse(iso);
+
+  it('missing first half hour (10:00–10:30 absent): no entry, incomplete_bar, no roll forward', () => {
+    const { b, ledger } = placed(at('2024-03-04T15:00:00Z'));
+    expect(run(b, hourly('2024-03-04T15:00:00Z', '2024-03-04T16:00:00Z', 1)).open).toBeUndefined();
+    expect(b.ended[0]).toMatchObject({ status: 'incomplete_bar', filled: d(0) });
+    expect(ledger.reservedCash.toString()).toBe('0');
+    // The next, whole bar does not take it up.
+    expect(run(b, hourly('2024-03-04T16:00:00Z', '2024-03-04T17:00:00Z')).open).toBeUndefined();
+    expect(b.fills).toHaveLength(0);
+  });
+
+  it('missing second half hour (10:30–11:00 absent): the same, the bar keeps its slot times', () => {
+    const { b } = placed(at('2024-03-04T15:00:00Z'));
+    const x = hourly('2024-03-04T15:00:00Z', '2024-03-04T16:00:00Z', 1);
+    expect(run(b, x).intrabar).toBeUndefined();
+    expect(b.ended[0]?.status).toBe('incomplete_bar');
+  });
+
+  it('the eligible bar missing altogether: no_bar, and no later bar either (H1)', () => {
+    const { b } = placed(at('2024-03-04T15:00:00Z'));
+    b.missingBar('A', at('2024-03-04T15:00:00Z'));
+    expect(b.ended[0]?.status).toBe('no_bar');
+    expect(run(b, hourly('2024-03-04T16:00:00Z', '2024-03-04T17:00:00Z')).open).toBeUndefined();
+  });
+
+  it('a duplicated half hour that hides nothing can’t be seen: the bar is whole and fills (L4)', () => {
+    // The join counts distinct parts (N1002), so this bar has no partsMissing; its volume may
+    // count the duplicate twice. That is follow-up L4, not decided here.
+    const { b } = placed(at('2024-03-04T15:00:00Z'));
+    const x = hourly('2024-03-04T15:00:00Z', '2024-03-04T16:00:00Z');
+    expect(run(b, x).open).toMatchObject({ shares: d(100) });
+  });
+
+  it('a duplicate that hides a missing half hour: partsMissing, so no entry', () => {
+    const { b } = placed(at('2024-03-04T15:00:00Z'));
+    run(b, hourly('2024-03-04T15:00:00Z', '2024-03-04T16:00:00Z', 1));
+    expect(b.ended[0]?.status).toBe('incomplete_bar');
+  });
+
+  it('the 9:30–10:00 opening half hour is a whole bar of its slot: the entry fills', () => {
+    const { b } = placed(at('2024-03-04T14:30:00Z')); // confirmed at the 9:30 close of the day before
+    const x = hourly('2024-03-04T14:30:00Z', '2024-03-04T15:00:00Z');
+    expect(run(b, x).open).toMatchObject({ shares: d(100), time: '2024-03-04T14:30:00Z' });
+  });
+
+  it('early close (29 Nov 2024, 13:00): the 12:00–13:00 bar is whole and fills', () => {
+    const { b } = placed(at('2024-11-29T17:00:00Z'));
+    const x = hourly('2024-11-29T17:00:00Z', '2024-11-29T18:00:00Z');
+    expect(run(b, x).open).toMatchObject({ shares: d(100) });
+  });
+
+  it('early close with its last half hour missing: incomplete_bar', () => {
+    const { b } = placed(at('2024-11-29T17:00:00Z'));
+    run(b, hourly('2024-11-29T17:00:00Z', '2024-11-29T18:00:00Z', 1));
+    expect(b.ended[0]?.status).toBe('incomplete_bar');
+  });
+});

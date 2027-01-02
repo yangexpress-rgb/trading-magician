@@ -10,7 +10,22 @@ import { LedgerError } from './ledger';
  * its reservation released. Every filled share opens (or adds to) the stock's position.
  *
  * The volume pool belongs to the book, one per stock per bar (clarification C), so the
- * protective exits of 3a-4 draw on the same shares and never reuse them.
+ * protective exits of 3a-4 draw on the same shares and never reuse them. The book keeps only the
+ * pool of the bar each stock is on: `endOfBar` drops it once every fill of the bar is done, so
+ * storage stays one entry per stock however long the run, and a finished bar's pool can't be
+ * opened again (that would hand out its shares twice).
+ *
+ * Incomplete bars (spec section 8, requirement 5): an entry's one eligible bar is the first bar
+ * of the stock at or after the confirmation close.
+ * - Missing altogether (no bar for the slot, or nothing traded 9:30-10:00): `no_bar` (H1).
+ * - Present but `partsMissing` (either half hour absent): `incomplete_bar`, no fill.
+ * - Neither rolls forward to a later bar. Positions already held keep their stops on such bars.
+ * - A whole bar is filled normally: the 9:30-10:00 opening half hour and the 12:00-13:00 bar of an
+ *   early close are complete bars of their slot.
+ * - A duplicated half hour that hides nothing is not visible here (PR 974 counts distinct parts;
+ *   the join still adds its volume twice and takes the later close, follow-up L4). Its bar is
+ *   treated as complete and its pool may be too large. L4 is a prerequisite before
+ *   volume-dependent research.
  */
 
 /** How an entry order ended. */
@@ -22,6 +37,12 @@ export type EntryEnd =
   | 'expired'
   /** Its only eligible bar is missing (H1). */
   | 'no_bar'
+  /**
+   * Its only eligible bar is incomplete (`partsMissing`: a half hour of it has no data), so its
+   * open, low and volume may not be the real ones. No entry on it, and it never rolls forward
+   * (Yong's review of PR 980, 2 Jan 2027).
+   */
+  | 'incomplete_bar'
   /** The stock left the point-in-time group before the fill (A8). */
   | 'left_group'
   /** Protection closed the position while the rest still worked (requirement 4, B6). */
@@ -76,7 +97,9 @@ export interface BookPosition {
 
 export class BracketBook {
   private readonly entries = new Map<string, EntryOrder>();
-  private readonly pools = new Map<string, Decimal>();
+  /** The pool of the bar each stock is on now, and the last bar whose pool was dropped. */
+  private readonly pools = new Map<string, { start: number; left: Decimal }>();
+  private readonly poolClosed = new Map<string, number>();
   readonly positions = new Map<string, BookPosition>();
   readonly fills: BookFill[] = [];
   /** Every order's final state, in the order they ended. */
@@ -122,12 +145,15 @@ export class BracketBook {
    * less every fill of the stock on the bar so far, buys and sells alike (clarification C).
    */
   poolLeft(instrumentId: string, bar: Bar): Decimal {
-    const key = `${instrumentId}@${bar.start}`;
-    let left = this.pools.get(key);
-    if (left === undefined) {
-      left = bar.volume.times(this.maxVolumePct).div(100).floor();
-      this.pools.set(key, left);
-    }
+    const start = Date.parse(bar.start);
+    const closed = this.poolClosed.get(instrumentId);
+    if (closed !== undefined && start <= closed)
+      throw new LedgerError(`the pool of ${instrumentId} at ${bar.start} was already used up`);
+    const now = this.pools.get(instrumentId);
+    if (now?.start === start) return now.left;
+    if (now) this.poolClosed.set(instrumentId, now.start); // a bar nobody closed: never reused
+    const left = bar.volume.times(this.maxVolumePct).div(100).floor();
+    this.pools.set(instrumentId, { start, left });
     return left;
   }
 
@@ -135,8 +161,13 @@ export class BracketBook {
   takePool(instrumentId: string, bar: Bar, wanted: Decimal): Decimal {
     const left = this.poolLeft(instrumentId, bar);
     const got = Decimal.min(left, wanted);
-    this.pools.set(`${instrumentId}@${bar.start}`, left.minus(got));
+    this.pools.set(instrumentId, { start: Date.parse(bar.start), left: left.minus(got) });
     return got;
+  }
+
+  /** How many bar pools the book holds: at most one per stock. */
+  get poolsHeld(): number {
+    return this.pools.size;
   }
 
   /**
@@ -160,11 +191,16 @@ export class BracketBook {
     return this.fillEntry(e, bar, e.maxEntry, 'intrabar');
   }
 
-  /** At the bar's end (D1): what is left of the entry that worked on it is canceled. */
+  /**
+   * At the bar's end, after every fill of the stock on it: what is left of the entry that worked
+   * on it is canceled (D1), and the bar's pool is dropped for good.
+   */
   endOfBar(instrumentId: string, bar: Bar): void {
     const e = this.workingEntry(instrumentId);
-    if (!e || e.barStart !== bar.start) return;
-    this.end(e, e.filled.gt(0) ? 'partial' : 'expired');
+    if (e && e.barStart === bar.start) this.end(e, e.filled.gt(0) ? 'partial' : 'expired');
+    const start = Date.parse(bar.start);
+    if (this.pools.get(instrumentId)?.start === start) this.pools.delete(instrumentId);
+    this.poolClosed.set(instrumentId, Math.max(start, this.poolClosed.get(instrumentId) ?? start));
   }
 
   /**
@@ -230,7 +266,14 @@ export class BracketBook {
     if (!e) return undefined;
     const start = Date.parse(bar.start);
     if (start < e.placedAt) return undefined;
-    if (e.barStart === undefined) e.barStart = bar.start;
+    if (e.barStart === undefined) {
+      e.barStart = bar.start;
+      // Its one bar is incomplete: no entry, and no later bar either.
+      if ((bar.partsMissing ?? 0) > 0) {
+        this.end(e, 'incomplete_bar');
+        return undefined;
+      }
+    }
     // D1: the next eligible bar only.
     return e.barStart === bar.start ? e : undefined;
   }
