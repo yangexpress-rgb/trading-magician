@@ -686,7 +686,32 @@ export function intradayQualityLines(q: IntradayQuality): string[] {
       `Positions held across a finding (${q.affectedTradeCount}): ${trades.join('; ')}${more > 0 ? `; and ${more} more` : ''}.`,
     );
   }
+  const limits = intradayDetailLimits(q);
+  if (limits) lines.push(limits);
   return lines;
+}
+
+/**
+ * N998: the report keeps full counts but bounded detail (50 stocks, 100
+ * positions, the first 100 findings, 20 early closes). Says so whenever a
+ * list was cut, so a short list is never read as the whole.
+ */
+export function intradayDetailLimits(q: IntradayQuality): string | null {
+  const n = (x: number) => x.toLocaleString('en-US');
+  const findings = Object.values(q.counts).reduce((a, b) => a + b, 0);
+  const stocks = q.bySymbol.length + q.moreSymbols;
+  const cut: string[] = [];
+  if (q.moreSymbols > 0) cut.push(`${n(q.bySymbol.length)} of ${n(stocks)} stocks with findings`);
+  if (q.affectedTradeCount > q.affectedTrades.length)
+    cut.push(
+      `${n(q.affectedTrades.length)} of ${n(q.affectedTradeCount)} positions held across one`,
+    );
+  if (findings > q.examples.length)
+    cut.push(`the first ${n(q.examples.length)} of ${n(findings)} findings`);
+  if (q.earlyCloses.sessions > q.earlyCloses.days.length)
+    cut.push(`${n(q.earlyCloses.days.length)} of ${n(q.earlyCloses.sessions)} 13:00 closes`);
+  if (cut.length === 0) return null;
+  return `Detail stored is cut short: the run keeps ${cut.join(', ')}. The counts above cover them all.`;
 }
 
 /**

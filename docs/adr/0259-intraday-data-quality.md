@@ -32,18 +32,37 @@ fingerprint may change.
    volume), `unexpected` (on no slot: before the open, on a closed day, past a 13:00 close, or
    across two slots). Sessions that closed at 13:00 and sessions after a clock change are listed
    apart: they are not findings.
-3. **Trades touched.** A trade whose first leg's stock has a finding between its entry and its
-   exit (or the run's end, while still open) is listed with its cycle, how many findings and of
-   which kinds, and the first one. Aborted cycles are not.
+3. **Trades touched.** Every finding carries the span it covers (`from`, `until`): the expected
+   slot for a missing, incomplete, stale or duplicate bar, the session for a missing session, and
+   the bar as received for an unexpected bar (it has no slot). A bar that arrived also keeps its
+   own times apart (`observed`), so an incomplete bar missing its first half reports its received
+   start while its span is still the whole slot. A trade whose first leg's stock has a finding
+   whose span ends after its entry and starts before its exit (or the run's end, while still
+   open) is listed with its cycle, how many findings and of which kinds, and the first one; a
+   position that ends exactly at a slot's start, or starts exactly at its end, is not. Aborted
+   cycles are not.
 4. **Where.** `dataQuality()` adds `intraday`, one entry per intraday bar size the run read
    (regular session only), after the simulation, from the bars as loaded and the result's trades.
-   The engine never reads it. Bounded for large groups: 50 stocks, 100 findings and 100 trades kept,
-   with the totals counted. The run's Data quality section shows it in words, times in New York time.
+   Each plan's series is found by its exact `seriesKey` (stock, bar size, adjustment, session), so
+   another session or adjustment of the same stock is never inspected in its place; two series of
+   one stock read by the same run are each checked. The engine never reads it. Bounded for large
+   groups: 50 stocks, 100 findings, 100 trades and 20 early closes kept, with the totals counted;
+   whenever a list was cut the section says which, and of how many ("Detail stored is cut
+   short: …"). The run's Data quality section shows it in words, times in New York time. (The
+   daily checks of N788 keep their own lookup, unchanged, so no stored daily report moves.)
 5. **Nothing else changes.** `simulate` is untouched; the corpus fingerprint already leaves
    `dataQuality` out (N788), so the regression and corpus fixtures stand as they are. Runs from
    before N998 have no `intraday` and read exactly as before; a daily-only run's section is
    unchanged. The Studio's result shape is loose, so it accepts the field; a Studio run carries it
    only once the companion runs this code (a restart, which needs the owner's yes).
+6. **Verified field by field.** All 18 stored runs of the work-package identity test
+   (`apps/worker/test/work-package-identity.test.ts`) were compared, every key of the stored
+   status, engine and data versions, metrics, trades and whole result, between `main` and this
+   change. One path differs: `result.dataQuality.intraday`, added to the four 5-minute runs.
+   Orders, fills, cycles, positions, equity, contributions, conditions, warnings, the daily data
+   quality, every trade and every metric are identical. The test's digest therefore covers the
+   result without `dataQuality.intraday`, and still equals the digest recorded before N998; the
+   report is stored in the golden file and compared in full on its own.
 
 ## Not covered
 

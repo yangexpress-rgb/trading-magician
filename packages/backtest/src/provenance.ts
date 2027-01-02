@@ -1,7 +1,7 @@
 import { tradingDays } from '@tm/domain';
 import type { Bar } from '@tm/domain';
 import { backtestDataEra } from './data-era';
-import type { LoadedData, SeriesPlan } from './data';
+import { seriesKey, type LoadedData, type SeriesPlan } from './data';
 import type { BacktestInputs } from './inputs';
 import {
   INTRADAY_CHECKED,
@@ -159,12 +159,14 @@ export function dataQuality(
     if (!INTRADAY_CHECKED.includes(interval) || session !== 'regular') continue;
     const bySeries = intraday.get(interval) ?? new Map<string, IntradaySeries>();
     intraday.set(interval, bySeries);
-    if (bySeries.has(instrumentId)) continue;
-    const bars = [...data.series.entries()].find(([k]) =>
-      k.startsWith(`${instrumentId}|${interval}|`),
-    )?.[1];
+    // The plan's own series, by its exact key: another session or adjustment of
+    // the same stock and bar size is a different series and is never inspected
+    // in its place.
+    const key = seriesKey(plan.spec);
+    if (bySeries.has(key)) continue;
+    const bars = data.series.get(key);
     if (!bars || bars.length === 0) continue;
-    bySeries.set(instrumentId, {
+    bySeries.set(key, {
       symbol: symbolOf(instrumentId) ?? instrumentId,
       instrumentId,
       bars,

@@ -483,6 +483,12 @@ describe('data quality and the one-click rerun (N788)', () => {
       bySymbol: [
         { symbol: 'AAA', first: '2025-03-04T17:00:00.000Z', ...none, missing_bar: 2, duplicate: 1 },
       ],
+      examples: (['missing_bar', 'missing_bar', 'duplicate'] as const).map((kind, i) => ({
+        symbol: 'AAA',
+        kind,
+        at: `2025-03-0${4 + i}T17:00:00.000Z`,
+        day: `2025-03-0${4 + i}`,
+      })),
       affectedTrades: [
         {
           cycle: 4,
@@ -511,6 +517,27 @@ describe('data quality and the one-click rerun (N788)', () => {
       'By stock: AAA: 2 missing bars, 1 duplicate bar (first 2025-03-04 12:00 ET).',
       'Positions held across a finding (1): cycle 4 AAA (1 finding: missing bars; first 2025-03-04 12:00 ET).',
     ]);
+    // A big group: the stored lists are cut, and the report says so.
+    const big = {
+      ...found,
+      earlyCloses: { sessions: 25, days: Array.from({ length: 20 }, () => '2025-11-28') },
+      counts: { ...none, missing_bar: 1500 },
+      bySymbol: Array.from({ length: 50 }, (_, i) => ({
+        symbol: `S${i}`,
+        first: '2025-03-04T17:00:00.000Z',
+        ...none,
+        missing_bar: 30,
+      })),
+      moreSymbols: 30,
+      examples: Array.from({ length: 100 }, () => found.examples[0]!),
+      affectedTrades: Array.from({ length: 100 }, () => found.affectedTrades[0]!),
+      affectedTradeCount: 340,
+    };
+    const { intradayQualityLines } = await import('./backtest-text');
+    expect(intradayQualityLines(big).at(-1)).toBe(
+      'Detail stored is cut short: the run keeps 50 of 80 stocks with findings, 100 of 340 positions held across one, the first 100 of 1,500 findings, 20 of 25 13:00 closes. The counts above cover them all.',
+    );
+    expect(intradayQualityLines(found).some((l) => l.startsWith('Detail stored'))).toBe(false);
   });
   it('reruns with the same dates and costs, and a capital only when it was typed', async () => {
     const { rerunInputs } = await import('./backtest-text');

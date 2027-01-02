@@ -97,12 +97,21 @@ describe('findings in one series', () => {
     );
     const { issues } = seriesIssues(series(bars), '1h', '2025-03-07');
     expect(issues).toEqual([
-      { symbol: 'AAA', kind: 'missing_bar', at: iso(noon), day: '2025-03-04' },
+      {
+        symbol: 'AAA',
+        kind: 'missing_bar',
+        at: iso(noon),
+        day: '2025-03-04',
+        from: iso(noon),
+        until: iso(noon + 3_600_000),
+      },
       {
         symbol: 'AAA',
         kind: 'missing_session',
         at: regularSession('2025-03-05')!.open,
         day: '2025-03-05',
+        from: regularSession('2025-03-05')!.open,
+        until: regularSession('2025-03-05')!.close,
       },
     ]);
   });
@@ -229,6 +238,57 @@ describe('positions held across a finding', () => {
       },
     ]);
   });
+  describe('an incomplete bar covers its whole expected slot', () => {
+    // 2025-03-11, 11:00-12:00 New York (15:00-16:00 UTC): only one half arrived.
+    const day = '2025-03-11';
+    const days = tradingDays('2025-03-10', '2025-03-12');
+    const a = at(day, '11:00', true);
+    const half = a + 30 * 60_000;
+    const z = a + 60 * 60_000;
+    const withHour = (replacement: Bar) =>
+      fullDays(days).map((b) => (Date.parse(b.start) === a ? replacement : b));
+    const run = (bars: Bar[], trades: BacktestTrade[]) =>
+      intradayQuality('1h', [series(bars)], '2025-03-12', trades);
+    const around = [
+      trade(1, iso(a - 3_600_000), iso(a + 10 * 60_000)), // left in the first half
+      trade(2, iso(half + 10 * 60_000), iso(z + 3_600_000)), // came in during the second half
+      trade(3, iso(a - 3_600_000), iso(a)), // left just as the slot opened
+      trade(4, iso(z), iso(z + 3_600_000)), // came in just as the slot closed
+    ];
+    it('missing the first half: slot bounds kept, the bar as received kept apart', () => {
+      const q = run(withHour(bar(half, z)), around);
+      const [issue] = q.examples;
+      expect(issue).toEqual({
+        symbol: 'AAA',
+        kind: 'incomplete',
+        at: iso(half),
+        day,
+        from: iso(a),
+        until: iso(z),
+        observed: { start: iso(half), end: iso(z) },
+      });
+      // Cycle 1 left before the received half began but inside the slot.
+      expect(q.affectedTrades.map((t) => t.cycle)).toEqual([1, 2]);
+    });
+    it('missing the second half: a position that came in after the received half', () => {
+      const q = run(withHour(bar(a, half)), around);
+      expect(q.examples[0]).toMatchObject({
+        kind: 'incomplete',
+        at: iso(a),
+        from: iso(a),
+        until: iso(z),
+        observed: { start: iso(a), end: iso(half) },
+      });
+      expect(q.affectedTrades.map((t) => t.cycle)).toEqual([1, 2]);
+    });
+    it('leaves positions that end at the slot start or begin at its end', () => {
+      for (const b of [bar(half, z), bar(a, half)]) {
+        const q = run(withHour(b), [around[2]!, around[3]!]);
+        expect(q.counts.incomplete).toBe(1);
+        expect(q.affectedTradeCount).toBe(0);
+      }
+    });
+  });
   it('keeps the report bounded on a large group', () => {
     const days = tradingDays('2025-03-03', '2025-03-07');
     const many = Array.from({ length: 80 }, (_, i) =>
@@ -288,5 +348,59 @@ describe('dataQuality with intraday series', () => {
       '2025-03-07',
     );
     expect(dailyOnly).toEqual({ dropped: [], gaps: [], staleDays: [], seriesChecked: 1 });
+  });
+  it('inspects the exact series each plan read, never another session or adjustment', () => {
+    const days = tradingDays('2025-03-03', '2025-03-07');
+    const clean = fullDays(days);
+    const gappy = clean.filter((_, j) => j !== 10 && j !== 20);
+    const early = [
+      bar(at('2025-03-04', '08:00', false), at('2025-03-04', '09:00', false)),
+      ...clean,
+    ];
+    const s = (
+      adjustment: 'split_and_dividend' | 'split_only' | 'none',
+      session: 'regular' | 'extended',
+    ) => ({
+      instrumentId: A,
+      interval: '1h' as const,
+      adjustment,
+      session,
+    });
+    // Same stock and bar size three times, the wrong ones first in the map.
+    const series = new Map([
+      [seriesKey(s('split_and_dividend', 'extended')), early],
+      [seriesKey(s('none', 'regular')), gappy],
+      [seriesKey(s('split_and_dividend', 'regular')), clean],
+    ]);
+    const run = (specs: ReturnType<typeof s>[]) =>
+      dataQuality(
+        { series },
+        specs.map((spec) => ({ spec, from: '2025-03-03', to: '2025-03-07' })),
+        () => 'AAA',
+        '2025-03-07',
+      ).intraday;
+    const adjusted = run([s('split_and_dividend', 'regular')])!;
+    expect(adjusted[0]!.seriesChecked).toBe(1);
+    expect(adjusted[0]!.counts).toEqual({
+      missing_bar: 0,
+      missing_session: 0,
+      incomplete: 0,
+      duplicate: 0,
+      stale: 0,
+      unexpected: 0,
+    });
+    const raw = run([s('none', 'regular')])!;
+    expect(raw[0]!.counts.missing_bar).toBe(2);
+    expect(raw[0]!.counts.unexpected).toBe(0);
+    // An extended-session plan is not checked against regular hours at all.
+    expect(run([s('split_and_dividend', 'extended')])).toBeUndefined();
+    // Both regular series read by one run are each checked once.
+    const both = run([
+      s('none', 'regular'),
+      s('split_and_dividend', 'regular'),
+      s('none', 'regular'),
+    ])!;
+    expect(both[0]!.seriesChecked).toBe(2);
+    expect(both[0]!.counts.missing_bar).toBe(2);
   });
 });

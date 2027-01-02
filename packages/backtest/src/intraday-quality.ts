@@ -50,6 +50,16 @@ export interface IntradayIssue {
   at: string;
   /** New York session day. */
   day: string;
+  /**
+   * The span the finding covers, matched against positions: the expected slot
+   * (missing, incomplete, stale or duplicate bar), the whole session (missing
+   * session) or the bar as received (unexpected bar, which has no slot).
+   * Absent in reports stored before it was added.
+   */
+  from?: string;
+  until?: string;
+  /** The bar as received, for findings about a bar that arrived. */
+  observed?: { start: string; end: string };
 }
 
 export interface IntradayAffectedTrade {
@@ -183,25 +193,35 @@ export function seriesIssues(
   const lastDay = lastBarDay < to ? lastBarDay : to;
   const sessions = firstDay <= lastDay ? tradingDays(firstDay, lastDay) : [];
   const sessionSet = new Set(sessions);
-  const push = (kind: IntradayIssueKind, at: number | string, day: string) =>
+  const iso = (t: number | string) => (typeof t === 'number' ? new Date(t).toISOString() : t);
+  const push = (
+    kind: IntradayIssueKind,
+    at: number | string,
+    day: string,
+    span: readonly [number | string, number | string],
+    bar?: Bar,
+  ) =>
     issues.push({
       symbol,
       kind,
-      at: typeof at === 'number' ? new Date(at).toISOString() : at,
+      at: iso(at),
       day,
+      from: iso(span[0]),
+      until: iso(span[1]),
+      ...(bar ? { observed: { start: iso(bar.start), end: iso(bar.end) } } : {}),
     });
   // Bars on a day the exchange did not open, or past the run's last day checked.
   for (const [day, list] of byDay) {
     if (sessionSet.has(day) || day > lastDay) continue;
     if (regularSession(day)) continue;
-    for (const b of list) push('unexpected', b.start, day);
+    for (const b of list) push('unexpected', b.start, day, [b.start, b.end], b);
   }
   for (const day of sessions) {
     const slots = expectedSlots(day, interval);
     const list = byDay.get(day);
     if (!list || list.length === 0) {
       const s = regularSession(day);
-      if (s) push('missing_session', s.open, day);
+      if (s) push('missing_session', s.open, day, [s.open, s.close]);
       continue;
     }
     const filled = new Set<number>();
@@ -209,24 +229,27 @@ export function seriesIssues(
     for (const b of list) {
       const start = Date.parse(b.start);
       const end = Date.parse(b.end);
+      const slot = slotOf(slots, start);
+      const bounds = slot >= 0 ? (slots[slot] as [number, number]) : undefined;
       if (seen.has(start)) {
-        push('duplicate', start, day);
+        push('duplicate', start, day, bounds ?? [start, end], b);
         continue;
       }
       seen.add(start);
-      const slot = slotOf(slots, start);
-      const inside = slot >= 0 && end <= (slots[slot] as [number, number])[1] && end > start;
-      if (!inside) {
-        push('unexpected', start, day);
+      const inside = bounds !== undefined && end <= bounds[1] && end > start;
+      if (!bounds || !inside) {
+        push('unexpected', start, day, [start, end], b);
         continue;
       }
-      const [a, z] = slots[slot] as [number, number];
-      if (start !== a || end !== z) push('incomplete', start, day);
-      if (b.volume.isZero()) push('stale', start, day);
+      // The expected slot, not the received bar, is what a position held
+      // through it relies on: a bar missing its first half still stands for
+      // the whole slot.
+      if (start !== bounds[0] || end !== bounds[1]) push('incomplete', start, day, bounds, b);
+      if (b.volume.isZero()) push('stale', start, day, bounds, b);
       filled.add(slot);
     }
-    slots.forEach(([a], i) => {
-      if (!filled.has(i)) push('missing_bar', a, day);
+    slots.forEach((bounds, i) => {
+      if (!filled.has(i)) push('missing_bar', bounds[0], day, bounds);
     });
   }
   issues.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
@@ -277,7 +300,8 @@ export function intradayQuality(
     }
     perSymbol.push({ symbol: s.symbol, first: (issues[0] as IntradayIssue).at, ...c });
     all.push(...issues);
-    byInstrument.set(s.instrumentId, issues);
+    // Two series of one stock (say, raw and adjusted) both speak for its positions.
+    byInstrument.set(s.instrumentId, [...(byInstrument.get(s.instrumentId) ?? []), ...issues]);
   }
   perSymbol.sort((a, b) => total(b) - total(a) || a.symbol.localeCompare(b.symbol));
   all.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.symbol.localeCompare(y.symbol)));
@@ -300,11 +324,10 @@ export function intradayQuality(
     if (!issues) continue;
     const from = Date.parse(t.entryTime);
     const until = Date.parse(t.exitTime ?? end);
-    // A finding touches the position when its bar ends after the entry and starts before the exit.
-    const hit = issues.filter((i) => {
-      const at = Date.parse(i.at);
-      return at < until && at + slotLength(interval, i) > from;
-    });
+    // A finding touches the position when its span ends after the entry and starts before the exit.
+    const hit = issues.filter(
+      (i) => Date.parse(i.from as string) < until && Date.parse(i.until as string) > from,
+    );
     if (hit.length === 0) continue;
     affected.push({
       cycle: t.cycle,
@@ -333,15 +356,4 @@ export function intradayQuality(
     affectedTrades: affected.slice(0, TRADES_MAX),
     affectedTradeCount: affected.length,
   };
-}
-
-/** How long a finding's bar lasts, for the overlap with a position. */
-function slotLength(interval: BarInterval, issue: IntradayIssue): number {
-  if (issue.kind === 'missing_session') {
-    const s = regularSession(issue.day);
-    return s ? Date.parse(s.close) - Date.parse(s.open) : HOUR;
-  }
-  const slot = expectedSlots(issue.day, interval).find(([a]) => a === Date.parse(issue.at));
-  if (slot) return slot[1] - slot[0];
-  return STEP[interval] ?? (interval === '4h' ? FOUR_HOUR_CUT : HOUR);
 }
