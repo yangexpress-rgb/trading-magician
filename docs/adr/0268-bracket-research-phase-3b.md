@@ -42,6 +42,31 @@ could move every later value.
    - Scope: bracket runs only (`simulateBracket`). Strategies without `bracket` read their bars
      as before. The 18 identity runs are unchanged.
 
+2. **3b-2: a bracket Selection ranks after qualification** (Yong, 2 Jan 2027, 14:51; the count
+   rule at 15:03, after the decision card). At each confirmation close the steps are:
+   1. point-in-time members;
+   2. the data-quality and eligibility checks: the frozen stop is available with its windows
+      (3b-1), and the stock has no cycle open (not held, no working entry);
+   3. the rank filter (`trade.filter`, such as beating SPY) and a ranking value;
+   4. Enter when;
+   5. rank the qualifying candidates;
+   6. take the count;
+   7. portfolio limits, reservations and sizing, in that rank order (ADR 0266).
+
+   The rules for steps 5 and 6:
+   - A well-ranked stock that fails Enter when, lacks the data, or has a cycle open never takes
+     a slot.
+   - Ties go by symbol, then instrument id, so the input order of the members does not matter.
+   - **Count** (`bracketSelectionCount`): a fixed count is that count. A percentage is
+     floor(qualifying × % ÷ 100), at least 1 when any candidate qualifies, and 0 when none does.
+     For example, 20% of 30 is 6, and 20% of 5 or of 2 is 1. This is separate from the position
+     and capital limits, which apply afterwards.
+   - The report counts qualifying candidates that took no slot: `heldOrPending` and
+     `rankedOut`.
+   - A candidate the portfolio limits turn away (cash, exposure, minimum shares) is not
+     replaced by the next one. Such backfill is not built: it would need Yong's decision.
+   - Strategies without `bracket` still rank first and test Enter when afterwards (ADR 0073).
+
 ## Consequences
 
 - An incomplete or off-calendar bar, however extreme, leaves every later indicator value, frozen

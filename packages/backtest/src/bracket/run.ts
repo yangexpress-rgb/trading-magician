@@ -47,7 +47,14 @@ export interface BracketRunInput {
    */
   days?: readonly string[];
   /** The signals confirmed at a slot's close (epoch ms of the close). */
-  signals: (closeAt: number) => readonly BracketSignal[];
+  /**
+   * The signals confirmed at a slot's close (epoch ms of the close), in funding order. `canEnter`
+   * says whether a stock may start a cycle now (not held, no working entry).
+   */
+  signals: (
+    closeAt: number,
+    canEnter: (instrumentId: string) => boolean,
+  ) => readonly BracketSignal[];
   /** Check Exit: whether exits are decided at this close (F1); every close when absent. */
   checkExit?: (closeAt: number) => boolean;
   /** Whether a stock is in the point-in-time group on a day; always when absent. */
@@ -209,7 +216,7 @@ export function runBracket(input: BracketRunInput): BracketRunResult {
         reservedCash: ledger.reservedCash.toString(),
         exposure: heldValue(book, lastClose).toString(),
       });
-    const picks = [...input.signals(closeAt)].sort(
+    const picks = [...input.signals(closeAt, (id) => book.canEnter(id))].sort(
       (a, z) => a.rank - z.rank || a.instrumentId.localeCompare(z.instrumentId),
     );
     for (const s of picks) {
