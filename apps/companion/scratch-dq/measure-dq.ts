@@ -13,7 +13,14 @@
  */
 import { writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { regularSession, spanCovers, SP500_PERIODS, tradingDays, type Bar } from '@tm/domain';
+import {
+  currentSymbolFor,
+  regularSession,
+  spanCovers,
+  SP500_PERIODS,
+  tradingDays,
+  type Bar,
+} from '@tm/domain';
 import { loadBarStore } from '../src/backtest-store';
 
 const [storeModule, outFile] = process.argv.slice(2);
@@ -94,7 +101,9 @@ const year = (y: string) => {
 const bySymbol = new Map<string, { from: string; to: string | null }[]>();
 for (const p of SP500_PERIODS) {
   if (p.from > TO || (p.to !== null && p.to <= FROM)) continue;
-  bySymbol.set(p.symbol, [...(bySymbol.get(p.symbol) ?? []), { from: p.from, to: p.to }]);
+  // Priced under the company's ticker now (renames, reused tickers), as back tests read them.
+  const priced = currentSymbolFor(p);
+  bySymbol.set(priced, [...(bySymbol.get(priced) ?? []), { from: p.from, to: p.to }]);
 }
 
 const open = await loadBarStore(storeModule);
@@ -119,7 +128,7 @@ for (const [symbol, spans] of [...bySymbol].sort(([a], [b]) => a.localeCompare(b
     bars = series.bars;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    if (/not (held|in the store)/i.test(message)) notHeld.push(symbol);
+    if (/not (held|in the store)|does not hold/i.test(message)) notHeld.push(symbol);
     else errors.push({ symbol, message: message.slice(0, 200) });
     continue;
   }
