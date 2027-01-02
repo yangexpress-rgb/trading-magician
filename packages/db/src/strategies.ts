@@ -1573,6 +1573,23 @@ export interface UpdateStrategyInput {
   library?: LibraryChoice | undefined;
 }
 
+/**
+ * N1000 (ADR 0261): a strategy of a sealed research family keeps its seal. Taking it off, or
+ * moving its first sealed day later, is refused; moving it earlier seals more and is allowed.
+ */
+export function researchSealChange(previous: unknown, next: unknown): string | undefined {
+  const sealOf = (d: unknown) =>
+    d && typeof d === 'object' && 'research' in d
+      ? (d as { research?: { family: string; sealedFrom: string } }).research
+      : undefined;
+  const before = sealOf(previous);
+  if (!before) return undefined;
+  const after = sealOf(next);
+  if (!after || after.sealedFrom > before.sealedFrom)
+    return `This strategy belongs to the ${before.family} research, sealed from ${before.sealedFrom}: the seal can't be removed or moved later`;
+  return undefined;
+}
+
 export async function updateStrategy(
   tx: Transaction,
   userId: string,
@@ -1611,6 +1628,9 @@ export async function updateStrategy(
             ? 'This is a vol-target strategy: save a vol-target allocation'
             : 'This is a rules strategy: a state machine or vol target is a new strategy',
       );
+    // N1000 (ADR 0261): a sealed research family's seal stays, and its sealed days never shrink.
+    const sealProblem = researchSealChange(previous, next);
+    if (sealProblem) throw new StrategyError('invalid_definition', sealProblem);
     // O231: gaining a first options leg turns an untouched 1% trailing stop off.
     def =
       isAllocationDefinition(next) || isAllocationDefinition(previous)

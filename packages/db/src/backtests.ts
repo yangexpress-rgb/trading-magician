@@ -7,6 +7,7 @@ import {
   planMachineSeries,
   planSeries,
   strategyInstruments,
+  sealedYearsProblem,
   workloadProblem,
   backtestDataEra,
   type BacktestDataEra,
@@ -503,6 +504,10 @@ export async function startBacktest(
     if (problem)
       throw new StrategyError('invalid_state', problem, { reason: 'historical_members' });
   }
+  // N1000: a sealed research family's days are never read, warm-up included.
+  const sealed =
+    machine || volTarget ? undefined : sealedYearsProblem(rules ?? undefined, runInputs, plans);
+  if (sealed) throw new StrategyError('invalid_state', sealed, { reason: 'sealed_years' });
 
   const optionsLegs = needsOptionsHistory({
     definition: machine
