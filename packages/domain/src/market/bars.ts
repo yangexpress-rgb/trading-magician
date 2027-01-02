@@ -19,6 +19,12 @@ export interface Bar {
    * in the first 30 minutes of the session, so nothing fills on this bar.
    */
   openTraded?: boolean;
+  /**
+   * N1002 (ADR 0263): a bar joined from smaller ones (hourly and 4-hour bars from 30-minute bars)
+   * that lacks some of them, usually a half hour in which nothing traded: how many. The bar keeps
+   * its whole slot's times. Absent on a whole bar, and on bars that are not joined.
+   */
+  partsMissing?: number;
 }
 
 /** Shown beside a back test whose opens are the official opening auction (N663, ADR 0182). */

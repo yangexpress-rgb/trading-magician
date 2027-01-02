@@ -59,7 +59,12 @@ export interface IntradayIssue {
   from?: string;
   until?: string;
   /** The bar as received, for findings about a bar that arrived. */
-  observed?: { start: string; end: string };
+  observed?: {
+    start: string;
+    end: string;
+    /** N1002: of a joined bar's parts, how many never arrived. */
+    partsMissing?: number;
+  };
 }
 
 export interface IntradayAffectedTrade {
@@ -208,7 +213,15 @@ export function seriesIssues(
       day,
       from: iso(span[0]),
       until: iso(span[1]),
-      ...(bar ? { observed: { start: iso(bar.start), end: iso(bar.end) } } : {}),
+      ...(bar
+        ? {
+            observed: {
+              start: iso(bar.start),
+              end: iso(bar.end),
+              ...(bar.partsMissing ? { partsMissing: bar.partsMissing } : {}),
+            },
+          }
+        : {}),
     });
   // Bars on a day the exchange did not open, or past the run's last day checked.
   for (const [day, list] of byDay) {
@@ -244,7 +257,9 @@ export function seriesIssues(
       // The expected slot, not the received bar, is what a position held
       // through it relies on: a bar missing its first half still stands for
       // the whole slot.
-      if (start !== bounds[0] || end !== bounds[1]) push('incomplete', start, day, bounds, b);
+      // N1002: a joined bar with the slot's times but fewer parts than the slot holds.
+      if (start !== bounds[0] || end !== bounds[1] || (b.partsMissing ?? 0) > 0)
+        push('incomplete', start, day, bounds, b);
       if (b.volume.isZero()) push('stale', start, day, bounds, b);
       filled.add(slot);
     }

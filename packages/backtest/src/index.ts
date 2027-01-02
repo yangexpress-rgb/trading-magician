@@ -25,6 +25,7 @@ export * from './data-era';
 export * from './outcome';
 export * from './provenance';
 export * from './intraday-quality';
+export * from './sealed';
 export * from './superseded';
 export * from './work-package';
 export * from './lab-events';

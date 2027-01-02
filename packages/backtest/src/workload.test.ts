@@ -3,7 +3,13 @@ import type { SeriesPlan } from './data';
 import { CONTEXT_INSTRUMENT_ID, createDefinition, type StrategyDefinition } from '@tm/domain';
 import {
   estimateWorkload,
+  countsTowardHourlyLimit,
+  isDailyWorkload,
+  isHourlyWorkload,
   MAX_BACKTEST_BARS,
+  STUDIO_DAILY_MAX_BARS,
+  STUDIO_HOURLY_MAX_BARS,
+  studioMaxBars,
   paperBarsKept,
   paperWorkloadProblem,
   workloadProblem,
@@ -109,5 +115,91 @@ describe('paper run workload (ADR 0087)', () => {
     expect(
       paperWorkloadProblem(sp500(500, ['split_and_dividend', 'none']), 503, '2026-11-12'),
     ).toMatch(/mostly 5-minute bars for 503 stocks\. A paper run can keep up to 400,000/);
+  });
+});
+
+describe("the Mac Studio's hourly limit (N1003)", () => {
+  /** S&P 500 hourly over `from`-2024-12-31, with a daily series each, SPY and 11 sector ETFs. */
+  const sp500Hourly = (from: string, warmFrom = from) => [
+    ...Array.from({ length: 500 }, (_, i) => [
+      plan(`m${i}`, '1h', warmFrom, '2024-12-31'),
+      plan(`m${i}`, '1d', '2023-01-03', '2024-12-31'),
+    ]).flat(),
+    plan('spy', '1h', warmFrom, '2024-12-31'),
+    ...Array.from({ length: 11 }, (_, i) => plan(`xl${i}`, '1h', warmFrom, '2024-12-31')),
+  ];
+
+  it('gives an hourly workload 2.3 million bars on the Studio, others the usual limit', () => {
+    expect(STUDIO_HOURLY_MAX_BARS).toBe(2_300_000);
+    expect(isHourlyWorkload(sp500Hourly('2024-01-02'))).toBe(true);
+    expect(studioMaxBars(sp500Hourly('2024-01-02'))).toBe(STUDIO_HOURLY_MAX_BARS);
+    const fiveMinute = [
+      plan('a', '5m', '2024-01-02', '2024-12-31'),
+      plan('a', '1h', '2024-01-02', '2024-12-31'),
+    ];
+    expect(isHourlyWorkload(fiveMinute)).toBe(false);
+    expect(studioMaxBars(fiveMinute)).toBe(MAX_BACKTEST_BARS);
+    expect(studioMaxBars([plan('a', '1d', '2016-01-04', '2024-12-31')])).toBe(
+      STUDIO_DAILY_MAX_BARS,
+    );
+  });
+
+  it('gives a daily workload 2.3 million bars on the Studio: S00402 over 2016-2026 fits (N1004)', () => {
+    expect(STUDIO_DAILY_MAX_BARS).toBe(2_300_000);
+    // About 530 point-in-time members with a year of warm-up, plus SPY: about 1.5M estimated.
+    const tenYears = [
+      ...Array.from({ length: 530 }, (_, i) => plan(`m${i}`, '1d', '2015-01-02', '2026-12-23')),
+      plan('spy', '1d', '2015-01-02', '2026-12-23'),
+    ];
+    expect(isDailyWorkload(tenYears)).toBe(true);
+    expect(workloadProblem(tenYears)).toMatch(/can hold up to 1.20 million/);
+    expect(workloadProblem(tenYears, studioMaxBars(tenYears))).toBeUndefined();
+    // Daily runs never count toward the two hourly runs at once.
+    expect(countsTowardHourlyLimit(tenYears)).toBe(false);
+    expect(isDailyWorkload([...tenYears, plan('spy', '5m', '2026-12-01', '2026-12-23')])).toBe(
+      false,
+    );
+  });
+
+  it('counts warm-up, benchmark and sector ETF series toward it', () => {
+    // A year of hourly S&P 500 fits; the same year read with a year of hourly warm-up does not
+    // fit Railway, and two years with warm-up and the benchmarks pass the Studio's limit too.
+    expect(
+      workloadProblem(sp500Hourly('2024-01-02'), studioMaxBars(sp500Hourly('2024-01-02'))),
+    ).toBeUndefined();
+    const withWarmup = sp500Hourly('2024-01-02', '2023-01-03');
+    expect(workloadProblem(withWarmup)).toMatch(/can hold up to 1.20 million/);
+    expect(workloadProblem(withWarmup, studioMaxBars(withWarmup))).toBeUndefined();
+    const long = sp500Hourly('2023-01-03', '2022-06-01');
+    expect(estimateWorkload(long).byInterval['1h']!.instruments).toBe(512);
+    expect(workloadProblem(long, studioMaxBars(long))).toMatch(/can hold up to 2.30 million/);
+  });
+
+  it('counts mixed hourly workloads and sealed research runs toward the two, at the usual bar limit', () => {
+    const mixed = [
+      plan('a', '1h', '2024-01-02', '2024-12-31'),
+      plan('a', '5m', '2024-01-02', '2024-12-31'),
+    ];
+    expect(countsTowardHourlyLimit(mixed)).toBe(true);
+    expect(studioMaxBars(mixed)).toBe(MAX_BACKTEST_BARS);
+    const thirtyMinute = [plan('a', '30m', '2024-01-02', '2024-12-31')];
+    const sealed = { research: { family: 'T01', sealedFrom: '2025-01-01' } };
+    expect(countsTowardHourlyLimit(thirtyMinute)).toBe(false);
+    expect(countsTowardHourlyLimit(thirtyMinute, sealed)).toBe(true);
+    expect(countsTowardHourlyLimit([plan('a', '1d', '2016-01-04', '2024-12-31')], sealed)).toBe(
+      true,
+    );
+    expect(countsTowardHourlyLimit([plan('a', '1d', '2016-01-04', '2024-12-31')], {})).toBe(false);
+    expect(studioMaxBars(thirtyMinute)).toBe(MAX_BACKTEST_BARS);
+  });
+
+  it('counts every hourly run toward the two side by side, whatever its size', () => {
+    expect(isHourlyWorkload(sp500Hourly('2024-01-02'))).toBe(true);
+    expect(isHourlyWorkload([plan('a', '1h', '2024-01-02', '2024-12-31')])).toBe(true);
+    expect(
+      isHourlyWorkload(
+        Array.from({ length: 50 }, (_, i) => plan(`m${i}`, '5m', '2024-01-02', '2024-01-31')),
+      ),
+    ).toBe(false);
   });
 });

@@ -358,6 +358,20 @@ describe('the Mac Studio back-test endpoints (N817)', () => {
     expect(run).toMatchObject({ status: 'queued', waitingFor: 'studio' });
   });
 
+  it('hands an hourly run back at the hourly limit, passed over by short-only claims (N1003)', async () => {
+    const runId = await held();
+    const r = await act(runId, 'release', studioToken, { reason: 'hourly_limit' });
+    expect(r.status).toBe(200);
+    const [row] =
+      await t.ownerSql`select status, studio_long from backtest_run where id = ${runId}`;
+    expect(row).toMatchObject({ status: 'queued', studio_long: true });
+    const queue = { leaseSeconds: 60, maxAttempts: 3 };
+    expect(
+      await claimStudioBacktestRun(t.app.db, studioId, { ...queue, shortOnly: true }),
+    ).toBeNull();
+    expect((await claimStudioBacktestRun(t.app.db, studioId, queue))?.runId).toBe(runId);
+  });
+
   it('ends a canceled run, and says so when no cancel was asked', async () => {
     const runId = await held();
     expect((await act(runId, 'canceled', studioToken)).status).toBe(409);

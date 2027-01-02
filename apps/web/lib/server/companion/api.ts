@@ -388,7 +388,7 @@ const STUDIO_BODIES = {
   /** `result` is the result as `encodeValue` (@tm/backtest) writes it: nothing is lost. */
   complete: z.object({ result: z.unknown(), store: StoreBody }),
   fail: z.object({ message: z.string().min(1).max(2_000) }),
-  release: z.object({ reason: z.enum(['outlook_window', 'stopping']) }),
+  release: z.object({ reason: z.enum(['outlook_window', 'stopping', 'hourly_limit']) }),
   canceled: z.object({}),
 } as const;
 
@@ -406,7 +406,8 @@ const LEASE_LOST =
  * - complete `{result, store}`: stores the result (checked, at most 64 MB) and the store version.
  * - fail `{message}`: ends the run as failed with that message.
  * - release `{reason}`: hands the run back to the queue, the attempt not counted (an outlook
- *   window is near, or the companion is stopping).
+ *   window is near, the companion is stopping, or N1003 `hourly_limit`: the Studio already runs
+ *   its most hourly back tests, so the run is marked to wait for a claim without `shortOnly`).
  * - canceled `{}`: ends a run whose cancel was asked.
  */
 export function handleStudioBacktest(
@@ -524,7 +525,10 @@ export function handleStudioBacktest(
         return json({ status: 'failed' });
       }
       case 'release': {
-        const released = await asOwner((tx) => releaseRun(tx, runId, worker));
+        const { reason } = parsed.data as z.infer<typeof STUDIO_BODIES.release>;
+        const released = await asOwner((tx) =>
+          releaseRun(tx, runId, worker, reason === 'hourly_limit' ? { long: true } : {}),
+        );
         if (!released) return refuse(409, 'lease_lost', LEASE_LOST);
         return json({ status: 'queued' });
       }

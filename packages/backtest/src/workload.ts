@@ -21,6 +21,37 @@ import type { BacktestInputs } from './inputs';
  */
 export const MAX_BACKTEST_BARS = 1_200_000;
 
+/**
+ * N1003 (ADR 0264): most bars one hourly back test may hold on the Mac Studio. Its back test child
+ * has an 8 GB heap (CHILD_HEAP_MB, unchanged). Measured 2 Jan 2027 on the Studio: two years of
+ * hourly S&P 500 bars (about 2.3 million estimated) peaked at 7.0 GB RSS and 5.2 GB heap, one year
+ * at 5.7 GB and 4.5 GB, with no swap (hourly back test memory report v0.1). Railway keeps
+ * MAX_BACKTEST_BARS: its worker's heap is 2 GB.
+ */
+export const STUDIO_HOURLY_MAX_BARS = 2_300_000;
+
+/**
+ * N1003: how many hourly back tests the Studio runs side by side at first (Yong's baseline,
+ * 2 Jan 2027). Every hourly workload counts, whatever its size. Two were measured at once
+ * (9.0 GB together); four are only projected (22 to 24 GB), so more waits for a new measurement
+ * after Phase 3b with the full T05 features.
+ */
+export const STUDIO_HOURLY_MAX_PARALLEL = 2;
+
+/**
+ * N1004 (ADR 0265): most bars one daily back test may hold on the Mac Studio: the same as the
+ * hourly limit, the only size measured in the Studio's 8 GB child heap (owner's review, 2 Jan
+ * 2027, chose it over an unmeasured 3M). S00402's 2016-2026 run is about 1.41 million. Raised
+ * only on a new measurement. Daily runs do not count toward STUDIO_HOURLY_MAX_PARALLEL.
+ */
+export const STUDIO_DAILY_MAX_BARS = 2_300_000;
+
+/** Intervals a daily workload reads: daily bars, and weekly ones joined from them. */
+const DAILY_ONLY = new Set(['1d', '1w']);
+
+/** Intervals an hourly workload may read besides hourly bars: its daily and weekly context. */
+const HOURLY_CONTEXT = new Set(['1h', '1d', '1w']);
+
 /** Bars a regular NYSE session holds at each interval (for estimates only). */
 const BARS_PER_DAY: Record<string, number> = {
   '1m': 390,
@@ -191,4 +222,49 @@ export function paperWorkloadProblem(
     `A paper run can keep up to ${millions(maxBars)}. ` +
     'Use a smaller group, longer bars, or rules that look back fewer bars.'
   );
+}
+
+/**
+ * N1003: whether a plan is an hourly workload: it reads hourly bars, and otherwise only daily or
+ * weekly ones. Finer bars (or 4-hour, 30-, 15-, 5- and 1-minute ones) keep the usual limit.
+ */
+export function isHourlyWorkload(plans: readonly SeriesPlan[]): boolean {
+  return (
+    plans.some((p) => p.spec.interval === '1h') &&
+    plans.every((p) => HOURLY_CONTEXT.has(p.spec.interval))
+  );
+}
+
+/**
+ * N1003: whether a run counts toward STUDIO_HOURLY_MAX_PARALLEL. Wider than isHourlyWorkload, so
+ * the two-run limit can't be stepped around: any run that reads an hourly series counts, mixed
+ * with 30-, 5- or 1-minute series too, and so does every run of a sealed research family
+ * (T01–T05, `definition.research`, N1000) whatever its intervals. Only the bar limit stays
+ * narrow: a mixed workload keeps MAX_BACKTEST_BARS (studioMaxBars).
+ */
+export function countsTowardHourlyLimit(
+  plans: readonly SeriesPlan[],
+  definition?: { research?: unknown },
+): boolean {
+  return definition?.research !== undefined || plans.some((p) => p.spec.interval === '1h');
+}
+
+/**
+ * N1004: whether a plan is a daily workload: it reads daily (or weekly) bars only.
+ */
+export function isDailyWorkload(plans: readonly SeriesPlan[]): boolean {
+  return plans.length > 0 && plans.every((p) => DAILY_ONLY.has(p.spec.interval));
+}
+
+/**
+ * N1003, N1004: the most estimated bars a run may hold on the Mac Studio: STUDIO_HOURLY_MAX_BARS
+ * for an hourly workload, STUDIO_DAILY_MAX_BARS for a daily one, else MAX_BACKTEST_BARS as on
+ * Railway. The estimate counts every planned series over its whole read, so warm-up, benchmarks
+ * such as SPY, sector ETFs and other auxiliary series all count. Railway never reads this: its
+ * worker checks with its own limit.
+ */
+export function studioMaxBars(plans: readonly SeriesPlan[]): number {
+  if (isHourlyWorkload(plans)) return STUDIO_HOURLY_MAX_BARS;
+  if (isDailyWorkload(plans)) return STUDIO_DAILY_MAX_BARS;
+  return MAX_BACKTEST_BARS;
 }
