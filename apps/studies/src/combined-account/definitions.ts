@@ -121,3 +121,15 @@ export const RUNS: {
  */
 export const RULE2_TRIGGER =
   'Rule 2 runs only if split A, B or C (rule 1, cash at 0%) has a higher yearly compound return ÷ worst daily-close drawdown over 2016-2024 than S00548 alone.';
+
+/**
+ * The owner's own run of S00553 on 2025-26 in the app (four half-years, 5 bps),
+ * given in his message of Jan 2 2027, 01:58 UTC. Shown beside its 2016-2024 sleeve
+ * so the in-sample result is not read alone. This study never reads 2025-26:
+ * the splits and the other strategies stay sealed.
+ */
+export const S00553_OUT_OF_SAMPLE_NOTE = [
+  "> **Note, S00553 on 2025-26 (owner's run in the app, four half-years, 5 bps, not part of this study):**",
+  '> H1 2025 +8.98%, H2 2025 +0.05%, H1 2026 -0.69%, H2 2026 -7.88%.',
+  '> Roughly flat: the 2016-2024 result of the S00553 sleeve is not confirmed out of sample.',
+].join('\n');
