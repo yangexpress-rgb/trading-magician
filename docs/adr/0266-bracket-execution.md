@@ -63,6 +63,22 @@ Existing strategies must run exactly as before.
 7. **The profit-take is a divisor, not a fraction.** floor(filled ÷ 3) is exact, and
    floor(filled × 0.3333) is not: it gives 99 for 300 shares.
 
+8. **One volume pool per stock, for the bar it is on** (Yong's review of PR 980). The book holds
+   only the current bar's pool for each stock and drops it at the bar's end, after every fill.
+   Storage stays one entry per stock over any length of run. A finished bar's pool is never
+   opened again: asking for it throws, so its shares can't be handed out twice.
+9. **No entry on an incomplete bar.** An entry's one eligible bar is the first bar of the stock at
+   or after the confirmation close.
+   - Missing: `no_bar` (H1).
+   - `partsMissing` (either half hour absent, including a duplicate that hides a missing one):
+     `incomplete_bar`, no fill.
+   - Neither rolls forward. Held positions keep their stops on such bars (M2).
+   - The 9:30-10:00 half hour and the last bar of an early close are whole bars of their slot.
+   - A duplicate that hides nothing can't be seen by the book; its volume may count twice
+     (follow-up L4, a prerequisite before volume-dependent research).
+   - This extends spec v0.3 section 8, which named only missing bars; it conflicts with nothing
+     approved.
+
 ## Consequences
 
 - Bracket strategies can't be back tested until 3a-5 turns the guard off for their parts.
