@@ -38,3 +38,4 @@ export * from './bracket/schedule';
 export * from './bracket/trades';
 export * from './bracket/run';
 export * from './what-if';
+export * from './search';
