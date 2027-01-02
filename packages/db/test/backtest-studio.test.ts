@@ -1,4 +1,4 @@
-import { DEFAULT_BACKTEST_INPUTS } from '@tm/backtest';
+import { DEFAULT_BACKTEST_INPUTS, MAX_BACKTEST_BARS, STUDIO_HOURLY_MAX_BARS } from '@tm/backtest';
 import { createDefinition, newWheelDefinition, type StrategyDefinition } from '@tm/domain';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
@@ -12,6 +12,7 @@ import {
   STUDIO_OFFLINE_AFTER_MS,
   studioRunOwner,
   studioWorkerId,
+  startBarLimit,
 } from '../src/backtest-studio';
 import {
   claimBacktestRun,
@@ -499,5 +500,30 @@ describe('a platform admin pins one run to the Mac Studio for parity (N824)', ()
     expect(run.waitingFor).toBe('studio');
     expect(await claimBacktestRun(t.app.db, 'railway-1', QUEUE)).toBeNull();
     expect((await claimStudioBacktestRun(t.app.db, studio))?.runId).toBe(run.id);
+  });
+});
+
+describe("the Mac Studio's hourly limit at start (N1003)", () => {
+  const hourly = Array.from({ length: 512 }, (_, i) => ({
+    spec: {
+      instrumentId: `m${i}`,
+      interval: '1h' as const,
+      adjustment: 'split_and_dividend' as const,
+      session: 'regular' as const,
+    },
+    bars: 60,
+    from: '2023-01-03',
+    to: '2024-12-31',
+  }));
+  it("gives a run headed for the Studio its hourly limit, and any other run Railway's", () => {
+    const studioBound = { pinnedRunner: null, railwayOnly: false, runsOn: 'studio' as const };
+    expect(startBarLimit(hourly, studioBound)).toBe(STUDIO_HOURLY_MAX_BARS);
+    expect(
+      startBarLimit(hourly, { ...studioBound, pinnedRunner: 'studio', runsOn: 'railway' }),
+    ).toBe(STUDIO_HOURLY_MAX_BARS);
+    expect(startBarLimit(hourly, { ...studioBound, runsOn: 'railway' })).toBe(MAX_BACKTEST_BARS);
+    expect(startBarLimit(hourly, { ...studioBound, railwayOnly: true })).toBe(MAX_BACKTEST_BARS);
+    const fiveMinute = hourly.map((p) => ({ ...p, spec: { ...p.spec, interval: '5m' as const } }));
+    expect(startBarLimit(fiveMinute, studioBound)).toBe(MAX_BACKTEST_BARS);
   });
 });

@@ -13,6 +13,7 @@ import {
   watchOnlyInstruments,
   workloadProblem,
   WORK_PACKAGE_VERSION,
+  type SeriesPlan,
   type BacktestWorkPackage,
   type InstrumentRef,
   type MembershipCoverage,
@@ -62,8 +63,11 @@ export interface WorkPackageCore {
     coverage?: { label: string; asOf: string; pointInTime: boolean; members: number };
   }>;
   fundamentals?: FundamentalsLoader;
-  /** Most estimated bars a run may hold (ADR 0081). */
-  maxBars?: number;
+  /**
+   * Most estimated bars a run may hold (ADR 0081), or the limit for a run's plan: the Mac
+   * Studio's hand-over gives hourly workloads more room (N1003).
+   */
+  maxBars?: number | ((plans: readonly SeriesPlan[]) => number);
   /** Starts a stage of the run's log; the returned function ends it with its counts. */
   stage: (name: string) => (counts?: Record<string, unknown>) => unknown;
   /** While filings load, so a long read keeps the lease. */
@@ -121,7 +125,7 @@ export async function buildWorkPackage(
     const done = stage('plan_series');
     const plans = planVolTargetSeries(work.volTarget, work.inputs);
     done({ ...estimateWorkload(plans) });
-    const tooBig = workloadProblem(plans, core.maxBars);
+    const tooBig = workloadProblem(plans, limitFor(core.maxBars, plans));
     if (tooBig) throw new UnsupportedBarRequestError(tooBig);
     return {
       ...base,
@@ -138,7 +142,7 @@ export async function buildWorkPackage(
     const done = stage('plan_series');
     const plans = planMachineSeries(work.machine, work.inputs);
     done({ ...estimateWorkload(plans) });
-    const tooBig = workloadProblem(plans, core.maxBars);
+    const tooBig = workloadProblem(plans, limitFor(core.maxBars, plans));
     if (tooBig) throw new UnsupportedBarRequestError(tooBig);
     return {
       ...base,
@@ -202,7 +206,7 @@ export async function buildWorkPackage(
     : planSeries(work.definition, work.inputs, members, watchOnlyInstruments(instruments));
   done({ ...estimateWorkload(plans) });
   // Too much price data crashes the worker part way through loading (ADR 0081).
-  const tooBig = workloadProblem(plans, core.maxBars);
+  const tooBig = workloadProblem(plans, limitFor(core.maxBars, plans));
   if (tooBig) throw new UnsupportedBarRequestError(tooBig);
 
   const pkg: BacktestWorkPackage = {
@@ -336,4 +340,12 @@ function count(map: ReadonlyMap<string, readonly unknown[]>): number {
   let n = 0;
   for (const list of map.values()) n += list.length;
   return n;
+}
+
+/** N1003: the bar limit a run's plan gets: the runner's number, its rule, or the default. */
+function limitFor(
+  maxBars: WorkPackageCore['maxBars'],
+  plans: readonly SeriesPlan[],
+): number | undefined {
+  return typeof maxBars === 'function' ? maxBars(plans) : maxBars;
 }

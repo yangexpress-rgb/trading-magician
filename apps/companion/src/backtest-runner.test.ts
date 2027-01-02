@@ -1,3 +1,10 @@
+import {
+  DEFAULT_BACKTEST_INPUTS,
+  encodeWorkPackage,
+  WORK_PACKAGE_VERSION,
+  type SeriesPlan,
+} from '@tm/backtest';
+import { createDefinition, sequentialIds } from '@tm/domain';
 import { describe, expect, it, vi } from 'vitest';
 import { CompanionApiError } from './api';
 import type { ExecOutcome, StudioProgress } from './backtest-exec';
@@ -400,5 +407,86 @@ describe('back tests on the Mac Studio (N817)', () => {
     h.client.backtestHeartbeat.mockRejectedValueOnce(new CompanionApiError(0, 'offline', 'down'));
     await h.runner.tick();
     expect(h.signals[0]?.aborted).toBe(false);
+  });
+});
+
+describe('large hourly back tests side by side (N1003)', () => {
+  /** A package reading hourly bars for `stocks` stocks over 2023-2024, and SPY daily. */
+  const hourlyPackage = (stocks: number, interval: '1h' | '5m' = '1h') => {
+    const plan = (instrumentId: string, i: SeriesPlan['spec']['interval']): SeriesPlan => ({
+      spec: { instrumentId, interval: i, adjustment: 'split_and_dividend', session: 'regular' },
+      bars: 60,
+      from: '2022-11-01',
+      to: '2024-12-31',
+    });
+    return encodeWorkPackage({
+      version: WORK_PACKAGE_VERSION,
+      runId: 'r',
+      inputs: { ...DEFAULT_BACKTEST_INPUTS, from: '2023-01-03', to: '2024-12-31' },
+      definition: createDefinition(sequentialIds('s')),
+      instruments: new Map(),
+      members: [],
+      plans: [
+        ...Array.from({ length: stocks }, (_, i) => plan(`s${i}`, interval)),
+        plan('spy', '1d'),
+      ],
+      universeWarnings: [],
+      readWarnings: [],
+    });
+  };
+  function queue(packages: string[]) {
+    const h = harness({ slots: 4 }, 0);
+    let n = 0;
+    h.cloud.ask.mockImplementation(async (_kind: string, request: unknown) => {
+      const shortOnly = (request as { shortOnly?: boolean }).shortOnly === true;
+      // The cloud passes over long runs when asked for short ones only.
+      const next = packages[n];
+      if (next === undefined || (shortOnly && next !== 'short')) return { run: null, skipped: [] };
+      n += 1;
+      return {
+        run: { runId: `run-${n}`, leaseSeconds: 300, package: next === 'short' ? '{}' : next },
+        skipped: [],
+      };
+    });
+    return h;
+  }
+
+  it('runs two large hourly runs at once, then claims short runs only', async () => {
+    const big = hourlyPackage(500);
+    const h = queue([big, big, big]);
+    expect(await h.runner.pass()).toEqual({
+      claimed: ['run-1', 'run-2'],
+      running: ['run-1', 'run-2'],
+      hourlyFull: 2,
+    });
+    const asks = h.cloud.ask.mock.calls.map((c) => (c[1] as { shortOnly?: boolean }).shortOnly);
+    expect(asks).toEqual([undefined, undefined, true]);
+  });
+
+  it('counts neither small hourly runs nor runs of finer bars', async () => {
+    const h = queue([
+      hourlyPackage(5),
+      hourlyPackage(500, '5m'),
+      hourlyPackage(8),
+      hourlyPackage(3),
+    ]);
+    expect(await h.runner.pass()).toMatchObject({
+      claimed: ['run-1', 'run-2', 'run-3', 'run-4'],
+    });
+    expect(
+      h.cloud.ask.mock.calls.every((c) => (c[1] as { shortOnly?: boolean }).shortOnly !== true),
+    ).toBe(true);
+  });
+
+  it('claims a long run again once a large hourly run ends', async () => {
+    const big = hourlyPackage(500);
+    const h = queue([big, big, big]);
+    await h.runner.pass();
+    h.run.resolve({ ok: false, message: 'stop' });
+    await h.runner.settle();
+    await h.runner.pass();
+    expect(
+      h.cloud.ask.mock.calls.some((c, i) => i > 2 && !(c[1] as { shortOnly?: boolean }).shortOnly),
+    ).toBe(true);
   });
 });

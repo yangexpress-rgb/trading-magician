@@ -1,3 +1,4 @@
+import { decodeWorkPackage, isLargeHourlyRun, STUDIO_HOURLY_MAX_PARALLEL } from '@tm/backtest';
 import type { BacktestClaimAnswer } from '@tm/db';
 import { cpus, totalmem } from 'node:os';
 import { CompanionApiError, type CompanionClient } from './api';
@@ -96,6 +97,8 @@ interface Current {
   stopped?: 'window' | 'canceled' | 'lost' | 'stopping';
   progress: StudioProgress;
   done: Promise<void>;
+  /** N1003: an hourly run over many stocks, counted toward STUDIO_HOURLY_MAX_PARALLEL. */
+  largeHourly: boolean;
 }
 
 const defaultEvery = (ms: number, fn: () => void) => {
@@ -158,11 +161,17 @@ export class StudioBacktests {
       ...this.runningDetail(),
       ...(skippedRuns > 0 ? { skippedRuns } : {}),
       ...(gate.shortOnly ? { shortOnly: true } : {}),
+      ...(this.largeHourlyRunning() >= STUDIO_HOURLY_MAX_PARALLEL
+        ? { hourlyFull: STUDIO_HOURLY_MAX_PARALLEL }
+        : {}),
     });
     for (;;) {
       if (this.closing || this.runs.size >= this.slots) break;
       const asked = backtestClaimGate(this.now());
       if (asked.blocked) break;
+      // N1003: with STUDIO_HOURLY_MAX_PARALLEL large hourly runs working, only short runs are
+      // claimed until one ends; the long ones wait in the queue, marked as the afternoon's are.
+      const hourlyFull = this.largeHourlyRunning() >= STUDIO_HOURLY_MAX_PARALLEL;
       let answer: BacktestClaimAnswer;
       try {
         const engine = this.options.engineCommit();
@@ -172,8 +181,9 @@ export class StudioBacktests {
             ? { runnerCommit: this.options.commit }
             : {}),
           store: version,
-          // N947: near the afternoon outlook runs, only short back tests.
-          ...(asked.shortOnly ? { shortOnly: true } : {}),
+          // N947: near the afternoon outlook runs, only short back tests; N1003: likewise while
+          // the large hourly runs are at their limit.
+          ...(asked.shortOnly || hourlyFull ? { shortOnly: true } : {}),
         });
       } catch (error) {
         // Only the research producer's companion is answered (O217).
@@ -243,6 +253,13 @@ export class StudioBacktests {
     await this.filling?.catch(() => undefined);
   }
 
+  /** N1003: the large hourly runs working now. */
+  private largeHourlyRunning(): number {
+    let n = 0;
+    for (const run of this.runs.values()) if (run.largeHourly && !run.stopped) n++;
+    return n;
+  }
+
   private runningDetail(): Record<string, unknown> {
     return this.runs.size > 0 ? { running: this.running } : this.lastDetail();
   }
@@ -258,6 +275,7 @@ export class StudioBacktests {
       abort,
       progress: { stage: 'loading', done: 0, total: 0 },
       done: Promise.resolve(),
+      largeHourly: largeHourly(packageText),
     };
     this.runs.set(runId, run);
     const stopTimer = (this.options.every ?? defaultEvery)(HEARTBEAT_EVERY_MS, () => {
@@ -319,5 +337,17 @@ export class StudioBacktests {
       // The lease then lapses and the queue takes the run back by itself.
       this.log(`back test ${run.runId}: could not hand it back: ${(error as Error).message}`);
     }
+  }
+}
+
+/**
+ * N1003: whether a run's package is a large hourly one. A package it can't read is not: the run
+ * itself then fails at once with the reason.
+ */
+function largeHourly(packageText: string): boolean {
+  try {
+    return isLargeHourlyRun(decodeWorkPackage(packageText).plans);
+  } catch {
+    return false;
   }
 }

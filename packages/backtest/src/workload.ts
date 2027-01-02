@@ -21,6 +21,28 @@ import type { BacktestInputs } from './inputs';
  */
 export const MAX_BACKTEST_BARS = 1_200_000;
 
+/**
+ * N1003 (ADR 0264): most bars one hourly back test may hold on the Mac Studio. Its back test child
+ * has an 8 GB heap (CHILD_HEAP_MB, unchanged). Measured 2 Jan 2027 on the Studio: two years of
+ * hourly S&P 500 bars (about 2.3 million estimated) peaked at 7.0 GB RSS and 5.2 GB heap, one year
+ * at 5.7 GB and 4.5 GB, with no swap (hourly back test memory report v0.1). Railway keeps
+ * MAX_BACKTEST_BARS: its worker's heap is 2 GB.
+ */
+export const STUDIO_HOURLY_MAX_BARS = 2_300_000;
+
+/**
+ * N1003: how many large hourly back tests the Studio runs side by side at first. Two were measured
+ * at once (9.0 GB together); four are only projected (22 to 24 GB), so more waits for a new
+ * measurement after Phase 3b with the full T05 features.
+ */
+export const STUDIO_HOURLY_MAX_PARALLEL = 2;
+
+/** N1003: an hourly run of more stocks than this counts toward STUDIO_HOURLY_MAX_PARALLEL. */
+const LARGE_HOURLY_MIN_INSTRUMENTS = 11;
+
+/** Intervals an hourly workload may read besides hourly bars: its daily and weekly context. */
+const HOURLY_CONTEXT = new Set(['1h', '1d', '1w']);
+
 /** Bars a regular NYSE session holds at each interval (for estimates only). */
 const BARS_PER_DAY: Record<string, number> = {
   '1m': 390,
@@ -191,4 +213,32 @@ export function paperWorkloadProblem(
     `A paper run can keep up to ${millions(maxBars)}. ` +
     'Use a smaller group, longer bars, or rules that look back fewer bars.'
   );
+}
+
+/**
+ * N1003: whether a plan is an hourly workload: it reads hourly bars, and otherwise only daily or
+ * weekly ones. Finer bars (or 4-hour, 30-, 15-, 5- and 1-minute ones) keep the usual limit.
+ */
+export function isHourlyWorkload(plans: readonly SeriesPlan[]): boolean {
+  return (
+    plans.some((p) => p.spec.interval === '1h') &&
+    plans.every((p) => HOURLY_CONTEXT.has(p.spec.interval))
+  );
+}
+
+/**
+ * N1003: the most estimated bars a run may hold on the Mac Studio: STUDIO_HOURLY_MAX_BARS for an
+ * hourly workload, else MAX_BACKTEST_BARS as on Railway. The estimate counts every planned series
+ * over its whole read, so warm-up, benchmarks such as SPY, sector ETFs and other auxiliary series
+ * all count.
+ */
+export function studioMaxBars(plans: readonly SeriesPlan[]): number {
+  return isHourlyWorkload(plans) ? STUDIO_HOURLY_MAX_BARS : MAX_BACKTEST_BARS;
+}
+
+/** N1003: whether a run counts toward STUDIO_HOURLY_MAX_PARALLEL: hourly, over many stocks. */
+export function isLargeHourlyRun(plans: readonly SeriesPlan[]): boolean {
+  if (!isHourlyWorkload(plans)) return false;
+  const hourly = estimateWorkload(plans).byInterval['1h'];
+  return (hourly?.instruments ?? 0) >= LARGE_HOURLY_MIN_INSTRUMENTS;
 }
