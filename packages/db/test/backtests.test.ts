@@ -884,7 +884,10 @@ describe('the queue', () => {
     const last = await asA((tx) => listBacktestTrace(tx, run.id, 2));
     expect(last.rows.map((r) => r.close)).toEqual(trace.slice(500).map((r) => r.close));
     expect((await asA((tx) => listBacktestTrace(tx, run.id, 3))).rows).toEqual([]);
-    await expectStrategyError(as(userB, (tx) => listBacktestTrace(tx, run.id, 0)), 'not_found');
+    await expectStrategyError(
+      as(userB, (tx) => listBacktestTrace(tx, run.id, 0)),
+      'not_found',
+    );
   });
 
   it('saves a run with more trades than one statement can hold (S00039 review 6a)', async () => {

@@ -68,7 +68,12 @@ describe('session trace view helpers (N997)', () => {
     const r = (status: string, definitionHash: string) =>
       ({ status, definitionHash }) as BacktestRunSummaryDto;
     expect(
-      backtestCounts([r('completed', 'h1'), r('completed', 'h1'), r('completed', 'h2'), r('failed', 'h3')]),
+      backtestCounts([
+        r('completed', 'h1'),
+        r('completed', 'h1'),
+        r('completed', 'h2'),
+        r('failed', 'h3'),
+      ]),
     ).toEqual({ runs: 3, versions: 2 });
     expect(backtestCounts(null)).toEqual({ runs: 0, versions: 0 });
   });
