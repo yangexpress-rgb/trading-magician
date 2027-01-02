@@ -4,7 +4,6 @@ import { CONTEXT_INSTRUMENT_ID, createDefinition, type StrategyDefinition } from
 import {
   estimateWorkload,
   isHourlyWorkload,
-  isLargeHourlyRun,
   MAX_BACKTEST_BARS,
   STUDIO_HOURLY_MAX_BARS,
   studioMaxBars,
@@ -154,11 +153,11 @@ describe("the Mac Studio's hourly limit (N1003)", () => {
     expect(workloadProblem(long, studioMaxBars(long))).toMatch(/can hold up to 2.30 million/);
   });
 
-  it('counts a run toward the two side by side only when it is hourly over many stocks', () => {
-    expect(isLargeHourlyRun(sp500Hourly('2024-01-02'))).toBe(true);
-    expect(isLargeHourlyRun([plan('a', '1h', '2024-01-02', '2024-12-31')])).toBe(false);
+  it('counts every hourly run toward the two side by side, whatever its size', () => {
+    expect(isHourlyWorkload(sp500Hourly('2024-01-02'))).toBe(true);
+    expect(isHourlyWorkload([plan('a', '1h', '2024-01-02', '2024-12-31')])).toBe(true);
     expect(
-      isLargeHourlyRun(
+      isHourlyWorkload(
         Array.from({ length: 50 }, (_, i) => plan(`m${i}`, '5m', '2024-01-02', '2024-01-31')),
       ),
     ).toBe(false);

@@ -262,4 +262,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0259](0259-group-trace.md)                                         | Strategy Tune 1b: a traced group run keeps names entered, not funded and near misses; the Studio joins features (N998)                          |
 | [0260](0260-intraday-data-quality.md)                               | Intraday data quality: bars checked against the exchange calendar (missing, incomplete, duplicate, stale, unexpected), trades touched (N999)    |
 | [0262](0262-historical-members-only.md)                             | Historical members only, the member history a run read, and picks by span (N1001)                                                               |
-| [0264](0264-studio-hourly-capacity.md)                              | The Mac Studio's hourly capacity: 2.3 million estimated bars for hourly workloads, two large hourly runs at once; Railway unchanged (N1003)     |
+| [0264](0264-studio-hourly-capacity.md)                              | The Mac Studio's hourly capacity: 2.3 million estimated bars for hourly workloads, two hourly runs at once; Railway unchanged (N1003)           |

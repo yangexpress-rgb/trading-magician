@@ -36,7 +36,7 @@ function harness(over: Partial<StudioBacktestsOptions> = {}, waiting = 1) {
     backtestHeartbeat: vi.fn(async () => ({ cancelRequested: false, leaseSeconds: 300 })),
     backtestComplete: vi.fn(async () => ({ status: 'completed' })),
     backtestFail: vi.fn(async () => ({ status: 'failed' })),
-    backtestRelease: vi.fn(async () => ({ status: 'queued' })),
+    backtestRelease: vi.fn(async (_runId: string, _reason: string) => ({ status: 'queued' })),
     backtestCanceled: vi.fn(async () => ({ status: 'canceled' })),
   };
   let n = 0;
@@ -410,9 +410,9 @@ describe('back tests on the Mac Studio (N817)', () => {
   });
 });
 
-describe('large hourly back tests side by side (N1003)', () => {
-  /** A package reading hourly bars for `stocks` stocks over 2023-2024, and SPY daily. */
-  const hourlyPackage = (stocks: number, interval: '1h' | '5m' = '1h') => {
+describe('hourly back tests side by side (N1003)', () => {
+  /** A package reading `interval` bars for `stocks` stocks over 2023-2024, and SPY daily. */
+  const pkg = (stocks: number, interval: '1h' | '5m' | '1d' = '1h') => {
     const plan = (instrumentId: string, i: SeriesPlan['spec']['interval']): SeriesPlan => ({
       spec: { instrumentId, interval: i, adjustment: 'split_and_dividend', session: 'regular' },
       bars: 60,
@@ -434,59 +434,83 @@ describe('large hourly back tests side by side (N1003)', () => {
       readWarnings: [],
     });
   };
-  function queue(packages: string[]) {
+  /** The queue: each entry a package and whether the cloud counts it short (10 stocks or fewer). */
+  function queue(runs: { text: string; short: boolean }[]) {
     const h = harness({ slots: 4 }, 0);
-    let n = 0;
+    const waiting = runs.map((r, i) => ({ ...r, id: `run-${i + 1}`, marked: false }));
     h.cloud.ask.mockImplementation(async (_kind: string, request: unknown) => {
       const shortOnly = (request as { shortOnly?: boolean }).shortOnly === true;
-      // The cloud passes over long runs when asked for short ones only.
-      const next = packages[n];
-      if (next === undefined || (shortOnly && next !== 'short')) return { run: null, skipped: [] };
-      n += 1;
-      return {
-        run: { runId: `run-${n}`, leaseSeconds: 300, package: next === 'short' ? '{}' : next },
-        skipped: [],
-      };
+      // The cloud passes over long runs, and runs marked to wait, when asked for short ones only.
+      const next = waiting.find((r) => !shortOnly || (r.short && !r.marked));
+      if (!next) return { run: null, skipped: [] };
+      waiting.splice(waiting.indexOf(next), 1);
+      return { run: { runId: next.id, leaseSeconds: 300, package: next.text }, skipped: [] };
+    });
+    h.client.backtestRelease.mockImplementation(async (runId: string, reason: string) => {
+      const run = runs[Number(runId.split('-')[1]) - 1]!;
+      waiting.unshift({ ...run, id: runId, marked: reason === 'hourly_limit' });
+      return { status: 'queued' };
     });
     return h;
   }
+  const shortOnlyAsks = (h: ReturnType<typeof queue>) =>
+    h.cloud.ask.mock.calls.map((c) => (c[1] as { shortOnly?: boolean }).shortOnly === true);
 
-  it('runs two large hourly runs at once, then claims short runs only', async () => {
-    const big = hourlyPackage(500);
-    const h = queue([big, big, big]);
+  it('runs two hourly runs at once, of any size, then claims short runs only', async () => {
+    const h = queue([
+      { text: pkg(500), short: false },
+      { text: pkg(1), short: true },
+      { text: pkg(500), short: false },
+    ]);
     expect(await h.runner.pass()).toEqual({
       claimed: ['run-1', 'run-2'],
       running: ['run-1', 'run-2'],
       hourlyFull: 2,
     });
-    const asks = h.cloud.ask.mock.calls.map((c) => (c[1] as { shortOnly?: boolean }).shortOnly);
-    expect(asks).toEqual([undefined, undefined, true]);
+    expect(shortOnlyAsks(h)).toEqual([false, false, true]);
   });
 
-  it('counts neither small hourly runs nor runs of finer bars', async () => {
+  it('at the limit, hands back a short hourly run and starts a short daily one', async () => {
     const h = queue([
-      hourlyPackage(5),
-      hourlyPackage(500, '5m'),
-      hourlyPackage(8),
-      hourlyPackage(3),
+      { text: pkg(500), short: false },
+      { text: pkg(500), short: false },
+      { text: pkg(2), short: true },
+      { text: pkg(2, '1d'), short: true },
+    ]);
+    expect(await h.runner.pass()).toEqual({
+      claimed: ['run-1', 'run-2', 'run-4'],
+      running: ['run-1', 'run-2', 'run-4'],
+      hourlyFull: 2,
+      hourlyWaiting: 1,
+    });
+    expect(h.client.backtestRelease).toHaveBeenCalledWith('run-3', 'hourly_limit');
+    expect(h.execute).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not count runs of finer or daily bars', async () => {
+    const h = queue([
+      { text: pkg(500, '5m'), short: false },
+      { text: pkg(500, '1d'), short: false },
+      { text: pkg(500), short: false },
+      { text: pkg(500), short: false },
     ]);
     expect(await h.runner.pass()).toMatchObject({
       claimed: ['run-1', 'run-2', 'run-3', 'run-4'],
     });
-    expect(
-      h.cloud.ask.mock.calls.every((c) => (c[1] as { shortOnly?: boolean }).shortOnly !== true),
-    ).toBe(true);
+    expect(shortOnlyAsks(h).every((x) => !x)).toBe(true);
   });
 
-  it('claims a long run again once a large hourly run ends', async () => {
-    const big = hourlyPackage(500);
-    const h = queue([big, big, big]);
+  it('claims a long run again once an hourly run ends', async () => {
+    const h = queue([
+      { text: pkg(500), short: false },
+      { text: pkg(500), short: false },
+      { text: pkg(500), short: false },
+    ]);
     await h.runner.pass();
     h.run.resolve({ ok: false, message: 'stop' });
     await h.runner.settle();
+    const before = h.cloud.ask.mock.calls.length;
     await h.runner.pass();
-    expect(
-      h.cloud.ask.mock.calls.some((c, i) => i > 2 && !(c[1] as { shortOnly?: boolean }).shortOnly),
-    ).toBe(true);
+    expect(shortOnlyAsks(h).slice(before)[0]).toBe(false);
   });
 });

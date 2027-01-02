@@ -31,14 +31,12 @@ export const MAX_BACKTEST_BARS = 1_200_000;
 export const STUDIO_HOURLY_MAX_BARS = 2_300_000;
 
 /**
- * N1003: how many large hourly back tests the Studio runs side by side at first. Two were measured
- * at once (9.0 GB together); four are only projected (22 to 24 GB), so more waits for a new
- * measurement after Phase 3b with the full T05 features.
+ * N1003: how many hourly back tests the Studio runs side by side at first (Yong's baseline,
+ * 2 Jan 2027). Every hourly workload counts, whatever its size. Two were measured at once
+ * (9.0 GB together); four are only projected (22 to 24 GB), so more waits for a new measurement
+ * after Phase 3b with the full T05 features.
  */
 export const STUDIO_HOURLY_MAX_PARALLEL = 2;
-
-/** N1003: an hourly run of more stocks than this counts toward STUDIO_HOURLY_MAX_PARALLEL. */
-const LARGE_HOURLY_MIN_INSTRUMENTS = 11;
 
 /** Intervals an hourly workload may read besides hourly bars: its daily and weekly context. */
 const HOURLY_CONTEXT = new Set(['1h', '1d', '1w']);
@@ -234,11 +232,4 @@ export function isHourlyWorkload(plans: readonly SeriesPlan[]): boolean {
  */
 export function studioMaxBars(plans: readonly SeriesPlan[]): number {
   return isHourlyWorkload(plans) ? STUDIO_HOURLY_MAX_BARS : MAX_BACKTEST_BARS;
-}
-
-/** N1003: whether a run counts toward STUDIO_HOURLY_MAX_PARALLEL: hourly, over many stocks. */
-export function isLargeHourlyRun(plans: readonly SeriesPlan[]): boolean {
-  if (!isHourlyWorkload(plans)) return false;
-  const hourly = estimateWorkload(plans).byInterval['1h'];
-  return (hourly?.instruments ?? 0) >= LARGE_HOURLY_MIN_INSTRUMENTS;
 }

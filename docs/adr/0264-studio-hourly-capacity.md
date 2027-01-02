@@ -33,15 +33,20 @@ None of these runs used swap. Four runs at once are only projected (22 to 24 GB)
    - **What is counted.** The estimate counts every planned series over its whole read, so warm-up, benchmarks such as SPY, sector ETFs and other auxiliary series all count.
 2. **Railway's limit is unchanged.** Railway's worker keeps 1.2 million. If the setting moves to Railway after a larger run is queued, Railway's worker refuses that run at build, in its usual words. It is never loaded.
 3. **The child heap is unchanged.** `CHILD_HEAP_MB` stays 8192.
-4. **Two large hourly runs at once.** `STUDIO_HOURLY_MAX_PARALLEL = 2`.
-   - **What counts.** A large hourly run is an hourly workload over 11 or more stocks (`isLargeHourlyRun`). Small hourly runs and other back tests do not count.
-   - **How the limit holds.** While two large hourly runs are working, the companion asks only for short back tests. That is the same mechanism as near the afternoon outlook runs (N947). Long runs wait in the queue and are claimed as soon as one of the two ends.
-   - **Side effect.** While the limit is reached, other long back tests (daily runs of a large group, for example) wait too.
+4. **Two hourly runs at once.** `STUDIO_HOURLY_MAX_PARALLEL = 2`, Yong's baseline. Every hourly
+   workload counts, whatever its size (the 11-stock threshold in the first draft is gone).
+   - **How the limit holds.** While two hourly runs are working, the companion asks only for
+     short back tests, as near the afternoon outlook runs (N947). If the cloud then hands it a
+     short run that is hourly too, the companion hands it back with the reason `hourly_limit`.
+     The cloud marks it to wait, so short-only claims pass over it. Long runs wait in the queue
+     as before. Every waiting run is claimed again as soon as one of the two ends.
+   - **Side effect, accepted by Yong on 2 Jan 2027.** While the limit is reached, other long back
+     tests (daily runs of a large group, for example) wait too.
 5. **Research windows stay separate.** Independent research windows are reported separately unless exact portfolio and strategy-state continuation is built and verified (Yong, 2 Jan 2027). Nothing in this ADR joins them.
 
 ## Not covered
 
-- **No concurrency above two.** Going higher waits for a new measurement after Phase 3b, with the full T05 feature set.
+- **No more than two hourly runs at once.** Going higher waits for a new measurement after Phase 3b, with the full T05 feature set.
 - **The companion's slot count is unchanged** (`backtestSlots`).
 
 ## Consequences
@@ -50,3 +55,4 @@ None of these runs used swap. Four runs at once are only projected (22 to 24 GB)
 - The claim change works only once the Studio's companion runs this code. That needs a companion restart, on Yong's separate approval. Until then:
   - the Studio limit still applies when the Studio claims a run, because it is decided by Railway's build;
   - the companion does not yet enforce the two-run limit.
+- The web side of the `hourly_limit` hand-back goes live with the staging deploy. A companion that sends it before then is refused with a 400, and the run stays where it is.
