@@ -621,6 +621,8 @@ function checkCondition(
       phase === 'entry'
         ? mode !== 'none'
         : (def.exit.rules?.length ?? 0) > 0 ||
+          // N1005: bracket execution has its own exits (stop, profit-take, trail, session 20).
+          ('bracket' in def && !!def.bracket) ||
           // Flatten at session end is an exit by itself (N256, brief §6a).
           !!def.execution.flattenAtSessionEnd ||
           mode === 'selection' ||

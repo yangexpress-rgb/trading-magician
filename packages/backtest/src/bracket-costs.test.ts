@@ -43,34 +43,16 @@ describe('pinned research costs (N1005, O1)', () => {
     });
   });
 
-  it('S4: 100 shares in and 100 out cost $0.70 in commission, at the pinned 5 bps', () => {
-    const base = crossover();
-    const def = {
-      ...base,
-      risk: { ...base.risk, maxOrderNotional: '20000', maxStrategyExposure: '20000' },
-      bracket: withCosts(S4),
-    };
-    const r = simulate({
-      definition: def,
-      instruments: INSTRUMENTS,
-      // The back test's own settings are ignored for a bracket strategy.
-      inputs: inputs(FROM, '2024-03-08', {
-        slippageBps: '50',
-        commissionPerShare: '1',
-        commissionMin: '5',
+  it('a bracket strategy never runs through the old order rules (S4 fills: bracket/backtest.test.ts)', () => {
+    // Since 3a-5, simulate hands bracket strategies to simulateBracket, which runs hourly bars only.
+    const def = { ...crossover(), bracket: withCosts(S4) };
+    expect(() =>
+      simulate({
+        definition: def,
+        instruments: INSTRUMENTS,
+        inputs: inputs(FROM, '2024-03-08'),
+        data: loaded({ [A]: closes(FROM, [99, 101, 101, 99, 99]) }),
       }),
-      data: loaded({ [A]: closes(FROM, [99, 101, 101, 99, 99]) }),
-    });
-    expect(r.fills.map((f) => [f.side, f.quantity, f.commission])).toEqual([
-      ['buy', '100', '0.35'],
-      ['sell', '100', '0.35'],
-    ]);
-    expect(r.metrics.commission).toBe('0.7');
-    // 5 bps: bought at 101 × 1.0005, sold at 99 × 0.9995.
-    expect(r.fills.map((f) => f.price)).toEqual(['101.0505', '98.9505']);
-    // What the result says it assumed is what it charged.
-    expect(r.assumptions.join(' ')).toMatch(/5 bps of slippage/);
-    expect(r.assumptions.join(' ')).toMatch(/Commission 0.0035 per share, at least 0 per fill/);
-    expect(r.assumptions.join(' ')).not.toMatch(/50 bps/);
+    ).toThrow(/Bracket execution runs on hourly bars; this run's bars are 1d/);
   });
 });

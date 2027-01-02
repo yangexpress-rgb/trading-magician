@@ -1,3 +1,4 @@
+import type { BracketRunReport } from './bracket/backtest';
 import type { DataQuality } from './provenance';
 import type { SessionTraceRow } from './trace';
 import type { TraceRemoval } from './trace-diagnosis';
@@ -624,6 +625,8 @@ export interface BacktestResult {
   traceRemovals?: TraceRemoval[];
   /** Options process runs only (ADR 0132, N447): sales, share trades and moves. */
   process?: ProcessRunReport;
+  /** Bracket execution runs only (N1005, ADR 0266): R, signals, entries and reconciliation. */
+  bracket?: BracketRunReport;
 }
 
 /** One contract position a block's order opened in a process back test (N448). */

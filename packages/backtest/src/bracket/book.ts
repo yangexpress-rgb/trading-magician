@@ -58,6 +58,8 @@ export interface BookFill {
   side: 'buy' | 'sell';
   shares: Decimal;
   price: Decimal;
+  /** The price before slippage (equal to `price` for a limit), for attribution. */
+  base: Decimal;
   at: FillAt;
   /** Why a sale was made (3a-4, 3a-5). */
   reason?: string;
@@ -250,6 +252,7 @@ export class BracketBook {
       side: 'sell',
       shares,
       price,
+      base,
       at,
       reason,
     };
@@ -290,6 +293,7 @@ export class BracketBook {
       side: 'buy',
       shares,
       price,
+      base: price,
       at,
     };
     this.fills.push(fill);

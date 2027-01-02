@@ -79,8 +79,55 @@ Existing strategies must run exactly as before.
    - This extends spec v0.3 section 8, which named only missing bars; it conflicts with nothing
      approved.
 
+10. **Wired into every back-test path (3a-5, Yong's review of 2 Jan).** `simulate` hands a
+    definition with `bracket` to `simulateBracket`, so Start, Mass Test, Railway and the Studio
+    run it the same way. The strategy's rules still decide what to buy and when (Check Entry,
+    What to trade, Enter when); the bracket decides how.
+    - Features from the execution bars only, no look-ahead: Wilder ATR14 (`atr`), the frozen stop
+      (lowest low of `lowBars` bars − `atrMultiple` × ATR at the confirmation close) and the trail
+      (EMA(`emaBars`) − `atrMultiple` × ATR after each bar, applied from the next).
+    - Warm-up: 10 × the longest period of execution bars before the first day.
+    - The result carries a `bracket` report: R statistics, signal and entry outcomes, every trade,
+      and a reconciliation (gross − commissions − slippage = net; net + held value = final equity −
+      initial) that fails the run when it is off by 1e-8 dollars or more.
+    - Validation accepts an empty Exit when for a bracket strategy; its exits are the bracket's.
+11. **The guard keeps only tested shapes.** Every part is built, so `bracketCapabilityProblem`
+    now refuses what is untested: a protection other than the two profiles, more or fewer than
+    one buy leg, options, a process, entry groups, a Check Entry other than every hour, Exit when
+    conditions or rules, Flatten at session end, a strategy trailing stop.
+12. **The clock is the exchange calendar (Yong's review of PR 982, 2 Jan).** `runBracket` steps
+    through `expectedSlots(day, '1h')` of every session of the run (9:30–10:00, then clock hours
+    to the close; 13:00 on an early close; none on a holiday; New York hours across daylight
+    saving), not through the union of the bars that exist. Before this, a slot that every traded
+    stock was missing vanished, and an entry worked on the bar after it, against next bar only
+    (H1); a lone stock's lifecycle also differed from the same stock's beside a stock that had the
+    bar. Now:
+    - a working entry whose slot has no bar expires as `no_bar` and releases its reservation,
+      whatever other stocks have;
+    - a due liquidation (scheduled or triggered) waits through missing slots and sells at the next
+      bar that exists, counted as delayed; no price, volume or fill is made for a missing slot,
+      and no equity point either;
+    - the scheduled exit is decided at the calendar's close of the bar ending one hour before the
+      close even when that bar is missing, so it still sells at the open of the bar starting one
+      hour before the close;
+    - a bar on no calendar slot is not traded and is counted (`offCalendarBars`).
+13. **Incomplete bars never start an entry or raise a trail (same review).** A confirmation bar
+    with `partsMissing` gives no signal (`signals.incompleteConfirmation`, with a warning); a
+    trailing level is asked only after a complete bar of the stock (`trailIncompleteSkipped`).
+    Protective stops and due liquidations work on every bar, incomplete ones too. How incomplete
+    and missing bars enter ATR14, EMA20 and the lowest low is unchanged here: the policy for
+    indicator windows waits for Yong's decision.
+14. **Phase 1 diagnostics hold for bracket runs.** `runWorkPackage` adds the intraday data-quality
+    section (missing and incomplete bars, affected trades) to bracket results as to any other run.
+
 ## Consequences
 
-- Bracket strategies can't be back tested until 3a-5 turns the guard off for their parts.
-- Nothing in this ADR changes a fill yet. The execution rules arrive in 3a-2 to 3a-5, each with
-  the acceptance tests of spec v0.3 section 12.
+- Phase 3a builds the execution as tested components in `packages/backtest/src/bracket`:
+  - the ledger and sizing (3a-2);
+  - the entry book with its shared volume pool (3a-3);
+  - the exits and the bar sequence (3a-4);
+  - the session-20 exit, realized R and the whole-run driver `runBracket` (3a-5).
+- No existing strategy's fills change.
+- Bracket strategies of the two profiles can be back tested on synthetic and 2016–2024 data.
+  Running the T01–T05 research back tests is Phase 4 and needs separate approval. The ranking among
+  qualifying stocks that beat SPY (F2) is the strategy's own What to trade; Phase 3b builds it.

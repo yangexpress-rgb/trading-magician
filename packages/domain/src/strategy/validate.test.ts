@@ -789,6 +789,15 @@ describe('bracket execution (N1005, I3)', () => {
     expect(strategyDefinitionSchema.parse(withBracket(b)).bracket).toEqual(b);
   });
 
+  it('needs no Exit condition: the bracket has its own exits', () => {
+    const r = check((d) => {
+      d.exit.condition.children = [];
+      d.bracket = bracketProfile('frozen_stop');
+    });
+    expect(r.errors).toEqual(['bracket_backtest_only']);
+    expect(check((d) => (d.exit.condition.children = [])).errors).toContain('empty_condition');
+  });
+
   it('leaves a strategy without it as it was (I1)', () => {
     const parsed = strategyDefinitionSchema.parse(validDefinition());
     expect('bracket' in parsed).toBe(false);

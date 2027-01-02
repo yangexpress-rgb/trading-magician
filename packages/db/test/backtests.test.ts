@@ -332,7 +332,7 @@ describe('bracket execution (N1005, ADR 0266)', () => {
       }),
     );
 
-  it('refuses a back test while its parts are unbuilt, before it is queued', async () => {
+  it('refuses a back test of an untested shape, before it is queued', async () => {
     const s = await bracketStrategy();
     const before = await t.owner.db.select().from(backtestRuns);
     const e = await expectStrategyError(
@@ -341,7 +341,7 @@ describe('bracket execution (N1005, ADR 0266)', () => {
       ),
       'invalid_state',
     );
-    expect(e.message).toMatch(/bracket execution, which isn't finished yet/);
+    expect(e.message).toMatch(/Bracket execution is built and tested only for hourly/);
     expect(e.details).toMatchObject({ reason: 'bracket_not_built' });
     expect(await t.owner.db.select().from(backtestRuns)).toHaveLength(before.length);
     // A strategy without it runs as before.
@@ -353,6 +353,33 @@ describe('bracket execution (N1005, ADR 0266)', () => {
     );
     expect(run.status).toBe('queued');
     await asA((tx) => cancelBacktest(tx, userA, run.id));
+  });
+
+  it('queues a back test of a tested profile on an hourly, long, single-leg strategy', async () => {
+    for (const profile of ['frozen_stop', 'scale_out_trail'] as const) {
+      const d = readyDefinition();
+      d.entry.schedule = { which: 'every', bar: '1h', days: 'daily' };
+      d.exit.condition.children = [];
+      d.exit.rules = [];
+      delete d.risk.trailingStopPct;
+      const s = await asA((tx) =>
+        createStrategy(tx, userA, {
+          name: `Bracket ${profile}`,
+          definition: { ...d, bracket: bracketProfile(profile, 'S4') },
+        }),
+      );
+      const run = await asA((tx) =>
+        startBacktest(tx, userA, s.id, { ...inputs, from: '2024-01-02', to: '2024-03-29' }),
+      );
+      expect(run.status).toBe('queued');
+      // The stored inputs carry the pinned S4 costs, whatever was asked for.
+      expect(run.inputs).toMatchObject({
+        commissionPerShare: '0.0035',
+        commissionMin: '0',
+        slippageBps: '5',
+      });
+      await asA((tx) => cancelBacktest(tx, userA, run.id));
+    }
   });
 
   it('is refused on the paper and live start paths, not only by validation (I3)', async () => {

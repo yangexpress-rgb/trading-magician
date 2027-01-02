@@ -180,7 +180,7 @@ describe('runWorkPackage (N814)', () => {
     );
   });
 
-  it('refuses a bracket strategy whose parts are unbuilt, on Railway and the Studio alike (N1005)', async () => {
+  it('refuses a bracket strategy of an untested shape, on Railway and the Studio alike (N1005)', async () => {
     let asked = 0;
     const counting: BarSource = {
       getBars: async (req) => {
@@ -192,14 +192,15 @@ describe('runWorkPackage (N814)', () => {
     const pkg = pkgFor({
       definition: { ...plain.definition, bracket: bracketProfile('frozen_stop') },
     });
+    // A daily strategy with Exit when: not a shape bracket execution is built for.
     await expect(runWorkPackage(pkg, { bars: counting })).rejects.toThrow(
-      /bracket execution, which isn't finished yet/,
+      /Bracket execution is built and tested only for hourly, long, single-leg stock strategies/,
     );
     expect(asked).toBe(0); // refused before a single bar was loaded
     // Through the package's JSON too, as the Studio receives it.
     await expect(
       runWorkPackage(decodeWorkPackage(encodeWorkPackage(pkg)), { bars: counting }),
-    ).rejects.toThrow(/none was run/);
+    ).rejects.toThrow(/Check Entry is not every hour; Exit when has conditions/);
     expect((await runWorkPackage(plain, { bars })).status).toBe('done');
   });
 

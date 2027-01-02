@@ -1,3 +1,4 @@
+import { bracketWarmupBars } from './bracket/features';
 import {
   allOrders,
   addDays,
@@ -198,6 +199,8 @@ export function planSeries(
     );
   }
   for (const id of strategyInstruments(def, members)) instruments.add(id);
+  // N1005: bracket execution reads ATR14, the EMA and the stop's low from the execution bars.
+  const execBars = def.bracket ? bracketWarmupBars(def.bracket) : 2;
   for (const instrumentId of instruments) {
     if (watchOnly.has(instrumentId)) continue;
     need(
@@ -207,7 +210,7 @@ export function planSeries(
         adjustment: inputs.adjustment,
         session: 'regular',
       },
-      2,
+      execBars,
     );
   }
   return [...plans.values()].map(({ spec, bars }) => ({
