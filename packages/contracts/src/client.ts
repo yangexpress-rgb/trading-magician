@@ -1,6 +1,7 @@
 import type {
   BacktestListDto,
   BacktestPositionsDto,
+  BacktestTraceDto,
   BacktestRunDto,
   BacktestRunSummaryDto,
   BacktestTradesDto,
@@ -272,6 +273,9 @@ export function createApiClient(
       /** One page of the position timeline (ADR 0133, N452). */
       positions: (runId: string, page: number) =>
         call<BacktestPositionsDto>('GET', `/backtests/${enc(runId)}/positions?page=${page}`),
+      /** One page of a traced run's session-by-session record (N997). */
+      trace: (runId: string, page: number) =>
+        call<BacktestTraceDto>('GET', `/backtests/${enc(runId)}/trace?page=${page}`),
       /** Same-origin link for the CSV download. */
       exportUrl: (runId: string) => `${base}/backtests/${enc(runId)}/export`,
     },

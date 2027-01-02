@@ -20,6 +20,7 @@ import {
   type BacktestInputs,
   type BacktestInterval,
   type BacktestLookback,
+  traceable,
 } from '@tm/backtest';
 import type { MachineDefinition, StrategyDefinition } from '@tm/domain';
 import {
@@ -49,6 +50,8 @@ import { LineChart } from '@/components/line-chart';
 import { AgainstMarket, waitsForMarket } from '@/components/strategy/against-market';
 import { BacktestCycles } from '@/components/strategy/backtest-cycles';
 import { PhaseReports, SelectionRounds } from '@/components/strategy/backtest-detail';
+import { SessionTrace } from '@/components/strategy/session-trace';
+import { HintedCheck } from '@/components/hinted-check';
 import { StateTotals, StaysTable, TransitionsTable } from '@/components/strategy/machine-report';
 import { ProcessBacktestReport } from '@/components/strategy/process-backtest-report';
 import { cycleAnchor, ProcessCyclesSection } from '@/components/strategy/process-cycles-ledger';
@@ -454,6 +457,9 @@ export function BacktestInputsForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const hintId = useId();
+  // N997 (ADR 0258, Strategy Tune 1a): one traded asset on daily bars can keep a trace.
+  const canTrace = !!definition && traceable(definition, interval);
+  const [trace, setTrace] = useState(false);
   // N995 (ADR 0257): the Mass Test's own boxes, always opening at the defaults.
   const [mass, setMass] = useState(() => ({
     ends: massTestDefaultEnd(today),
@@ -553,6 +559,7 @@ export function BacktestInputsForm({
         borrowRatePct: values.borrowRatePct,
         ...(group && values.scope === 'some' ? { symbols: picked } : {}),
         ...(typedCapital ? { initialCapital: typedCapital.replace(/,/g, '') } : {}),
+        ...(canTrace && trace ? { trace: true } : {}),
       });
     } catch (e) {
       const fields = fieldErrorsFrom(e);
@@ -897,6 +904,29 @@ export function BacktestInputsForm({
               )}
             </dd>
           </dl>
+          {canTrace && (
+            <div className="mt-3 text-sm" data-testid="bt-trace">
+              <HintedCheck
+                control={
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={trace}
+                    disabled={busy}
+                    onChange={(e) => setTrace(e.target.checked)}
+                  />
+                }
+                hint={
+                  <span className="text-ink-muted">
+                    Every session&apos;s prices, holding, Entry readings and stop levels, shown
+                    under the results. Only you see it; AI tools never read it.
+                  </span>
+                }
+              >
+                Keep a session-by-session trace
+              </HintedCheck>
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <Button
               type="submit"
@@ -1516,6 +1546,11 @@ export function BacktestResults({
                     equity={run.result.equity}
                     end={(last) => (run.result ? endBookOf(run.result, last) : null)}
                   />
+                </Section>
+              )}
+              {run.result.traceRows !== undefined && (
+                <Section title="Session by session">
+                  <SessionTrace run={run} runs={state.runs} symbol={symbol} />
                 </Section>
               )}
             </>

@@ -14,6 +14,7 @@ import {
   latestCompletedBacktest,
   listBacktests,
   listBacktestPositions,
+  listBacktestTrace,
   listBacktestTrades,
   loadRunWork,
   recordRunner,
@@ -850,6 +851,41 @@ describe('the queue', () => {
     expect((await asA((tx) => listBacktestPositions(tx, run.id, 3))).rows).toEqual([]);
     await expectStrategyError(
       as(userB, (tx) => listBacktestPositions(tx, run.id, 0)),
+      'not_found',
+    );
+  });
+
+  it('stores a traced run’s session rows in pages and reads them back (N997)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, { ...inputs, trace: true }));
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    const trace = Array.from({ length: 600 }, (_, i) => ({
+      time: new Date(Date.UTC(2024, 0, 2) + i * 86_400_000).toISOString(),
+      open: 100 + i,
+      high: 101 + i,
+      low: 99 + i,
+      close: 100 + i,
+      ret: null,
+      next: [null, null, null, null],
+      quantity: 0,
+      value: 0,
+      equity: 100_000,
+      pnl: 0,
+    }));
+    expect(
+      await asA((tx) => completeRun(tx, userA, run.id, 'w1', { ...fakeResult(), trace })),
+    ).toBe('completed');
+    const done = await asA((tx) => getBacktest(tx, run.id));
+    expect(done.result).not.toHaveProperty('trace');
+    expect(done.result).toMatchObject({ traceRows: 600 });
+    const first = await asA((tx) => listBacktestTrace(tx, run.id, 0));
+    expect(first.pages).toBe(3);
+    expect(first.rows.map((r) => r.close)).toEqual(trace.slice(0, 250).map((r) => r.close));
+    const last = await asA((tx) => listBacktestTrace(tx, run.id, 2));
+    expect(last.rows.map((r) => r.close)).toEqual(trace.slice(500).map((r) => r.close));
+    expect((await asA((tx) => listBacktestTrace(tx, run.id, 3))).rows).toEqual([]);
+    await expectStrategyError(
+      as(userB, (tx) => listBacktestTrace(tx, run.id, 0)),
       'not_found',
     );
   });

@@ -1713,6 +1713,32 @@ export const backtestPositionPages = pgTable(
   ],
 );
 
+/**
+ * N997 (ADR 0258, Strategy Tune 1a): a traced back test's session-by-session record, in pages
+ * of TRACE_PAGE_ROWS rows. Research data like the position timeline: same tenant rule and
+ * purge, cloud-resident, read only by the run's owner in the app (never an agent tool, N964).
+ */
+export const backtestTracePages = pgTable(
+  'backtest_trace_page',
+  {
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    runId: uuid('run_id').notNull(),
+    /** 0-based. */
+    page: integer('page').notNull(),
+    /** `SessionTraceRow[]`, oldest first. */
+    rows: jsonb('rows').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.runId, t.userId],
+      foreignColumns: [backtestRuns.id, backtestRuns.userId],
+    }).onDelete('cascade'),
+    unique('backtest_trace_page_uq').on(t.runId, t.page),
+    check('backtest_trace_page_page', sql`${t.page} >= 0`),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // Paper execution (§6.5–6.9, §8, §13.3–13.4; ADR 0010). A runtime runs one
 // pinned strategy version; each Entry-to-Exit pass is a cycle. Order intents

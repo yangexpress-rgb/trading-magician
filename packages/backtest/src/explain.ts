@@ -359,6 +359,11 @@ export class ConditionRecorder {
     delete row.cycle;
   }
 
+  /** Every row kept, before the report's cap: a traced run reads them all (N997). */
+  allBars(): readonly ConditionBar[] {
+    return this.bars;
+  }
+
   report(): PhaseConditionReport {
     let bars = this.bars;
     const barsTruncated = bars.length > MAX_CONDITION_BARS;
