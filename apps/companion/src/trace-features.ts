@@ -1,5 +1,11 @@
-import type { GroupTraceRow, TraceFeatureDay, TraceFeatures, TraceName } from '@tm/backtest';
-import { LAB_LIBRARY_VERSION } from '@tm/domain';
+import type {
+  GroupTraceRow,
+  TraceFeatureDay,
+  TraceFeatures,
+  TraceName,
+  TraceTrade,
+} from '@tm/backtest';
+import { LAB_LIBRARY_VERSION, LAB_MARKET } from '@tm/domain';
 import type postgres from 'postgres';
 import { LAB_GROUP } from './lab';
 
@@ -27,6 +33,8 @@ export interface FeatureReader {
   values(
     asks: readonly { lab: string; day: string }[],
   ): Promise<Map<string, { own: (number | null)[]; rank: (number | null)[] | null }>>;
+  /** Slice 1c: the VIX level Pattern Lab stored for each day (its market context); absent where none. */
+  vix?(days: readonly string[]): Promise<Map<string, number | null>>;
 }
 
 const key = (a: string, b: string) => `${a}|${b}`;
@@ -55,6 +63,7 @@ export async function joinTraceFeatures(
     groupTrace?: GroupTraceRow[];
     traceFeatureDay?: TraceFeatureDay;
     traceFeatures?: TraceFeatures;
+    traceTrades?: TraceTrade[];
   };
   const rows = result.groupTrace;
   if (!Array.isArray(rows) || rows.length === 0) return resultText;
@@ -110,6 +119,25 @@ export async function joinTraceFeatures(
       }
     });
     result.traceFeatures = { version: LAB_LIBRARY_VERSION, columns, day, joined, missing };
+    // Slice 1c: each trade's VIX level on its decision day (the same feature day rule), for
+    // the diagnosis by VIX third.
+    const trades = result.traceTrades;
+    if (Array.isArray(trades) && trades.length > 0 && reader.vix) {
+      const rowAt = new Map(rows.map((r, i) => [r.time, i]));
+      const dayOf = (t: TraceTrade) => {
+        const i = t.decided ? rowAt.get(t.decided) : undefined;
+        return i === undefined ? undefined : featureDay(i);
+      };
+      const days = [...new Set(trades.flatMap((t) => dayOf(t) ?? []))];
+      const vix = await reader.vix(days);
+      let withVix = 0;
+      for (const t of trades) {
+        const d = dayOf(t);
+        t.vix = d ? finite(vix.get(d)) : null;
+        if (t.vix !== null) withVix += 1;
+      }
+      result.traceFeatures.vix = { trades: trades.length, joined: withVix };
+    }
   } catch (error) {
     // The trace still goes; its page says the features could not be joined.
     result.traceFeatures = {
@@ -160,6 +188,17 @@ export function sqlFeatureReader(sql: postgres.Sql): FeatureReader {
                  as x(symbol, day)`;
         for (const r of rows) out.set(key(r.symbol, r.day), r.lab);
       }
+      return out;
+    },
+    async vix(days) {
+      const at = LAB_MARKET.findIndex((m) => m.symbol === 'VIX' && m.feature === 'level');
+      const out = new Map<string, number | null>();
+      if (at < 0 || days.length === 0) return out;
+      const rows = await sql<{ day: string; v: number | null }[]>`
+        select day::text as day, v[${at + 1}] as v from lab.market
+         where bar_size = '1d' and version = ${LAB_LIBRARY_VERSION}
+           and day = any(${[...days]}::text[]::date[])`;
+      for (const r of rows) out.set(r.day, r.v);
       return out;
     },
     async values(asks) {

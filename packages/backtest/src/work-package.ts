@@ -32,6 +32,7 @@ import {
   type OptionsHistory,
 } from './options-history';
 import { dataQuality } from './provenance';
+import { traceRemovals } from './trace-removals';
 import type { BacktestResult, MembershipCoverage } from './results';
 
 /**
@@ -267,6 +268,12 @@ export async function runWorkPackage(
         )
       : await simulateWithOptions(simulation, options.contracts, options.history, options.settings)
     : simulate(simulation);
+  // Strategy Tune 1c (N998): a traced group run also runs once per Entry comparison taken out.
+  if (result.groupTrace && !options) {
+    const cut = stage('condition_removals');
+    result.traceRemovals = traceRemovals(simulation);
+    cut({ runs: result.traceRemovals.filter((r) => !r.skipped).length });
+  }
   if (pkg.membership) result.membership = { ...pkg.membership, priceable: priced(members, data) };
   // N788 (spec Dec 18 P2-9): what the data was missing, for the Data quality section.
   result.dataQuality = dataQuality(
