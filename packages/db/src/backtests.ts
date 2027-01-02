@@ -23,6 +23,7 @@ import {
   summaryOutcome,
   TIMELINE_PAGE_ROWS,
   TRACE_PAGE_ROWS,
+  type GroupTraceRow,
   type SessionTraceRow,
   type InstrumentRef,
   type CapitalSource,
@@ -1119,13 +1120,15 @@ export async function completeRun(
   result: BacktestResult,
   research?: ResearchTx,
 ): Promise<BacktestRunStatus | null> {
-  const { trades, metrics, timeline, trace, ...kept } = result;
+  const { trades, metrics, timeline, trace, groupTrace, ...kept } = result;
+  const traced = trace ?? groupTrace;
   // A rules or state-machine run's timeline goes to its own pages (N452), and a traced run's
   // trace to its own (N997); the result keeps how many rows there are.
   const rest = {
     ...kept,
     ...(timeline ? { timelineRows: timeline.length } : {}),
-    ...(trace ? { traceRows: trace.length } : {}),
+    ...(traced ? { traceRows: traced.length } : {}),
+    ...(groupTrace ? { traceKind: 'group' as const } : {}),
   };
   const [row] = await tx
     .update(backtestRuns)
@@ -1150,7 +1153,7 @@ export async function completeRun(
   const store = async (t: Transaction) => {
     await storeTrades(t, userId, runId, trades);
     await storeTimeline(t, userId, runId, timeline ?? []);
-    await storeTrace(t, userId, runId, trace ?? []);
+    await storeTrace(t, userId, runId, traced ?? []);
   };
   // Research write before the run commits: if it fails the run isn't marked
   // completed; a retry replaces any trades a half-finished attempt left.
@@ -1219,15 +1222,18 @@ async function storeTimeline(
     await tx.insert(backtestPositionPages).values(pages.slice(i, i + 200));
 }
 
+/** A page's rows: a single asset's sessions (N997) or a group's (N998). */
+type TraceRows = SessionTraceRow[] | GroupTraceRow[];
+
 /** Replaces a run's stored trace pages (N997, ADR 0258; Research Store). */
 async function storeTrace(
   tx: Transaction,
   userId: string,
   runId: string,
-  rows: SessionTraceRow[],
+  rows: TraceRows,
 ): Promise<void> {
   await tx.delete(backtestTracePages).where(eq(backtestTracePages.runId, runId));
-  const pages: { userId: string; runId: string; page: number; rows: SessionTraceRow[] }[] = [];
+  const pages: { userId: string; runId: string; page: number; rows: TraceRows }[] = [];
   for (let i = 0; i * TRACE_PAGE_ROWS < rows.length; i++)
     pages.push({
       userId,
@@ -1249,7 +1255,7 @@ export async function listBacktestTrace(
   runId: string,
   page: number,
   research?: ResearchTx,
-): Promise<{ page: number; pages: number; rows: SessionTraceRow[] }> {
+): Promise<{ page: number; pages: number; rows: TraceRows }> {
   await getRunStatus(tx, runId);
   const read = async (t: Transaction) => {
     const [found] = await t
@@ -1260,7 +1266,7 @@ export async function listBacktestTrace(
       .select({ n: sql<number>`count(*)::int` })
       .from(backtestTracePages)
       .where(eq(backtestTracePages.runId, runId));
-    return { page, pages: counted?.n ?? 0, rows: (found?.rows ?? []) as SessionTraceRow[] };
+    return { page, pages: counted?.n ?? 0, rows: (found?.rows ?? []) as TraceRows };
   };
   return research ? research(read) : read(tx);
 }

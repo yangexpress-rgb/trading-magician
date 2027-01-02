@@ -880,14 +880,41 @@ describe('the queue', () => {
     expect(done.result).toMatchObject({ traceRows: 600 });
     const first = await asA((tx) => listBacktestTrace(tx, run.id, 0));
     expect(first.pages).toBe(3);
-    expect(first.rows.map((r) => r.close)).toEqual(trace.slice(0, 250).map((r) => r.close));
+    const closes = (rows: unknown[]) => (rows as { close: number }[]).map((r) => r.close);
+    expect(closes(first.rows)).toEqual(trace.slice(0, 250).map((r) => r.close));
     const last = await asA((tx) => listBacktestTrace(tx, run.id, 2));
-    expect(last.rows.map((r) => r.close)).toEqual(trace.slice(500).map((r) => r.close));
+    expect(closes(last.rows)).toEqual(trace.slice(500).map((r) => r.close));
     expect((await asA((tx) => listBacktestTrace(tx, run.id, 3))).rows).toEqual([]);
     await expectStrategyError(
       as(userB, (tx) => listBacktestTrace(tx, run.id, 0)),
       'not_found',
     );
+  });
+
+  it('stores a traced group run’s rows in the same pages and marks its kind (N998)', async () => {
+    const s = await newStrategy();
+    const run = await asA((tx) => startBacktest(tx, userA, s.id, { ...inputs, trace: true }));
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    const groupTrace = Array.from({ length: 260 }, (_, i) => ({
+      time: new Date(Date.UTC(2024, 0, 2) + i * 86_400_000).toISOString(),
+      equity: 100_000 + i,
+      pnl: 1,
+      value: 0,
+      held: [],
+      checked: 500,
+      passed: i % 3,
+    }));
+    expect(
+      await asA((tx) => completeRun(tx, userA, run.id, 'w1', { ...fakeResult(), groupTrace })),
+    ).toBe('completed');
+    const done = await asA((tx) => getBacktest(tx, run.id));
+    expect(done.result).not.toHaveProperty('groupTrace');
+    expect(done.result).toMatchObject({ traceRows: 260, traceKind: 'group' });
+    const second = await asA((tx) => listBacktestTrace(tx, run.id, 1));
+    expect(second.pages).toBe(2);
+    expect((second.rows as { equity: number }[]).map((r) => r.equity)).toEqual([
+      100_250, 100_251, 100_252, 100_253, 100_254, 100_255, 100_256, 100_257, 100_258, 100_259,
+    ]);
   });
 
   it('saves a run with more trades than one statement can hold (S00039 review 6a)', async () => {

@@ -1726,7 +1726,7 @@ export const backtestTracePages = pgTable(
     runId: uuid('run_id').notNull(),
     /** 0-based. */
     page: integer('page').notNull(),
-    /** `SessionTraceRow[]`, oldest first. */
+    /** `SessionTraceRow[]` or, for a group run (N998), `GroupTraceRow[]`; oldest first. */
     rows: jsonb('rows').notNull(),
   },
   (t) => [
