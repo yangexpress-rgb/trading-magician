@@ -314,7 +314,7 @@ describe('queuing a back test', () => {
 });
 
 describe('sealed research years (N1000, ADR 0261)', () => {
-  const seal = { family: 'T01–T05 hourly pullback', sealedFrom: '2025-01-02' };
+  const seal = { family: 'T01–T05 hourly pullback', sealedFrom: '2025-01-01' };
   const sealedStrategy = () =>
     asA((tx) =>
       createStrategy(tx, userA, {
@@ -328,12 +328,12 @@ describe('sealed research years (N1000, ADR 0261)', () => {
     const before = await t.owner.db.select().from(backtestRuns);
     const e = await expectStrategyError(
       asA((tx) =>
-        startBacktest(tx, userA, s.id, { ...inputs, from: '2024-10-01', to: '2025-03-31' }),
+        startBacktest(tx, userA, s.id, { ...inputs, from: '2024-10-01', to: '2025-01-01' }),
       ),
       'invalid_state',
     );
     expect(e.message).toMatch(
-      /T01–T05 hourly pullback research, whose days from 2025-01-02 are sealed/,
+      /T01–T05 hourly pullback research, whose days from 2025-01-01 are sealed/,
     );
     expect(e.details).toMatchObject({ reason: 'sealed_years' });
     expect(await t.owner.db.select().from(backtestRuns)).toHaveLength(before.length);

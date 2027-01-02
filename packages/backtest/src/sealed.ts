@@ -1,4 +1,4 @@
-import { UnsupportedBarRequestError, type StrategyDefinition } from '@tm/domain';
+import { nyDate, UnsupportedBarRequestError, type StrategyDefinition } from '@tm/domain';
 import type { LoadedData, SeriesPlan } from './data';
 import type { BacktestInputs } from './inputs';
 
@@ -24,6 +24,8 @@ export function sealedYearsProblem(
 
 /** The day part (YYYY-MM-DD) of a date or an ISO instant. */
 const day = (s: string) => s.slice(0, 10);
+/** The New York day of a bar's last moment (its end, exclusive). */
+const lastDay = (b: { end: string }) => nyDate(new Date(Date.parse(b.end) - 1).toISOString());
 
 /**
  * N1000: after loading, a sealed strategy's data is held to the seal too. A bar on or after
@@ -41,10 +43,12 @@ export function sealLoadedData(
   if (!seal) return;
   const from = seal.sealedFrom;
   for (const [key, bars] of data.series) {
-    const late = bars.find((b) => day(b.start) >= from);
+    // A bar's last moment, not its start: a weekly or other joined bar that starts before the
+    // seal but runs into it holds sealed sessions.
+    const late = bars.find((b) => lastDay(b) >= from);
     if (late)
       throw new UnsupportedBarRequestError(
-        `The ${seal.family} research's days from ${from} are sealed, but series ${key} holds a bar of ${day(late.start)}. Nothing was run.`,
+        `The ${seal.family} research's days from ${from} are sealed, but series ${key} holds a bar running to ${lastDay(late)}. Nothing was run.`,
       );
   }
   let dropped = 0;

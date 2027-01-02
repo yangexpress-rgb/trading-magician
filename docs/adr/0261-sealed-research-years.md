@@ -8,6 +8,13 @@
 - **Design refs:** N1000. Design v0.2 Q12 (2025–2026 treated as spent for T01–T05). Builds on
   ADR 0081 (the start-time workload check) and N814 (one work-package code path).
 
+## The T01–T05 boundary
+
+Yong set the T01–T05 boundary to **2025-01-01** on 2027-01-02 (it was 2025-01-02, the first
+session). Every T01–T05 strategy is created with `sealedFrom: '2025-01-01'`, and the same boundary
+applies to non-price records: a filing, event, rate or model score dated 1 January 2025 or later is
+left out.
+
 ## Context
 
 T01–T05 research may read 2016–2024 only. Until now that was a rule people kept: nothing in the
@@ -34,7 +41,10 @@ ranges, so a guard on the dates alone would miss reads.
    benchmarks, sector ETFs, pending orders, position exits, duplicated strategies and Mass
    Test").** `sealLoadedData` runs in `runWorkPackage` once the data is loaded, before the
    simulation:
-   - A bar dated on or after `sealedFrom` in any series stops the run. That covers the traded
+   - A bar that runs into the seal in any series stops the run. It is judged by the New York day
+     of its last moment, not its start, so a weekly bar that starts on 30 December 2024 and ends
+     with the 3 January 2025 close is refused (the loaders already leave out a week that ends
+     after the run's last day; this is the second line). That covers the traded
      series, warm-up, benchmarks such as SPY, sector ETFs and every other auxiliary series,
      since they are all bar plans. The plans should never ask for one, so this is a second line,
      not a filter.
@@ -47,8 +57,8 @@ ranges, so a guard on the dates alone would miss reads.
      the seal, an order still working at the end of the test, or a position still open, is
      never filled or closed on a sealed day; it is reported open as today.
 5. **Words.** "This strategy belongs to the T01–T05 hourly pullback research, whose days from
-   2025-01-02 are sealed: a back test may read bars only before then, warm-up included. End the
-   test before 2025-01-02."
+   2025-01-01 are sealed: a back test may read bars only before then, warm-up included. End the
+   test before 2025-01-01."
 
 ## Not covered
 

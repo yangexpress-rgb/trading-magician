@@ -8,7 +8,7 @@ import { DEFAULT_BACKTEST_INPUTS } from './inputs';
 
 /** N1000 (ADR 0261): the T01–T05 family never reads its sealed days, warm-up included. */
 
-const seal = { family: 'T01–T05 hourly pullback', sealedFrom: '2025-01-02' };
+const seal = { family: 'T01–T05 hourly pullback', sealedFrom: '2025-01-01' };
 const sealed = { research: seal };
 
 describe('sealed research years', () => {
@@ -18,11 +18,11 @@ describe('sealed research years', () => {
   });
   it('allows 2016–2024 and refuses a run that ends in the sealed days', () => {
     expect(sealedYearsProblem(sealed, { from: '2016-01-04', to: '2024-12-31' })).toBeUndefined();
-    expect(sealedYearsProblem(sealed, { from: '2024-06-01', to: '2025-01-02' })).toMatch(
-      /T01–T05 hourly pullback research, whose days from 2025-01-02 are sealed/,
+    expect(sealedYearsProblem(sealed, { from: '2024-06-01', to: '2025-01-01' })).toMatch(
+      /T01–T05 hourly pullback research, whose days from 2025-01-01 are sealed/,
     );
     expect(sealedYearsProblem(sealed, { from: '2025-02-01', to: '2025-06-30' })).toMatch(
-      /End the test before 2025-01-02/,
+      /End the test before 2025-01-01/,
     );
   });
   it('checks every series the run would load, not only its dates', () => {
@@ -63,7 +63,7 @@ describe('sealed research years', () => {
   });
 
   describe('after loading', () => {
-    const bar = (start: string) => ({ start, end: start }) as unknown as Bar;
+    const bar = (start: string, end = start) => ({ start, end }) as unknown as Bar;
     const loaded = (): LoadedData => ({
       series: new Map([
         ['spy|1h|split_and_dividend|regular', [bar('2024-12-31T20:00:00Z')]],
@@ -80,7 +80,7 @@ describe('sealed research years', () => {
           ] as never,
         ],
       ]),
-      options: new Map([['a', [{ asOfDate: '2024-12-31' }, { asOfDate: '2025-01-02' }] as never]]),
+      options: new Map([['a', [{ asOfDate: '2024-12-31' }, { asOfDate: '2025-01-01' }] as never]]),
       events: {
         earnings: new Map([['a', [{ announcedAt: '2025-01-28T21:00:00Z' }] as never]]),
         calendar: new Map([['a', [{ date: '2024-10-30' }, { date: '2025-01-28' }] as never]]),
@@ -98,7 +98,7 @@ describe('sealed research years', () => {
             ] as never,
           ],
         ]),
-        rates: [{ date: '2024-12-31' }, { date: '2025-01-02' }] as never,
+        rates: [{ date: '2024-12-31' }, { date: '2025-01-01' }] as never,
       } as EventData,
       ml: new Map([
         [
@@ -135,15 +135,36 @@ describe('sealed research years', () => {
       // A score made on 2024-12-31 by a model trained into 2025 is sealed too.
       expect(data.ml!.get('m')!.get('a')).toHaveLength(1);
       expect(data.warnings).toEqual([
-        "7 filing, event, rate or model records dated from 2025-01-02 were left out: the T01–T05 hourly pullback research's days from then are sealed.",
+        "7 filing, event, rate or model records dated from 2025-01-01 were left out: the T01–T05 hourly pullback research's days from then are sealed.",
       ]);
     });
     it('stops when any series, a benchmark or sector ETF included, holds a sealed bar', () => {
       const data = loaded();
-      data.series.get('xlk|1d|split_and_dividend|regular')!.push(bar('2025-01-02T05:00:00Z'));
+      data.series
+        .get('xlk|1d|split_and_dividend|regular')!
+        .push(bar('2025-01-02T14:30:00Z', '2025-01-02T21:00:00Z'));
       expect(() => sealLoadedData(sealed, data)).toThrow(
-        /series xlk\|1d\|split_and_dividend\|regular holds a bar of 2025-01-02/,
+        /series xlk\|1d\|split_and_dividend\|regular holds a bar running to 2025-01-02/,
       );
+    });
+    it('stops on a weekly or other joined bar that starts before the seal but runs into it', () => {
+      const data = loaded();
+      // The week of Mon 30 Dec 2024 ends with Friday 3 Jan 2025's close.
+      data.series.set('spy|1w|split_and_dividend|regular', [
+        bar('2024-12-23T14:30:00Z', '2024-12-27T21:00:00Z'),
+        bar('2024-12-30T14:30:00Z', '2025-01-03T21:00:00Z'),
+      ]);
+      expect(() => sealLoadedData(sealed, data)).toThrow(/holds a bar running to 2025-01-03/);
+    });
+    it('keeps bars that end on the last day before the seal, the 31 December close included', () => {
+      const data = loaded();
+      data.series.set('spy|1h|split_and_dividend|regular', [
+        bar('2024-12-31T20:00:00Z', '2024-12-31T21:00:00Z'),
+      ]);
+      data.series.set('spy|1w|split_and_dividend|regular', [
+        bar('2024-12-23T14:30:00Z', '2024-12-27T21:00:00Z'),
+      ]);
+      expect(() => sealLoadedData(sealed, data)).not.toThrow();
     });
   });
 });

@@ -496,12 +496,6 @@ export async function startBacktest(
           );
   const tooBig = workloadProblem(plans);
   if (tooBig) throw new StrategyError('invalid_state', tooBig);
-<<<<<<< HEAD
-  // N1000: a sealed research family's days are never read, warm-up included.
-  const sealed =
-    machine || volTarget ? undefined : sealedYearsProblem(rules ?? undefined, runInputs, plans);
-  if (sealed) throw new StrategyError('invalid_state', sealed, { reason: 'sealed_years' });
-=======
   // N1001: historical members only fail here, before the run is queued, outside the history.
   const universe =
     !machine && !volTarget && rules?.trade.kind === 'group' ? rules.trade.universe : undefined;
@@ -510,7 +504,10 @@ export async function startBacktest(
     if (problem)
       throw new StrategyError('invalid_state', problem, { reason: 'historical_members' });
   }
->>>>>>> origin/main
+  // N1000: a sealed research family's days are never read, warm-up included.
+  const sealed =
+    machine || volTarget ? undefined : sealedYearsProblem(rules ?? undefined, runInputs, plans);
+  if (sealed) throw new StrategyError('invalid_state', sealed, { reason: 'sealed_years' });
 
   const optionsLegs = needsOptionsHistory({
     definition: machine
