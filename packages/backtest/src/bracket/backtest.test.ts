@@ -192,6 +192,12 @@ describe('bracket execution through the back-test pipeline (N1005, 3a-5)', () =>
       netPnl: '111.085875',
       heldValue: '0',
       finalEquityLessInitial: '111.085875',
+      // 3b-3: all of it realized, nothing held; cash = equity.
+      realizedPnl: '111.085875',
+      unrealizedPnl: '0',
+      cash: '100111.085875',
+      holdingsValue: '0',
+      finalEquity: '100111.085875',
     });
     expect(r.metrics.finalEquity).toBe('100111.09');
     expect(r.fills.map((f) => [f.side, f.quantity, f.price, f.time])).toEqual([

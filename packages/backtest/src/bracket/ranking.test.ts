@@ -138,6 +138,7 @@ async function run(
   def: StrategyDefinition,
   stocks: Record<string, { slope: number; signals: boolean; skip?: string }>,
   members = Object.keys(stocks),
+  memberSpans?: Map<string, { from: string; to: string | null }[]>,
 ) {
   const inputs: BacktestInputs = { ...DEFAULT_BACKTEST_INPUTS, interval: '1h', from: FROM, to: TO };
   const pkg: BacktestWorkPackage = {
@@ -147,6 +148,7 @@ async function run(
     definition: def,
     instruments: new Map(INSTRUMENTS),
     members,
+    ...(memberSpans ? { memberSpans } : {}),
     plans: planSeries(def, inputs, members),
     universeWarnings: [],
     readWarnings: [],
@@ -213,6 +215,33 @@ describe('ranking among qualifying candidates (3b-2)', () => {
     expect(placed(a)).toEqual(['X']);
     expect(placed(b)).toEqual(['X']);
     expect(a.bracket!.trades).toEqual(b.bracket!.trades);
+  });
+
+  it('3b-3: point-in-time members only, one reconciled portfolio, whatever the member order', async () => {
+    const stocks = {
+      [X]: { slope: 0.003, signals: true },
+      [Y]: { slope: 0.002, signals: true },
+      [Z]: { slope: 0.001, signals: true }, // best placed to fill a slot, but left on 5 Feb
+    };
+    const spans = new Map([
+      [X, [{ from: '2020-01-01', to: null }]],
+      [Y, [{ from: '2020-01-01', to: null }]],
+      [Z, [{ from: '2020-01-01', to: '2024-02-05' }]],
+    ]);
+    const a = await run(group({ type: 'fixed', value: 3 }, [X, Y, Z]), stocks, [X, Y, Z], spans);
+    const b = await run(group({ type: 'fixed', value: 3 }, [Z, Y, X]), stocks, [Z, Y, X], spans);
+    expect(placed(a)).toEqual(['X', 'Y']);
+    expect(a.bracket!.trades).toEqual(b.bracket!.trades);
+    expect(a.fills).toEqual(b.fills);
+    const rec = a.bracket!.reconciliation;
+    const same = (p: string, q: string) => new Decimal(p).minus(q).abs().lt('1e-8');
+    expect(same(new Decimal(rec.realizedPnl).plus(rec.unrealizedPnl).toString(), rec.netPnl)).toBe(
+      true,
+    );
+    expect(same(new Decimal(rec.cash).plus(rec.holdingsValue).toString(), rec.finalEquity)).toBe(
+      true,
+    );
+    expect(Number(rec.holdingsValue)).toBeGreaterThan(0); // still held when the run ends
   });
 
   it('counts the selection as Yong set out (200 members: 30, 5, 2 and 0 signals)', () => {
