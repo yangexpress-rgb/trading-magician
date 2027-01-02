@@ -543,6 +543,40 @@ export function compareWithMarket(input: MarketComparisonInput): StoredMarketCom
   };
 }
 
+/** One compared trade in percentages: its entry day, its return and SPY's over the same days. */
+export interface MarketTradeRow {
+  /** New York day of the entry. */
+  day: string;
+  returnPct: number;
+  /** SPY over the trade's own days, counted sold short for a short trade. */
+  spyPct: number;
+}
+
+/**
+ * A run's closed trades beside SPY, trade by trade (N1006, the "what if" scorer). The same
+ * windows as `compareWithMarket`; trades SPY has no bar for are left out. Percentages only.
+ */
+export function marketTradeRows(input: {
+  trades: readonly BacktestTrade[];
+  fills: readonly BacktestFill[];
+  spy: readonly MarketBar[];
+  from: string;
+  to: string;
+}): MarketTradeRow[] {
+  const bars = input.spy.filter((b) => {
+    const day = nyDate(b.start);
+    return day >= input.from && day <= input.to;
+  });
+  if (bars.length === 0) return [];
+  const spy = new Benchmark(bars);
+  return marketTrades(input.trades, input.fills).flatMap((trade) => {
+    const w = spy.window(trade.entry, trade.exit);
+    if (!w) return [];
+    const sign = trade.side === 'short' ? -1 : 1;
+    return [{ day: nyDate(trade.entry), returnPct: trade.returnPct, spyPct: sign * w.same }];
+  });
+}
+
 const perPoint = (ret: number, dd: number) => (dd > 0 ? round(ret / dd, 2) : null);
 
 /** The edge sheet's figures from the compared trades (N982); null without any. */

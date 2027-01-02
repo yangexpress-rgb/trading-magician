@@ -8,6 +8,8 @@ import type {
   MassTestDto,
   StartBacktestRequest,
   StartMassTestRequest,
+  StartWhatIfRequest,
+  TriesLedgerDto,
 } from './backtests';
 import type {
   BillingRedirectDto,
@@ -269,6 +271,16 @@ export function createApiClient(
       /** N995: stops the set's runs that have not finished. */
       cancelMassTest: (massTestId: string) =>
         call<{ runs: BacktestRunSummaryDto[] }>('POST', `/mass-tests/${enc(massTestId)}/cancel`),
+      /** N1006: the strategy's tries ledger. */
+      tries: (strategyId: string) =>
+        call<TriesLedgerDto>('GET', `/strategies/${enc(strategyId)}/tries`),
+      /** N1006: scores this copy against the strategy it changes, and counts the try. */
+      startWhatIf: (strategyId: string, body: StartWhatIfRequest) =>
+        call<{ tryId: string; ledger: TriesLedgerDto }>(
+          'POST',
+          `/strategies/${enc(strategyId)}/what-if`,
+          body,
+        ),
       trades: (runId: string) => call<BacktestTradesDto>('GET', `/backtests/${enc(runId)}/trades`),
       /** One page of the position timeline (ADR 0133, N452). */
       positions: (runId: string, page: number) =>

@@ -8,10 +8,12 @@ import {
 } from '@tm/backtest';
 import {
   claimMarketComparison,
+  failTriesOf,
   instrumentsBySymbol,
   loadMarketComparisonWork,
   researchTx,
   saveMarketComparison,
+  scoreTriesOf,
   withTenant,
   type Database,
   type MarketComparisonWork,
@@ -54,6 +56,32 @@ export async function runMarketComparison(options: MarketComparisonOptions): Pro
     const comparison = await compareRun(work, options.provider(userId), symbolIds);
     await inTenant((tx) => saveMarketComparison(tx, runId, comparison));
     options.logger.info({ runId, ms: Date.now() - started }, 'back test set against the market');
+    // N1006 (ADR 0267): a "What if" is scored once both of its runs are set against the market.
+    const spyId = symbolIds.get('SPY');
+    if (spyId) {
+      const provider = options.provider(userId);
+      try {
+        const scored = await inTenant((tx) =>
+          scoreTriesOf(
+            tx,
+            runId,
+            async (from, to) => spyBars(provider, spyId, work.inputs, from, to),
+            research,
+          ),
+        );
+        if (scored.length > 0)
+          options.logger.info({ runId, tries: scored }, 'what-if tries scored');
+      } catch (error) {
+        const e = error as { name?: string; message?: string };
+        options.logger.warn(
+          { runId, err: { name: e.name, message: e.message } },
+          'what-if try not scored',
+        );
+        await inTenant((tx) =>
+          failTriesOf(tx, runId, `The try could not be scored: ${e.message ?? 'unknown error'}`),
+        ).catch(() => undefined);
+      }
+    }
   } catch (error) {
     // The claim lapses in ten minutes and the run is tried again; the page says "not computed".
     const e = error as { name?: string; message?: string };
@@ -63,6 +91,32 @@ export async function runMarketComparison(options: MarketComparisonOptions): Pro
     );
   }
   return true;
+}
+
+/** SPY's bars over a window, on the run's own interval and adjustment. */
+async function spyBars(
+  provider: HistoricalDataProvider,
+  instrumentId: string,
+  inputs: MarketComparisonWork['inputs'],
+  from: string,
+  to: string,
+): Promise<MarketBar[]> {
+  const series = await provider.getBars({
+    instrumentId,
+    symbol: 'SPY',
+    assetClass: 'etf',
+    interval: inputs.interval,
+    from,
+    to,
+    adjustment: inputs.adjustment,
+    session: 'regular',
+  });
+  return series.bars.map((b) => ({
+    start: b.start,
+    end: b.end,
+    open: b.open.toNumber(),
+    close: b.close.toNumber(),
+  }));
 }
 
 /** The comparison of one run, with its bars read from `provider`. */

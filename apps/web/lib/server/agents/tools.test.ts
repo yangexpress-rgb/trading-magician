@@ -14,6 +14,7 @@ const CATALOGUE: Record<string, 'read' | 'operate'> = {
   get_strategy: 'read',
   list_backtests: 'read',
   get_backtest: 'read',
+  get_tries: 'read',
   // N964 (ADR 0246): screen_stocks, get_positions, list_orders and list_fills are gone: they
   // return Alpaca market data or what the person holds, which AI tools may not read.
   get_paper_accounts: 'read',
