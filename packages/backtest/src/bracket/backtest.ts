@@ -9,6 +9,7 @@ import {
   readsThisInstrument,
   scheduledPeriod,
   scheduleOf,
+  selectionCount,
   selectionOf,
   slotModeOf,
   spanCovers,
@@ -17,6 +18,7 @@ import {
   withContext,
   type Bar,
   type BracketExecution,
+  type Selection,
   type StrategyDefinition,
 } from '@tm/domain';
 import Decimal from 'decimal.js';
@@ -68,6 +70,10 @@ export interface BracketRunReport {
     lowWindow: number;
     /** 3b-1: the 14-slot ATR window had more defects than `BRACKET_ATR_WINDOW_MAX_DEFECTS`. */
     atrWindow: number;
+    /** 3b-2: qualifying candidates already held or with a working entry (took no slot). */
+    heldOrPending: number;
+    /** 3b-2: qualifying candidates ranked below the count at that close. */
+    rankedOut: number;
     noRisk: number;
     belowMinimumShares: number;
   };
@@ -107,6 +113,20 @@ export const BRACKET_ASSUMPTIONS = [
   'Fills share one volume pool per stock per bar, at the run’s volume cap; a stop that fills in part keeps selling from the next bar',
   'Realized R = (exit proceeds − entry cost − commissions) ÷ (filled shares × (average entry − frozen stop)); slippage is in the prices and reported apart',
 ];
+
+/**
+ * 3b-2 (Yong, 2 Jan 2027, 15:03): how many qualifying candidates a Selection takes at a close. A
+ * fixed count is that count; a percentage is floor(qualifying × % ÷ 100), at least 1 when any
+ * qualify, and 0 when none do. "Qualifying" means every check passed, Enter when included. This
+ * is separate from the position and capital limits, which apply afterwards.
+ */
+export function bracketSelectionCount(
+  selection: Pick<Selection, 'count'>,
+  qualifying: number,
+): number {
+  if (qualifying <= 0) return 0;
+  return selectionCount(selection as Selection, qualifying);
+}
 
 export function bracketProfileName(b: BracketExecution): BracketRunReport['profile'] {
   const p = b.protection;
@@ -200,50 +220,88 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
   let noStop = 0;
   let incompleteConfirmation = 0;
   let lowWindow = 0;
+  /** 3b-2: qualifying candidates that took no slot, by reason. */
+  const qualification = { heldOrPending: 0, rankedOut: 0 };
   let atrWindow = 0;
 
-  const signals = (closeAt: number): BracketSignal[] => {
+  /** Whether a stock's data allow a new entry at this close: its frozen stop, or why not. */
+  type Qualified =
+    { stop: Decimal } | { skip: 'incomplete' | 'low_window' | 'atr_window' | 'no_stop' };
+  const qualify = (id: string, closeAt: number): Qualified => {
+    if ((loadedByEnd.get(id)?.get(closeAt)?.partsMissing ?? 0) > 0) return { skip: 'incomplete' };
+    const f = features.get(id);
+    const e = f ? f.entryStop(closeAt) : { skip: 'no_bar' as const };
+    if ('stop' in e) return e;
+    return { skip: e.skip === 'low_window' || e.skip === 'atr_window' ? e.skip : 'no_stop' };
+  };
+  const countSkip = (q: Qualified) => {
+    if ('stop' in q) return;
+    if (q.skip === 'incomplete') incompleteConfirmation += 1;
+    else if (q.skip === 'low_window') lowWindow += 1;
+    else if (q.skip === 'atr_window') atrWindow += 1;
+    else noStop += 1;
+  };
+
+  const signals = (closeAt: number, canEnter: (id: string) => boolean): BracketSignal[] => {
     advance(closeAt);
     const period = scheduledPeriod(schedule, closeAt, lastPeriod, closeAt, options);
     if (period === undefined) return [];
     lastPeriod = period;
-    let picks: string[] = [];
+    const out: BracketSignal[] = [];
     if (mode === 'selection' && selection) {
+      // 3b-2 (Yong, 2 Jan 14:51): point-in-time members -> data and strategy eligibility ->
+      // Enter when -> rank the qualifying -> take the best, so a well-ranked stock that fails
+      // Enter when, lacks data, or is already held or pending never takes a slot.
       const today = membersOnDay(nyDate(new Date(closeAt - 1).toISOString()));
       const sview = groupStandingsView(def, today, view);
-      const ranking = rankUniverse(selection, today, sview, symbol);
-      if (perCandidate)
-        picks = ranking.selected.filter(
-          (id) => evaluateCondition(def.entry.condition, withContext(sview, id)) === true,
-        );
-      else if (
-        !hasComparisons(def.entry.condition) ||
-        evaluateCondition(def.entry.condition, sview) === true
+      if (
+        !perCandidate &&
+        hasComparisons(def.entry.condition) &&
+        evaluateCondition(def.entry.condition, sview) !== true
       )
-        picks = ranking.selected;
-    } else if (single) {
+        return [];
+      const ranking = rankUniverse(selection, today, sview, symbol);
+      // Ranked in order; ties by symbol, then instrument id (deterministic whatever the input order).
+      const ranked = ranking.rows
+        .filter((row) => row.rank !== null)
+        .sort(
+          (a, z) => (a.rank ?? 0) - (z.rank ?? 0) || a.instrumentId.localeCompare(z.instrumentId),
+        );
+      const checked = ranked.map((row) => ({
+        id: row.instrumentId,
+        q: qualify(row.instrumentId, closeAt),
+      }));
+      // Qualifying: Enter when true, the data allow an entry, and no cycle is open.
+      const qualifying: { id: string; stop: Decimal }[] = [];
+      for (const { id, q } of checked) {
+        const wants =
+          !perCandidate || evaluateCondition(def.entry.condition, withContext(sview, id)) === true;
+        if (!wants) continue;
+        confirmed += 1;
+        if (!('stop' in q)) countSkip(q);
+        else if (!canEnter(id)) qualification.heldOrPending += 1;
+        else qualifying.push({ id, stop: q.stop });
+      }
+      // The count: fixed, or a percentage of the qualifying candidates, at least 1 (Yong's
+      // decision of 2 Jan, 15:02: "Candidates with a signal").
+      const count = bracketSelectionCount(selection, qualifying.length);
+      qualifying.forEach(({ id, stop }, i) => {
+        if (i < count) out.push({ instrumentId: id, stop, rank: i });
+        else qualification.rankedOut += 1;
+      });
+      return out;
+    }
+    if (single) {
       const truth = hasComparisons(def.entry.condition)
         ? evaluateCondition(def.entry.condition, view)
         : true;
-      if (stepTrigger(trigger.entryTrigger, truth, closeAt, def.entry.trigger)) picks = [single];
+      if (stepTrigger(trigger.entryTrigger, truth, closeAt, def.entry.trigger)) {
+        confirmed += 1;
+        const q = qualify(single, closeAt);
+        if ('stop' in q) out.push({ instrumentId: single, stop: q.stop, rank: 0 });
+        else countSkip(q);
+      }
     }
-    const out: BracketSignal[] = [];
-    picks.forEach((id, rank) => {
-      confirmed += 1;
-      const f = features.get(id);
-      if ((loadedByEnd.get(id)?.get(closeAt)?.partsMissing ?? 0) > 0) {
-        incompleteConfirmation += 1;
-        return;
-      }
-      const e = f ? f.entryStop(closeAt) : { skip: 'no_bar' as const };
-      if ('skip' in e) {
-        if (e.skip === 'low_window') lowWindow += 1;
-        else if (e.skip === 'atr_window') atrWindow += 1;
-        else noStop += 1;
-        return;
-      }
-      out.push({ instrumentId: id, stop: e.stop, rank });
-    });
     return out;
   };
 
@@ -320,6 +378,7 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
       lowWindow,
       atrWindow,
       leftOut: { incomplete: leftOutIncomplete, offCalendar: leftOutOffCalendar },
+      qualification,
     },
     warnings,
     symbol,
@@ -337,6 +396,7 @@ function bracketResult(
     lowWindow: number;
     atrWindow: number;
     leftOut: { incomplete: number; offCalendar: number };
+    qualification: { heldOrPending: number; rankedOut: number };
   },
   warnings: Map<string, { message: string; count: number }>,
   symbol: (id: string) => string,
@@ -457,6 +517,8 @@ function bracketResult(
       incompleteConfirmation: sig.incompleteConfirmation,
       lowWindow: sig.lowWindow,
       atrWindow: sig.atrWindow,
+      heldOrPending: sig.qualification.heldOrPending,
+      rankedOut: sig.qualification.rankedOut,
       noRisk: outcome('no_risk'),
       belowMinimumShares: outcome('below_minimum_shares'),
     },
