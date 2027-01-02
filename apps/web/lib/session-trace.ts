@@ -1,5 +1,4 @@
 import {
-  NEAR_MISS_SHARE,
   type GroupReturns,
   type GroupTraceRow,
   type SessionTraceRow,
@@ -109,7 +108,7 @@ export function entryOutcomes(rows: readonly SessionTraceRow[]): Record<string, 
 export const GROUP_NAMES: Record<GroupReturns['key'], string> = {
   entered: 'Entered',
   notFunded: 'Met, not funded',
-  near: `Near misses (one check within ${NEAR_MISS_SHARE * 100}%)`,
+  near: 'Near misses (false on one comparison only)',
   passed: 'Passed Enter when',
   checked: 'All checked',
 };

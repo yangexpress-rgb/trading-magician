@@ -16,6 +16,7 @@ import {
   groupReturns,
   groupTraceable,
   nearMiss,
+  nearReturns,
   traceFeatureDay,
   type InstrumentRef,
 } from './index';
@@ -130,14 +131,22 @@ describe('a traced group run (N998)', () => {
     expect(picked.sort()).toEqual(['M3', 'M4']);
     expect(first?.entered).toHaveLength(1);
     expect(first?.notFunded).toHaveLength(1);
-    expect(first?.near).toMatchObject({ count: 1, byCheck: { above: 1 } });
+    // M0 and M1 are false on the one comparison too, far from it; only M2 is close enough to list.
+    expect(first?.near).toMatchObject({ count: 3, close: 1 });
+    expect(first?.near?.byCheck.above?.count).toBe(3);
+    const nearNext1 = [50, 60, 70].map((c) => ((c + 0.25) / c - 1) * 100);
+    expect(first?.near?.byCheck.above?.mean[0]).toBeCloseTo(
+      nearNext1.reduce((a, b) => a + b, 0) / 3,
+      4,
+    );
+    expect(first?.near?.names).toHaveLength(1);
     const near = first?.near?.names[0];
     expect(near).toMatchObject({ symbol: 'M2', check: 'above' });
     expect(near?.dist).toBeCloseTo((70 - 70.5) / 70.5, 6);
     // Next 1 and 3 sessions from the 70 close: 70.25 and 70.75.
     expect(near?.next[0]).toBeCloseTo((70.25 / 70 - 1) * 100, 4);
     expect(near?.next[1]).toBeCloseTo((70.75 / 70 - 1) * 100, 4);
-    expect(first?.means?.near[0]).toBeCloseTo((70.25 / 70 - 1) * 100, 4);
+    expect(first?.means?.near[0]).toBeCloseTo(first?.near?.byCheck.above?.mean[0] as number, 4);
     expect(first?.means?.checked[0]).not.toBeNull();
   });
 
@@ -155,6 +164,9 @@ describe('a traced group run (N998)', () => {
     expect(pooled.map((g) => g.key)).toEqual(['entered', 'notFunded', 'near', 'passed', 'checked']);
     const entered = pooled.find((g) => g.key === 'entered');
     expect(entered?.names).toBe(1);
+    const byCheck = nearReturns(r.groupTrace ?? []);
+    expect(byCheck.map((c) => c.check)).toEqual(['above']);
+    expect(byCheck[0]?.names).toBeGreaterThanOrEqual(3);
   });
 
   it('is left out unless the run asks for it', () => {
@@ -169,14 +181,16 @@ describe('near misses (N998)', () => {
     left,
     right,
   });
-  it('count one false comparison within 2% of its threshold', () => {
+  it('count one false comparison at any distance from its threshold', () => {
     expect(nearMiss({ time: 't', truth: false, checks: [check(false, '99', '100')] })).toEqual({
       check: 'c',
       dist: -0.01,
     });
-    expect(nearMiss({ time: 't', truth: false, checks: [check(false, '97', '100')] })).toBe(
-      undefined,
-    );
+    // RSI(2) 14 against 10: far from a 2% band, still that comparison's near miss.
+    expect(nearMiss({ time: 't', truth: false, checks: [check(false, '14', '10')] })).toEqual({
+      check: 'c',
+      dist: 0.4,
+    });
     expect(
       nearMiss({
         time: 't',

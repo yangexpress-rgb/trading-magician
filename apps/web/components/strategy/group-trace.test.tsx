@@ -25,8 +25,12 @@ const rows: GroupTraceRow[] = [
     entered: [name('AAA', [1, 2, 3, 4])],
     notFunded: [name('BBB', [-1, -2, -3, -4])],
     near: {
-      count: 2,
-      byCheck: { dip: 2 },
+      count: 7,
+      close: 1,
+      byCheck: {
+        dip: { count: 2, mean: [0.5, 0.5, 0.5, 0.5] },
+        rsi: { count: 5, mean: [0.9, 1.1, 1.3, 1.5] },
+      },
       names: [{ ...name('CCC', [0.5, 0.5, 0.5, 0.5]), check: 'dip', dist: -0.01 }],
     },
     means: {
@@ -69,15 +73,21 @@ describe('the group session view (N998)', () => {
       run={run}
       runs={[{ status: 'completed', definitionHash: 'h' } as never]}
       rows={rows}
+      symbol={() => 'X'}
     />,
   );
 
   it('shows the tries note and each group’s mean next returns', () => {
     expect(html).toContain('1 back test over 1 rule version');
     expect(html).toContain('Met, not funded');
-    expect(html).toContain('Near misses (one check within 2%)');
+    expect(html).toContain('Near misses (false on one comparison only)');
     expect(html).toMatch(/data-testid="group-entered".*\+1\.00%.*\+4\.00%/);
     expect(html).toMatch(/data-testid="group-notFunded".*−4\.00%/);
+  });
+
+  it('counts near misses by comparison, most first, with their next returns', () => {
+    expect(html).toMatch(/data-testid="near-rsi".*>5<.*\+0\.90%.*\+1\.50%/);
+    expect(html.indexOf('near-rsi')).toBeLessThan(html.indexOf('near-dip'));
   });
 
   it('says which features were joined, and lists every session', () => {

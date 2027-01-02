@@ -87,7 +87,7 @@ export function SessionTrace({
     return <p className="text-sm text-ink-muted">Loading {total.toLocaleString()} sessions…</p>;
   // N998: a group run's rows are the group's, not one asset's.
   if (run.result?.traceKind === 'group')
-    return <GroupTraceView run={run} runs={runs} rows={rows as GroupTraceRow[]} />;
+    return <GroupTraceView run={run} runs={runs} rows={rows as GroupTraceRow[]} symbol={symbol} />;
   return <TraceView run={run} runs={runs} rows={rows as SessionTraceRow[]} symbol={symbol} />;
 }
 

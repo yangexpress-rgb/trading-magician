@@ -24,13 +24,17 @@ import { checkDistance, MAX_TRACE_ROWS, TRACE_NEXT_SESSIONS, type TraceFill } fr
  */
 
 /**
- * A near miss: a member Enter when found false on exactly one comparison, whose
- * left side sat within this share of its threshold (2%). In an Enter when with
- * "any of" groups this is a reading of the comparisons, not of the tree.
+ * A near miss: a member Enter when found false on exactly one comparison, at
+ * any distance from its threshold. Each comparison's near misses are counted
+ * with their mean next returns. In an Enter when with "any of" groups this is a
+ * reading of the comparisons, not of the tree.
+ *
+ * Only for choosing which names a session lists: near misses whose left side
+ * sat within this share of its threshold (2%).
  */
 export const NEAR_MISS_SHARE = 0.02;
 
-/** Near-miss names a session lists (the closest first); all of them are counted. */
+/** Near-miss names a session lists (within NEAR_MISS_SHARE, the closest first). */
 export const MAX_NEAR_NAMES = 10;
 
 /** The day whose stored features a traced name is joined with. */
@@ -105,9 +109,13 @@ export interface GroupTraceRow {
   /** Passed but neither entered nor not funded: already held, past the pick count, or halted. */
   passedOther?: number;
   near?: {
+    /** Members false on exactly one comparison, at any distance. */
     count: number;
-    /** Near misses by the comparison that was false. */
-    byCheck: Record<string, number>;
+    /** By the comparison that alone was false: how many, and their mean next 1/3/5/10 returns. */
+    byCheck: Record<string, NearByCheck>;
+    /** Of them, within NEAR_MISS_SHARE of the threshold (the ones that can be listed). */
+    close: number;
+    /** The closest of those, up to MAX_NEAR_NAMES. */
     names: TraceName[];
   };
   /**
@@ -118,6 +126,13 @@ export interface GroupTraceRow {
 }
 
 export type TraceGroupKey = 'checked' | 'passed' | 'entered' | 'notFunded' | 'near';
+
+/** One comparison's near misses in a session (N998). */
+export interface NearByCheck {
+  count: number;
+  /** Mean next 1/3/5/10 return, in %; null where none had one. */
+  mean: (number | null)[];
+}
 
 /** What the Studio joined to a group trace (N998); absent when no join ran (Railway). */
 export interface TraceFeatures {
@@ -138,7 +153,7 @@ interface Pending {
   passed: number[];
   entered: number[];
   notFunded: number[];
-  near: { i: number; check: string; dist: number }[];
+  near: { i: number; check: string; dist: number | null }[];
 }
 
 export interface GroupTraceStep {
@@ -155,9 +170,10 @@ const round = (x: number, places: number) => {
 
 /**
  * Whether a member's false Enter when row is a near miss: exactly one of its
- * comparisons false, and that one within NEAR_MISS_SHARE of its threshold.
+ * comparisons false, at any distance; with that comparison and how far its left
+ * side sat from the threshold (null where it cannot be measured).
  */
-export function nearMiss(row: ConditionBar): { check: string; dist: number } | undefined {
+export function nearMiss(row: ConditionBar): { check: string; dist: number | null } | undefined {
   if (row.truth !== false) return undefined;
   // Groups are checks too, without values: only comparisons count.
   const failed = row.checks.filter(
@@ -171,7 +187,6 @@ export function nearMiss(row: ConditionBar): { check: string; dist: number } | u
     left !== null && Number.isFinite(left) ? left : null,
     right !== null && Number.isFinite(right) ? right : null,
   );
-  if (dist === null || Math.abs(dist) > NEAR_MISS_SHARE) return undefined;
   return { check: c.id, dist };
 }
 
@@ -329,19 +344,25 @@ export class GroupTracer {
       const p = this.sessions.get(s.time);
       if (p && stepAt.get(s.time) === k && (p.checked.length > 0 || p.entered.length > 0)) {
         const picked = new Set([...p.entered, ...p.notFunded]);
-        const near = [...p.near].sort((a, b) => Math.abs(a.dist) - Math.abs(b.dist));
-        const byCheck: Record<string, number> = {};
-        for (const x of near) byCheck[x.check] = (byCheck[x.check] ?? 0) + 1;
-        const nearIds = near.map((x) => x.i);
+        const byIds = new Map<string, number[]>();
+        for (const x of p.near) byIds.set(x.check, [...(byIds.get(x.check) ?? []), x.i]);
+        const byCheck: Record<string, NearByCheck> = {};
+        for (const [check, list] of byIds)
+          byCheck[check] = { count: list.length, mean: mean(k, list) };
+        const close = p.near
+          .filter((x) => x.dist !== null && Math.abs(x.dist) <= NEAR_MISS_SHARE)
+          .sort((a, b) => Math.abs(a.dist as number) - Math.abs(b.dist as number));
+        const nearIds = p.near.map((x) => x.i);
         row.checked = p.checked.length;
         row.passed = p.passed.length;
         row.entered = p.entered.map((i) => nameOf(k, i));
         row.notFunded = p.notFunded.map((i) => nameOf(k, i));
         row.passedOther = p.passed.filter((i) => !picked.has(i)).length;
         row.near = {
-          count: near.length,
+          count: p.near.length,
           byCheck,
-          names: near
+          close: close.length,
+          names: close
             .slice(0, MAX_NEAR_NAMES)
             .map((x) => ({ ...nameOf(k, x.i), check: x.check, dist: x.dist })),
         };
@@ -404,4 +425,44 @@ export function groupReturns(rows: readonly GroupTraceRow[]): GroupReturns[] {
       ),
     };
   });
+}
+
+/** One comparison's near misses pooled over a set of sessions (slice 1c's table). */
+export interface NearReturns {
+  check: string;
+  names: number;
+  mean: (number | null)[];
+}
+
+/**
+ * Each comparison's near misses over the rows given: how many members it alone
+ * made false, and their mean next returns, weighting each session by its count.
+ * Most first.
+ */
+export function nearReturns(rows: readonly GroupTraceRow[]): NearReturns[] {
+  const by = new Map<string, { names: number; sum: number[]; count: number[] }>();
+  for (const r of rows)
+    for (const [check, b] of Object.entries(r.near?.byCheck ?? {})) {
+      const acc = by.get(check) ?? {
+        names: 0,
+        sum: TRACE_NEXT_SESSIONS.map(() => 0),
+        count: TRACE_NEXT_SESSIONS.map(() => 0),
+      };
+      acc.names += b.count;
+      b.mean.forEach((v, h) => {
+        if (v === null) return;
+        acc.sum[h] = (acc.sum[h] as number) + v * b.count;
+        acc.count[h] = (acc.count[h] as number) + b.count;
+      });
+      by.set(check, acc);
+    }
+  return [...by.entries()]
+    .map(([check, a]) => ({
+      check,
+      names: a.names,
+      mean: a.sum.map((v, h) =>
+        (a.count[h] as number) === 0 ? null : round(v / (a.count[h] as number), 4),
+      ),
+    }))
+    .sort((a, b) => b.names - a.names);
 }

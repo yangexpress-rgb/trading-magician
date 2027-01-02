@@ -2,11 +2,14 @@
 
 import {
   groupReturns,
+  NEAR_MISS_SHARE,
+  nearReturns,
   TRACE_NEXT_SESSIONS,
   type GroupTraceRow,
   type TraceName,
 } from '@tm/backtest';
 import type { BacktestRunDto, BacktestRunSummaryDto } from '@tm/contracts';
+import type { Comparison } from '@tm/domain';
 import { Button, cx, Table, Td, Th } from '@tm/ui';
 import { useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { formatMarketTime, formatMoney } from '@/lib/backtest-text';
@@ -19,7 +22,9 @@ import {
   sharePct,
   traceYears,
 } from '@/lib/session-trace';
+import { ComparisonText } from '@/components/strategy/backtest-detail';
 import { TriesNote } from '@/components/strategy/session-trace';
+import { comparisonsOf } from '@/lib/backtest-explain';
 
 /**
  * Strategy Tune slice 1b (design v3 §2, N998, ADR 0259): a traced back test of a group whose
@@ -44,10 +49,12 @@ export function GroupTraceView({
   run,
   runs,
   rows,
+  symbol,
 }: {
   run: BacktestRunDto;
   runs: readonly BacktestRunSummaryDto[] | null;
   rows: GroupTraceRow[];
+  symbol: (instrumentId: string) => string | undefined;
 }) {
   const years = useMemo(() => traceYears(rows), [rows]);
   const [year, setYear] = useState<string>('all');
@@ -59,6 +66,17 @@ export function GroupTraceView({
   useEffect(() => setPicked(Math.max(0, shown.length - 1)), [shown]);
   const row = shown[Math.min(picked, shown.length - 1)];
   const pooled = useMemo(() => groupReturns(shown), [shown]);
+  const byCheck = useMemo(() => nearReturns(shown), [shown]);
+  const comparisons = useMemo(() => {
+    const m = new Map<string, Comparison>();
+    const cond = run.result?.conditions;
+    if (cond) for (const c of comparisonsOf(cond.entry.condition)) m.set(c.id, c);
+    return m;
+  }, [run]);
+  const checkLabel = (id: string) => {
+    const c = comparisons.get(id);
+    return c ? <ComparisonText c={c} symbol={symbol} /> : id;
+  };
   const features = run.result?.traceFeatures;
 
   return (
@@ -118,11 +136,50 @@ export function GroupTraceView({
           </Table>
         </div>
         <p className="mt-1 text-xs text-ink-muted" data-testid="trace-features">
-          {featuresLine(features)} A near miss is a member Enter when found false on one comparison
-          only, within 2% of its threshold. Next returns count sessions the name had a close; names
-          are counted once each session they are listed.
+          {featuresLine(features)} Next returns count sessions the name had a close; names are
+          counted once each session they are listed.
         </p>
       </div>
+
+      {byCheck.length > 0 && (
+        <div>
+          <h4 className="mb-1 text-sm font-semibold">
+            Near misses by comparison: members that comparison alone made false, at any distance
+          </h4>
+          <div className="overflow-x-auto">
+            <Table label="Near misses by comparison" sortable={false}>
+              <thead>
+                <tr>
+                  <Th>Comparison</Th>
+                  <Th numeric>Names</Th>
+                  {nexts.map((h) => (
+                    <Th key={h} numeric>
+                      {h}
+                    </Th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {byCheck.map((c) => (
+                  <tr key={c.check} data-testid={`near-${c.check}`}>
+                    <Td>{checkLabel(c.check)}</Td>
+                    <Td numeric>{c.names.toLocaleString()}</Td>
+                    {c.mean.map((m, h) => (
+                      <Td key={h} numeric>
+                        {pct(m)}
+                      </Td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+          <p className="mt-1 text-xs text-ink-muted">
+            A session lists by name only the near misses within {NEAR_MISS_SHARE * 100}% of the
+            threshold, the closest first.
+          </p>
+        </div>
+      )}
 
       {shown.length > 0 && row && (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -131,7 +188,7 @@ export function GroupTraceView({
             picked={Math.min(picked, shown.length - 1)}
             onPick={setPicked}
           />
-          <GroupDetail row={row} columns={features?.columns ?? []} />
+          <GroupDetail row={row} columns={features?.columns ?? []} checkLabel={checkLabel} />
         </div>
       )}
 
@@ -272,7 +329,15 @@ function NameList({
   );
 }
 
-function GroupDetail({ row, columns }: { row: GroupTraceRow; columns: string[] }) {
+function GroupDetail({
+  row,
+  columns,
+  checkLabel,
+}: {
+  row: GroupTraceRow;
+  columns: string[];
+  checkLabel: (id: string) => React.ReactNode;
+}) {
   const [name, setName] = useState<TraceName | undefined>(undefined);
   useEffect(() => setName(undefined), [row]);
   return (
@@ -292,18 +357,17 @@ function GroupDetail({ row, columns }: { row: GroupTraceRow; columns: string[] }
           Enter when checked {row.checked.toLocaleString()} members: {row.passed ?? 0} passed,{' '}
           {row.entered?.length ?? 0} entered, {row.notFunded?.length ?? 0} not funded,{' '}
           {row.passedOther ?? 0} passed but already held or past the pick count;{' '}
-          {row.near?.count ?? 0} near misses
+          {row.near?.count ?? 0} near misses, {row.near?.close ?? 0} of them within{' '}
+          {NEAR_MISS_SHARE * 100}%.
           {row.near && Object.keys(row.near.byCheck).length > 0 && (
-            <>
-              {' '}
-              (
-              {Object.entries(row.near.byCheck)
-                .map(([k, v]) => `${k} ${v}`)
-                .join(', ')}
-              )
-            </>
+            <ul className="mt-1">
+              {Object.entries(row.near.byCheck).map(([k, v]) => (
+                <li key={k}>
+                  {checkLabel(k)}: {v.count} · next {v.mean.map((m) => pct(m, 1)).join(' · ')}
+                </li>
+              ))}
+            </ul>
           )}
-          .
         </div>
       ) : (
         <div className="text-xs text-ink-muted">No Enter when check this session.</div>
