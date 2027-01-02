@@ -1541,6 +1541,13 @@
       "when": 1798907519342,
       "tag": "0220_strategy_try",
       "breakpoints": true
+    },
+    {
+      "idx": 220,
+      "version": "7",
+      "when": 1798914547108,
+      "tag": "0221_strategy_try_purpose",
+      "breakpoints": true
     }
   ]
 }

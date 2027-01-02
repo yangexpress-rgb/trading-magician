@@ -134,8 +134,11 @@ export function agentTry(x: StrategyTryDto) {
   return {
     id: x.id,
     kind: x.kind,
+    purpose: x.purpose,
     change: x.change,
     status: x.status,
+    years: x.years,
+    outcome: x.outcome,
     current: x.baseNumber ?? x.baseStrategyId,
     copy: x.candidateNumber ?? x.candidateStrategyId,
     baseRunId: x.baseRunId,

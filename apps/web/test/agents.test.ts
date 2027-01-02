@@ -1107,7 +1107,7 @@ describe('tool contracts', () => {
     },
     get_tries: {
       args: (c) => ({ strategy: c.strategy }),
-      keys: ['strategyId', 'count', 'seenYears', 'tries'],
+      keys: ['strategyId', 'count', 'looks', 'seenYears', 'tries'],
     },
     get_backtest: {
       args: (c) => ({ runId: c.runId }),

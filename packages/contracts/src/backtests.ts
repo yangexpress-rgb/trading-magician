@@ -291,12 +291,29 @@ export const startWhatIfRequest = z
   .strict();
 export type StartWhatIfRequest = z.infer<typeof startWhatIfRequest>;
 
+/**
+ * N1006: a try or look made outside the app, entered in the ledger by hand. `try` is a declared
+ * change scored to be kept or dropped (counted); `diagnosis` changed nothing (seen years only).
+ */
+export const recordTryRequest = z
+  .object({
+    purpose: z.enum(['try', 'diagnosis']),
+    change: z.string().trim().min(1, 'Say what was tried or looked at').max(2000),
+    years: z.array(z.number().int().min(2000).max(2100)).min(1).max(40),
+    outcome: z.string().trim().max(500).optional(),
+  })
+  .strict();
+export type RecordTryRequest = z.infer<typeof recordTryRequest>;
+
 /** N1006: one try in the ledger, as the strategy page reads it. */
 export interface StrategyTryDto {
   id: string;
   kind: 'what_if' | 'study';
+  purpose: 'try' | 'diagnosis';
   change: string;
   status: 'running' | 'scored' | 'failed' | 'recorded';
+  years: number[] | null;
+  outcome: string | null;
   baseStrategyId: string;
   baseNumber: string | null;
   baseName: string | null;
@@ -315,6 +332,7 @@ export interface StrategyTryDto {
 export interface TriesLedgerDto {
   tries: StrategyTryDto[];
   count: number;
+  looks: number;
   seenYears: number[];
   copiedFrom: { id: string; number: string | null; name: string } | null;
 }

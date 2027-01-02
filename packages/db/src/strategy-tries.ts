@@ -23,12 +23,18 @@ import { StrategyError } from './strategies';
  */
 
 export type TryStatus = 'running' | 'scored' | 'failed' | 'recorded';
+/** `try`: a declared change, counted; `diagnosis`: a look that changed nothing. */
+export type TryPurpose = 'try' | 'diagnosis';
 
 export interface StrategyTry {
   id: string;
   kind: 'what_if' | 'study';
+  purpose: TryPurpose;
   change: string;
   status: TryStatus;
+  /** Years a hand-entered look read (null for a What if: its runs say). */
+  years: number[] | null;
+  outcome: string | null;
   baseStrategyId: string;
   baseNumber: string | null;
   baseName: string | null;
@@ -46,8 +52,13 @@ export interface StrategyTry {
 export interface TriesLedger {
   /** Tries against this strategy, and tries this strategy is the copy of; newest first. */
   tries: StrategyTry[];
-  /** Tries counted against the strategy the ledger is read for (as the current version). */
+  /**
+   * Declared tries counted against the strategy the ledger is read for (as the current
+   * version): the count the search's deflation and overfitting checks use.
+   */
   count: number;
+  /** Diagnosis looks at it: they count toward seen years, not toward tries. */
+  looks: number;
   /** Calendar years any completed back test of this strategy or its tried copies read. */
   seenYears: number[];
 }
@@ -104,17 +115,44 @@ export async function insertWhatIf(
   return row.id;
 }
 
-/** A try made outside the app (a study), counted by hand; it has no copy or runs. */
+/**
+ * A try or look made outside the app (a study, or runs on a scratch copy), entered by hand;
+ * it has no copy or runs of its own, so its years are kept with it.
+ */
 export async function recordStudyTry(
   tx: Transaction,
   userId: string,
-  input: { baseStrategyId: string; change: string },
+  input: {
+    baseStrategyId: string;
+    change: string;
+    purpose?: TryPurpose;
+    years?: readonly number[] | undefined;
+    outcome?: string | null | undefined;
+  },
 ): Promise<string> {
+  const purpose = input.purpose ?? 'try';
   const [row] = await tx
     .insert(strategyTries)
-    .values({ userId, kind: 'study', status: 'recorded', ...input })
+    .values({
+      userId,
+      kind: 'study',
+      status: 'recorded',
+      purpose,
+      baseStrategyId: input.baseStrategyId,
+      change: input.change,
+      years: input.years?.length ? [...new Set(input.years)].sort((a, b) => a - b) : null,
+      outcome: input.outcome?.trim() || null,
+    })
     .returning({ id: strategyTries.id });
   if (!row) throw new Error('Failed to record the try');
+  await recordAudit(tx, {
+    userId,
+    actorType: 'user',
+    action: 'strategy.try_recorded',
+    resourceType: 'strategy',
+    resourceId: input.baseStrategyId,
+    context: { tryId: row.id, purpose },
+  });
   return row.id;
 }
 
@@ -150,6 +188,9 @@ export async function listTries(tx: Transaction, strategyId: string): Promise<Tr
     .select({
       id: strategyTries.id,
       kind: strategyTries.kind,
+      purpose: strategyTries.purpose,
+      years: strategyTries.years,
+      outcome: strategyTries.outcome,
       change: strategyTries.change,
       status: strategyTries.status,
       baseStrategyId: strategyTries.baseStrategyId,
@@ -212,6 +253,9 @@ export async function listTries(tx: Transaction, strategyId: string): Promise<Tr
   const tries = rows.map((r) => ({
     id: r.id,
     kind: r.kind as StrategyTry['kind'],
+    purpose: r.purpose as TryPurpose,
+    years: r.years ?? null,
+    outcome: r.outcome,
     change: r.change,
     status: (failedNow.has(r.id) ? 'failed' : r.status) as TryStatus,
     baseStrategyId: r.baseStrategyId,
@@ -235,10 +279,13 @@ export async function listTries(tx: Transaction, strategyId: string): Promise<Tr
       .filter((r) => r.baseStrategyId === strategyId && r.candidateStrategyId)
       .map((r) => r.candidateStrategyId as string),
   ];
+  const own = rows.filter((r) => r.baseStrategyId === strategyId);
+  const handYears = own.flatMap((r) => r.years ?? []);
   return {
     tries,
-    count: rows.filter((r) => r.baseStrategyId === strategyId).length,
-    seenYears: await seenYears(tx, family),
+    count: own.filter((r) => r.purpose === 'try').length,
+    looks: own.filter((r) => r.purpose === 'diagnosis').length,
+    seenYears: [...new Set([...(await seenYears(tx, family)), ...handYears])].sort((a, b) => a - b),
   };
 }
 

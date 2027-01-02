@@ -30,7 +30,7 @@ const STATUS: Record<StrategyTryDto['status'], string> = {
   running: 'Running',
   scored: 'Scored',
   failed: 'Failed',
-  recorded: 'Study, recorded',
+  recorded: 'Recorded',
 };
 
 const t = (x: number | null) => (x === null ? '—' : x.toFixed(2));
@@ -68,8 +68,13 @@ export function WhatIf({ strategyId }: { strategyId: string }) {
       {ledger && (
         <>
           <p className="text-sm text-content" data-testid="what-if-count">
-            {ledger.count === 1 ? '1 try has' : `${ledger.count.toLocaleString()} tries have`} been
-            counted against this strategy. Years its back tests have read:{' '}
+            {ledger.count === 1
+              ? '1 declared try has'
+              : `${ledger.count.toLocaleString()} declared tries have`}{' '}
+            been counted against this strategy
+            {ledger.looks > 0 &&
+              `, beside ${ledger.looks === 1 ? '1 diagnosis look' : `${ledger.looks.toLocaleString()} diagnosis looks`} that changed nothing`}
+            . Years read so far:{' '}
             {ledger.seenYears.length ? yearsText(ledger.seenYears) : 'none so far'}. Those years are
             out of fold, not unseen.
           </p>
@@ -184,13 +189,15 @@ function TryCard({ item, open }: { item: StrategyTryDto; open: boolean }) {
           {' '}
           · {formatDay(item.createdAt.slice(0, 10))} ·{' '}
           {item.kind === 'study'
-            ? 'study'
+            ? `entered by hand${item.years?.length ? `, read ${yearsText(item.years)}` : ''}`
             : `${who(item.candidateNumber, item.candidateName)} against ${who(item.baseNumber, item.baseName)}`}
         </span>{' '}
+        <Badge tone="neutral">{item.purpose === 'try' ? 'Declared try' : 'Diagnosis look'}</Badge>{' '}
         <Badge tone={verdict?.tone ?? 'neutral'}>{verdict?.text ?? STATUS[item.status]}</Badge>
       </summary>
       <div className="space-y-3 p-3 pt-0 text-sm">
         {item.failure && <Alert>{item.failure}</Alert>}
+        {item.outcome && <p data-testid="what-if-outcome">{item.outcome}</p>}
         {item.status === 'running' && (
           <p className="text-content">Both runs are queued or running; the score follows them.</p>
         )}

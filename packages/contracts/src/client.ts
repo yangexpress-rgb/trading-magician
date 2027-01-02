@@ -9,6 +9,7 @@ import type {
   StartBacktestRequest,
   StartMassTestRequest,
   StartWhatIfRequest,
+  RecordTryRequest,
   TriesLedgerDto,
 } from './backtests';
 import type {
@@ -279,6 +280,13 @@ export function createApiClient(
         call<{ tryId: string; ledger: TriesLedgerDto }>(
           'POST',
           `/strategies/${enc(strategyId)}/what-if`,
+          body,
+        ),
+      /** N1006: enters a study's try or a diagnosis look in the ledger by hand. */
+      recordTry: (strategyId: string, body: RecordTryRequest) =>
+        call<{ tryId: string; ledger: TriesLedgerDto }>(
+          'POST',
+          `/strategies/${enc(strategyId)}/tries`,
           body,
         ),
       trades: (runId: string) => call<BacktestTradesDto>('GET', `/backtests/${enc(runId)}/trades`),

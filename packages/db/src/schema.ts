@@ -1769,6 +1769,16 @@ export const strategyTries = pgTable(
     score: jsonb('score'),
     failure: text('failure'),
     scoredAt: timestamp('scored_at', { withTimezone: true }),
+    /**
+     * `try` (a declared change scored to be kept or dropped; the count the search's deflation
+     * and overfitting checks will use) or `diagnosis` (a look that changed nothing; it counts
+     * toward seen years only). Every What if is a try.
+     */
+    purpose: text('purpose').notNull().default('try'),
+    /** Years a hand-entered look read; What if years come from its runs. */
+    years: integer('years').array(),
+    /** A hand-entered look's outcome in words and percentages. */
+    outcome: text('outcome'),
     ...timestamps(),
   },
   (t) => [
@@ -1796,6 +1806,9 @@ export const strategyTries = pgTable(
     check('strategy_try_status', sql`${t.status} in ('running', 'scored', 'failed', 'recorded')`),
     check('strategy_try_change_length', sql`char_length(${t.change}) between 1 and 2000`),
     check('strategy_try_failure_length', sql`char_length(${t.failure}) <= 500`),
+    check('strategy_try_purpose', sql`${t.purpose} in ('try', 'diagnosis')`),
+    check('strategy_try_outcome_length', sql`char_length(${t.outcome}) <= 500`),
+    check('strategy_try_what_if_is_try', sql`${t.kind} <> 'what_if' or ${t.purpose} = 'try'`),
   ],
 );
 
