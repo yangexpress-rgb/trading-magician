@@ -456,6 +456,7 @@ export function StrategyEditor({
             draftTested={draftTested}
             definition={definition}
             instruments={instruments}
+            whatIfFor={strategyId}
           />
         </PageSection>
         <PageSection

@@ -18,6 +18,7 @@ import {
   type BacktestRunSummaryDto,
   type BacktestTradeDto,
   type PerformanceTradeDto,
+  type StrategyTryDto,
 } from '@tm/contracts';
 import {
   createStrategy,
@@ -30,6 +31,7 @@ import {
   listBacktests,
   listBacktestTrades,
   listCycleTrades,
+  listTries,
   accountReconciliation,
   listLibraryEntries,
   listPlatforms,
@@ -68,7 +70,7 @@ import { buildCycles, cycleCounts } from '@/lib/backtest-cycles';
 import { strategyRunStats } from '@/lib/strategy-run-stats';
 import { HttpError } from '../api-errors';
 import { queueBacktest } from '../backtest-start';
-import { agentMetrics, agentRun, WITHHELD } from './no-market-data';
+import { agentMetrics, agentRun, agentTry, WITHHELD } from './no-market-data';
 import { PATTERN_TOOLS } from './pattern-tools';
 import { machineSummary, strategySummary } from './strategy-summary';
 
@@ -411,6 +413,26 @@ const listBacktestsTool = tool({
           allowed: entitlement.limits.concurrentBacktests,
         },
         runs: asJson<BacktestRunSummaryDto[]>(runs).map(agentRun),
+      };
+    }),
+});
+
+const getTriesTool = tool({
+  name: 'get_tries',
+  title: "Get a strategy's tries",
+  description:
+    'A strategy\'s tries ledger (Strategy Tune "What if", N1006): each change tried against it as a copy, newest first, with its status (running, scored, failed; study tries are recorded by hand) and, once scored, the verdict (better, worse, no_difference, too_small_to_tell, too_few) and its sentence. Both versions run once over 2016-01-04 to 2024-12-31 (sealed years are not read); only 2019 on is scored, with and without 2020: trades, average return %, vs SPY % a trade and its t grouped by entry month, net return % and worst drawdown % over those years, and the copy less the current version month by month with its t and the smallest improvement the comparison can show. count is the tries counted against this strategy; seenYears the years its back tests have read (out of fold, not unseen). Percentages and counts only (N964): no prices, trades or equity.',
+  scope: 'read',
+  input: z.object({ strategy: strategyRef }),
+  run: async (ctx, a) =>
+    ctx.tx(async (t) => {
+      const id = await resolveStrategy(t, a.strategy);
+      const ledger = await listTries(t, id);
+      return {
+        strategyId: id,
+        count: ledger.count,
+        seenYears: ledger.seenYears,
+        tries: asJson<StrategyTryDto[]>(ledger.tries).map(agentTry),
       };
     }),
 });
@@ -953,6 +975,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   getStrategyTool,
   listBacktestsTool,
   getBacktestTool,
+  getTriesTool,
   getPaperAccounts,
   getStrategyPerformanceTool,
   getReconciliationTool,
