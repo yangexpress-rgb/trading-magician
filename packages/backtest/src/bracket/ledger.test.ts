@@ -103,6 +103,31 @@ describe('reservations (O2, D4, D5, requirement 3)', () => {
     expect(l.availableCash.toString()).toBe('8020');
   });
 
+  it('PR 978 review: a minimum per fill can leave the open rest under-reserved, so it is refused', () => {
+    // Cash $101; 10 shares at a $10 limit; $1 minimum per fill; no slippage.
+    const MIN = bracketCosts({ commissionPerShare: '0', commissionMin: '1', slippageBps: '0' });
+    expect(reservationFor(d(10), d(10), MIN).toString()).toBe('101');
+    // First fill of 5: 5 × 10 + the $1 minimum leaves $50 …
+    const cashAfter = d(101)
+      .minus(d(5).times(10))
+      .minus(commissionFor(d(5), MIN));
+    expect(cashAfter.toString()).toBe('50');
+    // … while the 5 still open need 5 × 10 + another $1 minimum: $51, more than the cash.
+    expect(reservationFor(d(5), d(10), MIN).toString()).toBe('51');
+    expect(reservationFor(d(5), d(10), MIN).gt(cashAfter)).toBe(true);
+    // So the ledger refuses the setting up front instead of failing at the fill.
+    expect(() => new BracketLedger(101, MIN)).toThrow(/minimum commission per fill/);
+    // S0–S4 have no minimum and are unaffected; with S4 the same order reserves and fills.
+    const l = new BracketLedger(101, S4);
+    const s4 = bracketCosts({ commissionPerShare: '0.0035', commissionMin: '0', slippageBps: '0' });
+    const l0 = new BracketLedger('100.035', s4);
+    l0.reserve('e1', 'A', d(10), d(10));
+    l0.buy('e1', d(5), d(10));
+    expect(l0.reservation('e1').toString()).toBe('50.0175');
+    expect(l0.availableCash.toString()).toBe('0');
+    expect(l.availableCash.toString()).toBe('101');
+  });
+
   it('refuses a limit fill above its maximum entry (E6)', () => {
     const l = new BracketLedger(10_000, S1);
     l.reserve('e1', 'A', d(10), d(50));
