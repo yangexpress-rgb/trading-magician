@@ -3,7 +3,7 @@ import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { BracketBook } from './book';
 import { BracketExecutor } from './executor';
-import { BracketLedger, bracketCosts } from './ledger';
+import { BracketLedger, LedgerError, bracketCosts } from './ledger';
 
 const d = (v: Decimal.Value) => new Decimal(v);
 const S1 = bracketCosts({ commissionPerShare: '0', commissionMin: '0', slippageBps: '5' });
@@ -279,7 +279,9 @@ describe('partial stops and the volume pool (clarifications B, C)', () => {
     ex.bar('A', bar(0, 49.5, 50, 49, 49.5));
     ex.bar('A', bar(1, 50, 57, 45, 50, 500)); // pool 50
     expect(sells(book)).toEqual([['protective_stop', '50', '45.977']]);
-    expect(book.poolLeft('A', bar(1, 50, 57, 45, 50, 500)).toString()).toBe('0');
+    // The bar is finished: its pool is gone and can't be opened again.
+    expect(book.poolsHeld).toBe(0);
+    expect(() => book.poolLeft('A', bar(1, 50, 57, 45, 50, 500))).toThrow(LedgerError);
   });
 
   it('never reactivates the profit-take or trail after a liquidation was triggered', () => {
@@ -386,5 +388,19 @@ describe('the ledger through it all (H3, H4, P3)', () => {
         .toString(),
     );
     ledger.check();
+  });
+});
+
+describe('incomplete bars for held positions (PR 980 review)', () => {
+  it('an entry expires on an incomplete bar, but a held position’s stop still works on one', () => {
+    const { book, ex } = setup();
+    ex.bar('A', { ...bar(0, 49.5, 50, 49, 49.5), partsMissing: 1 });
+    expect(book.ended[0]?.status).toBe('incomplete_bar');
+    expect(book.sharesHeld('A').toString()).toBe('0');
+
+    const held = setup();
+    held.ex.bar('A', bar(0, 49.5, 50, 49, 49.5)); // 300 in
+    held.ex.bar('A', { ...bar(1, 47, 47, 45, 45.5), partsMissing: 1 });
+    expect(sells(held.book)).toEqual([['protective_stop', '300', '45.977']]);
   });
 });
