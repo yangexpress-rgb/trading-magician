@@ -57,6 +57,8 @@ export function WhatIf({ strategyId }: { strategyId: string }) {
     return () => clearInterval(timer);
   }, [running, load]);
 
+  // Nothing to show on a strategy that is not a copy and has had no tries.
+  if (!error && (!ledger || (!ledger.copiedFrom && ledger.tries.length === 0))) return null;
   return (
     <section aria-labelledby="what-if-heading" className="mt-4" data-testid="what-if">
       <h3 id="what-if-heading" className="mb-2 text-sm font-semibold">
@@ -68,7 +70,7 @@ export function WhatIf({ strategyId }: { strategyId: string }) {
           <p className="text-sm text-content" data-testid="what-if-count">
             {ledger.count === 1 ? '1 try has' : `${ledger.count.toLocaleString()} tries have`} been
             counted against this strategy. Years its back tests have read:{' '}
-            {ledger.seenYears.length ? yearsText(ledger.seenYears) : 'none yet'}. Those years are
+            {ledger.seenYears.length ? yearsText(ledger.seenYears) : 'none so far'}. Those years are
             out of fold, not unseen.
           </p>
           {ledger.copiedFrom && (
