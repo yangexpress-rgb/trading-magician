@@ -1,4 +1,4 @@
-import { newWheelDefinition, type BarRequest } from '@tm/domain';
+import { bracketProfile, newWheelDefinition, type BarRequest } from '@tm/domain';
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { planSeries, type BarSource } from './data';
@@ -178,6 +178,29 @@ describe('runWorkPackage (N814)', () => {
     await expect(runWorkPackage(pkg, { bars })).rejects.toThrow(
       'Model m-1 has no stored scores yet',
     );
+  });
+
+  it('refuses a bracket strategy whose parts are unbuilt, on Railway and the Studio alike (N1005)', async () => {
+    let asked = 0;
+    const counting: BarSource = {
+      getBars: async (req) => {
+        asked += 1;
+        return bars.getBars(req);
+      },
+    };
+    const plain = pkgFor();
+    const pkg = pkgFor({
+      definition: { ...plain.definition, bracket: bracketProfile('frozen_stop') },
+    });
+    await expect(runWorkPackage(pkg, { bars: counting })).rejects.toThrow(
+      /bracket execution, which isn't finished yet/,
+    );
+    expect(asked).toBe(0); // refused before a single bar was loaded
+    // Through the package's JSON too, as the Studio receives it.
+    await expect(
+      runWorkPackage(decodeWorkPackage(encodeWorkPackage(pkg)), { bars: counting }),
+    ).rejects.toThrow(/none was run/);
+    expect((await runWorkPackage(plain, { bars })).status).toBe('done');
   });
 
   it('stops without simulating when the lease is lost or the run canceled', async () => {

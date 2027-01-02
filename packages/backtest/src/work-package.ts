@@ -33,6 +33,7 @@ import {
 } from './options-history';
 import { dataQuality } from './provenance';
 import { sealedYearsProblem, sealLoadedData } from './sealed';
+import { bracketCapabilityProblem } from './bracket/capability';
 import type { BacktestResult, MembershipCoverage } from './results';
 
 /**
@@ -164,6 +165,9 @@ export async function runWorkPackage(
   const sealed =
     kind === 'strategy' ? sealedYearsProblem(pkg.definition, inputs, plans) : undefined;
   if (sealed) throw new UnsupportedBarRequestError(sealed);
+  // N1005: bracket execution runs only once every part its rules need is built.
+  const unbuilt = kind === 'strategy' ? bracketCapabilityProblem(pkg.definition) : undefined;
+  if (unbuilt) throw new UnsupportedBarRequestError(unbuilt);
 
   let done = stage('load_bars');
   // A member whose bars fail is left out with a warning, not the whole run.

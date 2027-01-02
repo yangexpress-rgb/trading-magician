@@ -7,6 +7,7 @@ import {
   planMachineSeries,
   planSeries,
   strategyInstruments,
+  bracketCapabilityProblem,
   pinnedBracketInputs,
   sealedYearsProblem,
   workloadProblem,
@@ -60,6 +61,7 @@ import {
   DEFAULT_INITIAL_CAPITAL,
   initialCapitalProblem,
   normaliseCapital,
+  BACKTEST_RUNS_DESPITE,
 } from '@tm/domain';
 import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { isPlatformAdmin } from './admin';
@@ -462,7 +464,8 @@ export async function startBacktest(
     : volTarget
       ? validateVolTarget(volTarget, await loadValidationContext(tx))
       : validateStrategy(rules as StrategyDefinition, await loadValidationContext(tx));
-  if (validation.errors.length > 0) {
+  // N1005: an error that only paper and live are held to (bracket execution) doesn't stop it.
+  if (validation.errors.some((e) => !BACKTEST_RUNS_DESPITE.has(e.code))) {
     throw new StrategyError(
       'transition_blocked',
       'Fix the problems listed under Validation before running a back test',
@@ -514,6 +517,9 @@ export async function startBacktest(
   const sealed =
     machine || volTarget ? undefined : sealedYearsProblem(rules ?? undefined, runInputs, plans);
   if (sealed) throw new StrategyError('invalid_state', sealed, { reason: 'sealed_years' });
+  // N1005: bracket execution runs only once every part its rules need is built.
+  const unbuilt = machine || volTarget ? undefined : bracketCapabilityProblem(rules ?? undefined);
+  if (unbuilt) throw new StrategyError('invalid_state', unbuilt, { reason: 'bracket_not_built' });
 
   const optionsLegs = needsOptionsHistory({
     definition: machine

@@ -1,4 +1,4 @@
-import { HOURLY_PULLBACK_BRACKET, type BracketExecution } from '@tm/domain';
+import { BRACKET_COST_SCENARIOS, bracketProfile, type BracketExecution } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
 import { simulate } from './engine';
 import { pinnedBracketInputs } from './inputs';
@@ -26,12 +26,10 @@ const crossover = () =>
     [leg('sell-a', { side: 'sell', ...hundred })],
   );
 const withCosts = (costs: BracketExecution['costs']) => ({
-  ...HOURLY_PULLBACK_BRACKET,
+  ...bracketProfile('frozen_stop'),
   costs,
 });
-/** Research cost scenarios S0–S4 (spec v0.3 section 11, Yong 2 Jan 2027), as pinned in the rules. */
-const S1 = { commissionPerShare: '0', commissionMin: '0', slippageBps: '5' };
-const S4 = { commissionPerShare: '0.0035', commissionMin: '0', slippageBps: '5' };
+const { S1, S4 } = BRACKET_COST_SCENARIOS;
 
 describe('pinned research costs (N1005, O1)', () => {
   it('replaces the back test settings only when the rules have bracket execution', () => {
@@ -70,5 +68,9 @@ describe('pinned research costs (N1005, O1)', () => {
     expect(r.metrics.commission).toBe('0.7');
     // 5 bps: bought at 101 × 1.0005, sold at 99 × 0.9995.
     expect(r.fills.map((f) => f.price)).toEqual(['101.0505', '98.9505']);
+    // What the result says it assumed is what it charged.
+    expect(r.assumptions.join(' ')).toMatch(/5 bps of slippage/);
+    expect(r.assumptions.join(' ')).toMatch(/Commission 0.0035 per share, at least 0 per fill/);
+    expect(r.assumptions.join(' ')).not.toMatch(/50 bps/);
   });
 });

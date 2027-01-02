@@ -77,6 +77,7 @@ import {
   runUntilInstant,
   runUntilProblem,
   signsInWithOAuth,
+  BRACKET_BACKTEST_ONLY_MESSAGE,
 } from '@tm/domain';
 import {
   mixedAccountProblem,
@@ -2230,6 +2231,13 @@ export async function startStrategy(
     });
   // The definition's initial capital, unless the Start dialog changed it (N535, ADR 0148).
   const savedDef = parseStoredOrThrow(row.draftDefinition);
+  // N1005 (ADR 0266): bracket execution runs in back tests only; paper and live refuse it here,
+  // on every start path, as well as in the validation Start needs clean.
+  if ('bracket' in savedDef && savedDef.bracket)
+    throw new StrategyError('transition_blocked', BRACKET_BACKTEST_ONLY_MESSAGE, {
+      reason: 'bracket_backtest_only',
+      details: [BRACKET_BACKTEST_ONLY_MESSAGE],
+    });
   let startingCapital: string;
   try {
     startingCapital =

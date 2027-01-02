@@ -298,12 +298,15 @@ export const BEFORE_CLOSE_OPTIONS_MESSAGE =
   'Before the close works for stock and ETF legs only: options back test on daily bars, so their legs would fill at the next open while the stock legs fill before the close. Pick another check time, or trade the options in their own strategy';
 
 /** N1005 (ADR 0266): what paper and live say about bracket execution, which only back tests run. */
+/** Validation errors that stop paper and live but not a back test (N1005). */
+export const BACKTEST_RUNS_DESPITE: ReadonlySet<string> = new Set(['bracket_backtest_only']);
+
 export const BRACKET_BACKTEST_ONLY_MESSAGE =
   "Bracket execution (research rules for the hourly pullback) runs in back tests only: paper and live can't start this strategy until a broker design for resting stops is reviewed";
 
 /**
- * N1005: bracket execution is refused at Start with a clean-validation error. Back tests don't
- * need a clean validation, so they run it.
+ * N1005: bracket execution is refused at Start with a clean-validation error. A back test
+ * leaves out the errors in BACKTEST_RUNS_DESPITE, so it runs it.
  */
 function checkBracket(def: StrategyDefinition, add: Add) {
   if (def.bracket)

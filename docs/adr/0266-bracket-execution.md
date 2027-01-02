@@ -32,10 +32,34 @@ Existing strategies must run exactly as before.
    - S3: $0 commission, 20 bps slippage.
    - S4: $0.0035 a share, no minimum, 5 bps slippage. It is charged on every executed share, entry
      and exit, partial fills included, and never on canceled or unfilled shares.
-4. **The profit-take is a divisor, not a fraction.** floor(filled ÷ 3) is exact, and
+   - They are `BRACKET_COST_SCENARIOS`; a profile takes one by name (S1 by default).
+4. **Two exit profiles, built by `bracketProfile`.** Only the settings reach the engine: it never
+   reads a profile or strategy name.
+   - `frozen_stop`, for T01, T02 and T03: the frozen protective stop and the scheduled session-20
+     exit; no profit-take and no trail.
+   - `scale_out_trail`, for T04 and T05: the same, plus a third sold at +2R, and the
+     EMA20 − 0.25 ATR14 trail once that third has filled.
+   - Each call builds new objects, so the T04 exits can't be inherited by a T01–T03 copy.
+   - A trail needs a profit-take: its only activation is `after_profit_take`, and the schema
+     refuses a trail without one.
+   - The bracket settings parse strictly: an unknown or missing key is refused, not dropped.
+5. **Capability guard.** Until every part a strategy's bracket settings need is built and tested,
+   its back test is refused before anything loads (`bracketCapabilityProblem`,
+   `BRACKET_PARTS_BUILT`). Otherwise it would run the old sizing, entry and exit rules and report
+   them as the bracket's.
+   - Checked in `startBacktest` (Start, Mass Test, the agent tools), in `buildWorkPackage`
+     (Railway and the Studio's claims), and in `runWorkPackage` (wherever a package runs).
+   - The engine's own `simulate` is not guarded, so synthetic fixtures and component tests run.
+   - Each later PR turns its parts on with its acceptance tests. The `frozen_stop` profile can run
+     before the profit-take and trail are built.
+6. **Start refuses it on every path.** `startStrategy` refuses a bracket strategy for paper and
+   live (`bracket_backtest_only`), in addition to the validation error. A back test doesn't count
+   that error (`BACKTEST_RUNS_DESPITE`).
+7. **The profit-take is a divisor, not a fraction.** floor(filled ÷ 3) is exact, and
    floor(filled × 0.3333) is not: it gives 99 for 300 shares.
 
 ## Consequences
 
+- Bracket strategies can't be back tested until 3a-5 turns the guard off for their parts.
 - Nothing in this ADR changes a fill yet. The execution rules arrive in 3a-2 to 3a-5, each with
   the acceptance tests of spec v0.3 section 12.
