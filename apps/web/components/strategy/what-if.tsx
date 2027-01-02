@@ -192,7 +192,13 @@ function TryCard({ item, open }: { item: StrategyTryDto; open: boolean }) {
             ? `entered by hand${item.years?.length ? `, read ${yearsText(item.years)}` : ''}`
             : `${who(item.candidateNumber, item.candidateName)} against ${who(item.baseNumber, item.baseName)}`}
         </span>{' '}
-        <Badge tone="neutral">{item.purpose === 'try' ? 'Declared try' : 'Diagnosis look'}</Badge>{' '}
+        <Badge tone="neutral">
+          {item.purpose === 'diagnosis'
+            ? 'Diagnosis look'
+            : item.counted
+              ? 'Declared try'
+              : 'Not counted: no result'}
+        </Badge>{' '}
         <Badge tone={verdict?.tone ?? 'neutral'}>{verdict?.text ?? STATUS[item.status]}</Badge>
       </summary>
       <div className="space-y-3 p-3 pt-0 text-sm">
