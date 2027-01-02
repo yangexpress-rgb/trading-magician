@@ -57,6 +57,7 @@ import {
   type BacktestsState,
 } from './backtest';
 import { MassTests } from './mass-tests';
+import { WhatIf } from './what-if';
 import { accountText, AccountLabel, groupAccounts } from '@/components/accounts/account-label';
 import { useEditor, type AccountOption } from './editor-context';
 import { PauseButton, PauseStatus, type PauseRun } from './pause-control';
@@ -899,7 +900,10 @@ export function BackTestSection({
   instruments,
   machine,
   volTarget,
+  whatIfFor,
 }: {
+  /** N1006: a rules strategy's id, for its "What if" and tries ledger. */
+  whatIfFor?: string;
   /** A state machine's document (ADR 0124 P3b): its results read by state. */
   machine?: MachineDefinition | null;
   /** A vol-target allocation's document (N994): its results read by rebalance. */
@@ -947,6 +951,7 @@ export function BackTestSection({
           </div>
         )}
         <MassTests state={backtests} />
+        {whatIfFor && <WhatIf strategyId={whatIfFor} />}
         <RunHistory state={backtests} />
       </Card>
       <BacktestResults

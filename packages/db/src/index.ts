@@ -211,3 +211,4 @@ export {
 export * from './live-hold';
 export * from './twin';
 export * from './sim-checklist';
+export * from './strategy-tries';

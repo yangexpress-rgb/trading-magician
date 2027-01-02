@@ -29,3 +29,4 @@ export * from './sealed';
 export * from './superseded';
 export * from './work-package';
 export * from './lab-events';
+export * from './what-if';

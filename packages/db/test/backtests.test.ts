@@ -47,6 +47,15 @@ import {
   updateStrategy,
   validateStoredStrategy,
 } from '../src/strategies';
+import {
+  copiedFromOf,
+  failTriesOf,
+  insertWhatIf,
+  listTries,
+  recordStudyTry,
+  scoreTriesOf,
+} from '../src/strategy-tries';
+import { saveMarketComparison } from '../src/market-comparison';
 import { withTenant } from '../src/tenant';
 import { createTestDatabase, type TestDatabase } from './harness';
 
@@ -1152,5 +1161,87 @@ describe('activation gate', () => {
       tx.select().from(auditEvents).where(eq(auditEvents.action, 'strategy.started')),
     );
     expect(audit?.context).toMatchObject({ latestBacktestId: run.id });
+  });
+});
+
+describe('the tries ledger and "What if" (N1006, ADR 0267)', () => {
+  it('counts a try when it starts, scores it when both runs are compared, keeps it after the copy goes', async () => {
+    const s = await newStrategy('Current');
+    const copy = await asA((tx) => duplicateStrategy(tx, userA, s.id));
+    expect(await asA((tx) => copiedFromOf(tx, copy.id))).toBe(s.id);
+    const baseRun = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    const copyRun = await asA((tx) => startBacktest(tx, userA, copy.id, inputs));
+    const tryId = await asA((tx) =>
+      insertWhatIf(tx, userA, {
+        baseStrategyId: s.id,
+        baseVersionId: baseRun.versionId,
+        baseRunId: baseRun.id,
+        candidateStrategyId: copy.id,
+        candidateVersionId: copyRun.versionId,
+        candidateRunId: copyRun.id,
+        change: 'Exit at 96 instead of 95',
+      }),
+    );
+    await asA((tx) =>
+      recordStudyTry(tx, userA, { baseStrategyId: s.id, change: 'HMM filter (study)' }),
+    );
+    let ledger = await asA((tx) => listTries(tx, s.id));
+    expect(ledger.count).toBe(2);
+    expect(ledger.tries.map((x) => [x.kind, x.status])).toEqual([
+      ['study', 'recorded'],
+      ['what_if', 'running'],
+    ]);
+    // The copy's own ledger shows the try it is the copy of, but counts none against itself.
+    const own = await asA((tx) => listTries(tx, copy.id));
+    expect(own.tries.map((x) => x.id)).toEqual([tryId]);
+    expect(own.count).toBe(0);
+
+    const spy = [
+      { start: '2024-01-03T14:30:00.000Z', end: '2024-01-03T21:00:00.000Z', open: 1, close: 1 },
+    ];
+    for (const run of [baseRun, copyRun]) {
+      await claimBacktestRun(t.app.db, 'w1', QUEUE);
+      await asA((tx) => completeRun(tx, userA, run.id, 'w1', fakeResult()));
+    }
+    // One run compared: nothing to score yet.
+    await asA((tx) => saveMarketComparison(tx, baseRun.id, { version: 1, unavailable: 'test' }));
+    expect(await asA((tx) => scoreTriesOf(tx, baseRun.id, async () => spy))).toEqual([]);
+    await asA((tx) => saveMarketComparison(tx, copyRun.id, { version: 1, unavailable: 'test' }));
+    expect(await asA((tx) => scoreTriesOf(tx, copyRun.id, async () => spy))).toEqual([tryId]);
+    ledger = await asA((tx) => listTries(tx, s.id));
+    const scored = ledger.tries.find((x) => x.id === tryId);
+    expect(scored?.status).toBe('scored');
+    // One trade is far too few to score: the verdict says so, in percentages and counts.
+    expect(scored?.score).toMatchObject({ verdict: 'too_few', from: inputs.from, to: inputs.to });
+    expect(ledger.seenYears).toEqual([2024]);
+
+    // Deleting the copy keeps the try counted.
+    await t.app.db.execute(
+      sql`update strategy_try set candidate_strategy_id = null where id = ${tryId}`,
+    );
+    expect((await asA((tx) => listTries(tx, s.id))).count).toBe(2);
+  });
+
+  it('marks a try failed when one of its runs fails or it cannot be scored', async () => {
+    const s = await newStrategy('Current 2');
+    const copy = await asA((tx) => duplicateStrategy(tx, userA, s.id));
+    const a = await asA((tx) => startBacktest(tx, userA, s.id, inputs));
+    const b = await asA((tx) => startBacktest(tx, userA, copy.id, inputs));
+    await asA((tx) =>
+      insertWhatIf(tx, userA, {
+        baseStrategyId: s.id,
+        baseVersionId: a.versionId,
+        baseRunId: a.id,
+        candidateStrategyId: copy.id,
+        candidateVersionId: b.versionId,
+        candidateRunId: b.id,
+        change: 'A change',
+      }),
+    );
+    await asA((tx) => failTriesOf(tx, a.id, 'The try could not be scored: test'));
+    const [only] = (await asA((tx) => listTries(tx, s.id))).tries;
+    expect(only).toMatchObject({ status: 'failed', failure: 'The try could not be scored: test' });
+    // Tenant isolation: another member sees none of it.
+    expect((await as(userB, (tx) => listTries(tx, s.id))).tries).toEqual([]);
   });
 });
