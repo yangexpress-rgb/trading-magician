@@ -140,7 +140,8 @@ const BacktestHeartbeatReply = z.object({
   leaseSeconds: z.number(),
 });
 const BacktestStatusReply = z.object({ status: z.string() });
-export type BacktestReleaseReason = 'outlook_window' | 'stopping';
+/** N1003 `hourly_limit`: the Studio already runs its most hourly back tests. */
+export type BacktestReleaseReason = 'outlook_window' | 'stopping' | 'hourly_limit';
 /** A result can be tens of MB; it gets longer than an ordinary call. */
 const RESULT_TIMEOUT_MS = 10 * 60_000;
 const ErrorReply = z.object({ error: z.object({ code: z.string(), message: z.string() }) });

@@ -1,4 +1,4 @@
-import { encodeWorkPackage, needsOptionsHistory } from '@tm/backtest';
+import { encodeWorkPackage, needsOptionsHistory, studioMaxBars } from '@tm/backtest';
 import {
   claimStudioBacktestRun,
   failRun,
@@ -109,7 +109,8 @@ export async function claimForStudio(
           inTenant,
           ...(deps.resolveUniverse ? { resolveUniverse: deps.resolveUniverse } : {}),
           ...(deps.fundamentals ? { fundamentals: deps.fundamentals } : {}),
-          ...(deps.maxBars !== undefined ? { maxBars: deps.maxBars } : {}),
+          // N1003: an hourly workload may hold STUDIO_HOURLY_MAX_BARS here; Railway keeps its own.
+          maxBars: deps.maxBars ?? studioMaxBars,
           stage: () => () => undefined,
           onProgress: keep,
         },

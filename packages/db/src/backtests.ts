@@ -9,6 +9,8 @@ import {
   strategyInstruments,
   sealedYearsProblem,
   workloadProblem,
+  studioMaxBars,
+  MAX_BACKTEST_BARS,
   backtestDataEra,
   type BacktestDataEra,
   type BacktestInputs,
@@ -65,6 +67,7 @@ import type { Database, Transaction } from './client';
 import { assertWithinLimit, PlanLimitError } from './entitlements';
 import {
   backtestRunnerStatus,
+  startBarLimit,
   backtestWaitingFor,
   type BacktestRunsOn,
   type BacktestWaitingFor,
@@ -494,8 +497,6 @@ export async function startBacktest(
             runInputs,
             plannedMembers(rules as StrategyDefinition, runInputs),
           );
-  const tooBig = workloadProblem(plans);
-  if (tooBig) throw new StrategyError('invalid_state', tooBig);
   // N1001: historical members only fail here, before the run is queued, outside the history.
   const universe =
     !machine && !volTarget && rules?.trade.kind === 'group' ? rules.trade.universe : undefined;
@@ -536,6 +537,19 @@ export async function startBacktest(
       'This back test can’t run on the Mac Studio: its store has no bars of a size it reads',
     );
   }
+  // Refuse a run too big for its runner before it is queued (ADR 0081). N1003: an hourly
+  // workload headed for the Mac Studio may hold STUDIO_HOURLY_MAX_BARS; Railway keeps its limit.
+  const railwayOnly = !options.pinnedRunner && (volTarget !== undefined || !studioServes(reads));
+  const maxBars =
+    machine || volTarget || studioMaxBars(plans) <= MAX_BACKTEST_BARS
+      ? MAX_BACKTEST_BARS
+      : startBarLimit(plans, {
+          pinnedRunner: options.pinnedRunner ?? null,
+          railwayOnly,
+          runsOn: (await backtestRunnerStatus(tx)).runsOn,
+        });
+  const tooBig = workloadProblem(plans, maxBars);
+  if (tooBig) throw new StrategyError('invalid_state', tooBig);
 
   await assertWithinLimit(tx, userId, 'concurrentBacktests');
   await assertWithinLimit(tx, userId, 'backtestRunsPerDay');
@@ -551,7 +565,7 @@ export async function startBacktest(
       dataSource: BACKTEST_DATA_SOURCE,
       optionsLegs,
       // N836: what the Mac Studio's store cannot serve goes to Railway, whatever the setting.
-      railwayOnly: !options.pinnedRunner && (volTarget !== undefined || !studioServes(reads)),
+      railwayOnly,
       pinnedRunner: options.pinnedRunner ?? null,
       ...(options.massTest
         ? {

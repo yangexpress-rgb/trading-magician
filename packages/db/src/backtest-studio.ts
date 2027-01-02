@@ -1,4 +1,4 @@
-import { ALPACA_FIRST_DAY } from '@tm/backtest';
+import { ALPACA_FIRST_DAY, MAX_BACKTEST_BARS, studioMaxBars, type SeriesPlan } from '@tm/backtest';
 import {
   groupMemberCount,
   LAB_HOST_OFFLINE_AFTER_MS,
@@ -97,6 +97,22 @@ export const studioServes = (
     )
   );
 };
+
+/**
+ * N1003 (ADR 0264): the most estimated bars a run may hold when it is queued. A run headed for
+ * the Mac Studio (pinned there, or the setting is the Studio and its store serves the run) gets
+ * the Studio's limit for its plan; any other run keeps Railway's. Should the setting change to
+ * Railway before the run is claimed, Railway's worker refuses it with its own limit's words.
+ */
+export function startBarLimit(
+  plans: readonly SeriesPlan[],
+  route: { pinnedRunner: string | null; railwayOnly: boolean; runsOn: BacktestRunsOn },
+): number {
+  const toStudio =
+    route.pinnedRunner === 'studio' ||
+    (route.pinnedRunner === null && !route.railwayOnly && route.runsOn === 'studio');
+  return toStudio ? studioMaxBars(plans) : MAX_BACKTEST_BARS;
+}
 
 /** Why a queued run waits, when the setting is the Studio (null: it waits for Railway's worker). */
 export type BacktestWaitingFor = 'studio' | 'studio_offline';

@@ -1,3 +1,8 @@
+import {
+  countsTowardHourlyLimit,
+  decodeWorkPackage,
+  STUDIO_HOURLY_MAX_PARALLEL,
+} from '@tm/backtest';
 import type { BacktestClaimAnswer } from '@tm/db';
 import { cpus, totalmem } from 'node:os';
 import { CompanionApiError, type CompanionClient } from './api';
@@ -96,6 +101,8 @@ interface Current {
   stopped?: 'window' | 'canceled' | 'lost' | 'stopping';
   progress: StudioProgress;
   done: Promise<void>;
+  /** N1003: an hourly back test, counted toward STUDIO_HOURLY_MAX_PARALLEL. */
+  hourly: boolean;
 }
 
 const defaultEvery = (ms: number, fn: () => void) => {
@@ -153,16 +160,26 @@ export class StudioBacktests {
     if (!version) return { skipped: 'the market store has no finished version yet' };
     const claimed: string[] = [];
     let skippedRuns = 0;
+    let hourlyWaiting = 0;
+    const handedBackHourly = new Set<string>();
     const detail = () => ({
       claimed,
       ...this.runningDetail(),
       ...(skippedRuns > 0 ? { skippedRuns } : {}),
       ...(gate.shortOnly ? { shortOnly: true } : {}),
+      ...(this.hourlyRunning() >= STUDIO_HOURLY_MAX_PARALLEL
+        ? { hourlyFull: STUDIO_HOURLY_MAX_PARALLEL }
+        : {}),
+      ...(hourlyWaiting > 0 ? { hourlyWaiting } : {}),
     });
     for (;;) {
       if (this.closing || this.runs.size >= this.slots) break;
       const asked = backtestClaimGate(this.now());
       if (asked.blocked) break;
+      // N1003: with STUDIO_HOURLY_MAX_PARALLEL hourly runs working, only short runs are claimed
+      // until one ends, and a short one that is hourly too is handed back (below); the others
+      // wait in the queue, marked as the afternoon's are.
+      const hourlyFull = this.hourlyRunning() >= STUDIO_HOURLY_MAX_PARALLEL;
       let answer: BacktestClaimAnswer;
       try {
         const engine = this.options.engineCommit();
@@ -172,8 +189,9 @@ export class StudioBacktests {
             ? { runnerCommit: this.options.commit }
             : {}),
           store: version,
-          // N947: near the afternoon outlook runs, only short back tests.
-          ...(asked.shortOnly ? { shortOnly: true } : {}),
+          // N947: near the afternoon outlook runs, only short back tests; N1003: likewise while
+          // the hourly runs are at their limit.
+          ...(asked.shortOnly || hourlyFull ? { shortOnly: true } : {}),
         });
       } catch (error) {
         // Only the research producer's companion is answered (O217).
@@ -196,6 +214,16 @@ export class StudioBacktests {
       if (late || this.closing) {
         await this.options.client.backtestRelease(runId, late ? 'outlook_window' : 'stopping');
         return { ...detail(), handedBack: runId, ...(late ? { waiting: late } : {}) };
+      }
+      // N1003: at the limit, an hourly run waits: handed back, marked, and passed over by the
+      // short-only claims until one of the hourly runs ends.
+      if (this.hourlyRunning() >= STUDIO_HOURLY_MAX_PARALLEL && isHourly(answer.run.package)) {
+        await this.options.client.backtestRelease(runId, 'hourly_limit');
+        hourlyWaiting += 1;
+        // A cloud that doesn't mark it yet would hand the same run back at once: stop asking.
+        if (handedBackHourly.has(runId)) break;
+        handedBackHourly.add(runId);
+        continue;
       }
       this.start(runId, answer.run.package);
       claimed.push(runId);
@@ -243,6 +271,13 @@ export class StudioBacktests {
     await this.filling?.catch(() => undefined);
   }
 
+  /** N1003: the hourly runs working now. */
+  private hourlyRunning(): number {
+    let n = 0;
+    for (const run of this.runs.values()) if (run.hourly && !run.stopped) n++;
+    return n;
+  }
+
   private runningDetail(): Record<string, unknown> {
     return this.runs.size > 0 ? { running: this.running } : this.lastDetail();
   }
@@ -258,6 +293,7 @@ export class StudioBacktests {
       abort,
       progress: { stage: 'loading', done: 0, total: 0 },
       done: Promise.resolve(),
+      hourly: isHourly(packageText),
     };
     this.runs.set(runId, run);
     const stopTimer = (this.options.every ?? defaultEvery)(HEARTBEAT_EVERY_MS, () => {
@@ -319,5 +355,19 @@ export class StudioBacktests {
       // The lease then lapses and the queue takes the run back by itself.
       this.log(`back test ${run.runId}: could not hand it back: ${(error as Error).message}`);
     }
+  }
+}
+
+/**
+ * N1003: whether a run's package counts toward the two hourly runs: it reads an hourly series
+ * (mixed with finer ones too) or belongs to a sealed research family. A package it can't read
+ * does not: the run itself then fails at once with the reason.
+ */
+function isHourly(packageText: string): boolean {
+  try {
+    const pkg = decodeWorkPackage(packageText);
+    return countsTowardHourlyLimit(pkg.plans, pkg.definition);
+  } catch {
+    return false;
   }
 }
