@@ -179,6 +179,11 @@ export const backtestInputsSchema = z
      * (1-minute) where the Studio's store has 1-minute bars for the run, else daily.
      */
     optionsTiming: z.enum(['daily', 'intraday']).optional(),
+    /**
+     * N997 (ADR 0258, Strategy Tune 1a): keep a session-by-session trace. Only a rules run of
+     * one traded asset on daily bars is traced; other runs ignore it.
+     */
+    trace: z.boolean().optional(),
   })
   .superRefine((v, ctx) => {
     if (v.from > v.to) {

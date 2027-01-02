@@ -258,3 +258,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0255](0255-night-update-in-two-parts.md)                           | Stock prices first at night, the options after them; recorded chains are counted weekly, not pulled whole, and never deleted (N991, N992)       |
 | [0256](0256-vol-target-allocation.md)                               | Vol-target allocation, a strategy kind of its own: realized-vol leverage as a 1×/3× blend, own engine and paper runtime (N994)                  |
 | [0257](0257-mass-test.md)                                           | Mass Test: a set of back tests over back-to-back periods, queued whole, read together beside SPY and QQQ held (N995)                            |
+| [0258](0258-session-trace.md)                                       | Strategy Tune 1a: a traced back test keeps a session-by-session record in pages, shown to its owner only (N997)                                 |

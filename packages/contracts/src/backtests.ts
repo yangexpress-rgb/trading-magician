@@ -10,6 +10,7 @@ import {
   type BacktestResult,
   type BacktestTradeLeg,
   type PositionTimelineRow,
+  type SessionTraceRow,
   type RunOutcome,
   type RunFailure,
   type Provenance,
@@ -260,4 +261,11 @@ export interface BacktestPositionsDto {
   page: number;
   pages: number;
   rows: PositionTimelineRow[];
+}
+
+/** One page of a traced run's session rows (N997, ADR 0258): the run's owner, in the app only. */
+export interface BacktestTraceDto {
+  page: number;
+  pages: number;
+  rows: SessionTraceRow[];
 }

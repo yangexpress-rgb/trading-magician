@@ -128,6 +128,8 @@ export const TRACKB_SYMBOLS = ['SPY', 'QQQ'] as const;
 export const CLOUD_ONLY_TABLES = [
   'backtest_trade',
   'backtest_position_page',
+  // A traced run's session-by-session record (N997): cloud-resident like the timeline.
+  'backtest_trace_page',
   'factor_coverage_report',
   ...STUDY_TABLES,
   // The IV/RV screen's output (N644): read on the page, never needed on the Mac.

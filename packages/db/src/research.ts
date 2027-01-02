@@ -32,6 +32,7 @@ export const RESEARCH_TABLES = [
   'ml_frozen_as_of',
   'backtest_trade',
   'backtest_position_page',
+  'backtest_trace_page',
   'factor_coverage_report',
   'study',
   'study_result',

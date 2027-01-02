@@ -1,4 +1,5 @@
 import type { DataQuality } from './provenance';
+import type { SessionTraceRow } from './trace';
 import type {
   RiskSizing,
   ConditionNode,
@@ -595,6 +596,14 @@ export interface BacktestResult {
   timelineRows?: number;
   /** The book at the end of the test when it still held something (N460). Absent on older runs. */
   endBook?: EndBook;
+  /**
+   * A traced run's session-by-session record (N997, ADR 0258, Strategy Tune 1a): the engine's
+   * output only. Stored in pages of TRACE_PAGE_ROWS rows, read by the run's owner in the app
+   * and never by an agent tool (N964); the result keeps `traceRows`.
+   */
+  trace?: SessionTraceRow[];
+  /** How many trace rows the run stored (N997). Absent on runs that were not traced. */
+  traceRows?: number;
   /** Options process runs only (ADR 0132, N447): sales, share trades and moves. */
   process?: ProcessRunReport;
 }

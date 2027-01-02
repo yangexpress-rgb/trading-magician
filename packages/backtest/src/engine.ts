@@ -134,6 +134,7 @@ import {
 import { describeCoverage, optionsCoverage } from './options-coverage';
 import { describeEarningsCoverage } from './events-coverage';
 import { computeMetrics, stoppedBarsText } from './metrics';
+import { SessionTracer, traceable, tracedInstrument, type TraceStep } from './trace';
 import {
   ENGINE_VERSION,
   SHARPE_METHOD,
@@ -689,6 +690,14 @@ export function simulate({
   let peak = initial;
   /** The strategy trailing stop (N290, ADR 0099): its best while holding. */
   let trail: StrategyTrailState | undefined;
+  /**
+   * N997 (ADR 0258, Strategy Tune 1a): a traced run of one traded asset on daily bars keeps a
+   * row per session; other runs ignore `trace`.
+   */
+  const tracer =
+    inputs.trace === true && !optionLegs && traceable(def, inputs.interval)
+      ? new SessionTracer(tracedInstrument(def) as string)
+      : undefined;
   /** Whether the stop fired on this step: no new Entry then. */
   let trailHalt = false;
   let unknownEntrySteps = 0;
@@ -2939,6 +2948,7 @@ export function simulate({
       grossExposure: gross.toDecimalPlaces(2).toString(),
       netExposure: net.toDecimalPlaces(2).toString(),
     });
+    if (tracer) traceStep(tracer, now, cash.plus(net));
   }
 
   // ---------------------------------------------------------------------------
@@ -3372,7 +3382,56 @@ export function simulate({
     plan: runPlan(),
     timeline,
     ...(endBook ? { endBook } : {}),
+    ...(tracer
+      ? {
+          trace: tracer.finish({
+            initialEquity: initial,
+            fills,
+            trades,
+            entryBars: entryConditions.allBars(),
+            exitBars: exitConditions.allBars(),
+          }),
+        }
+      : {}),
   };
+
+  /** One traced step (N997): the asset's bar, the holding, and the stops its Exit watched. */
+  function traceStep(t: SessionTracer, now: number, equityNow: Decimal) {
+    const id = t.instrumentId;
+    const latest = view.latest(execKey(id));
+    const close = mark(id);
+    const quantity = portfolio.get(id) ?? ZERO;
+    const open = activeCycles().filter((c) => !flat(c));
+    const stops: TraceStep['stops'] = [];
+    for (const c of open) {
+      if (!close) break;
+      if (c.atrStop) stops.push({ kind: 'atr_stop', level: c.atrStop.level, reads: close });
+      if (c.trail && c.trail.time === now)
+        stops.push({ kind: 'trailing_stop', level: c.trail.level, reads: close });
+      if (c.expectedMove)
+        stops.push({
+          kind: 'expected_move',
+          level: c.expectedMove.long ? c.expectedMove.lower : c.expectedMove.upper,
+          reads: close,
+        });
+    }
+    if (trail && risk.trailingStopPct && trail.firedAt === undefined && open.length > 0) {
+      const floor = new Decimal(trail.bestEquity).minus(
+        new Decimal(trail.invested).times(risk.trailingStopPct).div(100),
+      );
+      stops.push({ kind: 'strategy_trail', level: floor, reads: equityNow });
+    }
+    const cycle = (open[0] ?? activeCycles()[0])?.no;
+    t.step({
+      time: iso(now),
+      ...(latest && Date.parse(latest.end) === now ? { bar: latest } : {}),
+      quantity,
+      value: close ? money(quantity.times(close), id) : ZERO,
+      equity: equityNow,
+      ...(cycle !== undefined ? { cycle } : {}),
+      stops,
+    });
+  }
 
   /** A holding at the last close the run valued it at (N460). */
   function endValuation(id: string, quantity: Decimal): EndValuation {

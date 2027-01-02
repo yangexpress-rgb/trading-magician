@@ -376,6 +376,8 @@ export const StudioBacktestResult = z.looseObject({
   contributions: z.array(z.unknown()),
   warnings: z.array(z.looseObject({ code: z.string(), message: z.string(), count: z.number() })),
   timeline: z.array(z.unknown()).optional(),
+  /** A traced run's session rows (N997), stored in pages like the timeline. */
+  trace: z.array(z.unknown()).optional(),
 });
 
 /** The progress a Studio heartbeat reports (N775's shape). */
