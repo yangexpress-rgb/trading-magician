@@ -26,5 +26,5 @@ The owner reads a strategy's trace and diagnosis (slices 1a to 1c) and forms ide
 ## Consequences
 
 - S00402's what-ifs are scored on years already seen (every year 2016-2026 has been read). The paper run stays its only unseen test.
-- Two whole runs per try. An S&P 500 daily run over 2016-2024 is about 1.2M estimated bars, inside the Studio's daily limit (1.7M, ADR 0265).
+- Two whole runs per try. An S&P 500 daily run over 2016-2024 is about 1.73M estimated bars (684 point-in-time members), inside the Studio's daily limit (2.3M, ADR 0265).
 - The search (2b) reads the same scorer over many versions and adds the plateau rule, deflation, the overfitting probability and the once-per-kind controls.

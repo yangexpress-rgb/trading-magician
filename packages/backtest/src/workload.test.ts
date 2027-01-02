@@ -144,21 +144,21 @@ describe("the Mac Studio's hourly limit (N1003)", () => {
     );
   });
 
-  it('gives a daily workload 1.7 million bars on the Studio: S00402 over 2016-2026 fits (N1004)', () => {
-    expect(STUDIO_DAILY_MAX_BARS).toBe(1_700_000);
-    // About 530 point-in-time members with a year of warm-up, plus SPY: about 1.5M estimated.
+  it('gives a daily workload 2.3 million bars on the Studio: S00402 over 2016-2026 fits (N1004)', () => {
+    expect(STUDIO_DAILY_MAX_BARS).toBe(2_300_000);
+    // 727 point-in-time members with a year of warm-up: about 2.2M estimated, as measured.
     const tenYears = [
-      ...Array.from({ length: 530 }, (_, i) => plan(`m${i}`, '1d', '2015-01-02', '2026-12-23')),
+      ...Array.from({ length: 726 }, (_, i) => plan(`m${i}`, '1d', '2015-01-02', '2026-12-23')),
       plan('spy', '1d', '2015-01-02', '2026-12-23'),
     ];
     expect(isDailyWorkload(tenYears)).toBe(true);
     expect(workloadProblem(tenYears)).toMatch(/can hold up to 1.20 million/);
     expect(workloadProblem(tenYears, studioMaxBars(tenYears))).toBeUndefined();
-    // About 2.3M daily bars, measured to pass the 8 GB child heap, is refused on the Studio too.
+    // More than 2.3M daily bars is refused on the Studio too.
     const larger = Array.from({ length: 800 }, (_, i) =>
       plan(`m${i}`, '1d', '2015-01-02', '2026-12-23'),
     );
-    expect(workloadProblem(larger, studioMaxBars(larger))).toMatch(/can hold up to 1.70 million/);
+    expect(workloadProblem(larger, studioMaxBars(larger))).toMatch(/can hold up to 2.30 million/);
     // Daily runs never count toward the two hourly runs at once.
     expect(countsTowardHourlyLimit(tenYears)).toBe(false);
     expect(isDailyWorkload([...tenYears, plan('spy', '5m', '2026-12-01', '2026-12-23')])).toBe(
