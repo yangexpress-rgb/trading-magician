@@ -520,8 +520,11 @@ function toSeries(
     warnings.push('Alpaca bars here cover the regular session only');
   }
   const bars: Bar[] = [];
-  /** N1002: how many 30-minute bars each joined hourly or 4-hour bar was made from. */
-  const parts: number[] = [];
+  /**
+   * N1002: the distinct 30-minute starts each joined hourly or 4-hour bar was made from. Distinct,
+   * so two bars with the same start (a repeated bar) can never stand in for a missing half hour.
+   */
+  const parts: Set<number>[] = [];
   for (const b of raw) {
     const start = Date.parse(b.t);
     const date = nyDate(new Date(isDaily(req.interval) ? start + 12 * HOUR : start));
@@ -577,10 +580,10 @@ function toSeries(
       last.low = Decimal.min(last.low, l);
       last.close = new Decimal(b.c);
       last.volume = last.volume.plus(b.v);
-      parts[bars.length - 1] = (parts[bars.length - 1] ?? 1) + 1;
+      (parts[bars.length - 1] ??= new Set()).add(start);
       continue;
     }
-    parts[bars.length] = 1;
+    parts[bars.length] = new Set([start]);
     bars.push({
       start: new Date(from).toISOString(),
       end: new Date(to).toISOString(),
@@ -595,7 +598,7 @@ function toSeries(
   if (req.interval === '1h' || req.interval === '4h') {
     bars.forEach((bar, i) => {
       const expected = Math.round((Date.parse(bar.end) - Date.parse(bar.start)) / HALF_HOUR_MS);
-      const missing = expected - (parts[i] ?? 1);
+      const missing = expected - (parts[i]?.size ?? 1);
       if (missing > 0) bar.partsMissing = missing;
     });
   }

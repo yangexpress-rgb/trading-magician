@@ -265,6 +265,19 @@ describe('back test bars open at the auction', () => {
     expect(four.bars[0]).toMatchObject({ start: '2026-12-07T14:30:00.000Z', partsMissing: 4 });
   });
 
+  it('counts distinct half hours: a repeated 10:00 bar does not hide a missing 10:30 (N1002)', async () => {
+    const hourly = req({ interval: '1h', adjustment: 'none', to: '2026-12-07' });
+    // 9:30, 10:00, 10:00 again, and no 10:30: the 10:00 hour still lacks one part.
+    const repeated = [HALVES[0]!, HALVES[1]!, HALVES[2]!, { ...HALVES[2]! }, HALVES[4]!];
+    const s = await setup({ halves: repeated }).history.getBars(hourly);
+    expect(s.bars.map((b) => [b.start.slice(11, 16), b.end.slice(11, 16), b.partsMissing])).toEqual(
+      [
+        ['14:30', '15:00', undefined],
+        ['15:00', '16:00', 1],
+      ],
+    );
+  });
+
   it('counts the 9:30 half hour as whole, and early closes by their own close (N1002)', async () => {
     // Friday 27 Nov 2026 closes at 13:00 New York (18:00 UTC): hours 9:30, 10, 11, 12.
     const halfDay = Array.from({ length: 7 }, (_, i) => ({

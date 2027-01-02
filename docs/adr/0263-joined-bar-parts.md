@@ -26,9 +26,14 @@ check (ADR 0260) couldn't tell it from a whole bar.
    hours are 9:30, 10, 11 and 12, and the day's one 4-hour bar is 9:30–13:00 with seven parts. A
    bar past an early close is never made. Tests cover both (`auctions.test.ts`: the 9:30 half hour;
    27 Nov 2026 whole, with its last half hour missing, and as one 4-hour bar).
-3. **The check reads it.** The intraday check counts such a bar as `incomplete`. It keeps its slot
+3. **Distinct parts (Yong, 2027-01-02).** The join counts distinct 30-minute start times, not
+   bars received. Two bars both starting at 10:00 with none at 10:30 leave the 10:00–11:00 bar one
+   part short. Nothing upstream promises Alpaca or the store never repeats a bar, so the count
+   itself holds the rule. Test: `auctions.test.ts`, "counts distinct half hours" (fails on a count
+   of bars).
+4. **The check reads it.** The intraday check counts such a bar as `incomplete`. It keeps its slot
    as the span matched against positions, and records `partsMissing` with the bar as received.
-4. **Both runners, one code path.** Railway's worker reads Alpaca through this adapter. The Studio's
+5. **Both runners, one code path.** Railway's worker reads Alpaca through this adapter. The Studio's
    store serves 30-minute bars built from its 1-minute bars (none for a half hour with no minute)
    through the same adapter, so it counts the same way. The store needs no code change, but the
    Studio only runs it once the store's checkout is updated: a store install, on the owner's
