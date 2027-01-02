@@ -266,4 +266,5 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0263](0263-joined-bar-parts.md)                                    | Joined bars say how many half hours they lack (N1002)                                                                                           |
 | [0264](0264-studio-hourly-capacity.md)                              | The Mac Studio's hourly capacity: 2.3 million estimated bars for hourly workloads, two hourly runs at once; Railway unchanged (N1003)           |
 | [0265](0265-group-trace-diagnosis.md)                               | Strategy Tune 1c: the diagnosis of a traced group run (timing, comparisons taken out, left behind, sources) (N1004)                             |
+| [0266](0266-bracket-execution.md)                                   | Bracket execution for the hourly pullback research: one optional field, back tests only, pinned research costs (N1005)                          |
 | [0267](0267-what-if-and-tries-ledger.md)                            | Strategy Tune 2a: "What if" scores a copy against its strategy walk-forward on two whole runs; the tries ledger (N1006)                         |

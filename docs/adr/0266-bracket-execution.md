@@ -1,0 +1,70 @@
+# ADR 0266: Bracket execution for the hourly pullback research
+
+- **Status:** accepted (2027-01-02). Phase 3 execution specification v0.3 (Drive
+  1WOcPWtMq4Rdjn8Vu_6gsLHvv9ZBRy80L30BSYG_msgc), approved by Yong as the implementation baseline
+  on 2027-01-02, with S4 decided the same day. Built in five PRs (3a-1 to 3a-5); each merges only
+  on Yong's explicit approval.
+- **Date:** 2027-01-02
+- **Design refs:** N1005. Builds on N1000 (sealed research years), N458 (sizing at the fill price),
+  N764 (funding picks in rank order) and N925 (before the close).
+
+## Context
+
+The T01–T05 hourly pullback research needs an entry at a maximum price U, a frozen stop S placed at
+once, risk-based sizing with reservations, a one-time profit-take, a trailing stop and a scheduled
+exit. Today's engine has none of these. Its stops are close-based and Check Exit gates them (F1).
+Existing strategies must run exactly as before.
+
+## Decision
+
+1. **One optional rules field, `bracket`** (`bracketExecutionSchema`). It holds `entry`, `sizing`,
+   `protection` and `costs`; spec v0.3 section 9 named the first three. They sit in one field so
+   that every bracket setting is present together or not at all, and the guards test one field.
+   Absent, a strategy parses, hashes and runs as before.
+2. **Back tests only.** `validateStrategy` gives the error `bracket_backtest_only`. Start needs a
+   clean validation, so paper and live can't run it. Back tests don't need a clean validation.
+3. **Costs pinned in the rules (O1).** `bracket.costs` replaces the back test's own commission and
+   slippage settings, so a change to the app's defaults can't move the research baseline. The
+   app's defaults are unchanged. Research scenarios, as pinned values:
+   - S0: $0 commission, 0 bps slippage.
+   - S1: $0 commission, 5 bps slippage (the baseline, and `bracketProfile`'s default).
+   - S2: $0 commission, 10 bps slippage.
+   - S3: $0 commission, 20 bps slippage.
+   - S4: $0.0035 a share, no minimum, 5 bps slippage. It is charged on every executed share, entry
+     and exit, partial fills included, and never on canceled or unfilled shares.
+   - They are `BRACKET_COST_SCENARIOS`; a profile takes one by name (S1 by default).
+   - No minimum commission per fill: the schema refuses any `commissionMin` other than 0. A
+     minimum can't be reserved ahead: each partial fill owes it again, so after a first fill the
+     reservation for the open rest can need more than the cash left (cash $101, 10 at $10, $1
+     minimum: 5 fill, $50 left, the 5 still open need $51). Reproduced in `ledger.test.ts`.
+     Supporting it later would reserve one minimum for every fill the entry can still make.
+4. **Two exit profiles, built by `bracketProfile`.** Only the settings reach the engine: it never
+   reads a profile or strategy name.
+   - `frozen_stop`, for T01, T02 and T03: the frozen protective stop and the scheduled session-20
+     exit; no profit-take and no trail.
+   - `scale_out_trail`, for T04 and T05: the same, plus a third sold at +2R, and the
+     EMA20 − 0.25 ATR14 trail once that third has filled.
+   - Each call builds new objects, so the T04 exits can't be inherited by a T01–T03 copy.
+   - A trail needs a profit-take: its only activation is `after_profit_take`, and the schema
+     refuses a trail without one.
+   - The bracket settings parse strictly: an unknown or missing key is refused, not dropped.
+5. **Capability guard.** Until every part a strategy's bracket settings need is built and tested,
+   its back test is refused before anything loads (`bracketCapabilityProblem`,
+   `BRACKET_PARTS_BUILT`). Otherwise it would run the old sizing, entry and exit rules and report
+   them as the bracket's.
+   - Checked in `startBacktest` (Start, Mass Test, the agent tools), in `buildWorkPackage`
+     (Railway and the Studio's claims), and in `runWorkPackage` (wherever a package runs).
+   - The engine's own `simulate` is not guarded, so synthetic fixtures and component tests run.
+   - Each later PR turns its parts on with its acceptance tests. The `frozen_stop` profile can run
+     before the profit-take and trail are built.
+6. **Start refuses it on every path.** `startStrategy` refuses a bracket strategy for paper and
+   live (`bracket_backtest_only`), in addition to the validation error. A back test doesn't count
+   that error (`BACKTEST_RUNS_DESPITE`).
+7. **The profit-take is a divisor, not a fraction.** floor(filled ÷ 3) is exact, and
+   floor(filled × 0.3333) is not: it gives 99 for 300 shares.
+
+## Consequences
+
+- Bracket strategies can't be back tested until 3a-5 turns the guard off for their parts.
+- Nothing in this ADR changes a fill yet. The execution rules arrive in 3a-2 to 3a-5, each with
+  the acceptance tests of spec v0.3 section 12.

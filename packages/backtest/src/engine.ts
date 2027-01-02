@@ -110,6 +110,7 @@ import { quoteFill, stopReached, volumeCap, type Direction } from './fills';
 import { ConditionRecorder, conditionChecks, whyNotFired } from './explain';
 import {
   describeAssumptions,
+  pinnedBracketInputs,
   usedAuctionOpens,
   type BacktestInputs,
   type BacktestInterval,
@@ -480,7 +481,7 @@ function legOrderFor(def: StrategyDefinition, phase: PhaseName): PlannedOrder[] 
 export function simulate({
   definition: stored,
   instruments,
-  inputs,
+  inputs: given,
   data,
   members = [],
   memberSpans,
@@ -488,6 +489,8 @@ export function simulate({
   onOptionBarsNeeded,
   onProgress,
 }: SimulationInput): BacktestResult {
+  // N1005: bracket execution runs at the costs its rules pin (O1); others' inputs are unchanged.
+  const inputs = pinnedBracketInputs(stored, given);
   // "% of initial capital" legs trade as the dollars they come to at this run's capital (N534).
   const def = bindCapital(stored, inputs.initialCapital);
   const warnings = new Warnings();
