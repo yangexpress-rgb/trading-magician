@@ -135,6 +135,7 @@ import { describeCoverage, optionsCoverage } from './options-coverage';
 import { describeEarningsCoverage } from './events-coverage';
 import { computeMetrics, stoppedBarsText } from './metrics';
 import { SessionTracer, traceable, tracedInstrument, type TraceStep } from './trace';
+import { GroupTracer, groupTraceable, traceFeatureDay } from './trace-group';
 import {
   ENGINE_VERSION,
   SHARPE_METHOD,
@@ -697,6 +698,11 @@ export function simulate({
   const tracer =
     inputs.trace === true && !optionLegs && traceable(def, inputs.interval)
       ? new SessionTracer(tracedInstrument(def) as string)
+      : undefined;
+  /** N998 (ADR 0259, Strategy Tune 1b): a traced Selection group run with Enter when per member. */
+  const groupTracer =
+    inputs.trace === true && !optionLegs && !tracer && groupTraceable(def, inputs.interval)
+      ? new GroupTracer(members, (id) => symbol(id))
       : undefined;
   /** Whether the stop fired on this step: no new Entry then. */
   let trailHalt = false;
@@ -1727,6 +1733,7 @@ export function simulate({
         const at = c.round.entered.indexOf(name);
         if (at >= 0) c.round.entered.splice(at, 1);
         (c.round.notFunded ??= []).push(name);
+        if (c.slot) groupTracer?.notFunded(c.round.time, c.slot.instrumentId);
       }
       if (c.entryRow) entryConditions.markNotFunded(c.entryRow);
     }
@@ -2603,6 +2610,7 @@ export function simulate({
         for (const id of ranking.selected) {
           const row = entryConditions.recordMember(t, withContext(sview, id), id);
           memberRows.set(id, row);
+          groupTracer?.check(t, id, row);
           if (row.truth === true) passes.add(id);
         }
         round.rows = ranking.rows.map((r) => [
@@ -2670,6 +2678,7 @@ export function simulate({
       if (pickOf) opened.pick = pickOf(slot.instrumentId);
       round.entered.push(symbol(slot.instrumentId));
       opened.round = round;
+      groupTracer?.enter(round.time, slot.instrumentId);
       // N728: the member's own check fired and opened this cycle.
       const row = memberRows.get(slot.instrumentId);
       if (row && !halted) {
@@ -2949,6 +2958,7 @@ export function simulate({
       netExposure: net.toDecimalPlaces(2).toString(),
     });
     if (tracer) traceStep(tracer, now, cash.plus(net));
+    if (groupTracer) traceGroupStep(groupTracer, now, cash.plus(net));
   }
 
   // ---------------------------------------------------------------------------
@@ -3393,7 +3403,33 @@ export function simulate({
           }),
         }
       : {}),
+    ...(groupTracer
+      ? {
+          groupTrace: groupTracer.finish({ initialEquity: initial, fills, trades }),
+          traceKind: 'group' as const,
+          traceFeatureDay: traceFeatureDay(def),
+        }
+      : {}),
   };
+
+  /** One traced group step (N998): the holdings, and every member's close for next returns. */
+  function traceGroupStep(t: GroupTracer, now: number, equityNow: Decimal) {
+    const closes = new Float64Array(t.members.length).fill(NaN);
+    t.members.forEach((id, i) => {
+      const bar = view.latest(execKey(id));
+      if (bar && Date.parse(bar.end) === now) closes[i] = bar.close.toNumber();
+    });
+    const held: { instrumentId: string; quantity: Decimal; value: Decimal }[] = [];
+    let value = ZERO;
+    for (const [id, quantity] of portfolio) {
+      if (quantity.isZero()) continue;
+      const px = mark(id);
+      const v = px ? money(quantity.times(px), id) : ZERO;
+      value = value.plus(v);
+      held.push({ instrumentId: id, quantity, value: v });
+    }
+    t.step({ time: iso(now), equity: equityNow, value, held }, closes);
+  }
 
   /** One traced step (N997): the asset's bar, the holding, and the stops its Exit watched. */
   function traceStep(t: SessionTracer, now: number, equityNow: Decimal) {

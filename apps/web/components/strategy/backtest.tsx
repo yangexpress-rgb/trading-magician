@@ -20,6 +20,7 @@ import {
   type BacktestInputs,
   type BacktestInterval,
   type BacktestLookback,
+  groupTraceable,
   traceable,
 } from '@tm/backtest';
 import type { MachineDefinition, StrategyDefinition } from '@tm/domain';
@@ -459,6 +460,8 @@ export function BacktestInputsForm({
   const hintId = useId();
   // N997 (ADR 0258, Strategy Tune 1a): one traded asset on daily bars can keep a trace.
   const canTrace = !!definition && traceable(definition, interval);
+  // N998: a group whose Enter when reads each member is traced as a group.
+  const groupTrace = !!definition && !canTrace && groupTraceable(definition, interval);
   const [trace, setTrace] = useState(false);
   // N995 (ADR 0257): the Mass Test's own boxes, always opening at the defaults.
   const [mass, setMass] = useState(() => ({
@@ -559,7 +562,7 @@ export function BacktestInputsForm({
         borrowRatePct: values.borrowRatePct,
         ...(group && values.scope === 'some' ? { symbols: picked } : {}),
         ...(typedCapital ? { initialCapital: typedCapital.replace(/,/g, '') } : {}),
-        ...(canTrace && trace ? { trace: true } : {}),
+        ...((canTrace || groupTrace) && trace ? { trace: true } : {}),
       });
     } catch (e) {
       const fields = fieldErrorsFrom(e);
@@ -904,7 +907,7 @@ export function BacktestInputsForm({
               )}
             </dd>
           </dl>
-          {canTrace && (
+          {(canTrace || groupTrace) && (
             <div className="mt-3 text-sm" data-testid="bt-trace">
               <HintedCheck
                 control={
@@ -918,8 +921,9 @@ export function BacktestInputsForm({
                 }
                 hint={
                   <span className="text-ink-muted">
-                    Every session&apos;s prices, holding, Entry readings and stop levels, shown
-                    under the results. Only you see it; AI tools never read it.
+                    {groupTrace
+                      ? 'Every session’s names entered, met but not funded, and near misses, with their next returns and, on the Mac Studio, their Pattern Lab features, shown under the results. Only you see it; AI tools never read it.'
+                      : 'Every session’s prices, holding, Entry readings and stop levels, shown under the results. Only you see it; AI tools never read it.'}
                   </span>
                 }
               >

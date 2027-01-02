@@ -3,6 +3,7 @@
 import {
   TRACE_PAGE_ROWS,
   traceTradeExtremes,
+  type GroupTraceRow,
   type SessionTraceRow,
   type TraceStopKind,
 } from '@tm/backtest';
@@ -11,6 +12,7 @@ import type { Comparison } from '@tm/domain';
 import { Button, cx, Table, Td, Th } from '@tm/ui';
 import { useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { ComparisonText } from '@/components/strategy/backtest-detail';
+import { GroupTraceView } from '@/components/strategy/group-trace';
 import { apiClient } from '@/lib/api-client';
 import { comparisonsOf, CONDITION_OUTCOMES } from '@/lib/backtest-explain';
 import { formatMarketTime, formatMoney } from '@/lib/backtest-text';
@@ -60,7 +62,7 @@ export function SessionTrace({
   symbol: (instrumentId: string) => string | undefined;
 }) {
   const total = run.result?.traceRows ?? 0;
-  const [rows, setRows] = useState<SessionTraceRow[] | null>(null);
+  const [rows, setRows] = useState<unknown[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -68,10 +70,10 @@ export function SessionTrace({
     setFailed(false);
     const pages = Math.ceil(total / TRACE_PAGE_ROWS);
     (async () => {
-      const all: SessionTraceRow[] = [];
+      const all: unknown[] = [];
       for (let p = 0; p < pages; p++) {
         const got = await apiClient.backtests.trace(run.id, p);
-        all.push(...got.rows);
+        all.push(...(got.rows as unknown[]));
       }
       if (!cancelled) setRows(all);
     })().catch(() => !cancelled && setFailed(true));
@@ -83,7 +85,27 @@ export function SessionTrace({
   if (failed) return <p className="text-sm text-danger">The sessions could not be loaded.</p>;
   if (!rows)
     return <p className="text-sm text-ink-muted">Loading {total.toLocaleString()} sessions…</p>;
-  return <TraceView run={run} runs={runs} rows={rows} symbol={symbol} />;
+  // N998: a group run's rows are the group's, not one asset's.
+  if (run.result?.traceKind === 'group')
+    return <GroupTraceView run={run} runs={runs} rows={rows as GroupTraceRow[]} />;
+  return <TraceView run={run} runs={runs} rows={rows as SessionTraceRow[]} symbol={symbol} />;
+}
+
+/**
+ * The tries count beside a trace (v3 §1): ideas read off the view are tries too, and go
+ * through "What if" rather than new rules and another run.
+ */
+export function TriesNote({ runs }: { runs: readonly BacktestRunSummaryDto[] | null }) {
+  const counts = backtestCounts(runs);
+  return (
+    <p className="rounded-md border border-warn bg-warn-soft p-3 text-sm" data-testid="trace-tries">
+      This strategy has had {counts.runs.toLocaleString()} back{' '}
+      {counts.runs === 1 ? 'test' : 'tests'} over {counts.versions.toLocaleString()} rule{' '}
+      {counts.versions === 1 ? 'version' : 'versions'}. An idea you read off this view is a try too:
+      test it through &ldquo;What if&rdquo;, which counts it and scores it on years it was not read
+      from, rather than by changing the rules and running again.
+    </p>
+  );
 }
 
 export function TraceView({
@@ -121,21 +143,11 @@ export function TraceView({
   const checkIds = useMemo(() => entryCheckIds(rows), [rows]);
   const kinds = useMemo(() => stopKinds(rows), [rows]);
   const trades = useMemo(() => traceTradeExtremes(rows), [rows]);
-  const counts = backtestCounts(runs);
   const asset = run.result?.symbols ? Object.values(run.result.symbols)[0] : undefined;
 
   return (
     <div className="space-y-4" data-testid="session-trace">
-      <p
-        className="rounded-md border border-warn bg-warn-soft p-3 text-sm"
-        data-testid="trace-tries"
-      >
-        This strategy has had {counts.runs.toLocaleString()} back{' '}
-        {counts.runs === 1 ? 'test' : 'tests'} over {counts.versions.toLocaleString()} rule{' '}
-        {counts.versions === 1 ? 'version' : 'versions'}. An idea you read off this chart is a try
-        too: test it through &ldquo;What if&rdquo;, which counts it and scores it on years it was
-        not read from, rather than by changing the rules and running again.
-      </p>
+      <TriesNote runs={runs} />
 
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Sessions shown">
         <Button

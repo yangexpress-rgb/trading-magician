@@ -11,6 +11,7 @@ export * from './market';
 export * from './metrics';
 export * from './results';
 export * from './trace';
+export * from './trace-group';
 export * from './against-market';
 export * from './options-coverage';
 export * from './options';
