@@ -73,6 +73,11 @@ export interface TraceName {
   instrumentId: string;
   /** The name's return over the next 1, 3, 5 and 10 sessions from this close, in %. */
   next: (number | null)[];
+  /**
+   * The next session split at its open, in %: [overnight (this close to the next
+   * open), daytime (the next open to its close)]; null where a bar had no open.
+   */
+  first?: FirstSplit;
   /** Near misses: the one comparison that was false, and how far from its threshold. */
   check?: string;
   dist?: number | null;
@@ -123,7 +128,12 @@ export interface GroupTraceRow {
    * member checked, those that passed, entered, not funded, near misses.
    */
   means?: Record<TraceGroupKey, (number | null)[]>;
+  /** Each group's mean overnight and daytime return of the next session, in % (see TraceName.first). */
+  firstMeans?: Record<TraceGroupKey, FirstSplit>;
 }
+
+/** [overnight, daytime] of the next session, in %. */
+export type FirstSplit = [number | null, number | null];
 
 export type TraceGroupKey = 'checked' | 'passed' | 'entered' | 'notFunded' | 'near';
 
@@ -145,6 +155,8 @@ export interface TraceFeatures {
   missing: number;
   /** Why no join ran, when it could not. */
   note?: string;
+  /** Slice 1c: trades given their decision day's VIX level, of all trades. */
+  vix?: { trades: number; joined: number };
 }
 
 interface Pending {
@@ -197,14 +209,20 @@ export function nearMiss(row: ConditionBar): { check: string; dist: number | nul
  */
 export class GroupTracer {
   private readonly index: Map<string, number>;
-  private readonly steps: (GroupTraceStep & { closes: Float64Array })[] = [];
+  private readonly steps: (GroupTraceStep & { closes: Float64Array; opens: Float64Array })[] = [];
   private readonly sessions = new Map<string, Pending>();
+
+  /** The members, then the benchmark (SPY) where the run holds its bars: each step's prices by these. */
+  readonly tracked: readonly string[];
 
   constructor(
     readonly members: readonly string[],
     private readonly symbol: (id: string) => string,
+    /** SPY's instrument id when the run loaded its bars on the traded interval (slice 1c). */
+    readonly benchmark?: string,
   ) {
     this.index = new Map(members.map((id, i) => [id, i]));
+    this.tracked = benchmark && !this.index.has(benchmark) ? [...members, benchmark] : members;
   }
 
   private pending(time: string): Pending {
@@ -245,9 +263,95 @@ export class GroupTracer {
     p.notFunded.push(i);
   }
 
-  /** The step's holdings and every member's close (NaN where it had no bar then). */
-  step(s: GroupTraceStep, closes: Float64Array) {
-    if (this.steps.length < MAX_TRACE_ROWS) this.steps.push({ ...s, closes });
+  /** The step's holdings and every member's open and close (NaN where it had no bar then). */
+  step(s: GroupTraceStep, closes: Float64Array, opens?: Float64Array) {
+    if (this.steps.length < MAX_TRACE_ROWS)
+      this.steps.push({ ...s, closes, opens: opens ?? new Float64Array(closes.length).fill(NaN) });
+  }
+
+  /** Each cycle of the run as a TraceTrade (slice 1c): timing, what it left behind, SPY beside it. */
+  tradeRows(input: {
+    fills: readonly BacktestFill[];
+    trades: readonly BacktestTrade[];
+  }): TraceTrade[] {
+    const steps = this.steps;
+    const ends = steps.map((s) => Date.parse(s.time));
+    const stepIndex = (time: string) => {
+      const t = Date.parse(time);
+      let lo = 0;
+      let hi = ends.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if ((ends[mid] as number) < t) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo < steps.length ? lo : -1;
+    };
+    const spyAt = this.benchmark ? this.tracked.indexOf(this.benchmark) : -1;
+    const at = (k: number, i: number, what: 'opens' | 'closes') => {
+      const v = steps[k]?.[what][i];
+      return v !== undefined && Number.isFinite(v) && v > 0 ? v : null;
+    };
+    const pct = (to: number | null, from: number | null) =>
+      to === null || from === null ? null : round((to / from - 1) * 100, 4);
+    const byCycle = new Map<number, BacktestFill[]>();
+    for (const f of input.fills) byCycle.set(f.cycle, [...(byCycle.get(f.cycle) ?? []), f]);
+    const out: TraceTrade[] = [];
+    for (const t of input.trades) {
+      const own = byCycle.get(t.cycle) ?? [];
+      const first = own.find((f) => f.phase === 'entry');
+      if (!first || t.status === 'aborted') continue;
+      const i = this.index.get(first.instrumentId);
+      if (i === undefined) continue;
+      const last = t.status === 'closed' ? own.at(-1) : undefined;
+      const e = stepIndex(first.time);
+      const x = last ? stepIndex(last.time) : -1;
+      if (e < 0) continue;
+      const entryPx = Number(first.price);
+      const exitPx = last ? Number(last.price) : null;
+      const span = (from: number, to: number, who: number) =>
+        from < 0 || to >= steps.length || from >= to || who < 0
+          ? null
+          : pct(at(to, who, 'opens'), at(from, who, 'opens'));
+      const closed = x > e;
+      const entryShift = (who: number) =>
+        TIMING_SHIFTS.map((d) => (closed ? span(e + d, x, who) : null));
+      const exitShift = (who: number) =>
+        TIMING_SHIFTS.map((d) => (closed ? span(e, x + d, who) : null));
+      let best: number | null = null;
+      let worst: number | null = null;
+      for (let k = e; k < (closed ? x : steps.length); k++) {
+        const c = at(k, i, 'closes');
+        if (c === null) continue;
+        const r = (c / entryPx - 1) * 100;
+        best = best === null ? r : Math.max(best, r);
+        worst = worst === null ? r : Math.min(worst, r);
+      }
+      out.push({
+        cycle: t.cycle,
+        symbol: this.symbol(first.instrumentId),
+        instrumentId: first.instrumentId,
+        decided: e > 0 ? (steps[e - 1]?.time ?? null) : null,
+        entry: first.time,
+        exit: last?.time ?? null,
+        sessions: closed ? x - e : null,
+        returnPct: t.returnPct === null ? null : round(Number(t.returnPct), 4),
+        ...(t.exitReason ? { exitReason: t.exitReason } : {}),
+        spy: closed ? span(e, x, spyAt) : null,
+        shifts: {
+          entry: entryShift(i),
+          exit: exitShift(i),
+          spyEntry: entryShift(spyAt),
+          spyExit: exitShift(spyAt),
+        },
+        best: best === null ? null : round(best, 4),
+        worst: worst === null ? null : round(worst, 4),
+        after: AFTER_EXIT_SESSIONS.map((k) =>
+          closed && exitPx ? pct(at(x + k - 1, i, 'closes'), exitPx) : null,
+        ),
+      });
+    }
+    return out;
   }
 
   finish(input: {
@@ -307,9 +411,41 @@ export class GroupTracer {
       while (out.length < TRACE_NEXT_SESSIONS.length) out.push(null);
       return out;
     };
+    /** Member i's next session from step k, split at its open: [overnight, daytime] in %. */
+    const firstOf = (k: number, i: number): FirstSplit => {
+      const from = steps[k]?.closes[i];
+      if (from === undefined || !Number.isFinite(from) || from === 0) return [null, null];
+      for (let j = k + 1; j < steps.length; j++) {
+        const c = steps[j]?.closes[i] as number;
+        if (!Number.isFinite(c)) continue;
+        const o = steps[j]?.opens[i] as number;
+        if (!Number.isFinite(o) || o === 0) return [null, null];
+        return [round((o / from - 1) * 100, 4), round((c / o - 1) * 100, 4)];
+      }
+      return [null, null];
+    };
     const nameOf = (k: number, i: number): TraceName => {
       const id = this.members[i] as string;
-      return { symbol: this.symbol(id), instrumentId: id, next: nextOf(k, i) };
+      const first = firstOf(k, i);
+      return {
+        symbol: this.symbol(id),
+        instrumentId: id,
+        next: nextOf(k, i),
+        ...(first[0] !== null ? { first } : {}),
+      };
+    };
+    const firstMean = (k: number, list: readonly number[]): FirstSplit => {
+      let on = 0;
+      let day = 0;
+      let count = 0;
+      for (const i of list) {
+        const [a, b] = firstOf(k, i);
+        if (a === null || b === null) continue;
+        on += a;
+        day += b;
+        count += 1;
+      }
+      return count === 0 ? [null, null] : [round(on / count, 4), round(day / count, 4)];
     };
     const mean = (k: number, list: readonly number[]) =>
       TRACE_NEXT_SESSIONS.map((_, h) => {
@@ -373,10 +509,60 @@ export class GroupTracer {
           notFunded: mean(k, p.notFunded),
           near: mean(k, nearIds),
         };
+        row.firstMeans = {
+          checked: firstMean(k, p.checked),
+          passed: firstMean(k, p.passed),
+          entered: firstMean(k, p.entered),
+          notFunded: firstMean(k, p.notFunded),
+          near: firstMean(k, nearIds),
+        };
       }
       return row;
     });
   }
+}
+
+/** Sessions a trade's entry or exit is moved by in the timing curves (slice 1c): -3 to +3. */
+export const TIMING_SHIFTS = [-3, -2, -1, 0, 1, 2, 3] as const;
+/** Sessions after an exit whose close the "left behind" figures read: the exit session is 1. */
+export const AFTER_EXIT_SESSIONS = [1, 5, 10] as const;
+
+/**
+ * One trade of a traced group run, read for the diagnosis (N998, slice 1c): percentages only.
+ * Shifted returns go open to open, before costs: `entry[i]` buys TIMING_SHIFTS[i] sessions from
+ * the real entry and sells at the real exit; `exit[i]` buys at the real entry and sells
+ * TIMING_SHIFTS[i] sessions from the real exit. Earlier entries are hindsight: the signal had
+ * not fired yet. Null where the moved day falls outside the trade or the run.
+ */
+export interface TraceTrade {
+  cycle: number;
+  symbol: string;
+  instrumentId: string;
+  /** The close the entry was decided at (the session before the entry fill), and the fills. */
+  decided: string | null;
+  entry: string;
+  exit: string | null;
+  /** Sessions from the entry fill to the exit fill. */
+  sessions: number | null;
+  /** The cycle's own net return, % of what it paid. */
+  returnPct: number | null;
+  exitReason?: string;
+  /** SPY over the same open-to-open span; null where the run has no SPY bars. */
+  spy: number | null;
+  shifts: {
+    entry: (number | null)[];
+    exit: (number | null)[];
+    /** SPY over each shifted span, for the curves less SPY. */
+    spyEntry: (number | null)[];
+    spyExit: (number | null)[];
+  };
+  /** Best and worst close while held, % from the entry fill price. */
+  best: number | null;
+  worst: number | null;
+  /** Closes after the exit, % from the exit fill price, by AFTER_EXIT_SESSIONS. */
+  after: (number | null)[];
+  /** VIX level on the decision day; the companion joins it on the Studio (slice 1c). */
+  vix?: number | null;
 }
 
 /** Pooled next returns of one group over a set of sessions: every name counted once a session. */
@@ -386,6 +572,8 @@ export interface GroupReturns {
   names: number;
   /** Mean next-1/3/5/10 return, in %, weighted by names; null when none. */
   mean: (number | null)[];
+  /** Mean [overnight, daytime] of the next session, in %, weighted by names; absent in older traces. */
+  first?: FirstSplit;
 }
 
 /**
@@ -398,6 +586,7 @@ export function groupReturns(rows: readonly GroupTraceRow[]): GroupReturns[] {
     let names = 0;
     const sum = TRACE_NEXT_SESSIONS.map(() => 0);
     const count = TRACE_NEXT_SESSIONS.map(() => 0);
+    const split = { on: 0, day: 0, count: 0 };
     for (const r of rows) {
       const m = r.means?.[key];
       if (!m) continue;
@@ -416,10 +605,24 @@ export function groupReturns(rows: readonly GroupTraceRow[]): GroupReturns[] {
         sum[h] = (sum[h] as number) + v * n;
         count[h] = (count[h] as number) + n;
       });
+      const f = r.firstMeans?.[key];
+      if (f && f[0] !== null && f[1] !== null) {
+        split.on += f[0] * n;
+        split.day += f[1] * n;
+        split.count += n;
+      }
     }
     return {
       key,
       names,
+      ...(split.count > 0
+        ? {
+            first: [
+              round(split.on / split.count, 4),
+              round(split.day / split.count, 4),
+            ] as FirstSplit,
+          }
+        : {}),
       mean: sum.map((s, h) =>
         (count[h] as number) === 0 ? null : round(s / (count[h] as number), 4),
       ),

@@ -4,8 +4,10 @@ import { CONTEXT_INSTRUMENT_ID, createDefinition, type StrategyDefinition } from
 import {
   estimateWorkload,
   countsTowardHourlyLimit,
+  isDailyWorkload,
   isHourlyWorkload,
   MAX_BACKTEST_BARS,
+  STUDIO_DAILY_MAX_BARS,
   STUDIO_HOURLY_MAX_BARS,
   studioMaxBars,
   paperBarsKept,
@@ -137,7 +139,26 @@ describe("the Mac Studio's hourly limit (N1003)", () => {
     ];
     expect(isHourlyWorkload(fiveMinute)).toBe(false);
     expect(studioMaxBars(fiveMinute)).toBe(MAX_BACKTEST_BARS);
-    expect(studioMaxBars([plan('a', '1d', '2016-01-04', '2024-12-31')])).toBe(MAX_BACKTEST_BARS);
+    expect(studioMaxBars([plan('a', '1d', '2016-01-04', '2024-12-31')])).toBe(
+      STUDIO_DAILY_MAX_BARS,
+    );
+  });
+
+  it('gives a daily workload 2.3 million bars on the Studio: S00402 over 2016-2026 fits (N1004)', () => {
+    expect(STUDIO_DAILY_MAX_BARS).toBe(2_300_000);
+    // About 530 point-in-time members with a year of warm-up, plus SPY: about 1.5M estimated.
+    const tenYears = [
+      ...Array.from({ length: 530 }, (_, i) => plan(`m${i}`, '1d', '2015-01-02', '2026-12-23')),
+      plan('spy', '1d', '2015-01-02', '2026-12-23'),
+    ];
+    expect(isDailyWorkload(tenYears)).toBe(true);
+    expect(workloadProblem(tenYears)).toMatch(/can hold up to 1.20 million/);
+    expect(workloadProblem(tenYears, studioMaxBars(tenYears))).toBeUndefined();
+    // Daily runs never count toward the two hourly runs at once.
+    expect(countsTowardHourlyLimit(tenYears)).toBe(false);
+    expect(isDailyWorkload([...tenYears, plan('spy', '5m', '2026-12-01', '2026-12-23')])).toBe(
+      false,
+    );
   });
 
   it('counts warm-up, benchmark and sector ETF series toward it', () => {

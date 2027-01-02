@@ -23,6 +23,7 @@ import {
   traceYears,
 } from '@/lib/session-trace';
 import { ComparisonText } from '@/components/strategy/backtest-detail';
+import { GroupDiagnosis } from '@/components/strategy/group-diagnosis';
 import { TriesNote } from '@/components/strategy/session-trace';
 import { comparisonsOf } from '@/lib/backtest-explain';
 
@@ -193,6 +194,23 @@ export function GroupTraceView({
       )}
 
       <GroupTable rows={shown} onPick={setPicked} picked={picked} />
+
+      <GroupDiagnosis
+        rows={rows}
+        trades={run.result?.traceTrades}
+        removals={run.result?.traceRemovals}
+        year={year}
+        checkLabel={checkLabel}
+        base={
+          run.metrics
+            ? {
+                netReturnPct: Number(run.metrics.netReturnPct),
+                maxDrawdownPct: Number(run.metrics.maxDrawdownPct),
+                trades: run.metrics.closedCycles,
+              }
+            : null
+        }
+      />
     </div>
   );
 }

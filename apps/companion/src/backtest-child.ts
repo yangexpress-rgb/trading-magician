@@ -90,6 +90,39 @@ export function forkExecutor(options: {
     });
 }
 
+/**
+ * Strategy Tune 1c (ADR 0265): the child's memory, sampled each second, so a long run's peak
+ * can be read against CHILD_HEAP_MB. `line()` is the one log line the child writes at its end:
+ * peak V8 heap used (sampled), the process's peak resident size (the kernel's own figure), and
+ * how long it ran.
+ */
+export function memorySampler(
+  read: () => { heapUsed: number } = () => process.memoryUsage(),
+  maxRssKb: () => number = () => process.resourceUsage().maxRSS,
+  every = 1_000,
+) {
+  const started = Date.now();
+  let peakHeap = read().heapUsed;
+  const timer = setInterval(() => {
+    peakHeap = Math.max(peakHeap, read().heapUsed);
+  }, every);
+  timer.unref();
+  return {
+    line(): string {
+      clearInterval(timer);
+      peakHeap = Math.max(peakHeap, read().heapUsed);
+      // maxRSS is in kilobytes on macOS and Linux alike (libuv normalises it).
+      return JSON.stringify({
+        event: 'backtest_child_memory',
+        peakHeapUsedMb: Math.round(peakHeap / 1_048_576),
+        maxRssMb: Math.round(maxRssKb() / 1_024),
+        heapLimitMb: CHILD_HEAP_MB,
+        seconds: Math.round((Date.now() - started) / 1_000),
+      });
+    },
+  };
+}
+
 /** The child's side: one package, one answer, then exit. */
 async function childMain(): Promise<void> {
   const send = (m: FromChild) =>
@@ -99,6 +132,7 @@ async function childMain(): Promise<void> {
   const message = await new Promise<ToChild>((resolve) =>
     process.once('message', (m) => resolve(m as ToChild)),
   );
+  const memory = memorySampler();
   let outcome: ExecOutcome;
   try {
     const store = await (await loadBarStore(message.storeModule))();
@@ -112,6 +146,8 @@ async function childMain(): Promise<void> {
   } catch (error) {
     outcome = { ok: false, message: failureMessage(error) };
   }
+  // One line in the companion's log (the child's stderr is the parent's).
+  process.stderr.write(`${memory.line()}\n`);
   await send({ type: 'done', outcome });
   process.exit(0);
 }

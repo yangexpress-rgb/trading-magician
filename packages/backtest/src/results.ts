@@ -1,6 +1,7 @@
 import type { DataQuality } from './provenance';
 import type { SessionTraceRow } from './trace';
-import type { GroupTraceRow, TraceFeatureDay, TraceFeatures } from './trace-group';
+import type { TraceRemoval } from './trace-diagnosis';
+import type { GroupTraceRow, TraceFeatureDay, TraceFeatures, TraceTrade } from './trace-group';
 import type {
   MembershipSource,
   RiskSizing,
@@ -617,6 +618,10 @@ export interface BacktestResult {
   traceFeatureDay?: TraceFeatureDay;
   /** A group trace run on the Studio: the features the companion joined by lab id (N998). */
   traceFeatures?: TraceFeatures;
+  /** A group trace's trades for the diagnosis (slice 1c): percentages only, kept in the result. */
+  traceTrades?: TraceTrade[];
+  /** A group trace: the run again with each Entry comparison taken out, whole-run figures (slice 1c). */
+  traceRemovals?: TraceRemoval[];
   /** Options process runs only (ADR 0132, N447): sales, share trades and moves. */
   process?: ProcessRunReport;
 }

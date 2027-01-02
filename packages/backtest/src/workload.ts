@@ -38,6 +38,17 @@ export const STUDIO_HOURLY_MAX_BARS = 2_300_000;
  */
 export const STUDIO_HOURLY_MAX_PARALLEL = 2;
 
+/**
+ * N1004 (ADR 0265): most bars one daily back test may hold on the Mac Studio: the same as the
+ * hourly limit, the only size measured in the Studio's 8 GB child heap (owner's review, 2 Jan
+ * 2027, chose it over an unmeasured 3M). S00402's 2016-2026 run is about 1.41 million. Raised
+ * only on a new measurement. Daily runs do not count toward STUDIO_HOURLY_MAX_PARALLEL.
+ */
+export const STUDIO_DAILY_MAX_BARS = 2_300_000;
+
+/** Intervals a daily workload reads: daily bars, and weekly ones joined from them. */
+const DAILY_ONLY = new Set(['1d', '1w']);
+
 /** Intervals an hourly workload may read besides hourly bars: its daily and weekly context. */
 const HOURLY_CONTEXT = new Set(['1h', '1d', '1w']);
 
@@ -239,11 +250,21 @@ export function countsTowardHourlyLimit(
 }
 
 /**
- * N1003: the most estimated bars a run may hold on the Mac Studio: STUDIO_HOURLY_MAX_BARS for an
- * hourly workload, else MAX_BACKTEST_BARS as on Railway. The estimate counts every planned series
- * over its whole read, so warm-up, benchmarks such as SPY, sector ETFs and other auxiliary series
- * all count.
+ * N1004: whether a plan is a daily workload: it reads daily (or weekly) bars only.
+ */
+export function isDailyWorkload(plans: readonly SeriesPlan[]): boolean {
+  return plans.length > 0 && plans.every((p) => DAILY_ONLY.has(p.spec.interval));
+}
+
+/**
+ * N1003, N1004: the most estimated bars a run may hold on the Mac Studio: STUDIO_HOURLY_MAX_BARS
+ * for an hourly workload, STUDIO_DAILY_MAX_BARS for a daily one, else MAX_BACKTEST_BARS as on
+ * Railway. The estimate counts every planned series over its whole read, so warm-up, benchmarks
+ * such as SPY, sector ETFs and other auxiliary series all count. Railway never reads this: its
+ * worker checks with its own limit.
  */
 export function studioMaxBars(plans: readonly SeriesPlan[]): number {
-  return isHourlyWorkload(plans) ? STUDIO_HOURLY_MAX_BARS : MAX_BACKTEST_BARS;
+  if (isHourlyWorkload(plans)) return STUDIO_HOURLY_MAX_BARS;
+  if (isDailyWorkload(plans)) return STUDIO_DAILY_MAX_BARS;
+  return MAX_BACKTEST_BARS;
 }
