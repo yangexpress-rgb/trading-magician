@@ -67,6 +67,26 @@ could move every later value.
      replaced by the next one. Such backfill is not built: it would need Yong's decision.
    - Strategies without `bracket` still rank first and test Enter when afterwards (ADR 0073).
 
+3. **3b-3: several stocks on one ledger, tested and reconciled as a portfolio.** The engine of
+   ADR 0266 already runs every stock of a Selection through one ledger and one book. This PR
+   pins it with synthetic multi-stock cases:
+   - simultaneous entries sized from the same marked equity and funded in rank order;
+   - insufficient cash and exposure: the next candidate gets only what is left, and there is no
+     double allocation;
+   - repeated confirmations open no second position;
+   - one volume pool per stock per bar;
+   - simultaneous exits;
+   - a stock leaving the group;
+   - a missing bar for one stock, and for every stock;
+   - point-in-time membership through `runWorkPackage`;
+   - identical results whatever the order the stocks are handed in.
+
+   The `bracket` report's reconciliation adds the portfolio view: realized P&L (sale proceeds −
+   the sold shares' average cost − all commissions), unrealized P&L (held shares at the last
+   close − their average cost), cash and holdings value. The run fails unless realized +
+   unrealized = net, cash = the ledger's cash, and cash + holdings = final equity, each to 1e-8
+   dollars.
+
 ## Consequences
 
 - An incomplete or off-calendar bar, however extreme, leaves every later indicator value, frozen

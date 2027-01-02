@@ -100,6 +100,17 @@ export interface BracketRunReport {
     netPnl: string;
     heldValue: string;
     finalEquityLessInitial: string;
+    /**
+     * 3b-3: the portfolio view. Realized = sale proceeds − the sold shares' average cost − all
+     * commissions; unrealized = held shares at their last close − their average cost. Realized +
+     * unrealized = net. Cash = initial − entry costs + sale proceeds − commissions, equal to the
+     * ledger's cash, and cash + holdings = final equity.
+     */
+    realizedPnl: string;
+    unrealizedPnl: string;
+    cash: string;
+    holdingsValue: string;
+    finalEquity: string;
   };
 }
 
@@ -413,6 +424,9 @@ function bracketResult(
   let gross = new Decimal(0);
   let net = new Decimal(0);
   let heldValue = new Decimal(0);
+  let realized = new Decimal(0);
+  let unrealized = new Decimal(0);
+  let cashFlow = new Decimal(0);
   const heldBy = new Map(run.held.map((h) => [h.instrumentId, h]));
   for (const t of run.trades) {
     const cycle = cycleOf.get(t.entryId) ?? 0;
@@ -428,6 +442,13 @@ function bracketResult(
     const tradeGross = tradeNet.plus(t.commissions).plus(t.slippage);
     gross = gross.plus(tradeGross);
     net = net.plus(tradeNet);
+    const avg = new Decimal(t.averageEntry);
+    const sold = new Decimal(t.filled).minus(heldShares);
+    realized = realized.plus(
+      new Decimal(t.exitProceeds).minus(sold.times(avg)).minus(t.commissions),
+    );
+    unrealized = unrealized.plus(value.minus(heldShares.times(avg)));
+    cashFlow = cashFlow.plus(t.exitProceeds).minus(t.entryCost).minus(t.commissions);
     trades.push({
       cycle,
       status: t.status,
@@ -495,10 +516,19 @@ function bracketResult(
   // order, and Decimal keeps 20 significant digits.
   const moved = final.minus(initial);
   const same = (a: Decimal, b: Decimal) => a.minus(b).abs().lt('1e-8');
-  if (!same(net, moved) || !same(gross.minus(commissions).minus(slippage), net))
+  const cash = initial.plus(cashFlow);
+  const ledgerCash = new Decimal(run.equity.at(-1)?.totalCash ?? initial);
+  if (
+    !same(net, moved) ||
+    !same(gross.minus(commissions).minus(slippage), net) ||
+    !same(realized.plus(unrealized), net) ||
+    !same(cash, ledgerCash) ||
+    !same(cash.plus(heldValue), final)
+  )
     throw new Error(
       `Bracket reconciliation failed: trades net ${net}, equity moved ${moved}, gross ${gross}, ` +
-        `commissions ${commissions}, slippage ${slippage}. Nothing was reported.`,
+        `commissions ${commissions}, slippage ${slippage}, realized ${realized}, unrealized ` +
+        `${unrealized}, cash ${cash} against the ledger's ${ledgerCash}. Nothing was reported.`,
     );
 
   const entries: Record<string, number> = {};
@@ -535,6 +565,11 @@ function bracketResult(
       netPnl: net.toString(),
       heldValue: heldValue.toString(),
       finalEquityLessInitial: moved.toString(),
+      realizedPnl: realized.toString(),
+      unrealizedPnl: unrealized.toString(),
+      cash: cash.toString(),
+      holdingsValue: heldValue.toString(),
+      finalEquity: final.toString(),
     },
   };
   const unavailable = run.stats.rUnavailable;
