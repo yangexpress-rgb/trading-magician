@@ -1,6 +1,7 @@
 import type { Bar } from '@tm/domain';
 import Decimal from 'decimal.js';
-import { BracketLedger, LedgerError } from './ledger';
+import type { BracketLedger } from './ledger';
+import { LedgerError } from './ledger';
 
 /**
  * N1005 (ADR 0266), Phase 3a-3: the entry lifecycle of a bracket back test (spec v0.3
