@@ -1,5 +1,6 @@
 import type { DataQuality } from './provenance';
 import type { SessionTraceRow } from './trace';
+import type { GroupTraceRow, TraceFeatureDay, TraceFeatures } from './trace-group';
 import type {
   RiskSizing,
   ConditionNode,
@@ -602,8 +603,19 @@ export interface BacktestResult {
    * and never by an agent tool (N964); the result keeps `traceRows`.
    */
   trace?: SessionTraceRow[];
+  /**
+   * N998 (ADR 0259, Strategy Tune 1b): a traced Selection group run's record (Enter when per
+   * member), stored in the same pages as `trace`; the result keeps `traceRows` and `traceKind`.
+   */
+  groupTrace?: GroupTraceRow[];
   /** How many trace rows the run stored (N997). Absent on runs that were not traced. */
   traceRows?: number;
+  /** 'group' when the stored rows are GroupTraceRow (N998); absent for SessionTraceRow. */
+  traceKind?: 'group';
+  /** A group trace: which day's stored features its names are joined with (v3 §2). */
+  traceFeatureDay?: TraceFeatureDay;
+  /** A group trace run on the Studio: the features the companion joined by lab id (N998). */
+  traceFeatures?: TraceFeatures;
   /** Options process runs only (ADR 0132, N447): sales, share trades and moves. */
   process?: ProcessRunReport;
 }

@@ -172,7 +172,7 @@ async function stored(
 }
 
 /**
- * Splits off the intraday data-quality report (N998, ADR 0259). It is written
+ * Splits off the intraday data-quality report (N999, ADR 0260). It is written
  * after the simulation and read by nothing in it, so the digest of the rest of
  * the result (orders, fills, positions, equity, conditions, warnings, the
  * daily data quality) stays the one recorded before the report existed, and the

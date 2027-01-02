@@ -40,6 +40,7 @@ import {
   StudioBacktests,
 } from './backtest-runner';
 import { forkExecutor } from './backtest-child';
+import { joinTraceFeatures, sqlFeatureReader } from './trace-features';
 import { barStoreModule, loadBarStore } from './backtest-store';
 import { claimBlocked } from './backtest-windows';
 import { INTRADAY_BARS } from './lab-hourly';
@@ -523,6 +524,7 @@ export async function runCompanion(options: RunOptions): Promise<StopReason> {
             cloud,
             openStore,
             execute: forkExecutor({ storeModule }),
+            finish: (result) => joinTraceFeatures(result, sqlFeatureReader(store.sql)),
             slots: backtestSlots(options.config.backtestSlots),
             engineCommit: () => companionCommit(),
             commit,

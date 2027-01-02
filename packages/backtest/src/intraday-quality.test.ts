@@ -11,7 +11,7 @@ import {
 import { dataQuality } from './provenance';
 import type { BacktestTrade } from './results';
 
-/** N998 (ADR 0259): intraday bars checked against the exchange calendar, report only. */
+/** N999 (ADR 0260): intraday bars checked against the exchange calendar, report only. */
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';

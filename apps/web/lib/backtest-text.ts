@@ -640,7 +640,7 @@ function intradayCountWords(c: IntradayCounts): string {
 const etTime = (at: string) => `${nyDate(at)} ${nyClock(at)} ET`;
 
 /**
- * N998 (ADR 0259): the Data quality lines for one intraday bar size: what was checked and how
+ * N999 (ADR 0260): the Data quality lines for one intraday bar size: what was checked and how
  * the bars are cut, the calendar's short sessions and clock changes, what was found by kind and
  * by stock, and the positions held across a finding.
  */
@@ -692,7 +692,7 @@ export function intradayQualityLines(q: IntradayQuality): string[] {
 }
 
 /**
- * N998: the report keeps full counts but bounded detail (50 stocks, 100
+ * N999: the report keeps full counts but bounded detail (50 stocks, 100
  * positions, the first 100 findings, 20 early closes). Says so whenever a
  * list was cut, so a short list is never read as the whole.
  */

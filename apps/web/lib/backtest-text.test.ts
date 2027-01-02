@@ -437,7 +437,7 @@ describe('data quality and the one-click rerun (N788)', () => {
       'No rows dropped, gaps or days without volume in 2 daily series.',
     ]);
   });
-  it('adds the intraday check and keeps daily-only wording as it was (N998)', async () => {
+  it('adds the intraday check and keeps daily-only wording as it was (N999)', async () => {
     const { dataQualityLines } = await import('./backtest-text');
     const none = {
       missing_bar: 0,

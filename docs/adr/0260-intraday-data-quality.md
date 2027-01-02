@@ -1,11 +1,11 @@
-# ADR 0259: Intraday data quality, checked against the exchange calendar
+# ADR 0260: Intraday data quality, checked against the exchange calendar
 
 - **Status:** accepted (2027-01-02). Hourly back test design v0.2, "Review response and T05
   addendum" (Drive 1XiqV-4yvBUxu_ehGZJJjY4YHY2kFa2_h), section 3 step 1; Yong approved this
   first release on 2027-01-02 ("Phase 1 is approved for implementation"). Engineering review v0.1:
   Drive 1udcGodnzC7axLcKeSbW1Yb7MWSaeuAbW8rxftfuy8V4.
 - **Date:** 2027-01-02
-- **Design refs:** N998; design doc §11.2. Builds on N788 (the Data quality section), N847 and
+- **Design refs:** N999; design doc §11.2. Builds on N788 (the Data quality section), N847 and
   ADR 0230 (clock-hour bars), N955 (4-hour bars), ADR 0217 (bars that stop).
 
 ## Context
@@ -52,7 +52,7 @@ fingerprint may change.
    daily checks of N788 keep their own lookup, unchanged, so no stored daily report moves.)
 5. **Nothing else changes.** `simulate` is untouched; the corpus fingerprint already leaves
    `dataQuality` out (N788), so the regression and corpus fixtures stand as they are. Runs from
-   before N998 have no `intraday` and read exactly as before; a daily-only run's section is
+   before N999 have no `intraday` and read exactly as before; a daily-only run's section is
    unchanged. The Studio's result shape is loose, so it accepts the field; a Studio run carries it
    only once the companion runs this code (a restart, which needs the owner's yes).
 6. **Verified field by field.** All 18 stored runs of the work-package identity test
@@ -61,7 +61,7 @@ fingerprint may change.
    change. One path differs: `result.dataQuality.intraday`, added to the four 5-minute runs.
    Orders, fills, cycles, positions, equity, contributions, conditions, warnings, the daily data
    quality, every trade and every metric are identical. The test's digest therefore covers the
-   result without `dataQuality.intraday`, and still equals the digest recorded before N998; the
+   result without `dataQuality.intraday`, and still equals the digest recorded before N999; the
    report is stored in the golden file and compared in full on its own.
 
 ## Not covered

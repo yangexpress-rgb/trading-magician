@@ -1,4 +1,10 @@
-import type { SessionTraceRow, TraceStopKind } from '@tm/backtest';
+import {
+  type GroupReturns,
+  type GroupTraceRow,
+  type SessionTraceRow,
+  type TraceFeatures,
+  type TraceStopKind,
+} from '@tm/backtest';
 import type { BacktestRunSummaryDto } from '@tm/contracts';
 
 /**
@@ -14,11 +20,11 @@ export const STOP_NAMES: Record<TraceStopKind, string> = {
 };
 
 /** The New York calendar year of a row. */
-export const rowYear = (r: SessionTraceRow) =>
+export const rowYear = (r: { time: string }) =>
   new Date(r.time).toLocaleString('en-US', { timeZone: 'America/New_York', year: 'numeric' });
 
 /** The years a trace covers, oldest first. */
-export function traceYears(rows: readonly SessionTraceRow[]): string[] {
+export function traceYears(rows: readonly { time: string }[]): string[] {
   return [...new Set(rows.map(rowYear))];
 }
 
@@ -96,4 +102,37 @@ export function entryOutcomes(rows: readonly SessionTraceRow[]): Record<string, 
     out[key] = (out[key] ?? 0) + 1;
   }
   return out;
+}
+
+/** What each group of a traced group run is called in its table (N998). */
+export const GROUP_NAMES: Record<GroupReturns['key'], string> = {
+  entered: 'Entered',
+  notFunded: 'Met, not funded',
+  near: 'Near misses (false on one comparison only)',
+  passed: 'Passed Enter when',
+  checked: 'All checked',
+};
+
+/** The line under the group table on the features the Studio joined (N998). */
+export function featuresLine(f: TraceFeatures | undefined): string {
+  if (!f) return 'Pattern Lab features are joined only when the run goes to the Mac Studio.';
+  if (f.note) return f.note;
+  const all = f.joined + f.missing;
+  const day =
+    f.day === 'previous'
+      ? 'the session before each decision, as the check ran before the close'
+      : 'the close each decision read';
+  return `Pattern Lab features (library v${f.version}, ${f.columns.length} columns) joined by lab instrument id for ${f.joined.toLocaleString()} of ${all.toLocaleString()} names listed, from ${day}; ${f.missing.toLocaleString()} have none stored.`;
+}
+
+/** A traced group row's short story for the table: what happened to the group that session. */
+export function groupRowNote(r: GroupTraceRow): string {
+  const parts: string[] = [];
+  if (r.entered?.length) parts.push(`entered ${r.entered.map((n) => n.symbol).join(', ')}`);
+  if (r.notFunded?.length) parts.push(`not funded ${r.notFunded.map((n) => n.symbol).join(', ')}`);
+  if (r.fills?.some((f) => f.phase !== 'entry'))
+    parts.push(
+      `sold ${[...new Set(r.fills.filter((f) => f.phase !== 'entry').map((f) => f.symbol))].join(', ')}`,
+    );
+  return parts.join('; ') || '—';
 }

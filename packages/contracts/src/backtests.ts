@@ -10,6 +10,7 @@ import {
   type BacktestResult,
   type BacktestTradeLeg,
   type PositionTimelineRow,
+  type GroupTraceRow,
   type SessionTraceRow,
   type RunOutcome,
   type RunFailure,
@@ -267,5 +268,6 @@ export interface BacktestPositionsDto {
 export interface BacktestTraceDto {
   page: number;
   pages: number;
-  rows: SessionTraceRow[];
+  /** A single asset's sessions, or a group run's (`traceKind` 'group', N998). */
+  rows: SessionTraceRow[] | GroupTraceRow[];
 }

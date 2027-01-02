@@ -3,7 +3,7 @@ import type { Bar, BarInterval } from '@tm/domain';
 import type { BacktestTrade } from './results';
 
 /**
- * Intraday data quality (N998, ADR 0259; hourly back test design v0.2, first release).
+ * Intraday data quality (N999, ADR 0260; hourly back test design v0.2, first release).
  *
  * The back test's intraday series are checked against the bars the exchange calendar says a
  * session holds: holidays and 13:00 closes from `regularSession`, and New York wall time, so a
@@ -26,7 +26,7 @@ import type { BacktestTrade } from './results';
  *   close, or spanning two slots).
  *
  * A joined hourly or 4-hour bar that lacks one of its half hours because nothing traded in it
- * carries its full slot's times, so it cannot be told from a whole bar here; see ADR 0259.
+ * carries its full slot's times, so it cannot be told from a whole bar here; see ADR 0260.
  */
 
 export const INTRADAY_CHECKED: readonly BarInterval[] = ['1m', '5m', '15m', '30m', '1h', '4h'];

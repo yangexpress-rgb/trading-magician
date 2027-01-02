@@ -112,8 +112,8 @@ export interface DataQuality {
   /** Series checked for gaps and stale days (daily ones). */
   seriesChecked: number;
   /**
-   * N998 (ADR 0259): intraday series checked against the calendar's bars, one entry per bar
-   * size the run read. Absent on runs from before N998 and on runs that read no intraday bars.
+   * N999 (ADR 0260): intraday series checked against the calendar's bars, one entry per bar
+   * size the run read. Absent on runs from before N999 and on runs that read no intraday bars.
    */
   intraday?: IntradayQuality[];
 }
@@ -152,7 +152,7 @@ export function dataQuality(
     const stale = bars.filter((b) => b.volume.isZero()).length;
     if (stale > 0) out.staleDays.push({ symbol, days: stale });
   }
-  // N998: intraday bars against the exchange calendar, regular session only.
+  // N999: intraday bars against the exchange calendar, regular session only.
   const intraday = new Map<string, Map<string, IntradaySeries>>();
   for (const plan of plans) {
     const { interval, instrumentId, session } = plan.spec;

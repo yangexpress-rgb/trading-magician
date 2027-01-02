@@ -69,6 +69,11 @@ export interface StudioBacktestsOptions {
   /** The market store; absent when none is set up on this computer, and nothing is claimed. */
   openStore?: OpenBarStore | undefined;
   execute: BacktestExecutor;
+  /**
+   * N998: what the companion adds to a finished result before it is sent (a traced group run's
+   * Pattern Lab features); the result as it came when absent.
+   */
+  finish?: (resultText: string) => Promise<string>;
   /** Back tests side by side (N868); 1 when absent. */
   slots?: number;
   /**
@@ -274,11 +279,10 @@ export class StudioBacktests {
         if (outcome.ok) {
           run.progress = { stage: 'saving', done: run.progress.done, total: run.progress.total };
           await this.options.client.backtestHeartbeat(runId, run.progress).catch(() => undefined);
-          const saved = await this.options.client.backtestComplete(
-            runId,
-            outcome.result,
-            outcome.store,
-          );
+          const result = this.options.finish
+            ? await this.options.finish(outcome.result)
+            : outcome.result;
+          const saved = await this.options.client.backtestComplete(runId, result, outcome.store);
           this.last = { runId, outcome: saved.status };
         } else {
           await this.options.client.backtestFail(runId, outcome.message);
