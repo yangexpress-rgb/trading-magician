@@ -172,16 +172,35 @@ async function stored(
 }
 
 /**
- * Compares with the golden file: the summary and every trade in full, and the
- * whole result (equity, conditions, warnings, data quality) by its digest.
+ * Splits off the intraday data-quality report (N998, ADR 0259). It is written
+ * after the simulation and read by nothing in it, so the digest of the rest of
+ * the result (orders, fills, positions, equity, conditions, warnings, the
+ * daily data quality) stays the one recorded before the report existed, and the
+ * report itself is compared in full on its own.
+ */
+function splitIntraday(result: unknown): { core: unknown; intraday: unknown } {
+  if (!result || typeof result !== 'object') return { core: result, intraday: undefined };
+  const r = result as Record<string, unknown>;
+  const dq = r.dataQuality as Record<string, unknown> | undefined;
+  if (!dq || !('intraday' in dq)) return { core: result, intraday: undefined };
+  const { intraday, ...daily } = dq;
+  return { core: { ...r, dataQuality: daily }, intraday };
+}
+
+/**
+ * Compares with the golden file: the summary and every trade in full, the
+ * whole result but the intraday report by its digest, and the intraday report
+ * in full.
  */
 function expectGolden(name: string, got: Awaited<ReturnType<typeof stored>>, via: Via) {
   const file = join(GOLDEN, `${name}.json`);
   const { result, ...rest } = got;
+  const { core, intraday } = splitIntraday(result);
   const golden = {
     ...rest,
-    resultSha256: createHash('sha256').update(JSON.stringify(result)).digest('hex'),
-    resultHead: JSON.stringify(result)?.slice(0, 2000) ?? null,
+    resultSha256: createHash('sha256').update(JSON.stringify(core)).digest('hex'),
+    resultHead: JSON.stringify(core)?.slice(0, 2000) ?? null,
+    ...(intraday === undefined ? {} : { intraday }),
   };
   if ((UPDATE && via === 'worker') || !existsSync(file)) {
     if (!UPDATE) throw new Error(`No golden file ${name}.json: run with UPDATE_GOLDEN=1`);
@@ -194,6 +213,8 @@ function expectGolden(name: string, got: Awaited<ReturnType<typeof stored>>, via
   expect(golden.metrics).toEqual(want.metrics);
   expect(golden.trades.length).toBe(want.trades.length);
   golden.trades.forEach((trade, i) => expect(trade).toEqual(want.trades[i]));
+  expect(golden.resultSha256).toBe(want.resultSha256);
+  expect('intraday' in golden).toBe('intraday' in want);
   expect(golden).toEqual(want);
 }
 
