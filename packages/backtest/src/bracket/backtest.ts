@@ -33,7 +33,7 @@ import {
   type EquityPoint,
 } from '../results';
 import type { SimulationInput } from '../engine';
-import { BracketFeatures } from './features';
+import { BracketFeatures, eligibleHourly } from './features';
 import { commissionFor, bracketCosts } from './ledger';
 import { runBracket, type BracketRunResult, type BracketSignal } from './run';
 import type { BracketTrade, RStats } from './trades';
@@ -64,6 +64,10 @@ export interface BracketRunReport {
     noStop: number;
     /** Signals whose confirmation bar was incomplete (partsMissing): no entry from them. */
     incompleteConfirmation: number;
+    /** 3b-1: the `lowBars` window was not on consecutive complete calendar slots. */
+    lowWindow: number;
+    /** 3b-1: the 14-slot ATR window had more defects than `BRACKET_ATR_WINDOW_MAX_DEFECTS`. */
+    atrWindow: number;
     noRisk: number;
     belowMinimumShares: number;
   };
@@ -71,6 +75,10 @@ export interface BracketRunReport {
   offCalendarBars: number;
   /** Trailing levels not taken because their bar was incomplete. */
   trailIncompleteSkipped: number;
+  /** Slots a held stock with a trail had no bar in: no trailing level from them. */
+  trailMissingSkipped: number;
+  /** 3b-1: hourly observations left out of the indicators, by reason (warm-up included). */
+  indicatorLeftOut: { incomplete: number; offCalendar: number };
   /** How the entries ended, by final state. */
   entries: Record<string, number>;
   trades: BracketTrade[];
@@ -124,8 +132,17 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
   for (const w of data.warnings) warn(`data:${w}`, w);
 
   const watchOnly = watchOnlyInstruments(instruments);
+  // 3b-1: the rules read the same eligible hourly observations as the features: a regular-session
+  // hourly bar that is off the calendar or incomplete is left out of every hourly series, so no
+  // Enter when comparison, ranking or indicator can see it. Other bar sizes are as loaded.
+  const viewSeries = new Map<string, Bar[]>();
+  for (const [key, bars] of data.series)
+    viewSeries.set(
+      key,
+      key.includes('|1h|') && key.endsWith('|regular') ? eligibleHourly(bars) : bars,
+    );
   const view = new MarketView(
-    data.series,
+    viewSeries,
     watchOnly,
     data.fundamentals,
     data.options,
@@ -146,10 +163,13 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
   const traded = strategyInstruments(def, members).filter((id) => !watchOnly.has(id));
   const features = new Map<string, BracketFeatures>();
   const runBars = new Map<string, Bar[]>();
+  /** Each stock's bars as loaded, by end, to say why a confirmation bar was left out. */
+  const loadedByEnd = new Map<string, Map<number, Bar>>();
   for (const id of traded) {
     const all = data.series.get(execKey(id)) ?? [];
     if (all.length === 0) continue;
     features.set(id, new BracketFeatures(all, bracket));
+    loadedByEnd.set(id, new Map(all.map((b) => [Date.parse(b.end), b])));
     const inRun = all.filter((b) => {
       const day = nyDate(b.start);
       return day >= inputs.from && day <= inputs.to;
@@ -179,6 +199,8 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
   let confirmed = 0;
   let noStop = 0;
   let incompleteConfirmation = 0;
+  let lowWindow = 0;
+  let atrWindow = 0;
 
   const signals = (closeAt: number): BracketSignal[] => {
     advance(closeAt);
@@ -209,16 +231,18 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
     picks.forEach((id, rank) => {
       confirmed += 1;
       const f = features.get(id);
-      if ((f?.barEndingAt(closeAt)?.partsMissing ?? 0) > 0) {
+      if ((loadedByEnd.get(id)?.get(closeAt)?.partsMissing ?? 0) > 0) {
         incompleteConfirmation += 1;
         return;
       }
-      const stop = f?.frozenStop(closeAt);
-      if (!stop) {
-        noStop += 1;
+      const e = f ? f.entryStop(closeAt) : { skip: 'no_bar' as const };
+      if ('skip' in e) {
+        if (e.skip === 'low_window') lowWindow += 1;
+        else if (e.skip === 'atr_window') atrWindow += 1;
+        else noStop += 1;
         return;
       }
-      out.push({ instrumentId: id, stop, rank });
+      out.push({ instrumentId: id, stop: e.stop, rank });
     });
     return out;
   };
@@ -255,6 +279,24 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
       'Signals skipped: the stock had no bar at the confirmation close, or too few bars for ATR14',
       noStop,
     );
+  if (lowWindow > 0)
+    warn(
+      'bracket_low_window',
+      `Signals skipped: the ${bracket.protection.initial.lowBars}-bar low window was not on consecutive complete calendar slots`,
+      lowWindow,
+    );
+  if (atrWindow > 0)
+    warn(
+      'bracket_atr_window',
+      'Signals skipped: the 14-slot ATR window had more missing or left-out slots than allowed',
+      atrWindow,
+    );
+  let leftOutIncomplete = 0;
+  let leftOutOffCalendar = 0;
+  for (const f of features.values()) {
+    leftOutIncomplete += f.leftOut.incomplete;
+    leftOutOffCalendar += f.leftOut.offCalendar;
+  }
   if (incompleteConfirmation > 0)
     warn(
       'bracket_incomplete_confirmation',
@@ -271,7 +313,14 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
     def,
     input,
     run,
-    { confirmed, noStop, incompleteConfirmation },
+    {
+      confirmed,
+      noStop,
+      incompleteConfirmation,
+      lowWindow,
+      atrWindow,
+      leftOut: { incomplete: leftOutIncomplete, offCalendar: leftOutOffCalendar },
+    },
     warnings,
     symbol,
   );
@@ -281,7 +330,14 @@ function bracketResult(
   def: StrategyDefinition,
   input: SimulationInput,
   run: BracketRunResult,
-  sig: { confirmed: number; noStop: number; incompleteConfirmation: number },
+  sig: {
+    confirmed: number;
+    noStop: number;
+    incompleteConfirmation: number;
+    lowWindow: number;
+    atrWindow: number;
+    leftOut: { incomplete: number; offCalendar: number };
+  },
   warnings: Map<string, { message: string; count: number }>,
   symbol: (id: string) => string,
 ): BacktestResult {
@@ -399,11 +455,15 @@ function bracketResult(
       cycleOpen: outcome('cycle_open'),
       noStop: sig.noStop,
       incompleteConfirmation: sig.incompleteConfirmation,
+      lowWindow: sig.lowWindow,
+      atrWindow: sig.atrWindow,
       noRisk: outcome('no_risk'),
       belowMinimumShares: outcome('below_minimum_shares'),
     },
     offCalendarBars: run.offCalendarBars,
     trailIncompleteSkipped: run.trailIncompleteSkipped,
+    trailMissingSkipped: run.trailMissingSkipped,
+    indicatorLeftOut: sig.leftOut,
     entries,
     trades: run.trades,
     reconciliation: {
