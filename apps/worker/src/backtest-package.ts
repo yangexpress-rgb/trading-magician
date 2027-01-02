@@ -11,6 +11,7 @@ import {
   ratesBeforeFirstDate,
   shortBeforeFirstDate,
   watchOnlyInstruments,
+  sealedYearsProblem,
   workloadProblem,
   WORK_PACKAGE_VERSION,
   type SeriesPlan,
@@ -210,6 +211,9 @@ export async function buildWorkPackage(
   // Too much price data crashes the worker part way through loading (ADR 0081).
   const tooBig = workloadProblem(plans, limitFor(core.maxBars, plans));
   if (tooBig) throw new UnsupportedBarRequestError(tooBig);
+  // N1000: a sealed research family's days are never read, warm-up included.
+  const sealed = sealedYearsProblem(work.definition, work.inputs, plans);
+  if (sealed) throw new UnsupportedBarRequestError(sealed);
 
   const pkg: BacktestWorkPackage = {
     ...base,

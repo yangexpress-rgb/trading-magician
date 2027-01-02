@@ -32,6 +32,7 @@ import {
   type OptionsHistory,
 } from './options-history';
 import { dataQuality } from './provenance';
+import { sealedYearsProblem, sealLoadedData } from './sealed';
 import type { BacktestResult, MembershipCoverage } from './results';
 
 /**
@@ -159,6 +160,10 @@ export async function runWorkPackage(
   const stage = hooks.stage ?? noStage;
   const { inputs, instruments, plans, members } = pkg;
   const kind = pkg.machine || pkg.volTarget ? 'machine' : 'strategy';
+  // N1000: checked again where the package runs, before a single bar is loaded.
+  const sealed =
+    kind === 'strategy' ? sealedYearsProblem(pkg.definition, inputs, plans) : undefined;
+  if (sealed) throw new UnsupportedBarRequestError(sealed);
 
   let done = stage('load_bars');
   // A member whose bars fail is left out with a warning, not the whole run.
@@ -187,6 +192,8 @@ export async function runWorkPackage(
   if (pkg.options) data.options = pkg.options;
   if (pkg.events) data.events = pkg.events;
   if (pkg.ml) data.ml = pkg.ml;
+  // N1000: nothing dated in a sealed research family's days reaches the simulation.
+  if (kind === 'strategy') sealLoadedData(pkg.definition, data);
   data.warnings.push(...pkg.readWarnings);
 
   const go = hooks.beforeSimulate ? await hooks.beforeSimulate(kind) : 'go';
