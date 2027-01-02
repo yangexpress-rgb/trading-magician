@@ -1,4 +1,8 @@
-import { decodeWorkPackage, isHourlyWorkload, STUDIO_HOURLY_MAX_PARALLEL } from '@tm/backtest';
+import {
+  countsTowardHourlyLimit,
+  decodeWorkPackage,
+  STUDIO_HOURLY_MAX_PARALLEL,
+} from '@tm/backtest';
 import type { BacktestClaimAnswer } from '@tm/db';
 import { cpus, totalmem } from 'node:os';
 import { CompanionApiError, type CompanionClient } from './api';
@@ -355,12 +359,14 @@ export class StudioBacktests {
 }
 
 /**
- * N1003: whether a run's package is an hourly back test. A package it can't read is not: the run
- * itself then fails at once with the reason.
+ * N1003: whether a run's package counts toward the two hourly runs: it reads an hourly series
+ * (mixed with finer ones too) or belongs to a sealed research family. A package it can't read
+ * does not: the run itself then fails at once with the reason.
  */
 function isHourly(packageText: string): boolean {
   try {
-    return isHourlyWorkload(decodeWorkPackage(packageText).plans);
+    const pkg = decodeWorkPackage(packageText);
+    return countsTowardHourlyLimit(pkg.plans, pkg.definition);
   } catch {
     return false;
   }

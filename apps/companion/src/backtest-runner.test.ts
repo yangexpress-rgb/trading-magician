@@ -412,7 +412,11 @@ describe('back tests on the Mac Studio (N817)', () => {
 
 describe('hourly back tests side by side (N1003)', () => {
   /** A package reading `interval` bars for `stocks` stocks over 2023-2024, and SPY daily. */
-  const pkg = (stocks: number, interval: '1h' | '5m' | '1d' = '1h') => {
+  const pkg = (
+    stocks: number,
+    interval: '1h' | '5m' | '1d' = '1h',
+    opts: { alsoFiveMinute?: boolean; sealed?: boolean } = {},
+  ) => {
     const plan = (instrumentId: string, i: SeriesPlan['spec']['interval']): SeriesPlan => ({
       spec: { instrumentId, interval: i, adjustment: 'split_and_dividend', session: 'regular' },
       bars: 60,
@@ -423,11 +427,17 @@ describe('hourly back tests side by side (N1003)', () => {
       version: WORK_PACKAGE_VERSION,
       runId: 'r',
       inputs: { ...DEFAULT_BACKTEST_INPUTS, from: '2023-01-03', to: '2024-12-31' },
-      definition: createDefinition(sequentialIds('s')),
+      definition: {
+        ...createDefinition(sequentialIds('s')),
+        ...(opts.sealed ? { research: { family: 'T01', sealedFrom: '2025-01-01' } } : {}),
+      },
       instruments: new Map(),
       members: [],
       plans: [
         ...Array.from({ length: stocks }, (_, i) => plan(`s${i}`, interval)),
+        ...(opts.alsoFiveMinute
+          ? Array.from({ length: stocks }, (_, i) => plan(`s${i}`, '5m'))
+          : []),
         plan('spy', '1d'),
       ],
       universeWarnings: [],
@@ -498,6 +508,23 @@ describe('hourly back tests side by side (N1003)', () => {
       claimed: ['run-1', 'run-2', 'run-3', 'run-4'],
     });
     expect(shortOnlyAsks(h).every((x) => !x)).toBe(true);
+  });
+
+  it('counts a run mixing hourly with 5-minute bars, and a sealed research run on daily bars', async () => {
+    const h = queue([
+      { text: pkg(500, '1h', { alsoFiveMinute: true }), short: false },
+      { text: pkg(500, '1d', { sealed: true }), short: false },
+      { text: pkg(2, '5m', { sealed: true }), short: true },
+      { text: pkg(500), short: false },
+    ]);
+    expect(await h.runner.pass()).toEqual({
+      claimed: ['run-1', 'run-2'],
+      running: ['run-1', 'run-2'],
+      hourlyFull: 2,
+      hourlyWaiting: 1,
+    });
+    expect(h.client.backtestRelease).toHaveBeenCalledWith('run-3', 'hourly_limit');
+    expect(shortOnlyAsks(h)).toEqual([false, false, true, true]);
   });
 
   it('claims a long run again once an hourly run ends', async () => {

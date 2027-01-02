@@ -40,6 +40,16 @@ None of these runs used swap. Four runs at once are only projected (22 to 24 GB)
      short run that is hourly too, the companion hands it back with the reason `hourly_limit`.
      The cloud marks it to wait, so short-only claims pass over it. Long runs wait in the queue
      as before. Every waiting run is claimed again as soon as one of the two ends.
+   - **What counts toward the two** (`countsTowardHourlyLimit`). This is wider than the bar
+     limit's rule, so the two-run limit can't be stepped around:
+     - every run that reads an hourly series, whatever else it reads (a run mixing hourly with
+       30-, 5- or 1-minute bars counts);
+     - every run of a sealed research family (`definition.research`, N1000, so T01–T05 and
+       their copies), whatever its bar sizes, daily or 30-minute included.
+       Runs that read neither (daily, weekly or sub-hourly runs outside a sealed family) don't count.
+   - **Mixed workloads and the bar limit.** A run that mixes hourly with finer bars counts toward
+     the two but keeps the 1.2 million limit: 2.3 million is only for hourly runs with daily or
+     weekly context, the workload that was measured.
    - **Side effect, accepted by Yong on 2 Jan 2027.** While the limit is reached, other long back
      tests (daily runs of a large group, for example) wait too.
 5. **Research windows stay separate.** Independent research windows are reported separately unless exact portfolio and strategy-state continuation is built and verified (Yong, 2 Jan 2027). Nothing in this ADR joins them.

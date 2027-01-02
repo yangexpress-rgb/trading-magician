@@ -3,6 +3,7 @@ import type { SeriesPlan } from './data';
 import { CONTEXT_INSTRUMENT_ID, createDefinition, type StrategyDefinition } from '@tm/domain';
 import {
   estimateWorkload,
+  countsTowardHourlyLimit,
   isHourlyWorkload,
   MAX_BACKTEST_BARS,
   STUDIO_HOURLY_MAX_BARS,
@@ -151,6 +152,24 @@ describe("the Mac Studio's hourly limit (N1003)", () => {
     const long = sp500Hourly('2023-01-03', '2022-06-01');
     expect(estimateWorkload(long).byInterval['1h']!.instruments).toBe(512);
     expect(workloadProblem(long, studioMaxBars(long))).toMatch(/can hold up to 2.30 million/);
+  });
+
+  it('counts mixed hourly workloads and sealed research runs toward the two, at the usual bar limit', () => {
+    const mixed = [
+      plan('a', '1h', '2024-01-02', '2024-12-31'),
+      plan('a', '5m', '2024-01-02', '2024-12-31'),
+    ];
+    expect(countsTowardHourlyLimit(mixed)).toBe(true);
+    expect(studioMaxBars(mixed)).toBe(MAX_BACKTEST_BARS);
+    const thirtyMinute = [plan('a', '30m', '2024-01-02', '2024-12-31')];
+    const sealed = { research: { family: 'T01', sealedFrom: '2025-01-01' } };
+    expect(countsTowardHourlyLimit(thirtyMinute)).toBe(false);
+    expect(countsTowardHourlyLimit(thirtyMinute, sealed)).toBe(true);
+    expect(countsTowardHourlyLimit([plan('a', '1d', '2016-01-04', '2024-12-31')], sealed)).toBe(
+      true,
+    );
+    expect(countsTowardHourlyLimit([plan('a', '1d', '2016-01-04', '2024-12-31')], {})).toBe(false);
+    expect(studioMaxBars(thirtyMinute)).toBe(MAX_BACKTEST_BARS);
   });
 
   it('counts every hourly run toward the two side by side, whatever its size', () => {

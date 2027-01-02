@@ -225,6 +225,20 @@ export function isHourlyWorkload(plans: readonly SeriesPlan[]): boolean {
 }
 
 /**
+ * N1003: whether a run counts toward STUDIO_HOURLY_MAX_PARALLEL. Wider than isHourlyWorkload, so
+ * the two-run limit can't be stepped around: any run that reads an hourly series counts, mixed
+ * with 30-, 5- or 1-minute series too, and so does every run of a sealed research family
+ * (T01–T05, `definition.research`, N1000) whatever its intervals. Only the bar limit stays
+ * narrow: a mixed workload keeps MAX_BACKTEST_BARS (studioMaxBars).
+ */
+export function countsTowardHourlyLimit(
+  plans: readonly SeriesPlan[],
+  definition?: { research?: unknown },
+): boolean {
+  return definition?.research !== undefined || plans.some((p) => p.spec.interval === '1h');
+}
+
+/**
  * N1003: the most estimated bars a run may hold on the Mac Studio: STUDIO_HOURLY_MAX_BARS for an
  * hourly workload, else MAX_BACKTEST_BARS as on Railway. The estimate counts every planned series
  * over its whole read, so warm-up, benchmarks such as SPY, sector ETFs and other auxiliary series
