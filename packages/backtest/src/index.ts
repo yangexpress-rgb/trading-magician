@@ -32,4 +32,5 @@ export * from './lab-events';
 export * from './bracket/capability';
 export * from './bracket/ledger';
 export * from './bracket/sizing';
+export * from './bracket/book';
 export * from './what-if';
