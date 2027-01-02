@@ -234,6 +234,81 @@ describe('back test bars open at the auction', () => {
     expect(s.bars[0]!.open.toNumber()).toBe(101);
   });
 
+  it('says how many half hours a joined bar lacks, and nothing on a whole bar (N1002)', async () => {
+    const hourly = req({ interval: '1h', adjustment: 'none', to: '2026-12-07' });
+    const whole = await setup().history.getBars(hourly);
+    expect(whole.bars.some((b) => 'partsMissing' in b)).toBe(false);
+    // Nothing traded 10:30-11:00: the 10:00 hour keeps its slot's times and says one part is missing.
+    const noSecond = await setup({ halves: HALVES.filter((_, i) => i !== 3) }).history.getBars(
+      hourly,
+    );
+    expect(
+      noSecond.bars.map((b) => [b.start.slice(11, 16), b.end.slice(11, 16), b.partsMissing]),
+    ).toEqual([
+      ['14:30', '15:00', undefined],
+      ['15:00', '16:00', 1],
+    ]);
+    // Nothing traded 10:00-10:30: the same, from the second half alone.
+    const noFirst = await setup({ halves: HALVES.filter((_, i) => i !== 2) }).history.getBars(
+      hourly,
+    );
+    expect(
+      noFirst.bars.map((b) => [b.start.slice(11, 16), b.end.slice(11, 16), b.partsMissing]),
+    ).toEqual([
+      ['14:30', '15:00', undefined],
+      ['15:00', '16:00', 1],
+    ]);
+    // A 4-hour bar 9:30-13:00 holds 7 half hours; these bars have 3 of them.
+    const four = await setup().history.getBars(
+      req({ interval: '4h', adjustment: 'none', to: '2026-12-07' }),
+    );
+    expect(four.bars[0]).toMatchObject({ start: '2026-12-07T14:30:00.000Z', partsMissing: 4 });
+  });
+
+  it('counts the 9:30 half hour as whole, and early closes by their own close (N1002)', async () => {
+    // Friday 27 Nov 2026 closes at 13:00 New York (18:00 UTC): hours 9:30, 10, 11, 12.
+    const halfDay = Array.from({ length: 7 }, (_, i) => ({
+      ...bar(
+        new Date(Date.parse('2026-11-27T14:30:00Z') + i * 1_800_000)
+          .toISOString()
+          .replace('.000', ''),
+        100,
+        101,
+        99,
+        100,
+      ),
+      v: 1_000,
+    }));
+    const hourly = req({
+      interval: '1h',
+      adjustment: 'none',
+      from: '2026-11-27',
+      to: '2026-11-27',
+    });
+    const whole = await setup({ halves: halfDay }).history.getBars(hourly);
+    expect(
+      whole.bars.map((b) => [b.start.slice(11, 16), b.end.slice(11, 16), b.partsMissing]),
+    ).toEqual([
+      ['14:30', '15:00', undefined],
+      ['15:00', '16:00', undefined],
+      ['16:00', '17:00', undefined],
+      ['17:00', '18:00', undefined],
+    ]);
+    // The last half hour before the early close missing: the 12:00 hour lacks one part.
+    const short = await setup({ halves: halfDay.slice(0, 6) }).history.getBars(hourly);
+    expect(short.bars.at(-1)).toMatchObject({ start: '2026-11-27T17:00:00.000Z', partsMissing: 1 });
+    // The day's one 4-hour bar, 9:30-13:00, holds all seven half hours.
+    const four = await setup({ halves: halfDay }).history.getBars(
+      req({ interval: '4h', adjustment: 'none', from: '2026-11-27', to: '2026-11-27' }),
+    );
+    expect(four.bars).toHaveLength(1);
+    expect(four.bars[0]).toMatchObject({
+      start: '2026-11-27T14:30:00.000Z',
+      end: '2026-11-27T18:00:00.000Z',
+    });
+    expect('partsMissing' in four.bars[0]!).toBe(false);
+  });
+
   it('refuses a request whose pages never end instead of leaving bars out (N847)', async () => {
     let pages = 0;
     const history = createAlpacaHistory({

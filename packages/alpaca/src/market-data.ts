@@ -202,6 +202,8 @@ const JOINED: ReadonlySet<BarInterval> = new Set(['1h', '4h', '1w']);
 const isDaily = (interval: BarInterval) => interval === '1d' || interval === '1w';
 /** N955: a 4-hour bar's cut, minutes after the open (9:30 + 3½ h = 13:00 New York). */
 const FOUR_HOUR_CUT_MS = 210 * 60_000;
+/** The joined bars' parts: Alpaca's 30-minute bars. */
+const HALF_HOUR_MS = 30 * 60_000;
 /** The trading sessions of the Monday-to-Friday week a New York date is in (N955). */
 function weekSessions(date: string): { first: string; last: string } | undefined {
   const d = new Date(`${date}T12:00:00Z`);
@@ -518,6 +520,8 @@ function toSeries(
     warnings.push('Alpaca bars here cover the regular session only');
   }
   const bars: Bar[] = [];
+  /** N1002: how many 30-minute bars each joined hourly or 4-hour bar was made from. */
+  const parts: number[] = [];
   for (const b of raw) {
     const start = Date.parse(b.t);
     const date = nyDate(new Date(isDaily(req.interval) ? start + 12 * HOUR : start));
@@ -573,8 +577,10 @@ function toSeries(
       last.low = Decimal.min(last.low, l);
       last.close = new Decimal(b.c);
       last.volume = last.volume.plus(b.v);
+      parts[bars.length - 1] = (parts[bars.length - 1] ?? 1) + 1;
       continue;
     }
+    parts[bars.length] = 1;
     bars.push({
       start: new Date(from).toISOString(),
       end: new Date(to).toISOString(),
@@ -583,6 +589,14 @@ function toSeries(
       low: new Decimal(l),
       close: new Decimal(b.c),
       volume: new Decimal(b.v),
+    });
+  }
+  // N1002: a joined bar that lacks a half hour (Alpaca sends none when nothing traded) says so.
+  if (req.interval === '1h' || req.interval === '4h') {
+    bars.forEach((bar, i) => {
+      const expected = Math.round((Date.parse(bar.end) - Date.parse(bar.start)) / HALF_HOUR_MS);
+      const missing = expected - (parts[i] ?? 1);
+      if (missing > 0) bar.partsMissing = missing;
     });
   }
   const digest = createHash('sha256')
