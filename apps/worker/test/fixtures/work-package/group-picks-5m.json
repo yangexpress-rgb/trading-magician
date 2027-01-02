@@ -66,5 +66,32 @@
   }
  ],
  "resultSha256": "94a8207f4c586ceb0543dda7d32d1f80b620e477304358bdd33f38b99fd77d5f",
- "resultHead": "{\"assumptions\":[\"5-minute bars from 2026-09-01 to 2026-09-30, starting with 10000\",\"Only these 4 members of the group: SYN000, SYN001, SYN002, SYN003\",\"Conditions are checked when each bar closes, using only bars that have closed\",\"Orders decided while the market is closed wait for the next regular session\",\"Market orders fill at the next bar's open with 5 bps of slippage; stops fill at the stop or a worse open, with the same slippage\",\"Limit orders fill at the limit, or at a better open, once a later bar trades through it\",\"Bars do not show whether the high or the low came first, so a bar that reaches both a stop and a limit is resolved by these rules\",\"Each fill takes at most 10.00% of a bar's volume; the rest stays working\",\"No commission\",\"Short positions pay 1.00% a year in borrow cost; borrow is always available\",\"No leverage: an opening order is rejected when what is held, plus opening orders decided but not yet filled, plus this order would exceed the strategy equity; at the fill it is cut to the equity left after what is held\",\"Fills and valuation use split- and dividend-adjusted prices\",\"An Entry condition that is already true when the test starts must turn false before it can fire\",\"Results are estimates, not guarantees\",\"Off best close since entry: the best close starts at the entry price and follows each daily close at a Check Exit; the value is how far the latest close is below it, in percent (above the lowest, for a short)\"],\"conditions\":{\"entry\":{\"bars\":[{\"checks\":[{\"id\":\"breakout\",\"inputs\":{\"low1\":\"149.95\",\"low1:at\":\"2026-09-21T19:55:00.000Z\"},\"left\":\"155.01\",\"right\":\"152.949\",\"truth\":true},{\"id\":\"eg\",\"truth\":true}],\"cycle\":1,\"instrumentId\":\"<SYN001>\",\"outcome\":\"fired\",\"time\":\"2026-09-21T20:00:00.000Z\",\"truth\":true}],\"barsTruncated\":false,\"comparisons\":[{\"falseBars\":87,\"firstTrue\":\"2026-09-21T20:00:00.000Z\",\"id\":\"breakout\",\"lastTrue\":\"2026-09-21T20:00:00.000Z\",\"trueBars\":1,\"unknownBars\":0}],\"condition\":{\"children\":[{\"id\":\"breakout\",\"kind\":\"compariso"
+ "resultHead": "{\"assumptions\":[\"5-minute bars from 2026-09-01 to 2026-09-30, starting with 10000\",\"Only these 4 members of the group: SYN000, SYN001, SYN002, SYN003\",\"Conditions are checked when each bar closes, using only bars that have closed\",\"Orders decided while the market is closed wait for the next regular session\",\"Market orders fill at the next bar's open with 5 bps of slippage; stops fill at the stop or a worse open, with the same slippage\",\"Limit orders fill at the limit, or at a better open, once a later bar trades through it\",\"Bars do not show whether the high or the low came first, so a bar that reaches both a stop and a limit is resolved by these rules\",\"Each fill takes at most 10.00% of a bar's volume; the rest stays working\",\"No commission\",\"Short positions pay 1.00% a year in borrow cost; borrow is always available\",\"No leverage: an opening order is rejected when what is held, plus opening orders decided but not yet filled, plus this order would exceed the strategy equity; at the fill it is cut to the equity left after what is held\",\"Fills and valuation use split- and dividend-adjusted prices\",\"An Entry condition that is already true when the test starts must turn false before it can fire\",\"Results are estimates, not guarantees\",\"Off best close since entry: the best close starts at the entry price and follows each daily close at a Check Exit; the value is how far the latest close is below it, in percent (above the lowest, for a short)\"],\"conditions\":{\"entry\":{\"bars\":[{\"checks\":[{\"id\":\"breakout\",\"inputs\":{\"low1\":\"149.95\",\"low1:at\":\"2026-09-21T19:55:00.000Z\"},\"left\":\"155.01\",\"right\":\"152.949\",\"truth\":true},{\"id\":\"eg\",\"truth\":true}],\"cycle\":1,\"instrumentId\":\"<SYN001>\",\"outcome\":\"fired\",\"time\":\"2026-09-21T20:00:00.000Z\",\"truth\":true}],\"barsTruncated\":false,\"comparisons\":[{\"falseBars\":87,\"firstTrue\":\"2026-09-21T20:00:00.000Z\",\"id\":\"breakout\",\"lastTrue\":\"2026-09-21T20:00:00.000Z\",\"trueBars\":1,\"unknownBars\":0}],\"condition\":{\"children\":[{\"id\":\"breakout\",\"kind\":\"compariso",
+ "intraday": [
+  {
+   "affectedTradeCount": 0,
+   "affectedTrades": [],
+   "alignment": "5-minute bars from 9:30",
+   "bySymbol": [],
+   "counts": {
+    "duplicate": 0,
+    "incomplete": 0,
+    "missing_bar": 0,
+    "missing_session": 0,
+    "stale": 0,
+    "unexpected": 0
+   },
+   "dstChanges": [],
+   "earlyCloses": {
+    "days": [],
+    "sessions": 0
+   },
+   "examples": [],
+   "expectedBars": 8424,
+   "interval": "5m",
+   "moreSymbols": 0,
+   "seriesChecked": 4,
+   "sessionsChecked": 27
+  }
+ ]
 }

@@ -22,6 +22,7 @@ export { conditionChecks, entryCheckWords, machineConditionChecks } from './expl
 export * from './data-era';
 export * from './outcome';
 export * from './provenance';
+export * from './intraday-quality';
 export * from './superseded';
 export * from './work-package';
 export * from './lab-events';
