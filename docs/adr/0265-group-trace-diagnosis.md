@@ -17,11 +17,11 @@ Slice 1b keeps, for a traced Selection group run (S00402), each session's groups
 5. **Item 3, what it left behind** (`leftBehind`): the mean trade, best and worst close while held, what was given up from the best close to the exit, the closes after the exit, and trades that fell more than 5% and still ended up.
 6. **Item 4, where the result comes from** (`resultSources`): by year of the decision, by VIX thirds of the trades' own VIX levels, by trade length, and the five best trades' share of the sum.
 7. **The view** ("Diagnosis", under the group table) reads all of it for the year picked, with a "Without 2020" switch.
-8. **The Studio's own bar limit for daily runs.** A daily workload headed for the Mac Studio may hold 3,000,000 estimated bars (`STUDIO_DAILY_MAX_BARS`), next to ADR 0264's 2.3M for hourly ones, so S00402 runs 2016-01-04 to 2026-12-23 in one run (about 1.41M). Railway's limit is unchanged at 1.2M: the rule is the Studio's only (queued with the Studio's limit only when the run is headed there, checked again where the Studio claims it, and Railway's worker checks with its own).
+8. **The Studio's own bar limit for daily runs.** A daily workload headed for the Mac Studio may hold 2,300,000 estimated bars (`STUDIO_DAILY_MAX_BARS`), the same as ADR 0264's hourly limit and the only size measured on the Studio (hourly, about 2.3M: 5.2 GB heap and 7.0 GB RSS of the back test child's 8 GB heap). S00402 then runs 2016-01-04 to 2026-12-23 in one run (about 1.41M). The owner chose 2.3M over 3M, which is unmeasured and would sit close to the ceiling; it is raised only on a new measurement. Daily runs do not count toward the two hourly runs at once. Railway's limit is unchanged at 1.2M: the rule is the Studio's only (queued with the Studio's limit only when the run is headed there, checked again where the Studio claims it, and Railway's worker checks with its own).
 
 ## Consequences
 
-- A traced group run takes longer by one whole run per Entry comparison (S00402: four).
+- A traced group run takes longer by one whole run per Entry comparison (S00402: four). Its memory peak, removal runs included, is reported with the first 2016-2026 run.
 - Moved timing is open to open before costs, so its shift 0 differs from the cycle's net return by the costs and the fill's slippage; the figures compare shifts with each other.
 - VIX thirds exist only for runs on the Studio.
 - Not built here: "What if" (2a) and the search (2b); the tree model (item 5) goes with 2b.
