@@ -1534,6 +1534,13 @@
       "when": 1798857093235,
       "tag": "0219_backtest_trace",
       "breakpoints": true
+    },
+    {
+      "idx": 219,
+      "version": "7",
+      "when": 1798907519342,
+      "tag": "0220_strategy_try",
+      "breakpoints": true
     }
   ]
 }
