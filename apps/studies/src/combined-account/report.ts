@@ -1,4 +1,4 @@
-import { RULE2_TRIGGER } from './definitions';
+import { RULE2_TRIGGER, S00553_OUT_OF_SAMPLE_NOTE } from './definitions';
 import type { Line, StudyResult } from './study';
 
 const pct = (x: number) => (Number.isFinite(x) ? `${(x * 100).toFixed(2)}%` : '—');
@@ -37,6 +37,8 @@ export function renderReport(r: StudyResult): string {
   return [
     '## Main lines (rule 1, separate sleeves, cash at 0%, 5 bps)',
     table(main),
+    '',
+    S00553_OUT_OF_SAMPLE_NOTE,
     '',
     '## Side lines (labelled, not the verdict)',
     table(side),
