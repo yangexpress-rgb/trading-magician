@@ -90,6 +90,8 @@ export interface BracketRunResult {
   offCalendarBars: number;
   /** Trailing levels not taken because the bar they came from was incomplete (partsMissing). */
   trailIncompleteSkipped: number;
+  /** Slots a held stock had no bar in, so no trailing level was asked for. */
+  trailMissingSkipped: number;
   /** What is still held when the bars run out, at its last close. */
   held: { instrumentId: string; shares: string; lastClose: string }[];
   totals: { commissions: string; slippage: string; finalEquity: string };
@@ -146,6 +148,7 @@ export function runBracket(input: BracketRunInput): BracketRunResult {
       m.set(id, bar);
     }
   let trailIncompleteSkipped = 0;
+  let trailMissingSkipped = 0;
   const stocks = [...input.bars.keys()].sort();
   const lastClose = new Map<string, Decimal>();
   const seen = new Map<string, Bar[]>();
@@ -184,7 +187,11 @@ export function runBracket(input: BracketRunInput): BracketRunResult {
         ex.liquidate(id, 'scheduled_exit', new Date(closeAt).toISOString());
       // A trailing level comes only from this slot's own bar, and never from an incomplete one.
       const bar = here.get(id);
-      if (!bar || !input.trailLevel) continue;
+      if (!input.trailLevel) continue;
+      if (!bar) {
+        trailMissingSkipped += 1;
+        continue;
+      }
       if ((bar.partsMissing ?? 0) > 0) {
         trailIncompleteSkipped += 1;
         continue;
@@ -289,6 +296,7 @@ export function runBracket(input: BracketRunInput): BracketRunResult {
     fills: book.fills,
     offCalendarBars,
     trailIncompleteSkipped,
+    trailMissingSkipped,
     held: [...book.positions.values()]
       .filter((p) => p.shares.gt(0))
       .map((p) => ({

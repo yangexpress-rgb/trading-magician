@@ -316,13 +316,10 @@ describe('incomplete bars in signals and the trail (PR 982 review, item 4)', () 
       ms(b.end) === MON_10 ? { ...b, partsMissing: 1 } : b,
     );
     const r = await runA(bars);
-    expect(r.bracket!.signals).toMatchObject({
-      confirmed: 1,
-      incompleteConfirmation: 1,
-      placed: 0,
-    });
+    // Since 3b-1 the rules never see an incomplete hourly bar either: its close can't confirm.
+    expect(r.bracket!.signals).toMatchObject({ confirmed: 0, placed: 0 });
+    expect(r.bracket!.indicatorLeftOut).toEqual({ incomplete: 1, offCalendar: 0 });
     expect(r.fills).toEqual([]);
-    expect(JSON.stringify(r.warnings)).toMatch(/confirmation bar was missing part of its hour/);
   });
 
   it('an incomplete bar never raises the trailing stop; the protective stop still works on it', () => {
@@ -366,6 +363,50 @@ describe('incomplete bars in signals and the trail (PR 982 review, item 4)', () 
       ),
     );
     expect(crash.trades[0]!.exits.map((e) => e.reason)).toEqual(['profit_take', 'protective_stop']);
+  });
+});
+
+describe('no off-calendar or incomplete observation reaches the rules or the features (3b-1)', () => {
+  const wild = (b: Bar, over: Partial<Bar>): Bar => ({
+    ...b,
+    open: new Decimal(100.25),
+    high: new Decimal(1_000_000),
+    low: new Decimal('0.0001'),
+    close: new Decimal(100.25), // inside Enter when
+    volume: new Decimal(1e12),
+    ...over,
+  });
+
+  it('an extreme off-calendar bar inside Enter when gives no signal and changes nothing', async () => {
+    const clean = hourly(() => FLAT);
+    const base = clean.find((b) => b.start === '2024-02-05T16:00:00.000Z')!;
+    const off = wild(base, { start: '2024-02-05T22:00:00.000Z', end: '2024-02-05T23:00:00.000Z' });
+    const dirty = [...clean, off].sort((x, y) => ms(x.start) - ms(y.start));
+    const a = await runA(dirty);
+    const z = await runA(clean);
+    expect(a.bracket!.signals.confirmed).toBe(0);
+    expect(a.bracket!.indicatorLeftOut).toEqual({ incomplete: 0, offCalendar: 1 });
+    expect(a.fills).toEqual(z.fills);
+    expect(a.equity).toEqual(z.equity);
+    expect(a.metrics).toEqual(z.metrics);
+  });
+
+  it('an extreme incomplete bar in the history leaves the trade as if that slot were missing', async () => {
+    const clean = hourly(path(MON_10));
+    const dirty = clean.map((b) =>
+      b.start === '2024-01-25T16:00:00.000Z' ? wild(b, { partsMissing: 1 }) : b,
+    );
+    const a = await runA(dirty);
+    const z = await runA(clean.filter((b) => b.start !== '2024-01-25T16:00:00.000Z'));
+    expect(a.bracket!.trades).toEqual(z.bracket!.trades);
+    expect(a.bracket!.trades[0]).toMatchObject({ stop: '99.25', filled: '57' });
+    expect(a.bracket!.indicatorLeftOut).toEqual({ incomplete: 1, offCalendar: 0 });
+  });
+
+  it('a missing slot in the ATR window skips the entry, with its reason (provisional 0 defects)', async () => {
+    const r = await runA(without(hourly(path(MON_10)), '2024-02-02T16:00:00Z')); // Friday 11:00
+    expect(r.bracket!.signals).toMatchObject({ confirmed: 1, atrWindow: 1, placed: 0 });
+    expect(JSON.stringify(r.warnings)).toMatch(/14-slot ATR window/);
   });
 });
 
