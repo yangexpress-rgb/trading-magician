@@ -1,5 +1,17 @@
-import { NDX_HISTORY_PERIODS, NDX_HISTORY_THROUGH } from './groups/ndx-history';
-import { SP500_HISTORY_PERIODS, SP500_HISTORY_THROUGH } from './groups/sp500-history';
+import {
+  NDX_HISTORY_FROM,
+  NDX_HISTORY_PERIODS,
+  NDX_HISTORY_SHA256,
+  NDX_HISTORY_SOURCE as NDX_HISTORY_SOURCE_NAME,
+  NDX_HISTORY_THROUGH,
+} from './groups/ndx-history';
+import {
+  SP500_HISTORY_FROM,
+  SP500_HISTORY_PERIODS,
+  SP500_HISTORY_SHA256,
+  SP500_HISTORY_SOURCE as SP500_HISTORY_SOURCE_NAME,
+  SP500_HISTORY_THROUGH,
+} from './groups/sp500-history';
 import { stockGroup, type StockGroupId } from './stock-groups';
 
 /**
@@ -377,3 +389,66 @@ export function currentSymbolFor(period: MembershipPeriod): string {
 }
 export { SP500_HISTORY_SOURCE } from './groups/sp500-history';
 export { NDX_HISTORY_SOURCE } from './groups/ndx-history';
+
+/**
+ * N1001 (ADR 0262): where a point-in-time group's members come from, for a run to record: the
+ * imported file (its source, SHA-256 and days), the day the hand-kept changes after it were
+ * last checked, and how many of those hand-kept changes fall in the run's days.
+ */
+export interface MembershipSource {
+  source: string;
+  sha256: string;
+  historyFrom: string;
+  historyThrough: string;
+  changesChecked: string;
+  /** Hand-kept changes (after the import) dated inside the run's days. */
+  handKeptChanges: number;
+}
+
+export function membershipSource(
+  group: PointInTimeGroupId,
+  from: string,
+  to: string,
+): MembershipSource {
+  const sp = group === 'sp500';
+  const changes = sp ? SP500_CHANGES_AFTER_IMPORT : NDX_CHANGES_AFTER_IMPORT;
+  const through = sp ? SP500_HISTORY_THROUGH : NDX_HISTORY_THROUGH;
+  return {
+    source: sp ? SP500_HISTORY_SOURCE_NAME : NDX_HISTORY_SOURCE_NAME,
+    sha256: sp ? SP500_HISTORY_SHA256 : NDX_HISTORY_SHA256,
+    historyFrom: sp ? SP500_HISTORY_FROM : NDX_HISTORY_FROM,
+    historyThrough: through,
+    changesChecked: sp ? SP500_CHANGES_CHECKED : NDX_CHANGES_CHECKED,
+    handKeptChanges: changes.filter((c) => c.on > through && c.on >= from && c.on <= to).length,
+  };
+}
+
+/**
+ * N1001: with historical members only, a run's days must lie inside what the group's history
+ * describes, warm-up included; otherwise it fails rather than falling back to today's list.
+ */
+export function historicalOnlyProblem(group: string, from: string, to: string): string | undefined {
+  if (!isPointInTimeGroup(group))
+    return `Historical members only: ${stockGroup(group as StockGroupId).label} has no member history in the app, only today's list`;
+  const first = group === 'sp500' ? SP500_HISTORY_FROM : NDX_HISTORY_FROM;
+  const last = POINT_IN_TIME_THROUGH[group];
+  const label = stockGroup(group).label;
+  if (from < first || to > last)
+    return `Historical members only: the ${label} member history covers ${first} to ${last}, and this run reads ${from} to ${to}`;
+  return undefined;
+}
+
+/**
+ * N1001: the symbols that were members of a point-in-time group on some day of `from`..`to`,
+ * under their own symbol and the one they are priced under now, upper case.
+ */
+export function membersDuring(group: PointInTimeGroupId, from: string, to: string): Set<string> {
+  const periods = group === 'sp500' ? SP500_PERIODS : NDX_PERIODS;
+  const out = new Set<string>();
+  for (const p of periods) {
+    if (!spanOverlaps(p, from, to)) continue;
+    out.add(p.symbol.toUpperCase());
+    out.add(currentSymbolFor(p).toUpperCase());
+  }
+  return out;
+}

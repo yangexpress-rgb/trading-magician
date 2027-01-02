@@ -8,6 +8,7 @@ import {
 } from '@tm/db';
 import { createTestDatabase, type TestDatabase } from '@tm/db/testing';
 import {
+  membershipSource,
   NDX_PERIODS,
   NDX_PERIODS_THROUGH,
   nyDate,
@@ -249,6 +250,9 @@ describe.each([
       pointInTime: true,
       members: 4,
       priceable: 3,
+      // N1001: the app's member history the run read, and the member with no instrument.
+      source: membershipSource(group, '2019-01-02', '2019-12-31'),
+      unresolved: 1,
     });
     const trades = await scenario.asUser((tx) => listBacktestTrades(tx, started.runId));
     expect(trades.length).toBeGreaterThan(0);
@@ -272,4 +276,27 @@ describe.each([
     expect(entered.has(a)).toBe(true);
     expect(entered.has(b)).toBe(true);
   }, 120_000);
+
+  it('with historical members only, fails rather than fall back to today’s list (N1001)', async () => {
+    t = await createTestDatabase();
+    const resolve = (range: { from: string; to: string }) =>
+      resolveBuiltinUniverse({
+        db: t!.app.db,
+        userId: '00000000-0000-4000-8000-000000000001',
+        group,
+        providers: {},
+        privateKey: undefined,
+        now: () => new Date('2026-11-23T15:00:00Z'),
+        range,
+        historicalOnly: true,
+      });
+    // No stored periods at all: today's list would have been used before N1001.
+    await expect(resolve({ from: '2019-01-02', to: '2019-12-31' })).rejects.toThrow(
+      /Historical members only: the .* member history has no members in 2019-01-02 to 2019-12-31/,
+    );
+    // Days the history does not describe fail before anything is read.
+    await expect(resolve({ from: '1990-01-02', to: '1990-12-31' })).rejects.toThrow(
+      /Historical members only: the .* member history covers/,
+    );
+  }, 60_000);
 });
