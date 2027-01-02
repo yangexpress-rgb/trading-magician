@@ -1,3 +1,4 @@
+import { rule2 as rule2Replay, type Refusal } from './rule2';
 import {
   alone,
   chain,
@@ -52,7 +53,12 @@ export interface StudyResult {
   worstQqqMonths: string[];
   drawdownShares: { split: string; shares: Record<StrategyKey, number> }[];
   firstInvested: Record<StrategyKey, string | null>;
-  rule2: { runs: boolean; reason: string };
+  rule2: {
+    runs: boolean;
+    reason: string;
+    lines: Line[];
+    refusals: { split: string; orders: Record<'S00402' | 'S00553', number>; refusals: Refusal[] }[];
+  };
   checks: string[];
 }
 
@@ -268,15 +274,25 @@ export function runStudy(
   const better = ['A', 'B', 'C'].filter(
     (n) => (lines.find((l) => l.label === `Split ${n}`) as Line).perDrawdown > s00548.perDrawdown,
   );
-  const rule2 = better.length
+  const rule2: StudyResult['rule2'] = better.length
     ? {
         runs: true,
-        reason: `Split ${better.join(', ')} beat S00548 alone on return ÷ worst drawdown.`,
+        reason: `Split ${better.join(', ')} beat S00548 alone on return ÷ worst drawdown, so rule 2 runs for all three splits (approximate).`,
+        lines: [],
+        refusals: [],
       }
     : {
         runs: false,
         reason: 'No split beat S00548 alone on return ÷ worst drawdown, so rule 2 is not run.',
+        lines: [],
+        refusals: [],
       };
+  if (rule2.runs)
+    for (const [name, w] of Object.entries(SPLITS)) {
+      const r = rule2Replay(strat.S00402, strat.S00553, strat.S00548, w, cost);
+      rule2.lines.push(line(`Split ${name}, rule 2 shared pool (approximate)`, r));
+      rule2.refusals.push({ split: name, orders: r.orders, refusals: r.refusals });
+    }
 
   const checks = [
     `Calendar: ${calendar.length} trading days, ${calendar[0]} to ${calendar.at(-1)} (hold-QQQ run's days).`,

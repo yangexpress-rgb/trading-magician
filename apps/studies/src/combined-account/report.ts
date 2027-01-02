@@ -63,6 +63,37 @@ export function renderReport(r: StudyResult): string {
     '## Rule 2',
     `Trigger (fixed before the run): ${RULE2_TRIGGER}`,
     `Outcome: ${r.rule2.reason}`,
+    ...(r.rule2.runs
+      ? [
+          '',
+          "Approximate: replayed day by day from each run's exposure and return on invested money, not from its trades. S00402 and S00553 share one cash pool (first come keeps it, S00553 first on the same day, no margin); S00548 keeps its own slice; yearly rebalance at 5 bps, cash at 0%.",
+          '',
+          table(r.rule2.lines),
+          '',
+          '| Split | Year | Strategy | Orders refused or cut | Dollars refused (share of account, summed) |',
+          '| --- | --- | --- | --- | --- |',
+          ...r.rule2.refusals.flatMap((x) =>
+            x.refusals.length
+              ? x.refusals.map(
+                  (f) =>
+                    `| ${x.split} | ${f.year} | ${f.strategy} | ${f.orders} | ${pct(f.share)} |`,
+                )
+              : [`| ${x.split} | all | both | 0 | 0.00% |`],
+          ),
+          '',
+          ...r.rule2.refusals.map(
+            (x) =>
+              `Split ${x.split}: orders asking for money: S00553 ${x.orders.S00553}, S00402 ${x.orders.S00402}; refused or cut: S00553 ${x.refusals.filter((f) => f.strategy === 'S00553').reduce((a, f) => a + f.orders, 0)}, S00402 ${x.refusals.filter((f) => f.strategy === 'S00402').reduce((a, f) => a + f.orders, 0)}.`,
+          ),
+          '',
+          '| Line | Depth | Peak | Bottom | Recovered |',
+          '| --- | --- | --- | --- | --- |',
+          ...r.rule2.lines.map(
+            (l) =>
+              `| ${l.label} | ${pct(l.drawdown.depth)} | ${l.drawdown.peak} | ${l.drawdown.trough} | ${l.drawdown.recovered ?? 'not recovered by 2024-12-31'} |`,
+          ),
+        ]
+      : []),
     '',
     '## Checks',
     ...r.checks.map((c) => `- ${c}`),
