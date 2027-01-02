@@ -67,7 +67,18 @@ export interface BracketRunResult {
   counts: ExecutionCounts;
   decisions: BracketDecision[];
   entries: { id: string; instrumentId: string; status: string; shares: string; filled: string }[];
-  equity: { time: string; equity: string; totalCash: string; reservedCash: string }[];
+  equity: {
+    time: string;
+    equity: string;
+    totalCash: string;
+    reservedCash: string;
+    /** Held shares at their last close. */
+    exposure: string;
+  }[];
+  /** Every fill, in order. */
+  fills: readonly BookFill[];
+  /** What is still held when the bars run out, at its last close. */
+  held: { instrumentId: string; shares: string; lastClose: string }[];
   totals: { commissions: string; slippage: string; finalEquity: string };
 }
 
@@ -148,6 +159,7 @@ export function runBracket(input: BracketRunInput): BracketRunResult {
       equity: value.toString(),
       totalCash: ledger.totalCash.toString(),
       reservedCash: ledger.reservedCash.toString(),
+      exposure: heldValue(book, lastClose).toString(),
     });
     const picks = [...input.signals(closeAt)].sort(
       (a, z) => a.rank - z.rank || a.instrumentId.localeCompare(z.instrumentId),
@@ -233,12 +245,26 @@ export function runBracket(input: BracketRunInput): BracketRunResult {
       filled: e.filled.toString(),
     })),
     equity,
+    fills: book.fills,
+    held: [...book.positions.values()]
+      .filter((p) => p.shares.gt(0))
+      .map((p) => ({
+        instrumentId: p.instrumentId,
+        shares: p.shares.toString(),
+        lastClose: (lastClose.get(p.instrumentId) ?? new Decimal(0)).toString(),
+      })),
     totals: {
       commissions: ledger.commissions.toString(),
       slippage: ledger.slippage.toString(),
       finalEquity: final,
     },
   };
+}
+
+function heldValue(book: BracketBook, closes: ReadonlyMap<string, Decimal>): Decimal {
+  let v = new Decimal(0);
+  for (const [id, p] of book.positions) v = v.plus(p.shares.times(closes.get(id) ?? 0));
+  return v;
 }
 
 /** Held positions at their last close plus every working entry's reservation, for the exposure cap. */

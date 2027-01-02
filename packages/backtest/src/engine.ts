@@ -105,6 +105,7 @@ import {
   type InstrumentRef,
   type LoadedData,
 } from './data';
+import { simulateBracket } from './bracket/backtest';
 import { realSeries } from './carried-bars';
 import { quoteFill, stopReached, volumeCap, type Direction } from './fills';
 import { ConditionRecorder, conditionChecks, whyNotFired } from './explain';
@@ -491,6 +492,16 @@ export function simulate({
 }: SimulationInput): BacktestResult {
   // N1005: bracket execution runs at the costs its rules pin (O1); others' inputs are unchanged.
   const inputs = pinnedBracketInputs(stored, given);
+  // N1005 (ADR 0266): bracket execution has its own order rules, in one place for every path.
+  if (stored.bracket)
+    return simulateBracket({
+      definition: stored,
+      instruments,
+      inputs,
+      data,
+      members,
+      ...(memberSpans ? { memberSpans } : {}),
+    });
   // "% of initial capital" legs trade as the dollars they come to at this run's capital (N534).
   const def = bindCapital(stored, inputs.initialCapital);
   const warnings = new Warnings();

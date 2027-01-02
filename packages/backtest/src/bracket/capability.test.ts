@@ -13,11 +13,21 @@ describe('bracket capability guard (N1005)', () => {
   });
 
   it('refuses a bracket strategy while a part it needs is unbuilt, naming the parts', () => {
-    const msg = bracketCapabilityProblem({ bracket: bracketProfile('scale_out_trail') });
+    const msg = bracketCapabilityProblem(
+      { bracket: bracketProfile('scale_out_trail') },
+      { ...allBuilt, features: false },
+    );
     expect(msg).toMatch(/isn't finished yet/);
-    expect(msg).toMatch(/Still being built: the hourly signals, frozen stop and trailing level/);
+    expect(msg).toMatch(/Still being built: the hourly frozen stop and trailing level/);
     expect(msg).toMatch(/so none was run/);
     expect(msg).not.toMatch(/pinned costs|the profit-take/); // built in 3a
+  });
+
+  it('has every part built since 3a-5', () => {
+    expect(Object.values(BRACKET_PARTS_BUILT).every(Boolean)).toBe(true);
+    expect(
+      bracketCapabilityProblem({ bracket: bracketProfile('scale_out_trail') }),
+    ).toBeUndefined();
   });
 
   it('asks only for the parts the profile needs', () => {

@@ -79,6 +79,23 @@ Existing strategies must run exactly as before.
    - This extends spec v0.3 section 8, which named only missing bars; it conflicts with nothing
      approved.
 
+10. **Wired into every back-test path (3a-5, Yong's review of 2 Jan).** `simulate` hands a
+    definition with `bracket` to `simulateBracket`, so Start, Mass Test, Railway and the Studio
+    run it the same way. The strategy's rules still decide what to buy and when (Check Entry,
+    What to trade, Enter when); the bracket decides how.
+    - Features from the execution bars only, no look-ahead: Wilder ATR14 (`atr`), the frozen stop
+      (lowest low of `lowBars` bars − `atrMultiple` × ATR at the confirmation close) and the trail
+      (EMA(`emaBars`) − `atrMultiple` × ATR after each bar, applied from the next).
+    - Warm-up: 10 × the longest period of execution bars before the first day.
+    - The result carries a `bracket` report: R statistics, signal and entry outcomes, every trade,
+      and a reconciliation (gross − commissions − slippage = net; net + held value = final equity −
+      initial) that fails the run when it is off by 1e-8 dollars or more.
+    - Validation accepts an empty Exit when for a bracket strategy; its exits are the bracket's.
+11. **The guard keeps only tested shapes.** Every part is built, so `bracketCapabilityProblem`
+    now refuses what is untested: a protection other than the two profiles, more or fewer than
+    one buy leg, options, a process, entry groups, a Check Entry other than every hour, Exit when
+    conditions or rules, Flatten at session end, a strategy trailing stop.
+
 ## Consequences
 
 - Phase 3a builds the execution as tested components in `packages/backtest/src/bracket`:
@@ -87,7 +104,6 @@ Existing strategies must run exactly as before.
   - the exits and the bar sequence (3a-4);
   - the session-20 exit, realized R and the whole-run driver `runBracket` (3a-5).
 - No existing strategy's fills change.
-- Bracket strategies can't be back tested until Phase 3b feeds `runBracket` with the hourly
-  features (the frozen stop, the EMA20 trailing level and the ranking) and wires it into a back
-  test. The guard's last open part, `features`, says so. The execution rules arrive in 3a-2 to 3a-5, each with
-  the acceptance tests of spec v0.3 section 12.
+- Bracket strategies of the two profiles can be back tested on synthetic and 2016–2024 data.
+  Running the T01–T05 research back tests is Phase 4 and needs separate approval. The ranking among
+  qualifying stocks that beat SPY (F2) is the strategy's own What to trade; Phase 3b builds it.
