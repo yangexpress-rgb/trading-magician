@@ -264,7 +264,7 @@ function TraceChart({
       <div className="flex gap-2">
         <div className="hidden w-44 shrink-0 flex-col text-xs text-ink-muted sm:flex" aria-hidden>
           <div
-            style={{ height: `${(PRICE_H / H) * 100}%` }}
+            style={{ height: PRICE_H + STRIP_GAP }}
             className="flex flex-col justify-between py-1 text-right tabular-nums"
           >
             <span>{num(hi)}</span>
@@ -274,14 +274,14 @@ function TraceChart({
             <div
               key={c}
               className="truncate"
-              style={{ height: `${((STRIP_H + STRIP_GAP) / H) * 100}%` }}
+              style={{ height: STRIP_H + STRIP_GAP, lineHeight: `${STRIP_H}px` }}
             >
               {label(c)}
             </div>
           ))}
-          <div style={{ height: `${((STRIP_H + STRIP_GAP) / H) * 100}%` }}>Entry fired</div>
+          <div style={{ height: STRIP_H + STRIP_GAP, lineHeight: `${STRIP_H}px` }}>Entry fired</div>
           {kinds.length > 0 && (
-            <div style={{ height: `${((STRIP_H + STRIP_GAP) / H) * 100}%` }}>
+            <div style={{ height: STRIP_H + STRIP_GAP, lineHeight: `${STRIP_H}px` }}>
               Room to nearest stop
             </div>
           )}
@@ -292,7 +292,8 @@ function TraceChart({
           aria-label={`${asset} closes from ${first ? dayOf(first.time) : ''} to ${last ? dayOf(last.time) : ''}, between ${num(lo)} and ${num(hi)}. ${held.length} held stretches. Use the arrow keys to step through the sessions; the readings are beside the chart and in the table below.`}
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
-          className="h-auto min-h-72 w-full cursor-crosshair touch-pan-y text-accent outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          style={{ height: H }}
+          className="min-w-0 flex-1 cursor-crosshair touch-pan-y text-accent outline-none focus-visible:ring-2 focus-visible:ring-accent"
           onPointerMove={pointer}
           onPointerDown={pointer}
           onKeyDown={keys}
