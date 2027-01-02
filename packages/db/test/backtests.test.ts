@@ -33,6 +33,7 @@ import {
 } from '../src/schema';
 import {
   createStrategy,
+  duplicateStrategy,
   getStrategy,
   listStrategies,
   pinDraftVersion,
@@ -304,6 +305,77 @@ describe('queuing a back test', () => {
       asA((tx) => cancelBacktest(tx, userA, run.id)),
       'invalid_state',
     );
+  });
+});
+
+describe('sealed research years (N1000, ADR 0261)', () => {
+  const seal = { family: 'T01–T05 hourly pullback', sealedFrom: '2025-01-02' };
+  const sealedStrategy = () =>
+    asA((tx) =>
+      createStrategy(tx, userA, {
+        name: 'T01 sealed',
+        definition: { ...readyDefinition(), research: seal },
+      }),
+    );
+
+  it('refuses a run that reads a sealed day, before it is queued, and its copies too', async () => {
+    const s = await sealedStrategy();
+    const before = await t.owner.db.select().from(backtestRuns);
+    const e = await expectStrategyError(
+      asA((tx) =>
+        startBacktest(tx, userA, s.id, { ...inputs, from: '2024-10-01', to: '2025-03-31' }),
+      ),
+      'invalid_state',
+    );
+    expect(e.message).toMatch(
+      /T01–T05 hourly pullback research, whose days from 2025-01-02 are sealed/,
+    );
+    expect(e.details).toMatchObject({ reason: 'sealed_years' });
+    expect(await t.owner.db.select().from(backtestRuns)).toHaveLength(before.length);
+    // A copy is a variant of the family: it carries the seal and is held to it.
+    const copy = await asA((tx) => duplicateStrategy(tx, userA, s.id));
+    expect((copy.definition as StrategyDefinition).research).toEqual(seal);
+    await expectStrategyError(
+      asA((tx) =>
+        startBacktest(tx, userA, copy.id, { ...inputs, from: '2024-10-01', to: '2025-03-31' }),
+      ),
+      'invalid_state',
+    );
+    // 2016–2024 runs as before.
+    const run = await asA((tx) =>
+      startBacktest(tx, userA, s.id, { ...inputs, from: '2024-01-02', to: '2024-12-31' }),
+    );
+    expect(run.status).toBe('queued');
+    await asA((tx) => cancelBacktest(tx, userA, run.id));
+  });
+
+  it('keeps the seal on edits: it cannot be removed or moved later, only earlier', async () => {
+    const s = await sealedStrategy();
+    const def = { ...readyDefinition(), research: seal };
+    const unsealed: StrategyDefinition = { ...def };
+    delete unsealed.research;
+    await expectStrategyError(
+      asA((tx) =>
+        updateStrategy(tx, userA, s.id, { rowVersion: s.rowVersion, definition: unsealed }),
+      ),
+      'invalid_definition',
+    );
+    await expectStrategyError(
+      asA((tx) =>
+        updateStrategy(tx, userA, s.id, {
+          rowVersion: s.rowVersion,
+          definition: { ...def, research: { ...seal, sealedFrom: '2026-01-02' } },
+        }),
+      ),
+      'invalid_definition',
+    );
+    const earlier = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, {
+        rowVersion: s.rowVersion,
+        definition: { ...def, research: { ...seal, sealedFrom: '2024-07-01' } },
+      }),
+    );
+    expect((earlier.definition as StrategyDefinition).research?.sealedFrom).toBe('2024-07-01');
   });
 });
 

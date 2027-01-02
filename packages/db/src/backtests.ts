@@ -7,6 +7,7 @@ import {
   planMachineSeries,
   planSeries,
   strategyInstruments,
+  sealedYearsProblem,
   workloadProblem,
   backtestDataEra,
   type BacktestDataEra,
@@ -492,6 +493,10 @@ export async function startBacktest(
           );
   const tooBig = workloadProblem(plans);
   if (tooBig) throw new StrategyError('invalid_state', tooBig);
+  // N1000: a sealed research family's days are never read, warm-up included.
+  const sealed =
+    machine || volTarget ? undefined : sealedYearsProblem(rules ?? undefined, runInputs, plans);
+  if (sealed) throw new StrategyError('invalid_state', sealed, { reason: 'sealed_years' });
 
   const optionsLegs = needsOptionsHistory({
     definition: machine

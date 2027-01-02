@@ -1181,6 +1181,15 @@ export const processSchema = z.object({
 });
 export type ProcessSettings = z.infer<typeof processSchema>;
 
+/** N1000 (ADR 0261): a research family and the first day sealed for it. */
+export const researchSealSchema = z.object({
+  /** Who the seal is for, in words: "T01–T05 hourly pullback". */
+  family: z.string().trim().min(1).max(60),
+  /** YYYY-MM-DD: the first day no back test may read. */
+  sealedFrom: windowDate,
+});
+export type ResearchSeal = z.infer<typeof researchSealSchema>;
+
 export const strategyDefinitionSchema = z.object({
   schemaVersion: z.literal(STRATEGY_SCHEMA_VERSION),
   /**
@@ -1199,6 +1208,12 @@ export const strategyDefinitionSchema = z.object({
   groups: z.array(entryGroupSchema).max(3).optional(),
   /** An options process, the Wheel among them (N417, ADR 0127); absent on every other strategy. */
   process: processSchema.optional(),
+  /**
+   * A research family whose later years are sealed (N1000, ADR 0261): no back test of this
+   * strategy, or of any copy of it, may read a bar on or after `sealedFrom`, warm-up included.
+   * Absent on every other strategy, so older definitions parse and hash unchanged.
+   */
+  research: researchSealSchema.optional(),
 });
 export type StrategyDefinition = z.infer<typeof strategyDefinitionSchema>;
 export type PhaseName = 'entry' | 'exit';
