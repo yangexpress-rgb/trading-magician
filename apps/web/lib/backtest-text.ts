@@ -1,4 +1,4 @@
-import { nyDate, shownDecimal, PCT_DECIMALS, shownPct } from '@tm/domain';
+import { nyClock, nyDate, shownDecimal, PCT_DECIMALS, shownPct } from '@tm/domain';
 import type { BacktestRunStatusDto, BacktestRunSummaryDto, BacktestTradeDto } from '@tm/contracts';
 import {
   BACKTEST_INTERVAL_NAMES,
@@ -13,6 +13,9 @@ import {
   type RunOutcome,
   type RunFailure,
   type DataQuality,
+  type IntradayCounts,
+  type IntradayIssueKind,
+  type IntradayQuality,
   type StoredMarketComparison,
 } from '@tm/backtest';
 import type { StartBacktestRequest } from '@tm/contracts';
@@ -598,12 +601,91 @@ export function dataQualityLines(q: DataQuality): string[] {
         (s) => `${s.symbol} ${s.days} ${s.days === 1 ? 'day' : 'days'}`,
       )}.`,
     );
-  if (lines.length === 0)
+  const intraday = (q.intraday ?? []).flatMap(intradayQualityLines);
+  if (lines.length === 0 && (q.seriesChecked > 0 || intraday.length === 0))
     lines.push(
       q.seriesChecked > 0
         ? `No rows dropped, gaps or days without volume in ${q.seriesChecked} daily ${q.seriesChecked === 1 ? 'series' : 'series'}.`
         : 'No rows dropped. Gaps and stale days are checked on daily series; this run read none.',
     );
+  return [...lines, ...intraday];
+}
+
+const INTRADAY_KIND_WORDS: Record<IntradayIssueKind, [string, string]> = {
+  missing_bar: ['missing bar', 'missing bars'],
+  missing_session: ['missing session', 'missing sessions'],
+  incomplete: ['incomplete bar', 'incomplete bars'],
+  duplicate: ['duplicate bar', 'duplicate bars'],
+  stale: ['bar with no volume', 'bars with no volume'],
+  unexpected: ['unexpected bar', 'unexpected bars'],
+};
+const INTRADAY_KINDS = Object.keys(INTRADAY_KIND_WORDS) as IntradayIssueKind[];
+const INTRADAY_SIZE_WORDS: Partial<Record<BarInterval, string>> = {
+  '1m': '1-minute',
+  '5m': '5-minute',
+  '15m': '15-minute',
+  '30m': '30-minute',
+  '1h': 'Hourly',
+  '4h': '4-hour',
+};
+
+/** "12 missing bars, 1 duplicate bar": the kinds found, in a fixed order. */
+function intradayCountWords(c: IntradayCounts): string {
+  return INTRADAY_KINDS.filter((k) => c[k] > 0)
+    .map((k) => `${c[k].toLocaleString('en-US')} ${INTRADAY_KIND_WORDS[k][c[k] === 1 ? 0 : 1]}`)
+    .join(', ');
+}
+
+/** "2025-03-04 12:00 ET". */
+const etTime = (at: string) => `${nyDate(at)} ${nyClock(at)} ET`;
+
+/**
+ * N998 (ADR 0259): the Data quality lines for one intraday bar size: what was checked and how
+ * the bars are cut, the calendar's short sessions and clock changes, what was found by kind and
+ * by stock, and the positions held across a finding.
+ */
+export function intradayQualityLines(q: IntradayQuality): string[] {
+  const size = INTRADAY_SIZE_WORDS[q.interval] ?? q.interval;
+  const lower = size === 'Hourly' ? 'hourly' : size;
+  const lines = [
+    `${size} bars, ${q.alignment}: ${q.seriesChecked.toLocaleString('en-US')} ${q.seriesChecked === 1 ? 'series' : 'series'}, ${q.sessionsChecked.toLocaleString('en-US')} ${q.sessionsChecked === 1 ? 'session' : 'sessions'}, ${q.expectedBars.toLocaleString('en-US')} bars expected by the exchange calendar.`,
+  ];
+  const calendar: string[] = [];
+  if (q.earlyCloses.sessions > 0)
+    calendar.push(
+      `${q.earlyCloses.sessions} ${q.earlyCloses.sessions === 1 ? 'session' : 'sessions'} closed at 13:00 (${q.earlyCloses.days.slice(0, 5).join(', ')}${q.earlyCloses.sessions > 5 ? ', …' : ''}), fewer bars by the calendar, not gaps`,
+    );
+  if (q.dstChanges.length > 0)
+    calendar.push(
+      `daylight saving time changed before ${q.dstChanges.slice(0, 5).join(', ')}${q.dstChanges.length > 5 ? ', …' : ''}; bars follow New York time`,
+    );
+  if (calendar.length > 0)
+    lines.push(`${calendar.join('; ')}.`.replace(/^./, (c) => c.toUpperCase()));
+  const found = intradayCountWords(q.counts);
+  if (!found) {
+    lines.push(`No missing, incomplete, duplicate, stale or unexpected ${lower} bars.`);
+    return lines;
+  }
+  lines.push(`Found ${found}.`);
+  const stocks = q.bySymbol
+    .slice(0, 5)
+    .map((s) => `${s.symbol}: ${intradayCountWords(s)} (first ${etTime(s.first)})`);
+  const moreStocks = q.bySymbol.length - stocks.length + q.moreSymbols;
+  lines.push(`By stock: ${stocks.join('; ')}${moreStocks > 0 ? `; and ${moreStocks} more` : ''}.`);
+  if (q.affectedTradeCount === 0) {
+    lines.push('No position was held across a finding on its own stock.');
+  } else {
+    const trades = q.affectedTrades
+      .slice(0, 5)
+      .map(
+        (t) =>
+          `cycle ${t.cycle} ${t.symbol} (${t.issues} ${t.issues === 1 ? 'finding' : 'findings'}: ${t.kinds.map((k) => INTRADAY_KIND_WORDS[k][1]).join(', ')}; first ${etTime(t.first)})`,
+      );
+    const more = q.affectedTradeCount - trades.length;
+    lines.push(
+      `Positions held across a finding (${q.affectedTradeCount}): ${trades.join('; ')}${more > 0 ? `; and ${more} more` : ''}.`,
+    );
+  }
   return lines;
 }
 

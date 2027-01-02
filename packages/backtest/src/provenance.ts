@@ -3,6 +3,13 @@ import type { Bar } from '@tm/domain';
 import { backtestDataEra } from './data-era';
 import type { LoadedData, SeriesPlan } from './data';
 import type { BacktestInputs } from './inputs';
+import {
+  INTRADAY_CHECKED,
+  intradayQuality,
+  type IntradayQuality,
+  type IntradaySeries,
+} from './intraday-quality';
+import type { BacktestTrade } from './results';
 
 /**
  * Data provenance (N788, spec Dec 18 P2-9). One label per run says where its
@@ -104,6 +111,11 @@ export interface DataQuality {
   staleDays: { symbol: string; days: number }[];
   /** Series checked for gaps and stale days (daily ones). */
   seriesChecked: number;
+  /**
+   * N998 (ADR 0259): intraday series checked against the calendar's bars, one entry per bar
+   * size the run read. Absent on runs from before N998 and on runs that read no intraday bars.
+   */
+  intraday?: IntradayQuality[];
 }
 
 export function dataQuality(
@@ -111,6 +123,7 @@ export function dataQuality(
   plans: readonly SeriesPlan[],
   symbolOf: (instrumentId: string) => string | undefined,
   to: string,
+  trades?: readonly BacktestTrade[],
 ): DataQuality {
   const out: DataQuality = {
     dropped: [...(data.leftOut ?? [])],
@@ -139,5 +152,27 @@ export function dataQuality(
     const stale = bars.filter((b) => b.volume.isZero()).length;
     if (stale > 0) out.staleDays.push({ symbol, days: stale });
   }
+  // N998: intraday bars against the exchange calendar, regular session only.
+  const intraday = new Map<string, Map<string, IntradaySeries>>();
+  for (const plan of plans) {
+    const { interval, instrumentId, session } = plan.spec;
+    if (!INTRADAY_CHECKED.includes(interval) || session !== 'regular') continue;
+    const bySeries = intraday.get(interval) ?? new Map<string, IntradaySeries>();
+    intraday.set(interval, bySeries);
+    if (bySeries.has(instrumentId)) continue;
+    const bars = [...data.series.entries()].find(([k]) =>
+      k.startsWith(`${instrumentId}|${interval}|`),
+    )?.[1];
+    if (!bars || bars.length === 0) continue;
+    bySeries.set(instrumentId, {
+      symbol: symbolOf(instrumentId) ?? instrumentId,
+      instrumentId,
+      bars,
+    });
+  }
+  const checked = INTRADAY_CHECKED.filter((i) => (intraday.get(i)?.size ?? 0) > 0).map((i) =>
+    intradayQuality(i, [...(intraday.get(i) as Map<string, IntradaySeries>).values()], to, trades),
+  );
+  if (checked.length > 0) out.intraday = checked;
   return out;
 }

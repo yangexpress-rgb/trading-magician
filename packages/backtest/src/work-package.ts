@@ -195,7 +195,13 @@ export async function runWorkPackage(
   if (pkg.volTarget) {
     done = stage('simulate');
     const result = simulateVolTarget({ definition: pkg.volTarget, instruments, inputs, data });
-    result.dataQuality = dataQuality(data, plans, (id) => instruments.get(id)?.symbol, inputs.to);
+    result.dataQuality = dataQuality(
+      data,
+      plans,
+      (id) => instruments.get(id)?.symbol,
+      inputs.to,
+      result.trades,
+    );
     done({ steps: result.equity.length, rebalances: result.volTarget?.traded ?? 0 });
     return { status: 'done', result, data };
   }
@@ -203,7 +209,13 @@ export async function runWorkPackage(
   if (pkg.machine) {
     done = stage('simulate');
     const result = simulateMachine({ definition: pkg.machine, instruments, inputs, data });
-    result.dataQuality = dataQuality(data, plans, (id) => instruments.get(id)?.symbol, inputs.to);
+    result.dataQuality = dataQuality(
+      data,
+      plans,
+      (id) => instruments.get(id)?.symbol,
+      inputs.to,
+      result.trades,
+    );
     done({ steps: result.equity.length, transitions: result.machine?.transitions.length ?? 0 });
     return { status: 'done', result, data };
   }
@@ -257,7 +269,13 @@ export async function runWorkPackage(
     : simulate(simulation);
   if (pkg.membership) result.membership = { ...pkg.membership, priceable: priced(members, data) };
   // N788 (spec Dec 18 P2-9): what the data was missing, for the Data quality section.
-  result.dataQuality = dataQuality(data, plans, (id) => instruments.get(id)?.symbol, inputs.to);
+  result.dataQuality = dataQuality(
+    data,
+    plans,
+    (id) => instruments.get(id)?.symbol,
+    inputs.to,
+    result.trades,
+  );
   done({
     steps: result.equity.length,
     instruments: members.length || instruments.size,

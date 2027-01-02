@@ -437,6 +437,81 @@ describe('data quality and the one-click rerun (N788)', () => {
       'No rows dropped, gaps or days without volume in 2 daily series.',
     ]);
   });
+  it('adds the intraday check and keeps daily-only wording as it was (N998)', async () => {
+    const { dataQualityLines } = await import('./backtest-text');
+    const none = {
+      missing_bar: 0,
+      missing_session: 0,
+      incomplete: 0,
+      duplicate: 0,
+      stale: 0,
+      unexpected: 0,
+    };
+    const hourly = {
+      interval: '1h' as const,
+      alignment: 'clock hours, the first bar 9:30–10:00 (7 a day, 4 on a 13:00 close)',
+      seriesChecked: 2,
+      sessionsChecked: 40,
+      expectedBars: 277,
+      earlyCloses: { sessions: 1, days: ['2025-11-28'] },
+      dstChanges: ['2025-11-03'],
+      counts: none,
+      bySymbol: [],
+      moreSymbols: 0,
+      examples: [],
+      affectedTrades: [],
+      affectedTradeCount: 0,
+    };
+    expect(
+      dataQualityLines({
+        dropped: [],
+        gaps: [],
+        staleDays: [],
+        seriesChecked: 0,
+        intraday: [hourly],
+      }),
+    ).toEqual([
+      'Hourly bars, clock hours, the first bar 9:30–10:00 (7 a day, 4 on a 13:00 close): 2 series, 40 sessions, 277 bars expected by the exchange calendar.',
+      '1 session closed at 13:00 (2025-11-28), fewer bars by the calendar, not gaps; daylight saving time changed before 2025-11-03; bars follow New York time.',
+      'No missing, incomplete, duplicate, stale or unexpected hourly bars.',
+    ]);
+    const found = {
+      ...hourly,
+      earlyCloses: { sessions: 0, days: [] },
+      dstChanges: [],
+      counts: { ...none, missing_bar: 2, duplicate: 1 },
+      bySymbol: [
+        { symbol: 'AAA', first: '2025-03-04T17:00:00.000Z', ...none, missing_bar: 2, duplicate: 1 },
+      ],
+      affectedTrades: [
+        {
+          cycle: 4,
+          symbol: 'AAA',
+          entryTime: '2025-03-03T15:00:00.000Z',
+          exitTime: '2025-03-05T15:00:00.000Z',
+          issues: 1,
+          kinds: ['missing_bar' as const],
+          first: '2025-03-04T17:00:00.000Z',
+        },
+      ],
+      affectedTradeCount: 1,
+    };
+    expect(
+      dataQualityLines({
+        dropped: [],
+        gaps: [],
+        staleDays: [],
+        seriesChecked: 1,
+        intraday: [found],
+      }),
+    ).toEqual([
+      'No rows dropped, gaps or days without volume in 1 daily series.',
+      'Hourly bars, clock hours, the first bar 9:30–10:00 (7 a day, 4 on a 13:00 close): 2 series, 40 sessions, 277 bars expected by the exchange calendar.',
+      'Found 2 missing bars, 1 duplicate bar.',
+      'By stock: AAA: 2 missing bars, 1 duplicate bar (first 2025-03-04 12:00 ET).',
+      'Positions held across a finding (1): cycle 4 AAA (1 finding: missing bars; first 2025-03-04 12:00 ET).',
+    ]);
+  });
   it('reruns with the same dates and costs, and a capital only when it was typed', async () => {
     const { rerunInputs } = await import('./backtest-text');
     const { DEFAULT_BACKTEST_INPUTS } = await import('@tm/backtest');
