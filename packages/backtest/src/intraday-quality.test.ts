@@ -289,6 +289,26 @@ describe('positions held across a finding', () => {
       }
     });
   });
+  it('counts a whole-slot joined bar that lacks a part as incomplete (N1002)', () => {
+    const day = '2025-03-11';
+    const days = tradingDays('2025-03-10', '2025-03-12');
+    const a = at(day, '11:00', true);
+    const bars = fullDays(days).map((b) =>
+      Date.parse(b.start) === a ? { ...b, partsMissing: 1 } : b,
+    );
+    const q = intradayQuality('1h', [series(bars)], '2025-03-12', [
+      trade(1, iso(a + 40 * 60_000), iso(a + 90 * 60_000)),
+    ]);
+    expect(q.counts.incomplete).toBe(1);
+    expect(q.examples[0]).toMatchObject({
+      kind: 'incomplete',
+      at: iso(a),
+      from: iso(a),
+      until: iso(a + 3_600_000),
+      observed: { start: iso(a), end: iso(a + 3_600_000), partsMissing: 1 },
+    });
+    expect(q.affectedTrades.map((t) => t.cycle)).toEqual([1]);
+  });
   it('keeps the report bounded on a large group', () => {
     const days = tradingDays('2025-03-03', '2025-03-07');
     const many = Array.from({ length: 80 }, (_, i) =>
