@@ -1,4 +1,9 @@
-import { DEFAULT_BACKTEST_INPUTS, MAX_BACKTEST_BARS, STUDIO_HOURLY_MAX_BARS } from '@tm/backtest';
+import {
+  DEFAULT_BACKTEST_INPUTS,
+  MAX_BACKTEST_BARS,
+  STUDIO_DAILY_MAX_BARS,
+  STUDIO_HOURLY_MAX_BARS,
+} from '@tm/backtest';
 import { createDefinition, newWheelDefinition, type StrategyDefinition } from '@tm/domain';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
@@ -525,5 +530,16 @@ describe("the Mac Studio's hourly limit at start (N1003)", () => {
     expect(startBarLimit(hourly, { ...studioBound, railwayOnly: true })).toBe(MAX_BACKTEST_BARS);
     const fiveMinute = hourly.map((p) => ({ ...p, spec: { ...p.spec, interval: '5m' as const } }));
     expect(startBarLimit(fiveMinute, studioBound)).toBe(MAX_BACKTEST_BARS);
+  });
+
+  it('gives a daily run headed for the Studio its daily limit (N1004), never one bound for Railway', () => {
+    const studioBound = { pinnedRunner: null, railwayOnly: false, runsOn: 'studio' as const };
+    const daily = hourly.map((p) => ({ ...p, spec: { ...p.spec, interval: '1d' as const } }));
+    expect(startBarLimit(daily, studioBound)).toBe(STUDIO_DAILY_MAX_BARS);
+    expect(startBarLimit(daily, { ...studioBound, runsOn: 'railway' })).toBe(MAX_BACKTEST_BARS);
+    expect(startBarLimit(daily, { ...studioBound, railwayOnly: true })).toBe(MAX_BACKTEST_BARS);
+    expect(
+      startBarLimit(daily, { ...studioBound, pinnedRunner: 'railway', runsOn: 'studio' }),
+    ).toBe(MAX_BACKTEST_BARS);
   });
 });

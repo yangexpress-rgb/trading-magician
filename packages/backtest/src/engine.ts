@@ -705,7 +705,11 @@ export function simulate({
   /** N998 (ADR 0259, Strategy Tune 1b): a traced Selection group run with Enter when per member. */
   const groupTracer =
     inputs.trace === true && !optionLegs && !tracer && groupTraceable(def, inputs.interval)
-      ? new GroupTracer(members, (id) => symbol(id))
+      ? new GroupTracer(
+          members,
+          (id) => symbol(id),
+          [...instruments].find(([, r]) => r.symbol === 'SPY')?.[0],
+        )
       : undefined;
   /** Whether the stop fired on this step: no new Entry then. */
   let trailHalt = false;
@@ -3409,18 +3413,23 @@ export function simulate({
     ...(groupTracer
       ? {
           groupTrace: groupTracer.finish({ initialEquity: initial, fills, trades }),
+          traceTrades: groupTracer.tradeRows({ fills, trades }),
           traceKind: 'group' as const,
           traceFeatureDay: traceFeatureDay(def),
         }
       : {}),
   };
 
-  /** One traced group step (N998): the holdings, and every member's close for next returns. */
+  /** One traced group step (N998): the holdings, and every member's open and close for next returns. */
   function traceGroupStep(t: GroupTracer, now: number, equityNow: Decimal) {
-    const closes = new Float64Array(t.members.length).fill(NaN);
-    t.members.forEach((id, i) => {
+    const closes = new Float64Array(t.tracked.length).fill(NaN);
+    const opens = new Float64Array(t.tracked.length).fill(NaN);
+    t.tracked.forEach((id, i) => {
       const bar = view.latest(execKey(id));
-      if (bar && Date.parse(bar.end) === now) closes[i] = bar.close.toNumber();
+      if (bar && Date.parse(bar.end) === now) {
+        closes[i] = bar.close.toNumber();
+        opens[i] = bar.open.toNumber();
+      }
     });
     const held: { instrumentId: string; quantity: Decimal; value: Decimal }[] = [];
     let value = ZERO;
@@ -3431,7 +3440,7 @@ export function simulate({
       value = value.plus(v);
       held.push({ instrumentId: id, quantity, value: v });
     }
-    t.step({ time: iso(now), equity: equityNow, value, held }, closes);
+    t.step({ time: iso(now), equity: equityNow, value, held }, closes, opens);
   }
 
   /** One traced step (N997): the asset's bar, the holding, and the stops its Exit watched. */

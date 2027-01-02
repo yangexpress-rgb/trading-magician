@@ -77,6 +77,32 @@ describe('the features join of a traced group run (N998)', () => {
     expect(out.traceFeatures.day).toBe('previous');
   });
 
+  it('gives each trade its decision day’s VIX level (slice 1c)', async () => {
+    const trade = (cycle: number, decided: string | null) => ({ cycle, decided, symbol: 'AAA' });
+    const text = JSON.stringify({
+      groupTrace: rows,
+      traceFeatureDay: 'decision',
+      traceTrades: [
+        trade(1, rows[0]?.time ?? null),
+        trade(2, rows[1]?.time ?? null),
+        trade(3, null),
+      ],
+    });
+    const asked: string[][] = [];
+    const out = JSON.parse(
+      await joinTraceFeatures(text, {
+        ...reader(),
+        vix: async (days) => {
+          asked.push([...days]);
+          return new Map([['2024-03-01', 14.25]]);
+        },
+      }),
+    );
+    expect(asked).toEqual([['2024-03-01', '2024-03-04']]);
+    expect(out.traceTrades.map((t: { vix: number | null }) => t.vix)).toEqual([14.25, null, null]);
+    expect(out.traceFeatures.vix).toEqual({ trades: 3, joined: 1 });
+  });
+
   it('leaves other results alone, and says why when the join fails', async () => {
     const plain = JSON.stringify({ engineVersion: 'x', trace: [] });
     expect(await joinTraceFeatures(plain, reader())).toBe(plain);

@@ -11,7 +11,7 @@ import {
 } from '@tm/domain';
 import { describe, expect, it } from 'vitest';
 import { simulate } from './engine';
-import { closes, inputs, loaded } from './test-utils';
+import { closes, dailyBars, inputs, loaded } from './test-utils';
 import {
   groupReturns,
   groupTraceable,
@@ -201,5 +201,42 @@ describe('near misses (N998)', () => {
     expect(nearMiss({ time: 't', truth: true, checks: [check(true, '101', '100')] })).toBe(
       undefined,
     );
+  });
+});
+
+describe('the next session split at its open (N998)', () => {
+  // Each member opens 0.1 above the last close, then closes 0.15 higher.
+  const split = ids.map((_, k) =>
+    dailyBars(
+      FROM,
+      Array.from({ length: DAYS }, (_, t) => {
+        const c = 50 + k * 10 + t * 0.25;
+        const o = t === 0 ? c : c - 0.15;
+        return [o, Math.max(o, c), Math.min(o, c), c] as const;
+      }),
+    ),
+  );
+  const def = fixture(closeVs('above', 'gt', '70.5'));
+  const r = simulate({
+    definition: def,
+    instruments: INSTRUMENTS,
+    inputs: inputs(FROM, '2025-01-30', { initialCapital: '10000', trace: true }),
+    data: loaded(Object.fromEntries(ids.map((id, k) => [id, split[k] as Bar[]]))),
+    members: ids,
+  });
+
+  it('keeps each name’s overnight and daytime parts and each group’s means', () => {
+    const first = r.groupTrace?.find((x) => x.checked !== undefined);
+    const name = [...(first?.entered ?? []), ...(first?.notFunded ?? [])].find(
+      (n) => n.symbol === 'M3',
+    );
+    expect(name?.first?.[0]).toBeCloseTo((80.1 / 80 - 1) * 100, 4);
+    expect(name?.first?.[1]).toBeCloseTo((80.25 / 80.1 - 1) * 100, 4);
+    const all = [50, 60, 70, 80, 90];
+    const on = all.map((c) => ((c + 0.1) / c - 1) * 100);
+    expect(first?.firstMeans?.checked[0]).toBeCloseTo(on.reduce((a, b) => a + b, 0) / 5, 4);
+    const pooled = groupReturns(r.groupTrace ?? []).find((g) => g.key === 'checked');
+    expect(pooled?.first?.[0]).toBeGreaterThan(0);
+    expect(pooled?.first?.[1]).toBeGreaterThan(0);
   });
 });
