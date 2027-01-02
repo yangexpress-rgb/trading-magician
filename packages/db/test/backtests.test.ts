@@ -1185,12 +1185,26 @@ describe('the tries ledger and "What if" (N1006, ADR 0267)', () => {
     await asA((tx) =>
       recordStudyTry(tx, userA, { baseStrategyId: s.id, change: 'HMM filter (study)' }),
     );
+    await asA((tx) =>
+      recordStudyTry(tx, userA, {
+        baseStrategyId: s.id,
+        change: 'Condition removals (diagnosis)',
+        purpose: 'diagnosis',
+        years: [2017, 2016, 2017],
+        outcome: 'Nothing changed',
+      }),
+    );
     let ledger = await asA((tx) => listTries(tx, s.id));
+    // A diagnosis look is not a try: it counts toward seen years only.
     expect(ledger.count).toBe(2);
-    expect(ledger.tries.map((x) => [x.kind, x.status])).toEqual([
-      ['study', 'recorded'],
-      ['what_if', 'running'],
+    expect(ledger.looks).toBe(1);
+    expect(ledger.tries.map((x) => [x.kind, x.purpose, x.status])).toEqual([
+      ['study', 'diagnosis', 'recorded'],
+      ['study', 'try', 'recorded'],
+      ['what_if', 'try', 'running'],
     ]);
+    expect(ledger.tries[0]).toMatchObject({ years: [2016, 2017], outcome: 'Nothing changed' });
+    expect(ledger.seenYears).toEqual([2016, 2017]);
     // The copy's own ledger shows the try it is the copy of, but counts none against itself.
     const own = await asA((tx) => listTries(tx, copy.id));
     expect(own.tries.map((x) => x.id)).toEqual([tryId]);
@@ -1213,7 +1227,7 @@ describe('the tries ledger and "What if" (N1006, ADR 0267)', () => {
     expect(scored?.status).toBe('scored');
     // One trade is far too few to score: the verdict says so, in percentages and counts.
     expect(scored?.score).toMatchObject({ verdict: 'too_few', from: inputs.from, to: inputs.to });
-    expect(ledger.seenYears).toEqual([2024]);
+    expect(ledger.seenYears).toEqual([2016, 2017, 2024]);
 
     // Deleting the copy keeps the try counted.
     await t.app.db.execute(
