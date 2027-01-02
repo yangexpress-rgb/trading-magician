@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { scheduleFrom, type StrategyDefinition } from './schema';
+import {
+  BRACKET_COST_SCENARIOS,
+  bracketProfile,
+  scheduleFrom,
+  strategyDefinitionSchema,
+  type StrategyDefinition,
+} from './schema';
 import {
   CAPS,
   comparison,
@@ -767,5 +773,104 @@ describe('Strategy Lab simplification checks (ADR 0049)', () => {
     });
     expect(r.errors).toEqual([]);
     expect(r.warnings).toEqual(['legs_selection_one_leg']);
+  });
+});
+
+describe('bracket execution (N1005, I3)', () => {
+  const withBracket = (bracket: unknown) => ({ ...validDefinition(), bracket });
+  const parses = (bracket: unknown) =>
+    strategyDefinitionSchema.safeParse(withBracket(bracket)).success;
+
+  it('is refused for paper and live with the reason, and parses as saved', () => {
+    const r = check((d) => (d.bracket = bracketProfile('scale_out_trail')));
+    expect(r.errors).toEqual(['bracket_backtest_only']);
+    expect(r.raw.errors[0]!.message).toMatch(/back tests only: paper and live can't start/);
+    const b = bracketProfile('frozen_stop');
+    expect(strategyDefinitionSchema.parse(withBracket(b)).bracket).toEqual(b);
+  });
+
+  it('leaves a strategy without it as it was (I1)', () => {
+    const parsed = strategyDefinitionSchema.parse(validDefinition());
+    expect('bracket' in parsed).toBe(false);
+    expect(JSON.stringify(parsed)).toBe(JSON.stringify(strategyDefinitionSchema.parse(parsed)));
+    expect(check(() => undefined)).toMatchObject({ errors: [], warnings: [] });
+  });
+
+  it('T01–T03 (frozen_stop) and T04–T05 (scale_out_trail) keep their different exits', () => {
+    const fixed = bracketProfile('frozen_stop');
+    const scale = bracketProfile('scale_out_trail');
+    expect(fixed.protection).toEqual({
+      initial: { kind: 'frozen_lowest_minus_atr', lowBars: 4, atrMultiple: '0.25' },
+    });
+    expect(scale.protection.profitTake).toEqual({ divisor: 3, atR: '2' });
+    expect(scale.protection.trail).toEqual({
+      kind: 'ema_minus_atr',
+      emaBars: 20,
+      atrMultiple: '0.25',
+      activation: 'after_profit_take',
+    });
+    // Everything but the exits is the same.
+    expect({ ...fixed, protection: null }).toEqual({ ...scale, protection: null });
+    expect(fixed.scheduledExit).toEqual({ sessions: 20, at: 'before_close' });
+    // Fresh objects each time: changing one copy never reaches another profile.
+    scale.protection.profitTake!.atR = '3';
+    expect(bracketProfile('scale_out_trail').protection.profitTake!.atR).toBe('2');
+    expect(bracketProfile('frozen_stop').protection.profitTake).toBeUndefined();
+    expect(parses(fixed) && parses(bracketProfile('scale_out_trail'))).toBe(true);
+  });
+
+  it('pins the five cost scenarios, whatever the app defaults are', () => {
+    expect(bracketProfile('frozen_stop').costs).toEqual(BRACKET_COST_SCENARIOS.S1);
+    expect(bracketProfile('frozen_stop', 'S4').costs).toEqual({
+      commissionPerShare: '0.0035',
+      commissionMin: '0',
+      slippageBps: '5',
+    });
+    expect(Object.values(BRACKET_COST_SCENARIOS).map((c) => c.slippageBps)).toEqual([
+      '0',
+      '5',
+      '10',
+      '20',
+      '5',
+    ]);
+  });
+
+  it('refuses a trail without a profit-take to start it', () => {
+    const b = bracketProfile('scale_out_trail');
+    delete b.protection.profitTake;
+    const r = strategyDefinitionSchema.safeParse(withBracket(b));
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toMatch(/needs a profit-take/);
+  });
+
+  it('refuses malformed, incomplete and unsupported settings', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- malformed on purpose
+    type Loose = Record<string, any>;
+    const bad: ((b: Loose) => void)[] = [
+      (b) => (b.entry.maxEntryRatio = '1.2'),
+      (b) => (b.entry.maxEntryRatio = 'x'),
+      (b) => (b.entry.expiry = 'gtc'),
+      (b) => (b.entry.minShares = 0),
+      (b) => (b.sizing.riskPct = '0'),
+      (b) => (b.sizing.riskPct = '11'),
+      (b) => (b.sizing.basis = 'fill'),
+      (b) => (b.protection.initial.kind = 'fixed_pct'),
+      (b) => (b.protection.profitTake.divisor = 1),
+      (b) => (b.protection.trail.activation = 'at_entry'),
+      (b) => (b.scheduledExit.sessions = 0),
+      (b) => (b.costs.slippageBps = '-1'),
+      (b) => (b.costs.commissionMin = '1'), // PR 978 review: a minimum per fill isn't supported
+      (b) => (b.costs.commissionMin = '0.01'),
+      (b) => delete b.costs,
+      (b) => delete b.scheduledExit,
+      (b) => delete b.protection.initial,
+      (b) => (b.costs.exchangeFee = '0.001'),
+      (b) => (b.unknown = true),
+    ];
+    for (const edit of bad) {
+      const b = structuredClone(bracketProfile('scale_out_trail')) as Loose;
+      edit(b);
+      expect(parses(b), edit.toString()).toBe(false);
+    }
   });
 });

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { DEFAULT_BACKTEST_INPUTS, ENGINE_VERSION, type BacktestResult } from '@tm/backtest';
 import {
+  bracketProfile,
   CONTEXT_INSTRUMENT_ID,
   createDefinition,
   newWheelDefinition,
@@ -319,6 +320,56 @@ describe('queuing a back test', () => {
       asA((tx) => cancelBacktest(tx, userA, run.id)),
       'invalid_state',
     );
+  });
+});
+
+describe('bracket execution (N1005, ADR 0266)', () => {
+  const bracketStrategy = () =>
+    asA((tx) =>
+      createStrategy(tx, userA, {
+        name: 'T04 bracket',
+        definition: { ...readyDefinition(), bracket: bracketProfile('scale_out_trail') },
+      }),
+    );
+
+  it('refuses a back test while its parts are unbuilt, before it is queued', async () => {
+    const s = await bracketStrategy();
+    const before = await t.owner.db.select().from(backtestRuns);
+    const e = await expectStrategyError(
+      asA((tx) =>
+        startBacktest(tx, userA, s.id, { ...inputs, from: '2024-01-02', to: '2024-12-31' }),
+      ),
+      'invalid_state',
+    );
+    expect(e.message).toMatch(/bracket execution, which isn't finished yet/);
+    expect(e.details).toMatchObject({ reason: 'bracket_not_built' });
+    expect(await t.owner.db.select().from(backtestRuns)).toHaveLength(before.length);
+    // A strategy without it runs as before.
+    const plain = await asA((tx) =>
+      createStrategy(tx, userA, { name: 'Plain', definition: readyDefinition() }),
+    );
+    const run = await asA((tx) =>
+      startBacktest(tx, userA, plain.id, { ...inputs, from: '2024-01-02', to: '2024-12-31' }),
+    );
+    expect(run.status).toBe('queued');
+    await asA((tx) => cancelBacktest(tx, userA, run.id));
+  });
+
+  it('is refused on the paper and live start paths, not only by validation (I3)', async () => {
+    let s = await bracketStrategy();
+    s = await asA((tx) =>
+      updateStrategy(tx, userA, s.id, { rowVersion: s.rowVersion, status: 'under_testing' }),
+    );
+    for (const mode of ['paper', 'live'] as const) {
+      const e = await expectStrategyError(
+        asA((tx) =>
+          startStrategy(tx, userA, s.id, { rowVersion: s.rowVersion, confirmed: true, mode }),
+        ),
+        'transition_blocked',
+      );
+      expect(e.message).toMatch(/back tests only: paper and live can't start/);
+      expect(e.details).toMatchObject({ reason: 'bracket_backtest_only' });
+    }
   });
 });
 

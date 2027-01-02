@@ -11,6 +11,7 @@ import {
   ratesBeforeFirstDate,
   shortBeforeFirstDate,
   watchOnlyInstruments,
+  bracketCapabilityProblem,
   sealedYearsProblem,
   workloadProblem,
   WORK_PACKAGE_VERSION,
@@ -214,6 +215,9 @@ export async function buildWorkPackage(
   // N1000: a sealed research family's days are never read, warm-up included.
   const sealed = sealedYearsProblem(work.definition, work.inputs, plans);
   if (sealed) throw new UnsupportedBarRequestError(sealed);
+  // N1005: bracket execution runs only once every part its rules need is built.
+  const unbuilt = bracketCapabilityProblem(work.definition);
+  if (unbuilt) throw new UnsupportedBarRequestError(unbuilt);
 
   const pkg: BacktestWorkPackage = {
     ...base,
