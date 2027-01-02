@@ -95,6 +95,30 @@ Existing strategies must run exactly as before.
     now refuses what is untested: a protection other than the two profiles, more or fewer than
     one buy leg, options, a process, entry groups, a Check Entry other than every hour, Exit when
     conditions or rules, Flatten at session end, a strategy trailing stop.
+12. **The clock is the exchange calendar (Yong's review of PR 982, 2 Jan).** `runBracket` steps
+    through `expectedSlots(day, '1h')` of every session of the run (9:30–10:00, then clock hours
+    to the close; 13:00 on an early close; none on a holiday; New York hours across daylight
+    saving), not through the union of the bars that exist. Before this, a slot that every traded
+    stock was missing vanished, and an entry worked on the bar after it, against next bar only
+    (H1); a lone stock's lifecycle also differed from the same stock's beside a stock that had the
+    bar. Now:
+    - a working entry whose slot has no bar expires as `no_bar` and releases its reservation,
+      whatever other stocks have;
+    - a due liquidation (scheduled or triggered) waits through missing slots and sells at the next
+      bar that exists, counted as delayed; no price, volume or fill is made for a missing slot,
+      and no equity point either;
+    - the scheduled exit is decided at the calendar's close of the bar ending one hour before the
+      close even when that bar is missing, so it still sells at the open of the bar starting one
+      hour before the close;
+    - a bar on no calendar slot is not traded and is counted (`offCalendarBars`).
+13. **Incomplete bars never start an entry or raise a trail (same review).** A confirmation bar
+    with `partsMissing` gives no signal (`signals.incompleteConfirmation`, with a warning); a
+    trailing level is asked only after a complete bar of the stock (`trailIncompleteSkipped`).
+    Protective stops and due liquidations work on every bar, incomplete ones too. How incomplete
+    and missing bars enter ATR14, EMA20 and the lowest low is unchanged here: the policy for
+    indicator windows waits for Yong's decision.
+14. **Phase 1 diagnostics hold for bracket runs.** `runWorkPackage` adds the intraday data-quality
+    section (missing and incomplete bars, affected trades) to bracket results as to any other run.
 
 ## Consequences
 

@@ -13,6 +13,7 @@ import {
   slotModeOf,
   spanCovers,
   stepTrigger,
+  tradingDays,
   withContext,
   type Bar,
   type BracketExecution,
@@ -61,9 +62,15 @@ export interface BracketRunReport {
     placed: number;
     cycleOpen: number;
     noStop: number;
+    /** Signals whose confirmation bar was incomplete (partsMissing): no entry from them. */
+    incompleteConfirmation: number;
     noRisk: number;
     belowMinimumShares: number;
   };
+  /** Bars on no calendar slot of the run, which were not traded. */
+  offCalendarBars: number;
+  /** Trailing levels not taken because their bar was incomplete. */
+  trailIncompleteSkipped: number;
   /** How the entries ended, by final state. */
   entries: Record<string, number>;
   trades: BracketTrade[];
@@ -87,7 +94,8 @@ export const BRACKET_ASSUMPTIONS = [
   'The frozen stop is the lowest low of the bars ending with the confirmation bar minus a multiple of the hourly Wilder ATR14, fixed at the confirmation close',
   'Shares are sized so a fall from U to the stop loses the risk % of equity marked to market at the confirmation close, within the cash left after open reservations and the order and exposure limits',
   'The protective stop works on every bar, whatever Check Exit says; on a bar that touches both the stop and the profit target, the stop comes first',
-  'A scheduled liquidation sells at the open of the bar ending one hour before the close of the holding session named by the rules (following Check Exit)',
+  'A scheduled liquidation is decided at the close of the bar ending one hour before the close of the holding session named by the rules (following Check Exit), and sells at the open of the bar starting one hour before the close (15:00 on a regular day, 12:00 on a 13:00 early close); if that bar is missing it sells at the next bar that exists',
+  'The clock is the exchange calendar’s hourly slots (9:30–10:00, then clock hours to the close), not the bars that exist: an entry whose next slot has no bar expires unfilled, and a signal or a trailing level never comes from an incomplete bar',
   'Fills share one volume pool per stock per bar, at the run’s volume cap; a stop that fills in part keeps selling from the next bar',
   'Realized R = (exit proceeds − entry cost − commissions) ÷ (filled shares × (average entry − frozen stop)); slippage is in the prices and reported apart',
 ];
@@ -170,6 +178,7 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
       : members;
   let confirmed = 0;
   let noStop = 0;
+  let incompleteConfirmation = 0;
 
   const signals = (closeAt: number): BracketSignal[] => {
     advance(closeAt);
@@ -199,7 +208,12 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
     const out: BracketSignal[] = [];
     picks.forEach((id, rank) => {
       confirmed += 1;
-      const stop = features.get(id)?.frozenStop(closeAt);
+      const f = features.get(id);
+      if ((f?.barEndingAt(closeAt)?.partsMissing ?? 0) > 0) {
+        incompleteConfirmation += 1;
+        return;
+      }
+      const stop = f?.frozenStop(closeAt);
       if (!stop) {
         noStop += 1;
         return;
@@ -214,6 +228,7 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
     initialCash: inputs.initialCapital,
     maxVolumePct: inputs.maxVolumePct,
     bars: runBars,
+    days: tradingDays(inputs.from, inputs.to),
     signals,
     checkExit: (closeAt) => {
       if (!exitSchedule) return true;
@@ -240,14 +255,33 @@ export function simulateBracket(input: SimulationInput): BacktestResult {
       'Signals skipped: the stock had no bar at the confirmation close, or too few bars for ATR14',
       noStop,
     );
-  return bracketResult(def, input, run, { confirmed, noStop }, warnings, symbol);
+  if (incompleteConfirmation > 0)
+    warn(
+      'bracket_incomplete_confirmation',
+      'Signals skipped: the confirmation bar was missing part of its hour',
+      incompleteConfirmation,
+    );
+  if (run.offCalendarBars > 0)
+    warn(
+      'bracket_off_calendar',
+      'Bars outside the exchange calendar’s hourly slots were not traded',
+      run.offCalendarBars,
+    );
+  return bracketResult(
+    def,
+    input,
+    run,
+    { confirmed, noStop, incompleteConfirmation },
+    warnings,
+    symbol,
+  );
 }
 
 function bracketResult(
   def: StrategyDefinition,
   input: SimulationInput,
   run: BracketRunResult,
-  sig: { confirmed: number; noStop: number },
+  sig: { confirmed: number; noStop: number; incompleteConfirmation: number },
   warnings: Map<string, { message: string; count: number }>,
   symbol: (id: string) => string,
 ): BacktestResult {
@@ -364,9 +398,12 @@ function bracketResult(
       placed: outcome('placed'),
       cycleOpen: outcome('cycle_open'),
       noStop: sig.noStop,
+      incompleteConfirmation: sig.incompleteConfirmation,
       noRisk: outcome('no_risk'),
       belowMinimumShares: outcome('below_minimum_shares'),
     },
+    offCalendarBars: run.offCalendarBars,
+    trailIncompleteSkipped: run.trailIncompleteSkipped,
     entries,
     trades: run.trades,
     reconciliation: {
