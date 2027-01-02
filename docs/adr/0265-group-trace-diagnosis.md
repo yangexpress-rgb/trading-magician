@@ -21,7 +21,7 @@ Slice 1b keeps, for a traced Selection group run (S00402), each session's groups
 
 ## Consequences
 
-- A traced group run takes longer by one whole run per Entry comparison (S00402: four). Its memory peak, removal runs included, is reported with the first 2016-2026 run.
+- A traced group run takes longer by one whole run per Entry comparison (S00402: four). Its memory peak, removal runs included, is reported with the first 2016-2026 run: each Studio back test child now writes one log line at its end (`backtest_child_memory`: peak V8 heap used, sampled each second, and the process's peak resident size).
 - Moved timing is open to open before costs, so its shift 0 differs from the cycle's net return by the costs and the fill's slippage; the figures compare shifts with each other.
 - VIX thirds exist only for runs on the Studio.
 - Not built here: "What if" (2a) and the search (2b); the tree model (item 5) goes with 2b.
