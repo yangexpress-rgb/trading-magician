@@ -15,9 +15,9 @@ describe('bracket capability guard (N1005)', () => {
   it('refuses a bracket strategy while a part it needs is unbuilt, naming the parts', () => {
     const msg = bracketCapabilityProblem({ bracket: bracketProfile('scale_out_trail') });
     expect(msg).toMatch(/isn't finished yet/);
-    expect(msg).toMatch(/the profit-take, the trailing stop/);
+    expect(msg).toMatch(/Still being built: the hourly signals, frozen stop and trailing level/);
     expect(msg).toMatch(/so none was run/);
-    expect(msg).not.toMatch(/pinned costs/); // built in 3a-1
+    expect(msg).not.toMatch(/pinned costs|the profit-take/); // built in 3a
   });
 
   it('asks only for the parts the profile needs', () => {
@@ -27,6 +27,7 @@ describe('bracket capability guard (N1005)', () => {
       'entry',
       'protection',
       'scheduledExit',
+      'features',
     ]);
     const frozenOnly = { ...allBuilt, profitTake: false, trail: false };
     expect(
@@ -34,7 +35,7 @@ describe('bracket capability guard (N1005)', () => {
     ).toBeUndefined();
     expect(
       bracketCapabilityProblem({ bracket: bracketProfile('scale_out_trail') }, frozenOnly),
-    ).toMatch(/Still being built \(Phase 3a\): the profit-take, the trailing stop\./);
+    ).toMatch(/Still being built: the profit-take, the trailing stop\./);
     expect(
       bracketCapabilityProblem({ bracket: bracketProfile('scale_out_trail') }, allBuilt),
     ).toBeUndefined();

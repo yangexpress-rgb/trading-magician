@@ -6,23 +6,30 @@
  * Otherwise it would run the old order rules and report them as the bracket's. The engine's own
  * `simulate` is not guarded, so synthetic fixtures and component tests still run.
  *
- * Each PR that completes a part turns it on here, with its acceptance tests.
+ * Each PR that completes a part turns it on here, with its acceptance tests. Phase 3a built the
+ * execution parts as tested components (`runBracket`); Phase 3b feeds them and wires them in.
  */
 export const BRACKET_PARTS_BUILT = {
   /** 3a-1: the pinned research costs. */
   costs: true,
   /** 3a-2: total, reserved and available cash; reservations at U; sizing. */
-  ledger: false,
+  ledger: true,
   /** 3a-3: the entry at U on the next bar only, partial fills, minimum shares. */
-  entry: false,
+  entry: true,
   /** 3a-4: protective orders outside Check Exit, the bar sequence and the volume pool. */
-  protection: false,
-  /** 3a-5: the scheduled exit and realized R. */
-  scheduledExit: false,
-  /** 3a-5: the profit-take, when the rules have one. */
-  profitTake: false,
-  /** 3a-5: the trailing stop, when the rules have one. */
-  trail: false,
+  protection: true,
+  /** 3a-5: the session-20 exit and realized R. */
+  scheduledExit: true,
+  /** 3a-4: the profit-take orders, when the rules have one. */
+  profitTake: true,
+  /** 3a-4 and 3a-5: the trail's ratchet, when the rules have one. */
+  trail: true,
+  /**
+   * Phase 3b: the hourly features that feed the execution (Wilder ATR14, the frozen stop, the
+   * EMA20 trailing level, the qualifying-stock ranking) and the wiring of `runBracket` into a
+   * back test. Until then no bracket strategy can be back tested.
+   */
+  features: false,
 } as const;
 
 export type BracketPart = keyof typeof BRACKET_PARTS_BUILT;
@@ -35,7 +42,14 @@ interface BracketRules {
 export function bracketPartsNeeded(def: BracketRules | undefined): BracketPart[] {
   const b = def?.bracket;
   if (!b) return [];
-  const parts: BracketPart[] = ['costs', 'ledger', 'entry', 'protection', 'scheduledExit'];
+  const parts: BracketPart[] = [
+    'costs',
+    'ledger',
+    'entry',
+    'protection',
+    'scheduledExit',
+    'features',
+  ];
   if (b.protection.profitTake) parts.push('profitTake');
   if (b.protection.trail) parts.push('trail');
   return parts;
@@ -49,6 +63,7 @@ const PART_WORDS: Record<BracketPart, string> = {
   scheduledExit: 'the scheduled exit',
   profitTake: 'the profit-take',
   trail: 'the trailing stop',
+  features: 'the hourly signals, frozen stop and trailing level, and running it in a back test',
 };
 
 /**
@@ -61,7 +76,7 @@ export function bracketCapabilityProblem(
 ): string | undefined {
   const missing = bracketPartsNeeded(def).filter((p) => !built[p]);
   if (missing.length === 0) return undefined;
-  return `This strategy uses bracket execution, which isn't finished yet. Still being built (Phase 3a): ${missing
+  return `This strategy uses bracket execution, which isn't finished yet. Still being built: ${missing
     .map((p) => PART_WORDS[p])
     .join(
       ', ',

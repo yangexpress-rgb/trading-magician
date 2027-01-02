@@ -34,3 +34,6 @@ export * from './bracket/ledger';
 export * from './bracket/sizing';
 export * from './bracket/book';
 export * from './bracket/executor';
+export * from './bracket/schedule';
+export * from './bracket/trades';
+export * from './bracket/run';

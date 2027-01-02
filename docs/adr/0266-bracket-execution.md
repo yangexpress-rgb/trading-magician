@@ -60,6 +60,13 @@ Existing strategies must run exactly as before.
 
 ## Consequences
 
-- Bracket strategies can't be back tested until 3a-5 turns the guard off for their parts.
-- Nothing in this ADR changes a fill yet. The execution rules arrive in 3a-2 to 3a-5, each with
+- Phase 3a builds the execution as tested components in `packages/backtest/src/bracket`:
+  - the ledger and sizing (3a-2);
+  - the entry book with its shared volume pool (3a-3);
+  - the exits and the bar sequence (3a-4);
+  - the session-20 exit, realized R and the whole-run driver `runBracket` (3a-5).
+- No existing strategy's fills change.
+- Bracket strategies can't be back tested until Phase 3b feeds `runBracket` with the hourly
+  features (the frozen stop, the EMA20 trailing level and the ranking) and wires it into a back
+  test. The guard's last open part, `features`, says so. The execution rules arrive in 3a-2 to 3a-5, each with
   the acceptance tests of spec v0.3 section 12.
