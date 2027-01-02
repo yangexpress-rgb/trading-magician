@@ -4,7 +4,7 @@
  * dataset at github.com/datasets/s-and-p-500-companies; do not edit by hand.
  */
 
-export const SP500_AS_OF = '2026-11-11';
+export const SP500_AS_OF = '2027-01-02';
 
 /** `[symbol, sector]`, symbols as Alpaca writes them (BRK.B). */
 export const SP500_MEMBERS: readonly (readonly [string, string])[] = [
@@ -22,7 +22,6 @@ export const SP500_MEMBERS: readonly (readonly [string, string])[] = [
   ['ADSK', 'Information Technology'],
   ['AEE', 'Utilities'],
   ['AEP', 'Utilities'],
-  ['AES', 'Utilities'],
   ['AFL', 'Financials'],
   ['AIG', 'Financials'],
   ['AIZ', 'Financials'],
@@ -49,7 +48,6 @@ export const SP500_MEMBERS: readonly (readonly [string, string])[] = [
   ['APO', 'Financials'],
   ['APP', 'Communication Services'],
   ['APTV', 'Consumer Discretionary'],
-  ['ARE', 'Real Estate'],
   ['ARES', 'Financials'],
   ['ATO', 'Utilities'],
   ['AVGO', 'Information Technology'],
@@ -291,6 +289,7 @@ export const SP500_MEMBERS: readonly (readonly [string, string])[] = [
   ['LITE', 'Information Technology'],
   ['LLY', 'Health Care'],
   ['LMT', 'Industrials'],
+  ['LNG', 'Energy'],
   ['LNT', 'Utilities'],
   ['LOW', 'Consumer Discretionary'],
   ['LRCX', 'Information Technology'],
@@ -317,7 +316,6 @@ export const SP500_MEMBERS: readonly (readonly [string, string])[] = [
   ['MMM', 'Industrials'],
   ['MNST', 'Consumer Staples'],
   ['MO', 'Consumer Staples'],
-  ['MOS', 'Materials'],
   ['MPC', 'Energy'],
   ['MPWR', 'Information Technology'],
   ['MRK', 'Health Care'],
@@ -398,8 +396,10 @@ export const SP500_MEMBERS: readonly (readonly [string, string])[] = [
   ['REGN', 'Health Care'],
   ['RF', 'Financials'],
   ['RJF', 'Financials'],
+  ['RKT', 'Financials'],
   ['RL', 'Consumer Discretionary'],
   ['RMD', 'Health Care'],
+  ['ROIV', 'Health Care'],
   ['ROK', 'Industrials'],
   ['ROL', 'Industrials'],
   ['ROP', 'Information Technology'],
@@ -415,6 +415,7 @@ export const SP500_MEMBERS: readonly (readonly [string, string])[] = [
   ['SKYD', 'Communication Services'],
   ['SLB', 'Energy'],
   ['SMCI', 'Information Technology'],
+  ['SN', 'Consumer Discretionary'],
   ['SNA', 'Industrials'],
   ['SNDK', 'Information Technology'],
   ['SNPS', 'Information Technology'],
@@ -437,7 +438,6 @@ export const SP500_MEMBERS: readonly (readonly [string, string])[] = [
   ['T', 'Communication Services'],
   ['TDG', 'Industrials'],
   ['TDY', 'Information Technology'],
-  ['TECH', 'Health Care'],
   ['TEL', 'Information Technology'],
   ['TER', 'Information Technology'],
   ['TFC', 'Financials'],
