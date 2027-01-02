@@ -859,6 +859,8 @@ describe('bracket execution (N1005, I3)', () => {
       (b) => (b.protection.trail.activation = 'at_entry'),
       (b) => (b.scheduledExit.sessions = 0),
       (b) => (b.costs.slippageBps = '-1'),
+      (b) => (b.costs.commissionMin = '1'), // PR 978 review: a minimum per fill isn't supported
+      (b) => (b.costs.commissionMin = '0.01'),
       (b) => delete b.costs,
       (b) => delete b.scheduledExit,
       (b) => delete b.protection.initial,
