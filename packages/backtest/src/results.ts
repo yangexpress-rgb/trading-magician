@@ -2,6 +2,7 @@ import type { DataQuality } from './provenance';
 import type { SessionTraceRow } from './trace';
 import type { GroupTraceRow, TraceFeatureDay, TraceFeatures } from './trace-group';
 import type {
+  MembershipSource,
   RiskSizing,
   ConditionNode,
   OrderSide,
@@ -1017,4 +1018,13 @@ export interface MembershipCoverage {
   members: number;
   /** Of those, the ones the run had price bars for. */
   priceable: number;
+  /**
+   * N1001 (ADR 0262), point-in-time groups: where the members came from (the imported file, its
+   * SHA-256 and days, the hand-kept changes' last check and how many fall in the run's days),
+   * and how many members had no instrument in the app. Absent on earlier runs.
+   */
+  source?: MembershipSource;
+  unresolved?: number;
+  /** The run read historical members only (N1001). */
+  historicalOnly?: boolean;
 }
