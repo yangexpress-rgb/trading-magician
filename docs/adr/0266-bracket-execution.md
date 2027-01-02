@@ -27,12 +27,17 @@ Existing strategies must run exactly as before.
    slippage settings, so a change to the app's defaults can't move the research baseline. The
    app's defaults are unchanged. Research scenarios, as pinned values:
    - S0: $0 commission, 0 bps slippage.
-   - S1: $0 commission, 5 bps slippage (the baseline, `HOURLY_PULLBACK_BRACKET`).
+   - S1: $0 commission, 5 bps slippage (the baseline, and `bracketProfile`'s default).
    - S2: $0 commission, 10 bps slippage.
    - S3: $0 commission, 20 bps slippage.
    - S4: $0.0035 a share, no minimum, 5 bps slippage. It is charged on every executed share, entry
      and exit, partial fills included, and never on canceled or unfilled shares.
    - They are `BRACKET_COST_SCENARIOS`; a profile takes one by name (S1 by default).
+   - No minimum commission per fill: the schema refuses any `commissionMin` other than 0. A
+     minimum can't be reserved ahead: each partial fill owes it again, so after a first fill the
+     reservation for the open rest can need more than the cash left (cash $101, 10 at $10, $1
+     minimum: 5 fill, $50 left, the 5 still open need $51). Reproduced in `ledger.test.ts`.
+     Supporting it later would reserve one minimum for every fill the entry can still make.
 4. **Two exit profiles, built by `bracketProfile`.** Only the settings reach the engine: it never
    reads a profile or strategy name.
    - `frozen_stop`, for T01, T02 and T03: the frozen protective stop and the scheduled session-20
