@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { DEFAULT_BACKTEST_INPUTS, ENGINE_VERSION, type BacktestResult } from '@tm/backtest';
-import { createDefinition, newWheelDefinition, type StrategyDefinition } from '@tm/domain';
+import {
+  CONTEXT_INSTRUMENT_ID,
+  createDefinition,
+  newWheelDefinition,
+  type StrategyDefinition,
+} from '@tm/domain';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import {
@@ -456,6 +461,48 @@ describe('run inputs the strategy sets (ADR 0082)', () => {
     expect(
       (await asA((tx) => fitInputs(tx, list, { ...inputs, symbols: ['DEMO-A'] }))).symbols,
     ).toEqual(['DEMO-A']);
+  });
+
+  it('checks picks of a group with a member history against its members then (N1001)', async () => {
+    const sp500: StrategyDefinition = {
+      ...readyDefinition(),
+      trade: { kind: 'group', universe: { type: 'builtin', id: 'sp500' } },
+    };
+    // SIVB was a member through March 2023 and is not on today's list.
+    const y2019 = { ...inputs, from: '2019-01-02', to: '2019-12-31' };
+    expect(
+      (await asA((tx) => fitInputs(tx, sp500, { ...y2019, symbols: ['SIVB', 'AAPL'] }))).symbols,
+    ).toEqual(['SIVB', 'AAPL']);
+    // TSLA joined in December 2020: not a member in 2019.
+    const late = await expectStrategyError(
+      asA((tx) => fitInputs(tx, sp500, { ...y2019, symbols: ['TSLA'] })),
+      'invalid_definition',
+    );
+    expect(late.details).toMatchObject([
+      { path: ['symbols'], message: "Not in this strategy's group: TSLA" },
+    ]);
+  });
+
+  it('refuses historical members only outside the group history, before queueing (N1001)', async () => {
+    // The ready rules, read and traded for each member of the group.
+    const each = JSON.parse(
+      JSON.stringify(readyDefinition()).replaceAll(demoA, CONTEXT_INSTRUMENT_ID),
+    ) as StrategyDefinition;
+    const def: StrategyDefinition = {
+      ...each,
+      risk: { ...each.risk, maxInstrumentsHeld: 5 },
+      trade: {
+        kind: 'group',
+        universe: { type: 'builtin', id: 'dji', historicalOnly: true },
+      },
+    };
+    const s = await asA((tx) => createStrategy(tx, userA, { name: 'Historical', definition: def }));
+    const e = await expectStrategyError(
+      asA((tx) => startBacktest(tx, userA, s.id, inputs)),
+      'invalid_state',
+    );
+    expect(e.message).toMatch(/Historical members only: .* has no member history/);
+    expect(e.details).toMatchObject({ reason: 'historical_members' });
   });
 });
 

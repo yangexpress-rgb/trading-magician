@@ -12,7 +12,9 @@ import {
   type TenantRunner,
 } from '@tm/db';
 import {
+  historicalOnlyProblem,
   isPointInTimeGroup,
+  membershipSource,
   POINT_IN_TIME_THROUGH,
   providerCoversVenue,
   resolveRoute,
@@ -20,7 +22,9 @@ import {
   stockGroupSymbols,
   type BuiltinUniverse,
   type MembershipSpan,
+  UnsupportedBarRequestError,
 } from '@tm/domain';
+import type { MembershipCoverage } from '@tm/backtest';
 import type { ProviderRegistry } from './providers';
 
 interface ResolveOptions {
@@ -106,7 +110,7 @@ export interface ResolvedUniverse {
    */
   spans?: Map<string, MembershipSpan[]>;
   /** The group's member count and how current its data is, for the result's face (O208). */
-  coverage: { label: string; asOf: string; pointInTime: boolean; members: number };
+  coverage: Omit<MembershipCoverage, 'priceable'>;
 }
 
 /**
@@ -125,10 +129,18 @@ export async function resolveBuiltinUniverse(
     group?: BuiltinUniverse;
     /** The back test's days; paper and live runs leave it out and read today's list. */
     range?: { from: string; to: string };
+    /** N1001 (ADR 0262): member history only, never today's list; fails outside it. */
+    historicalOnly?: boolean;
   },
 ): Promise<ResolvedUniverse> {
   const group = options.group ?? 'sp500';
   const label = stockGroup(group).label;
+  if (options.historicalOnly) {
+    const problem = options.range
+      ? historicalOnlyProblem(group, options.range.from, options.range.to)
+      : 'Historical members only: a back test needs its days to read members as of each day';
+    if (problem) throw new UnsupportedBarRequestError(problem);
+  }
   if (options.range && isPointInTimeGroup(group)) {
     const periods = await membershipPeriodsBetween(
       options.db,
@@ -143,6 +155,12 @@ export async function resolveBuiltinUniverse(
       const warnings = [
         `The ${label} universe follows its members on each day (point in time): ${symbols.size} companies were members at some point in this range`,
       ];
+      const source = membershipSource(group, options.range.from, options.range.to);
+      // N1001: changes kept by hand after the import are named, with the day they were checked.
+      if (source.handKeptChanges > 0)
+        warnings.push(
+          `${source.handKeptChanges} ${source.handKeptChanges === 1 ? 'change' : 'changes'} to the ${label} in this range ${source.handKeptChanges === 1 ? 'is' : 'are'} kept by hand after the imported history (${source.historyThrough}), last checked ${source.changesChecked}`,
+        );
       if (unresolved.length > 0)
         warnings.push(
           `${unresolved.length} of them have no price history in the app (most were delisted after leaving) and were left out: ${unresolved.slice(0, 10).join(', ')}${unresolved.length > 10 ? '…' : ''}`,
@@ -156,9 +174,16 @@ export async function resolveBuiltinUniverse(
           asOf: POINT_IN_TIME_THROUGH[group],
           pointInTime: true,
           members: symbols.size,
+          source,
+          unresolved: unresolved.length,
+          ...(options.historicalOnly ? { historicalOnly: true } : {}),
         },
       };
     }
+    if (options.historicalOnly)
+      throw new UnsupportedBarRequestError(
+        `Historical members only: the ${label} member history has no members in ${options.range.from} to ${options.range.to}`,
+      );
   }
   const symbols = stockGroupSymbols(group);
   const known = await resolveStockSymbols(options, symbols);

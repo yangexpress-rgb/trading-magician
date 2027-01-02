@@ -695,7 +695,16 @@ export type BuiltinUniverse = (typeof BUILTIN_UNIVERSES)[number];
 
 /** A group's members (ADR 0073): a built-in universe or the person's own list. */
 export const groupUniverseSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('builtin'), id: z.enum(BUILTIN_UNIVERSES) }),
+  z.object({
+    type: z.literal('builtin'),
+    id: z.enum(BUILTIN_UNIVERSES),
+    /**
+     * N1001 (ADR 0262): back tests read the group's member history only, and fail (never fall
+     * back to today's list) when the run's days, warm-up included, lie outside it. Absent is
+     * today's behaviour.
+     */
+    historicalOnly: z.literal(true).optional(),
+  }),
   z.object({
     type: z.literal('list'),
     instrumentIds: z

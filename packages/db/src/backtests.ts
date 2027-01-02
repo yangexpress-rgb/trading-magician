@@ -42,6 +42,9 @@ import {
   machineInstruments,
   parseAnyDefinition,
   stockGroup,
+  historicalOnlyProblem,
+  isPointInTimeGroup,
+  membersDuring,
   validateMachine,
   validateStrategy,
   validateVolTarget,
@@ -493,10 +496,21 @@ export async function startBacktest(
           );
   const tooBig = workloadProblem(plans);
   if (tooBig) throw new StrategyError('invalid_state', tooBig);
+<<<<<<< HEAD
   // N1000: a sealed research family's days are never read, warm-up included.
   const sealed =
     machine || volTarget ? undefined : sealedYearsProblem(rules ?? undefined, runInputs, plans);
   if (sealed) throw new StrategyError('invalid_state', sealed, { reason: 'sealed_years' });
+=======
+  // N1001: historical members only fail here, before the run is queued, outside the history.
+  const universe =
+    !machine && !volTarget && rules?.trade.kind === 'group' ? rules.trade.universe : undefined;
+  if (universe?.type === 'builtin' && universe.historicalOnly) {
+    const problem = historicalOnlyProblem(universe.id, runInputs.from, runInputs.to);
+    if (problem)
+      throw new StrategyError('invalid_state', problem, { reason: 'historical_members' });
+  }
+>>>>>>> origin/main
 
   const optionsLegs = needsOptionsHistory({
     definition: machine
@@ -670,7 +684,12 @@ export async function fitInputs(
   }
   const picked = [...new Set(symbols.map((s) => s.toUpperCase()))];
   let inGroup: (symbol: string) => boolean;
-  if (trade.universe.type === 'builtin') {
+  if (trade.universe.type === 'builtin' && isPointInTimeGroup(trade.universe.id)) {
+    // N1001 (ADR 0262): a group with a member history takes picks that were members on some
+    // day of the run, under their own symbol or the one they trade under now, not today's list.
+    const during = membersDuring(trade.universe.id, rest.from, rest.to);
+    inGroup = (s) => during.has(s);
+  } else if (trade.universe.type === 'builtin') {
     const group = stockGroup(trade.universe.id).members;
     inGroup = (s) => group.has(s);
   } else {

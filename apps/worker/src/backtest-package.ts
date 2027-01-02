@@ -55,12 +55,13 @@ export interface WorkPackageCore {
   resolveUniverse?: (
     userId: string,
     group: BuiltinUniverse,
-    range?: { from: string; to: string },
+    /** N1001: `historicalOnly` reads the member history only, and fails outside it. */
+    range?: { from: string; to: string; historicalOnly?: boolean },
   ) => Promise<{
     ids: string[];
     warnings: string[];
     spans?: Map<string, MembershipSpan[]>;
-    coverage?: { label: string; asOf: string; pointInTime: boolean; members: number };
+    coverage?: Omit<MembershipCoverage, 'priceable'>;
   }>;
   fundamentals?: FundamentalsLoader;
   /** Most estimated bars a run may hold (ADR 0081). */
@@ -171,6 +172,7 @@ export async function buildWorkPackage(
     const resolved = await core.resolveUniverse(core.userId, trade.universe.id, {
       from: work.inputs.from,
       to: work.inputs.to,
+      ...(trade.universe.historicalOnly ? { historicalOnly: true } : {}),
     });
     members = resolved.ids;
     memberSpans = resolved.spans;
