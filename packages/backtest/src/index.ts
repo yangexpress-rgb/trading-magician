@@ -34,3 +34,4 @@ export * from './bracket/ledger';
 export * from './bracket/sizing';
 export * from './bracket/book';
 export * from './bracket/executor';
+export * from './what-if';

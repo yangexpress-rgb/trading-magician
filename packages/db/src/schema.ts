@@ -1739,6 +1739,66 @@ export const backtestTracePages = pgTable(
   ],
 );
 
+/**
+ * N1006 (ADR 0267, Strategy Tune 2a): the tries ledger. Each "What if" is one row: the current
+ * version, the copy that states the change, the two whole runs and the score (percentages and
+ * counts only, `WhatIfScore`). Tries from studies outside the app are added by hand (`study`,
+ * no copy or runs). A row is never deleted with its copy: a try stays counted.
+ */
+export const strategyTries = pgTable(
+  'strategy_try',
+  {
+    id: id(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The strategy the change is tried against, and its version at the time. */
+    baseStrategyId: uuid('base_strategy_id').notNull(),
+    baseVersionId: uuid('base_version_id'),
+    /** The copy that states the change; null for a study try, and once the copy is deleted. */
+    candidateStrategyId: uuid('candidate_strategy_id'),
+    candidateVersionId: uuid('candidate_version_id'),
+    /** `what_if` (scored in the app) or `study` (recorded by hand). */
+    kind: text('kind').notNull(),
+    /** The change in the owner's words. */
+    change: text('change').notNull(),
+    baseRunId: uuid('base_run_id'),
+    candidateRunId: uuid('candidate_run_id'),
+    /** `running` until both runs are scored, then `scored`; `failed` with `failure`; `recorded`. */
+    status: text('status').notNull(),
+    score: jsonb('score'),
+    failure: text('failure'),
+    scoredAt: timestamp('scored_at', { withTimezone: true }),
+    ...timestamps(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.baseStrategyId, t.userId],
+      foreignColumns: [strategies.id, strategies.userId],
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [t.candidateStrategyId],
+      foreignColumns: [strategies.id],
+    }).onDelete('set null'),
+    foreignKey({
+      columns: [t.baseRunId],
+      foreignColumns: [backtestRuns.id],
+    }).onDelete('set null'),
+    foreignKey({
+      columns: [t.candidateRunId],
+      foreignColumns: [backtestRuns.id],
+    }).onDelete('set null'),
+    index('strategy_try_base_idx').on(t.baseStrategyId, t.createdAt),
+    index('strategy_try_running_idx')
+      .on(t.status)
+      .where(sql`${t.status} = 'running'`),
+    check('strategy_try_kind', sql`${t.kind} in ('what_if', 'study')`),
+    check('strategy_try_status', sql`${t.status} in ('running', 'scored', 'failed', 'recorded')`),
+    check('strategy_try_change_length', sql`char_length(${t.change}) between 1 and 2000`),
+    check('strategy_try_failure_length', sql`char_length(${t.failure}) <= 500`),
+  ],
+);
+
 // ---------------------------------------------------------------------------
 // Paper execution (§6.5–6.9, §8, §13.3–13.4; ADR 0010). A runtime runs one
 // pinned strategy version; each Entry-to-Exit pass is a cycle. Order intents

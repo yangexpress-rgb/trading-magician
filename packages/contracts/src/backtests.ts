@@ -16,6 +16,7 @@ import {
   type RunFailure,
   type Provenance,
   type StoredMarketComparison,
+  type WhatIfScore,
 } from '@tm/backtest';
 import { z } from 'zod';
 
@@ -270,4 +271,50 @@ export interface BacktestTraceDto {
   pages: number;
   /** A single asset's sessions, or a group run's (`traceKind` 'group', N998). */
   rows: SessionTraceRow[] | GroupTraceRow[];
+}
+
+/**
+ * N1006 (ADR 0267, Strategy Tune 2a): "What if": this copy scored against the strategy it
+ * states a change to (by default the one it was copied from). The change is in the owner's
+ * words; both run over the "What if" window at this capital (default $100,000).
+ */
+export const startWhatIfRequest = z
+  .object({
+    baseStrategyId: z.uuid().optional(),
+    change: z.string().trim().min(1, 'Say what the copy changes').max(2000),
+    initialCapital: z
+      .string()
+      .trim()
+      .regex(/^\d+(\.\d{1,2})?$/, 'Use a whole amount, such as 100000')
+      .optional(),
+  })
+  .strict();
+export type StartWhatIfRequest = z.infer<typeof startWhatIfRequest>;
+
+/** N1006: one try in the ledger, as the strategy page reads it. */
+export interface StrategyTryDto {
+  id: string;
+  kind: 'what_if' | 'study';
+  change: string;
+  status: 'running' | 'scored' | 'failed' | 'recorded';
+  baseStrategyId: string;
+  baseNumber: string | null;
+  baseName: string | null;
+  candidateStrategyId: string | null;
+  candidateNumber: string | null;
+  candidateName: string | null;
+  baseRunId: string | null;
+  candidateRunId: string | null;
+  score: WhatIfScore | null;
+  failure: string | null;
+  createdAt: string;
+  scoredAt: string | null;
+}
+
+/** N1006: a strategy's tries ledger, the years its back tests read, and its source. */
+export interface TriesLedgerDto {
+  tries: StrategyTryDto[];
+  count: number;
+  seenYears: number[];
+  copiedFrom: { id: string; number: string | null; name: string } | null;
 }
