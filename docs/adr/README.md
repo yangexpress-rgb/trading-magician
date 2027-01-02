@@ -261,3 +261,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0258](0258-session-trace.md)                                       | Strategy Tune 1a: a traced back test keeps a session-by-session record in pages, shown to its owner only (N997)                                 |
 | [0259](0259-group-trace.md)                                         | Strategy Tune 1b: a traced group run keeps names entered, not funded and near misses; the Studio joins features (N998)                          |
 | [0260](0260-intraday-data-quality.md)                               | Intraday data quality: bars checked against the exchange calendar (missing, incomplete, duplicate, stale, unexpected), trades touched (N999)    |
+| [0262](0262-historical-members-only.md)                             | Historical members only, the member history a run read, and picks by span (N1001)                                                               |

@@ -1,4 +1,9 @@
-import { ENGINE_FAILURE_TEXT, BarLoadError, runWorkPackage } from '@tm/backtest';
+import {
+  ENGINE_FAILURE_TEXT,
+  BarLoadError,
+  runWorkPackage,
+  type MembershipCoverage,
+} from '@tm/backtest';
 import {
   claimBacktestRun,
   recordRunner,
@@ -57,13 +62,13 @@ export interface BacktestWorkerOptions {
     userId: string,
     group: BuiltinUniverse,
     /** The run's days: groups with a history resolve to their members over them (N324). */
-    range?: { from: string; to: string },
+    range?: { from: string; to: string; historicalOnly?: boolean },
   ) => Promise<{
     ids: string[];
     warnings: string[];
     spans?: Map<string, MembershipSpan[]>;
     /** The group's member count and data date, for the result's face (O208). */
-    coverage?: { label: string; asOf: string; pointInTime: boolean; members: number };
+    coverage?: Omit<MembershipCoverage, 'priceable'>;
   }>;
   /** Point-in-time company filings, for strategies with fundamental metrics (v1.2 item 6). */
   fundamentals?: FundamentalsLoader;
