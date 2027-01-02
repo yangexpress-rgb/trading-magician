@@ -40,12 +40,14 @@ export const STUDIO_HOURLY_MAX_PARALLEL = 2;
 
 /**
  * N1004 (ADR 0265): most bars one daily back test may hold on the Mac Studio. Measured on
- * 2 Jan 2027: S00402's traced 2016-2026 run (about 1.41 million bars, its four condition-removal
- * runs in the same child) peaked at 5,384 MB heap of the child's 8 GB, so 2.3M would pass it.
- * The owner set 1.7M (2 Jan 2027); raised only on a new measurement. Daily runs do not count
- * toward STUDIO_HOURLY_MAX_PARALLEL.
+ * 2 Jan 2027: S00402's traced 2016-2026 run (about 2.21 million estimated bars, 727 instruments
+ * over 144 months, with its four condition-removal runs in the same child) peaked at 5,384 MB
+ * heap of the child's 8 GB. It was first reported as about 1.41M (a figure from before the
+ * point-in-time member list), and 1.7M was set on that; the owner set 2.3M again on the corrected
+ * figure the same day. Raised only on a new measurement. Daily runs do not count toward
+ * STUDIO_HOURLY_MAX_PARALLEL.
  */
-export const STUDIO_DAILY_MAX_BARS = 1_700_000;
+export const STUDIO_DAILY_MAX_BARS = 2_300_000;
 
 /** Intervals a daily workload reads: daily bars, and weekly ones joined from them. */
 const DAILY_ONLY = new Set(['1d', '1w']);
