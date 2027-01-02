@@ -87,6 +87,9 @@ export interface BookPosition {
   bought: Decimal;
   cost: Decimal;
   stop: Decimal;
+  /** Shares sold and their proceeds before commission. */
+  sold: Decimal;
+  proceeds: Decimal;
   /** Whether the first fill was at the open of its bar (a known event, section 3 step 3). */
   firstAt: FillAt;
   openedAt: string;
@@ -101,6 +104,8 @@ export class BracketBook {
   readonly fills: BookFill[] = [];
   /** Every order's final state, in the order they ended. */
   readonly ended: EntryOrder[] = [];
+  /** Positions closed, in order. */
+  readonly closedPositions: BookPosition[] = [];
 
   constructor(
     readonly ledger: BracketLedger,
@@ -213,6 +218,49 @@ export class BracketBook {
     if (e) this.end(e, e.filled.gt(0) && reason === 'left_group' ? 'partial' : reason);
   }
 
+  /** Shares held of a stock. */
+  sharesHeld(instrumentId: string): Decimal {
+    return this.positions.get(instrumentId)?.shares ?? new Decimal(0);
+  }
+
+  /**
+   * A sale of held shares (3a-4's exits), through the ledger. `base` is the price before
+   * slippage, for attribution. The position ends when no shares are left.
+   */
+  sell(
+    instrumentId: string,
+    shares: Decimal,
+    price: Decimal,
+    base: Decimal,
+    time: string,
+    reason: string,
+    at: FillAt,
+  ): BookFill {
+    const p = this.positions.get(instrumentId);
+    if (!p || shares.lte(0) || shares.gt(p.shares))
+      throw new LedgerError(`sale of ${shares} ${instrumentId} with ${p?.shares ?? 0} held`);
+    this.ledger.sell(instrumentId, shares, price, base);
+    p.shares = p.shares.minus(shares);
+    p.sold = p.sold.plus(shares);
+    p.proceeds = p.proceeds.plus(shares.times(price));
+    const fill: BookFill = {
+      orderId: p.entryId,
+      instrumentId,
+      time,
+      side: 'sell',
+      shares,
+      price,
+      at,
+      reason,
+    };
+    this.fills.push(fill);
+    if (p.shares.isZero()) {
+      this.positions.delete(instrumentId);
+      this.closedPositions.push(p);
+    }
+    return fill;
+  }
+
   private entryFor(instrumentId: string, bar: Bar): EntryOrder | undefined {
     const e = this.workingEntry(instrumentId);
     if (!e) return undefined;
@@ -258,6 +306,8 @@ export class BracketBook {
         bought: shares,
         cost: shares.times(price),
         stop: e.stop,
+        sold: new Decimal(0),
+        proceeds: new Decimal(0),
         firstAt: at,
         openedAt: bar.start,
       });
