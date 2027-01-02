@@ -310,6 +310,7 @@ export interface StrategyTryDto {
   id: string;
   kind: 'what_if' | 'study';
   purpose: 'try' | 'diagnosis';
+  counted: boolean;
   change: string;
   status: 'running' | 'scored' | 'failed' | 'recorded';
   years: number[] | null;

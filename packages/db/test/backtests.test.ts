@@ -1333,6 +1333,15 @@ describe('the tries ledger and "What if" (N1006, ADR 0267)', () => {
     await asA((tx) => failTriesOf(tx, a.id, 'The try could not be scored: test'));
     const [only] = (await asA((tx) => listTries(tx, s.id))).tries;
     expect(only).toMatchObject({ status: 'failed', failure: 'The try could not be scored: test' });
+    // Neither run gave a result, so it saw nothing and is not counted (owner, 2 Jan 2027).
+    expect(only?.counted).toBe(false);
+    expect((await asA((tx) => listTries(tx, s.id))).count).toBe(0);
+    // Once one of its runs has completed, the failed try did see a result and is counted.
+    await claimBacktestRun(t.app.db, 'w1', QUEUE);
+    await asA((tx) => completeRun(tx, userA, a.id, 'w1', fakeResult()));
+    const after = await asA((tx) => listTries(tx, s.id));
+    expect(after.tries[0]?.counted).toBe(true);
+    expect(after.count).toBe(1);
     // Tenant isolation: another member sees none of it.
     expect((await as(userB, (tx) => listTries(tx, s.id))).tries).toEqual([]);
   });

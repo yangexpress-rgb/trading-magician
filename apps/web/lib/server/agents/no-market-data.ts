@@ -135,6 +135,7 @@ export function agentTry(x: StrategyTryDto) {
     id: x.id,
     kind: x.kind,
     purpose: x.purpose,
+    counted: x.counted,
     change: x.change,
     status: x.status,
     years: x.years,

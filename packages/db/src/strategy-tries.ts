@@ -30,6 +30,9 @@ export interface StrategyTry {
   id: string;
   kind: 'what_if' | 'study';
   purpose: TryPurpose;
+  /** Counted as a try: a declared try that saw a result (a What if refused before any of its
+   * runs gave one saw nothing and is not counted). */
+  counted: boolean;
   change: string;
   status: TryStatus;
   /** Years a hand-entered look read (null for a What if: its runs say). */
@@ -250,8 +253,28 @@ export async function listTries(tx: Transaction, strategyId: string): Promise<Tr
         ).map((r) => r.id)
       : [],
   );
+  // A What if that failed before either of its runs gave a result saw nothing, so it is not
+  // a try (owner, 2 Jan 2027): it stays in the ledger, marked not counted.
+  const failedRuns = rows
+    .filter((r) => r.kind === 'what_if' && (r.status === 'failed' || failedNow.has(r.id)))
+    .flatMap((r) => [r.baseRunId, r.candidateRunId].filter((x): x is string => !!x));
+  const completed = new Set(
+    failedRuns.length
+      ? (
+          await tx
+            .select({ id: backtestRuns.id })
+            .from(backtestRuns)
+            .where(and(inArray(backtestRuns.id, failedRuns), eq(backtestRuns.status, 'completed')))
+        ).map((r) => r.id)
+      : [],
+  );
+  const sawNothing = (r: (typeof rows)[number]) =>
+    r.kind === 'what_if' &&
+    (r.status === 'failed' || failedNow.has(r.id)) &&
+    ![r.baseRunId, r.candidateRunId].some((x) => x && completed.has(x));
   const tries = rows.map((r) => ({
     id: r.id,
+    counted: r.purpose === 'try' && !sawNothing(r),
     kind: r.kind as StrategyTry['kind'],
     purpose: r.purpose as TryPurpose,
     years: r.years ?? null,
@@ -283,7 +306,7 @@ export async function listTries(tx: Transaction, strategyId: string): Promise<Tr
   const handYears = own.flatMap((r) => r.years ?? []);
   return {
     tries,
-    count: own.filter((r) => r.purpose === 'try').length,
+    count: own.filter((r) => r.purpose === 'try' && !sawNothing(r)).length,
     looks: own.filter((r) => r.purpose === 'diagnosis').length,
     seenYears: [...new Set([...(await seenYears(tx, family)), ...handYears])].sort((a, b) => a - b),
   };
