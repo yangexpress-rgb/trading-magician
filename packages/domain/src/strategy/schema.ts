@@ -1279,7 +1279,16 @@ export const bracketExecutionSchema = z
     costs: z
       .object({
         commissionPerShare: decimalString.refine((v) => Number(v) >= 0, 'Zero or more'),
-        commissionMin: decimalString.refine((v) => Number(v) >= 0, 'Zero or more'),
+        /**
+         * Must be 0. A minimum per fill can't be reserved for ahead of time: each partial fill
+         * of an entry would owe the minimum again, so the reservation for the shares still open
+         * could need more than the cash left (Yong's review of PR 978, 2 Jan 2027). Every
+         * scenario S0–S4 has none.
+         */
+        commissionMin: decimalString.refine(
+          (v) => Number(v) === 0,
+          "Bracket execution doesn't support a minimum commission per fill: use 0",
+        ),
         slippageBps: decimalString.refine((v) => Number(v) >= 0 && Number(v) <= 500, '0 to 500'),
       })
       .strict(),

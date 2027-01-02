@@ -108,6 +108,12 @@ export class BracketLedger {
     initialCash: Decimal.Value,
     private readonly costs: BracketCosts,
   ) {
+    // The schema refuses these settings too; this keeps a hand-built call from failing later.
+    if (!costs.commissionMin.isZero())
+      throw new LedgerError(
+        `a minimum commission per fill (${costs.commissionMin}) isn't supported: each partial ` +
+          'fill would owe it again, which the reservation for the open shares cannot cover',
+      );
     this.start = new Decimal(initialCash);
     this.cash = this.start;
   }
