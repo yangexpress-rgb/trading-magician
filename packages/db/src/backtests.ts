@@ -7,6 +7,7 @@ import {
   planMachineSeries,
   planSeries,
   strategyInstruments,
+  pinnedBracketInputs,
   sealedYearsProblem,
   workloadProblem,
   studioMaxBars,
@@ -481,10 +482,14 @@ export async function startBacktest(
       ? { amount: normaliseCapital(inputs.initialCapital), source: 'override' as const }
       : await backtestCapital(tx, strategyId, stored);
   const atCapital = { ...inputs, initialCapital: capital.amount, capitalSource: capital.source };
+  // N1005: a bracket strategy's pinned research costs are the run's, and are stored with it.
   const runInputs =
     machine || volTarget
       ? fitMachineInputs(atCapital)
-      : await fitInputs(tx, rules as StrategyDefinition, atCapital);
+      : pinnedBracketInputs(
+          rules as StrategyDefinition,
+          await fitInputs(tx, rules as StrategyDefinition, atCapital),
+        );
   // Refuse a run too big for the worker before it is queued (ADR 0081).
   const plans = machine
     ? planMachineSeries(machine, runInputs)

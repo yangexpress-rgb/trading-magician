@@ -265,3 +265,4 @@ There are no ADRs 0079 and 0137: the numbers were skipped. `0000-template.md` is
 | [0262](0262-historical-members-only.md)                             | Historical members only, the member history a run read, and picks by span (N1001)                                                               |
 | [0263](0263-joined-bar-parts.md)                                    | Joined bars say how many half hours they lack (N1002)                                                                                           |
 | [0264](0264-studio-hourly-capacity.md)                              | The Mac Studio's hourly capacity: 2.3 million estimated bars for hourly workloads, two hourly runs at once; Railway unchanged (N1003)           |
+| [0266](0266-bracket-execution.md)                                   | Bracket execution for the hourly pullback research: one optional field, back tests only, pinned research costs (N1005)                          |

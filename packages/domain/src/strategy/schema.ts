@@ -1199,6 +1199,75 @@ export const researchSealSchema = z.object({
 });
 export type ResearchSeal = z.infer<typeof researchSealSchema>;
 
+/**
+ * N1005 (ADR 0266): bracket execution for the hourly pullback research (Phase 3 spec v0.3).
+ * Back tests only: paper and live refuse a strategy that has it. Absent on every other
+ * strategy, so older definitions parse, hash and run unchanged.
+ */
+export const bracketExecutionSchema = z.object({
+  /** Section 1 (D1, D2): a buy limit at U = S ÷ maxEntryRatio, working on the next bar only. */
+  entry: z.object({
+    maxEntryRatio: decimalString.refine(
+      (v) => Number(v) > 0 && Number(v) < 1,
+      'Between 0 and 1, such as 0.92',
+    ),
+    expiry: z.literal('next_bar'),
+    /** Fewer planned shares place nothing; fewer filled keep protection but no profit-take. */
+    minShares: z.number().int().min(1).max(1000),
+  }),
+  /** Section 4 (D4): shares = floor(riskPct% of marked-to-market equity ÷ (U − S)). */
+  sizing: z.object({
+    riskPct: positiveDecimalString.refine((v) => Number(v) <= 10, 'At most 10%'),
+    basis: z.literal('max_entry'),
+  }),
+  /** Sections 2, 5.1 and 6 (D3, D5, D6). */
+  protection: z.object({
+    /** The frozen stop S: the lowest low of the last `lowBars` bars less `atrMultiple` ATR14. */
+    initial: z.object({
+      kind: z.literal('frozen_lowest_minus_atr'),
+      lowBars: z.number().int().min(1).max(50),
+      atrMultiple: decimalString.refine((v) => Number(v) >= 0 && Number(v) <= 5, '0 to 5'),
+    }),
+    /** Sell floor(filled ÷ divisor) once at entry + atR × R₀ (D5: a third at +2R); absent for none. */
+    profitTake: z
+      .object({
+        divisor: z.number().int().min(2).max(10),
+        atR: positiveDecimalString.refine((v) => Number(v) <= 20, 'At most 20'),
+      })
+      .optional(),
+    /** newStop = max(previous, EMA(emaBars) − atrMultiple × ATR14), from the next bar. */
+    trail: z
+      .object({
+        kind: z.literal('ema_minus_atr'),
+        emaBars: z.number().int().min(2).max(200),
+        atrMultiple: decimalString.refine((v) => Number(v) >= 0 && Number(v) <= 5, '0 to 5'),
+      })
+      .optional(),
+  }),
+  /**
+   * O1: the research run's costs, pinned in the rules so a change to the app's defaults can't
+   * move the baseline. They replace the back test's own commission and slippage settings.
+   */
+  costs: z.object({
+    commissionPerShare: decimalString.refine((v) => Number(v) >= 0, 'Zero or more'),
+    commissionMin: decimalString.refine((v) => Number(v) >= 0, 'Zero or more'),
+    slippageBps: decimalString.refine((v) => Number(v) >= 0 && Number(v) <= 500, '0 to 500'),
+  }),
+});
+export type BracketExecution = z.infer<typeof bracketExecutionSchema>;
+
+/** N1005: the approved T01–T05 baseline (spec v0.3, D1–D6, O1). */
+export const HOURLY_PULLBACK_BRACKET: BracketExecution = {
+  entry: { maxEntryRatio: '0.92', expiry: 'next_bar', minShares: 3 },
+  sizing: { riskPct: '0.5', basis: 'max_entry' },
+  protection: {
+    initial: { kind: 'frozen_lowest_minus_atr', lowBars: 4, atrMultiple: '0.25' },
+    profitTake: { divisor: 3, atR: '2' },
+    trail: { kind: 'ema_minus_atr', emaBars: 20, atrMultiple: '0.25' },
+  },
+  costs: { commissionPerShare: '0', commissionMin: '0', slippageBps: '5' },
+};
+
 export const strategyDefinitionSchema = z.object({
   schemaVersion: z.literal(STRATEGY_SCHEMA_VERSION),
   /**
@@ -1223,6 +1292,11 @@ export const strategyDefinitionSchema = z.object({
    * Absent on every other strategy, so older definitions parse and hash unchanged.
    */
   research: researchSealSchema.optional(),
+  /**
+   * Bracket execution (N1005, ADR 0266): back tests only, opt-in. Absent on every other
+   * strategy, so older definitions parse and hash unchanged.
+   */
+  bracket: bracketExecutionSchema.optional(),
 });
 export type StrategyDefinition = z.infer<typeof strategyDefinitionSchema>;
 export type PhaseName = 'entry' | 'exit';

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { scheduleFrom, type StrategyDefinition } from './schema';
+import {
+  HOURLY_PULLBACK_BRACKET,
+  scheduleFrom,
+  strategyDefinitionSchema,
+  type StrategyDefinition,
+} from './schema';
 import {
   CAPS,
   comparison,
@@ -767,5 +772,30 @@ describe('Strategy Lab simplification checks (ADR 0049)', () => {
     });
     expect(r.errors).toEqual([]);
     expect(r.warnings).toEqual(['legs_selection_one_leg']);
+  });
+});
+
+describe('bracket execution (N1005, I3)', () => {
+  it('is refused for paper and live with the reason, and parses as saved', () => {
+    const r = check((d) => (d.bracket = structuredClone(HOURLY_PULLBACK_BRACKET)));
+    expect(r.errors).toEqual(['bracket_backtest_only']);
+    expect(r.raw.errors[0]!.message).toMatch(/back tests only: paper and live can't start/);
+    const def = { ...validDefinition(), bracket: HOURLY_PULLBACK_BRACKET };
+    expect(strategyDefinitionSchema.parse(def).bracket).toEqual(HOURLY_PULLBACK_BRACKET);
+  });
+
+  it('leaves a strategy without it as it was (I1)', () => {
+    const def = validDefinition();
+    const parsed = strategyDefinitionSchema.parse(def);
+    expect('bracket' in parsed).toBe(false);
+    expect(JSON.stringify(parsed)).toBe(JSON.stringify(strategyDefinitionSchema.parse(parsed)));
+  });
+
+  it('refuses out-of-range settings', () => {
+    const bad = structuredClone(HOURLY_PULLBACK_BRACKET);
+    bad.entry.maxEntryRatio = '1.2';
+    expect(strategyDefinitionSchema.safeParse({ ...validDefinition(), bracket: bad }).success).toBe(
+      false,
+    );
   });
 });

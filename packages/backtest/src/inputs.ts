@@ -251,3 +251,25 @@ export function describeAssumptions(
     'Results are estimates, not guarantees',
   ];
 }
+
+/** The costs a bracket strategy pins (N1005). */
+type BracketCosts = Pick<BacktestInputs, 'commissionPerShare' | 'commissionMin' | 'slippageBps'>;
+
+/**
+ * N1005 (ADR 0266, O1): a strategy with bracket execution runs at the costs its rules pin, not
+ * the back test's own commission and slippage settings, so a change to the app's defaults can't
+ * move the research baseline. Other strategies' inputs come back unchanged (the same object).
+ */
+export function pinnedBracketInputs<T extends BacktestInputs>(
+  def: { bracket?: { costs: BracketCosts } | undefined } | undefined,
+  inputs: T,
+): T {
+  const costs = def?.bracket?.costs;
+  if (!costs) return inputs;
+  return {
+    ...inputs,
+    commissionPerShare: costs.commissionPerShare,
+    commissionMin: costs.commissionMin,
+    slippageBps: costs.slippageBps,
+  };
+}
